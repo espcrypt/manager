@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -133,4 +134,35 @@ func (a *App) WinkPasskeyDevice(port string) error {
 		return err
 	}
 	return d.Wink()
+}
+
+func (a *App) UpdatePasskeyFirmware(port string) error {
+	a.romBusy.Add(1)
+	defer a.romBusy.Add(-1)
+	d, err := a.passkeyDevice(port)
+	if err != nil {
+		return err
+	}
+	status, err := d.Status()
+	if err != nil {
+		return err
+	}
+	if status.Firmware != FirmwarePasskey || status.Combined {
+		return errors.New("select a standalone Passkey device; combined devices use the Vault firmware updater")
+	}
+	image, ok := releaseImage(status.Chip, FirmwarePasskey, "ota")
+	if !ok {
+		return fmt.Errorf("no Passkey OTA firmware is available for %s in the latest firmware release", status.Chip)
+	}
+	if err := esp.ValidateImageForChip(image, status.Chip); err != nil {
+		return err
+	}
+	a.progress("passkeyupdate", 0, len(image), "Uploading signed Passkey firmware…")
+	if err := d.UpdateFirmware(image, func(done, total int) {
+		a.progress("passkeyupdate", done, total, "Uploading signed Passkey firmware…")
+	}); err != nil {
+		return err
+	}
+	a.logf("info", "[Passkey] Signed Passkey firmware update accepted on %s", port)
+	return nil
 }
