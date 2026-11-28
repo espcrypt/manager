@@ -235,8 +235,7 @@
       {#if app.pinPrompt.reason}<p class="hint mb-3">{app.pinPrompt.reason}</p>{/if}
       {#if !app.pinPrompt.deviceId && !st.connected}<p class="mb-3 text-sm text-amber-200">Connect your custom ESP Crypt first.</p>{/if}
       <label class="label" for="pin">Vault passphrase</label>
-      <!-- svelte-ignore a11y_autofocus -->
-      <input id="pin" class="input text-lg" type="password" bind:value={pinInput} autofocus autocomplete="off"
+      <input id="pin" class="input text-lg" type="password" bind:value={pinInput} autocomplete="off"
         onkeydown={(e) => { if (e.key === 'Enter' && pinInput && !unlocking) unlock(e) }} />
       {#if !app.pinPrompt.deviceId && st.pin?.retries >= 0}<p class="hint mt-2">{st.pin.retries} attempts left.</p>{/if}
       <div class="mt-4 flex justify-end gap-2">
@@ -253,8 +252,7 @@
       <div class="card-title">{app.dialog.title}</div>
       {#if app.dialog.message}<p class="mb-4 text-sm whitespace-pre-line text-neutral-300">{app.dialog.message}</p>{/if}
       {#if app.dialog.input !== undefined}
-        <!-- svelte-ignore a11y_autofocus -->
-        <input class="input mb-4" type={app.dialog.secret ? 'password' : 'text'} bind:value={app.dialog.input} autofocus />
+        <input class="input mb-4" type={app.dialog.secret ? 'password' : 'text'} bind:value={app.dialog.input} />
       {/if}
       {#if app.dialog.typeToConfirm}
         <label class="label" for="cf">Type <span class="font-mono normal-case tracking-normal text-rose-300">{app.dialog.typeToConfirm}</span> to confirm</label>
