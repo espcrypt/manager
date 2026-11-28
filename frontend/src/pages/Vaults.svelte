@@ -270,8 +270,7 @@
       <div class="card-title"><Icon name="plus" /> New vault</div>
       <div class="space-y-4">
         <div><label class="label" for="vn">Name</label>
-          <!-- svelte-ignore a11y_autofocus -->
-          <input id="vn" class="input" bind:value={form.name} placeholder="e.g. Personal documents" autofocus /></div>
+          <input id="vn" class="input" bind:value={form.name} placeholder="e.g. Personal documents" /></div>
         <div>
           <div class="label">Size</div>
           <div class="flex flex-wrap gap-2">
