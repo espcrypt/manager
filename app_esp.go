@@ -213,7 +213,7 @@ func (a *App) FlashFirmware(r FlashRequest) error {
 		return errors.New("this device already has Secure Boot or flash encryption enabled; install updates through signed OTA")
 	}
 	if data == nil {
-		bundled, ok := bundledImage(l.Chip, r.Firmware, "factory")
+		bundled, ok := releaseImage(l.Chip, r.Firmware, "factory")
 		if !ok {
 			if r.Firmware != FirmwareVault {
 				return fmt.Errorf("the security key firmware needs an ESP32-S3 (USB OTG); this board is an %s", l.Chip)
@@ -291,7 +291,7 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	fw := vaultFirmwareOf(status)
 	builtIn := data == nil
 	if data == nil {
-		bundled, ok := bundledImage(status.Chip, fw, "ota")
+		bundled, ok := releaseImage(status.Chip, fw, "ota")
 		if !ok {
 			return fmt.Errorf("no Vault firmware for %s could be downloaded", status.Chip)
 		}
@@ -320,6 +320,11 @@ func (a *App) UpdateVaultFirmware(file string) error {
 				return a.updateOverUSB(entry.Info.ID, entry.Info.Port, fw)
 			}
 			return err
+		}
+		if builtIn && !isRemotePort(entry.Info.Port) {
+			a.logf("warn", "[ESP32] The running firmware rejected the Rust OTA image (%v); downloading and installing the Rust factory image from the firmware release over USB while preserving Vault data", err)
+			dev.Close()
+			return a.updateOverUSB(entry.Info.ID, entry.Info.Port, fw)
 		}
 		a.logf("error", "[ESP32] Signed Vault firmware update failed: %v", err)
 		return err
@@ -393,28 +398,30 @@ func (a *App) updateOverUSB(id, port, fw string) error {
 	}
 	defer l.Close()
 	defer l.HardReset()
+	if !l.SecurityInfoAvailable {
+		return errors.New("could not read ROM security state; refusing to erase or flash this device")
+	}
 	if l.SecureBoot || l.FlashEncrypted {
 		return errors.New("this board has hardware Secure Boot or flash encryption; it cannot be updated over USB")
 	}
-	image, ok := bundledImage(l.Chip, fw, "ota")
+	image, ok := releaseImage(l.Chip, fw, "factory")
 	if !ok {
 		return fmt.Errorf("no %s firmware for %s could be downloaded", fw, l.Chip)
 	}
-	if err := esp.ValidateImageForChip(image, l.Chip); err != nil {
+	if err := esp.ValidateFactoryImageForChip(image, l.Chip); err != nil {
 		return err
 	}
-	a.progress("flash", 0, 0, "Installing the update over USB (data is kept)…")
-	if err := l.WriteFlash(image, 0x40000, a.espProgress("flash")); err != nil {
+	if len(image) <= nvsEnd || len(image) > l.FlashLen {
+		return fmt.Errorf("factory image size %d is invalid for this %d MB board", len(image), l.FlashLen>>20)
+	}
+	a.progress("flash", 0, 0, "Installing Rust firmware, bootloader and partition table over USB (Vault data is kept)…")
+	if err := l.WriteFlash(image[:nvsStart], 0, nil); err != nil {
 		return err
 	}
-	blank := make([]byte, 0x2000)
-	for i := range blank {
-		blank[i] = 0xFF
-	}
-	if err := l.WriteFlash(blank, 0x39000, nil); err != nil {
+	if err := l.WriteFlash(image[nvsEnd:], nvsEnd, a.espProgress("flash")); err != nil {
 		return err
 	}
-	a.logf("info", "[ESP32] Update installed over USB on %s; keyfiles, SSH keys and passkeys were kept", l.Chip)
+	a.logf("info", "[ESP32] Rust firmware, bootloader and partition table installed over USB on %s; keyfiles, SSH keys and passkeys were kept", l.Chip)
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	return nil
 }
