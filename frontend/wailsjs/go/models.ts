@@ -192,16 +192,17 @@ export namespace main {
 	        this.configInstalled = source["configInstalled"];
 	    }
 	}
-	export class BundledFirmware {
+	export class FirmwareRelease {
 	    firmware: string;
 	    chip: string;
 	    version: string;
 	    built: string;
 	    size: number;
 	    release: string;
+	    ota: boolean;
 	
 	    static createFrom(source: any = {}) {
-	        return new BundledFirmware(source);
+	        return new FirmwareRelease(source);
 	    }
 	
 	    constructor(source: any = {}) {
@@ -212,6 +213,7 @@ export namespace main {
 	        this.built = source["built"];
 	        this.size = source["size"];
 	        this.release = source["release"];
+	        this.ota = source["ota"];
 	    }
 	}
 	export class ChipInfo {
