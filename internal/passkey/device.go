@@ -2,6 +2,7 @@ package passkey
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +59,7 @@ type request struct {
 	ID      int64  `json:"id"`
 	Command string `json:"command"`
 	Data    string `json:"data,omitempty"`
+	Size    int    `json:"size,omitempty"`
 	Label   string `json:"label,omitempty"`
 	PIN     string `json:"pin,omitempty"`
 	NewPIN  string `json:"newPin,omitempty"`
@@ -178,6 +180,40 @@ func (d *Device) SetPIN(pin string) error {
 
 func (d *Device) ChangePIN(oldPIN, newPIN string) error {
 	return d.call(request{Command: "passkey_change_pin", PIN: oldPIN, NewPIN: newPIN}, 10*time.Second, nil)
+}
+
+func (d *Device) UpdateFirmware(image []byte, progress func(done, total int)) error {
+	if d.Via != nil {
+		return errors.New("use the active Vault firmware updater for a combined device")
+	}
+	if len(image) < 32 || len(image) > 1<<20 {
+		return errors.New("firmware image size is invalid")
+	}
+	if err := d.call(request{Command: "ota_begin", Size: len(image)}, 5*time.Second, nil); err != nil {
+		return err
+	}
+	completed := false
+	defer func() {
+		if !completed {
+			_ = d.call(request{Command: "ota_abort"}, 5*time.Second, nil)
+		}
+	}()
+	const chunkSize = 4096
+	for offset := 0; offset < len(image); offset += chunkSize {
+		end := min(offset+chunkSize, len(image))
+		chunk := base64.StdEncoding.EncodeToString(image[offset:end])
+		if err := d.call(request{Command: "ota_write", Data: chunk}, 5*time.Second, nil); err != nil {
+			return err
+		}
+		if progress != nil {
+			progress(end, len(image))
+		}
+	}
+	if err := d.call(request{Command: "ota_end"}, 5*time.Second, nil); err != nil {
+		return err
+	}
+	completed = true
+	return nil
 }
 
 func (d *Device) Reset() error { return d.call(request{Command: "passkey_reset"}, 35*time.Second, nil) }
