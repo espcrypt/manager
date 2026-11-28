@@ -28,7 +28,7 @@ import (
 
 const firmwareRepo = "espcrypt/firmware"
 
-const firmwareSigningKey = "a261f6bce5e8dcdc8670e8e285275934b342c535d43ac66b2fac88d2faf8d1fd"
+const firmwareSigningKey = "f7e7305c8a6c183a6c964dcbf19de709212fa02e5b38bb04558983baa01f4e56"
 
 const (
 	FirmwareVault   = "vault"
@@ -37,13 +37,14 @@ const (
 	FirmwareVaultKey = "vaultkey"
 )
 
-type BundledFirmware struct {
+type FirmwareRelease struct {
 	Firmware string `json:"firmware"`
 	Chip     string `json:"chip"`
 	Version  string `json:"version"`
 	Built    string `json:"built"`
 	Size     int    `json:"size"`
 	Release  string `json:"release"`
+	OTA      bool   `json:"ota"`
 }
 
 var fwState struct {
@@ -251,16 +252,13 @@ func verifySignature(img []byte) error {
 }
 
 func checkFirmwareSignature(name string, b []byte) error {
-	if strings.Contains(name, "-passkey-") {
-		return nil
-	}
 	if err := verifySignature(b); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
 }
 
-func bundledImage(chip, firmware, kind string) ([]byte, bool) {
+func releaseImage(chip, firmware, kind string) ([]byte, bool) {
 	dir, _, err := firmwareDir()
 	if err != nil {
 		return nil, false
@@ -286,20 +284,21 @@ func appDescription(app []byte) (version, built string) {
 
 const factoryAppOffset = 0x40000
 
-func (a *App) ListBundledFirmware() []BundledFirmware {
+func (a *App) ListFirmwareReleases() []FirmwareRelease {
 	_, release, err := firmwareDir()
 	if err != nil {
 		a.logf("warn", "[ESP32] %v", err)
 		return nil
 	}
-	var out []BundledFirmware
+	var out []FirmwareRelease
 	for _, fw := range []string{FirmwareVault, FirmwarePasskey, FirmwareVaultKey} {
 		for _, chip := range []string{"ESP32-C3", "ESP32-C6", "ESP32-S3"} {
-			factory, ok := bundledImage(chip, fw, "factory")
+			factory, ok := releaseImage(chip, fw, "factory")
 			if !ok {
 				continue
 			}
-			bf := BundledFirmware{Firmware: fw, Chip: chip, Size: len(factory), Release: release}
+			_, hasOTA := releaseImage(chip, fw, "ota")
+			bf := FirmwareRelease{Firmware: fw, Chip: chip, Size: len(factory), Release: release, OTA: hasOTA}
 			if len(factory) > factoryAppOffset {
 				bf.Version, bf.Built = appDescription(factory[factoryAppOffset:])
 			}
