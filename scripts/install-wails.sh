@@ -12,7 +12,6 @@ module wailscli
 go $(go env GOVERSION | sed -E 's/^go([0-9]+\.[0-9]+).*/\1/')
 EOF
 cat > tools.go <<'EOF'
-//go:build tools
 
 package tools
 
