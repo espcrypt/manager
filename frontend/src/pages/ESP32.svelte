@@ -7,7 +7,7 @@
   let opt = $state({ port: '', reset: 'auto', baud: 460800 })
   let chip = $state(null)
   let busy = $state('')
-  let bundled = $state([])
+  let releases = $state([])
   let customFactory = $state('')
   let customOta = $state('')
   let showAdvanced = $state(false)
@@ -19,8 +19,8 @@
   let factoryBlocked = $derived(!!chip && (!chip.securityInfoAvailable || chip.secureBoot || chip.flashEncrypted))
   let registered = $derived(app.devices.find((device) => device.port === opt.port))
   let activeDevice = $derived(app.devices.find((d) => d.active))
-  let activeBundle = $derived(bundled.find((b) => b.firmware === 'vault' && b.chip === activeDevice?.chip))
-  let fwBundles = $derived(bundled.filter((b) => b.firmware === firmware))
+  let activeBundle = $derived(releases.find((b) => b.firmware === 'vault' && b.chip === activeDevice?.chip))
+  let fwBundles = $derived(releases.filter((b) => b.firmware === firmware))
   let chipBundle = $derived(chip ? fwBundles.find((b) => b.chip === chip.chip) : null)
   let passkeyBlocked = $derived(firmware !== 'vault' && chip && chip.chip !== 'ESP32-S3')
   let fwName = $derived(firmware === 'passkey' ? 'Passkey' : firmware === 'vaultkey' ? 'Vault + Passkey' : 'Vault')
@@ -65,7 +65,7 @@
   onMount(() => {
     if (app.flashFirmware) { firmware = app.flashFirmware; app.flashFirmware = '' }
     loadPorts()
-    Go.ListBundledFirmware().then((b) => (bundled = b ?? [])).catch(() => {})
+    Go.ListFirmwareReleases().then((b) => (releases = b ?? [])).catch(() => {})
     const t = setInterval(loadPorts, 2500)
     return () => clearInterval(t)
   })
@@ -183,7 +183,7 @@
     {#if firmware !== 'vault'}
       <label class="check mb-4"><input type="checkbox" class="shrink-0" bind:checked={passkeyTouch} /> <span>Require a BOOT button press for every sign-in <span class="text-neutral-500">(turn off for boards without a button; changeable later on the Passkeys page)</span></span></label>
     {/if}
-    <p class="mb-4 text-sm text-neutral-400">A board runs one firmware at a time; switching erases it. The app installs the latest firmware and detects the chip type automatically.</p>
+    <p class="mb-4 text-sm text-neutral-400">A board runs one firmware at a time; switching erases it. The latest factory image is downloaded from the espcrypt/firmware release, and the chip type is detected automatically.</p>
     <div class="mb-4 rounded-lg bg-neutral-900/60 p-3 text-xs text-neutral-400">
       {#if customFactory}
         <div class="flex flex-wrap items-center justify-between gap-2"><span class="truncate" title={customFactory}>Custom image: <span class="text-neutral-200">{fileName(customFactory)}</span></span><button class="btn btn-sm btn-ghost" onclick={() => (customFactory = '')}>Use latest</button></div>
@@ -204,7 +204,7 @@
 
   <section class="card">
     <div class="card-title"><Icon name="upload" /> Update Vault firmware</div>
-    <p class="mb-4 text-sm text-neutral-400">Updates the active ESP Crypt to the firmware in this app. Keyfiles, SSH keys and the passphrase are kept.</p>
+    <p class="mb-4 text-sm text-neutral-400">Updates the active ESP Crypt to the latest signed image from the espcrypt/firmware release. Keyfiles, SSH keys and the passphrase are kept.</p>
     <div class="mb-4 rounded-lg bg-neutral-900/60 p-3 text-xs text-neutral-400">
       {#if !activeDevice}
         Connect a board that runs Vault firmware and make it active.
