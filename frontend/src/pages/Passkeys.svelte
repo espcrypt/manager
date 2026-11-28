@@ -108,6 +108,7 @@
         </select>
       {/if}
       <button class="btn btn-sm" disabled={!!dev?.error} onclick={() => run(() => Go.WinkPasskeyDevice(port))}><Icon name="bolt" /> Blink LED</button>
+      {#if st && !dev?.error && !st.combined}<button class="btn btn-sm" disabled={!!busy} onclick={() => withBusy('firmware', () => Go.UpdatePasskeyFirmware(port), 'Signed Passkey firmware installed')}>{busy === 'firmware' ? 'Updating…' : 'Update firmware'}</button>{/if}
     </div>
   </section>
 
