@@ -160,10 +160,6 @@ func (a *App) SetActiveVaultDevice(id string) error {
 			a.mu.Unlock()
 			return errors.New("select a registered ESP Crypt")
 		}
-		if isRemotePort(target.Info.Port) {
-			a.mu.Unlock()
-			return errors.New("this ESP32 is connected over Wi-Fi for mirror sync only; plug it in by USB to use it")
-		}
 	}
 	a.mu.Unlock()
 	if oldID == id {
