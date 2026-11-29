@@ -18,30 +18,28 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
-
-	"espcrypt/internal/espcrypt"
 )
 
 type totpRecord struct {
-	Version   int    `json:"version"`
-	Secret    string `json:"secret"`
-	Algorithm string `json:"algorithm"`
-	Digits    int    `json:"digits"`
-	Period    int    `json:"period"`
-	BootPresses int  `json:"bootPresses"`
-	BootHoldMS  int  `json:"bootHoldMs"`
+	Version     int    `json:"version"`
+	Secret      string `json:"secret"`
+	Algorithm   string `json:"algorithm"`
+	Digits      int    `json:"digits"`
+	Period      int    `json:"period"`
+	BootPresses int    `json:"bootPresses"`
+	BootHoldMS  int    `json:"bootHoldMs"`
 }
 
 type TOTPSlot struct {
-	ID        int    `json:"id"`
-	Label     string `json:"label"`
-	Code      string `json:"code"`
-	Remaining int    `json:"remaining"`
-	Algorithm string `json:"algorithm"`
-	Digits    int    `json:"digits"`
-	Period    int    `json:"period"`
-	BootPresses int  `json:"bootPresses"`
-	BootHoldMS  int  `json:"bootHoldMs"`
+	ID          int    `json:"id"`
+	Label       string `json:"label"`
+	Code        string `json:"code"`
+	Remaining   int    `json:"remaining"`
+	Algorithm   string `json:"algorithm"`
+	Digits      int    `json:"digits"`
+	Period      int    `json:"period"`
+	BootPresses int    `json:"bootPresses"`
+	BootHoldMS  int    `json:"bootHoldMs"`
 }
 
 type TOTPImportItem struct {
