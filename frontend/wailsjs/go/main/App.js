@@ -7,6 +7,10 @@ export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }
 
+export function AddTOTPSlot(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['AddTOTPSlot'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function BackupToFile(arg1) {
   return window['go']['main']['App']['BackupToFile'](arg1);
 }
@@ -57,6 +61,10 @@ export function DeletePasskey(arg1, arg2) {
 
 export function DeleteSSHKey(arg1, arg2) {
   return window['go']['main']['App']['DeleteSSHKey'](arg1, arg2);
+}
+
+export function DeleteTOTPSlot(arg1) {
+  return window['go']['main']['App']['DeleteTOTPSlot'](arg1);
 }
 
 export function Disconnect() {
@@ -137,6 +145,10 @@ export function ListPasskeys(arg1) {
 
 export function ListSSHKeys() {
   return window['go']['main']['App']['ListSSHKeys']();
+}
+
+export function ListTOTPSlots() {
+  return window['go']['main']['App']['ListTOTPSlots']();
 }
 
 export function ListSerialPorts() {
