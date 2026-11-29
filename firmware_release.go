@@ -31,10 +31,9 @@ const firmwareRepo = "espcrypt/firmware"
 const firmwareSigningKey = "f7e7305c8a6c183a6c964dcbf19de709212fa02e5b38bb04558983baa01f4e56"
 
 const (
-	FirmwareVault   = "vault"
-	FirmwarePasskey = "passkey"
-
-	FirmwareVaultKey = "vaultkey"
+	FirmwareVault    = "espcrypt lite"
+	FirmwarePasskey  = "passkey" // legacy standalone firmware identifier
+	FirmwareVaultKey = "espcrypt"
 )
 
 type FirmwareRelease struct {
@@ -263,7 +262,13 @@ func releaseImage(chip, firmware, kind string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	name := chipFileName(chip) + "-" + firmware + "-" + kind + ".bin"
+	asset := firmware
+	if firmware == FirmwareVault {
+		asset = "espcrypt-lite"
+	} else if firmware == FirmwareVaultKey {
+		asset = "espcrypt"
+	}
+	name := chipFileName(chip) + "-" + asset + "-" + kind + ".bin"
 	b, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil || len(b) == 0 || checkFirmwareSignature(name, b) != nil {
 		return nil, false
@@ -291,7 +296,7 @@ func (a *App) ListFirmwareReleases() []FirmwareRelease {
 		return nil
 	}
 	var out []FirmwareRelease
-	for _, fw := range []string{FirmwareVault, FirmwarePasskey, FirmwareVaultKey} {
+	for _, fw := range []string{FirmwareVault, FirmwareVaultKey} {
 		for _, chip := range []string{"ESP32-C3", "ESP32-C6", "ESP32-S3"} {
 			factory, ok := releaseImage(chip, fw, "factory")
 			if !ok {
