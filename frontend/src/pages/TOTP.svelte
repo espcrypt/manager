@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte'
-  import { app, Go, run, ask } from '../lib/store.svelte.js'
+  import { app, Go, run, ask, isLocked, refreshStatus } from '../lib/store.svelte.js'
 
   let slots = $state([])
   let loading = $state(true)
@@ -15,7 +15,13 @@
   let message = $state('')
 
   async function refresh() {
-    slots = (await Go.ListTOTPSlots().catch((e) => { message = String(e); return [] })) ?? []
+    if (!app.status.pin?.verified) { slots = []; loading = false; return }
+    message = ''
+    slots = (await Go.ListTOTPSlots().catch((e) => {
+      if (isLocked(e)) refreshStatus()
+      else message = String(e?.message ?? e)
+      return []
+    })) ?? []
     loading = false
   }
 
@@ -85,7 +91,7 @@
 {#if !app.status.connected}
   <div class="card text-sm text-neutral-400">Connect an ESP Crypt to manage TOTP slots.</div>
 {:else if !app.status.pin?.verified}
-  <div class="card text-sm text-neutral-300">Unlock the Vault to program and use TOTP slots.</div>
+  <div class="card text-sm text-neutral-300">Unlock your ESP Crypt to see and program TOTP slots.</div>
 {:else}
   <section class="card mb-5">
     <div class="mb-4 flex items-center justify-between gap-3"><div class="card-title mb-0">TOTP slots</div><button class="btn btn-sm" disabled={busy || loading} onclick={importFile}>Import from file</button></div>
