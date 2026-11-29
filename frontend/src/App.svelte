@@ -216,10 +216,11 @@
     </div>
 
     {#if app.progress}
-      <div class="flex items-center gap-4 border-t border-neutral-700/40 bg-[#141414] px-8 py-3">
+      <div class="flex items-center gap-4 border-t border-neutral-700/40 bg-[#141414] px-8 py-3" role="status" aria-live="polite">
         <div class="h-2 flex-1 overflow-hidden rounded-full bg-neutral-800">
           <div class="h-full rounded-full bg-violet-500 transition-all duration-300" style="width:{pct}%"></div>
         </div>
+        {#if app.progress.text}<span class="max-w-[45%] truncate text-xs text-neutral-300">{app.progress.text}</span>{/if}
         <span class="w-10 text-right font-mono text-xs text-neutral-300 tabular-nums">{pct}%</span>
       </div>
     {/if}
