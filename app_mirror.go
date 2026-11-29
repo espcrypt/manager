@@ -36,6 +36,7 @@ type MirrorBoard struct {
 	Rev        uint32 `json:"rev"`
 	PasskeyRev uint32 `json:"passkeyRev"`
 	Passkey    bool   `json:"passkey"`
+	Firmware   string `json:"firmware"`
 
 	Transport string `json:"transport"`
 	Hash      string `json:"hash"`
@@ -138,7 +139,7 @@ func boardStatus(id string, e *vaultDeviceConnection) (MirrorBoard, espcrypt.Dev
 	if err != nil {
 		return b, st, err
 	}
-	b.Connected, b.Unlocked, b.Rev, b.PasskeyRev, b.Passkey = true, st.Unlocked, st.Rev, st.PasskeyRev, st.Passkey
+	b.Connected, b.Unlocked, b.Rev, b.PasskeyRev, b.Passkey, b.Firmware = true, st.Unlocked, st.Rev, st.PasskeyRev, st.Passkey, st.Firmware
 	if !st.Busy {
 		b.Hash = st.ContainerHash
 	}
