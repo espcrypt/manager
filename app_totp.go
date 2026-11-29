@@ -11,8 +11,15 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"espcrypt/internal/espcrypt"
 )
 
 type totpRecord struct {
@@ -35,6 +42,107 @@ type TOTPSlot struct {
 	Period    int    `json:"period"`
 	BootPresses int  `json:"bootPresses"`
 	BootHoldMS  int  `json:"bootHoldMs"`
+}
+
+type TOTPImportItem struct {
+	Label     string `json:"label"`
+	Secret    string `json:"secret"`
+	Algorithm string `json:"algorithm"`
+	Digits    int    `json:"digits"`
+	Period    int    `json:"period"`
+}
+
+var totpURIExpression = regexp.MustCompile(`(?i)otpauth://totp/[^\s<>"']+`)
+
+func (a *App) SelectTOTPImportFile() ([]TOTPImportItem, error) {
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Import TOTP accounts", Filters: []runtime.FileFilter{{DisplayName: "Authenticator exports", Pattern: "*"}}})
+	if err != nil || path == "" {
+		return nil, errors.New("cancelled")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer wipeBytes(data)
+	items, err := parseTOTPImport(data)
+	if err != nil {
+		return nil, err
+	}
+	a.logf("info", "Read %d TOTP entries from import file %s", len(items), path)
+	return items, nil
+}
+
+func parseTOTPImport(data []byte) ([]TOTPImportItem, error) {
+	text := strings.ReplaceAll(string(data), `\/`, "/")
+	text = strings.ReplaceAll(text, "&amp;", "&")
+	matches := totpURIExpression.FindAllString(text, -1)
+	items := make([]TOTPImportItem, 0, len(matches))
+	seen := make(map[string]bool)
+	for _, raw := range matches {
+		raw = strings.TrimRight(raw, ".,;)]}")
+		u, err := url.Parse(raw)
+		if err != nil || !strings.EqualFold(u.Scheme, "otpauth") || !strings.EqualFold(u.Host, "totp") {
+			continue
+		}
+		q := u.Query()
+		secret := strings.ToUpper(strings.Join(strings.Fields(q.Get("secret")), ""))
+		secretBytes, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.TrimRight(secret, "="))
+		if err != nil || len(secretBytes) < 10 || len(secretBytes) > 64 {
+			wipeBytes(secretBytes)
+			continue
+		}
+		wipeBytes(secretBytes)
+		path, err := url.PathUnescape(u.EscapedPath())
+		if err != nil {
+			continue
+		}
+		path = strings.TrimPrefix(path, "/")
+		issuer, account, hasIssuer := strings.Cut(path, ":")
+		if !hasIssuer {
+			account = path
+			issuer = q.Get("issuer")
+		}
+		if queryIssuer := q.Get("issuer"); queryIssuer != "" {
+			issuer = queryIssuer
+		}
+		label := strings.TrimSpace(account)
+		if issuer != "" && label != "" {
+			label = strings.TrimSpace(issuer) + ": " + label
+		} else if label == "" {
+			label = strings.TrimSpace(issuer)
+		}
+		if label == "" {
+			continue
+		}
+		algorithm := strings.ToUpper(q.Get("algorithm"))
+		if algorithm == "" {
+			algorithm = "SHA1"
+		}
+		if algorithm != "SHA1" && algorithm != "SHA256" && algorithm != "SHA512" {
+			continue
+		}
+		digits, period := 6, 30
+		if q.Get("digits") != "" {
+			if _, err := fmt.Sscan(q.Get("digits"), &digits); err != nil || (digits != 6 && digits != 7 && digits != 8) {
+				continue
+			}
+		}
+		if q.Get("period") != "" {
+			if _, err := fmt.Sscan(q.Get("period"), &period); err != nil || period < 15 || period > 120 {
+				continue
+			}
+		}
+		key := strings.ToLower(label) + "\x00" + secret
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		items = append(items, TOTPImportItem{Label: label, Secret: secret, Algorithm: algorithm, Digits: digits, Period: period})
+	}
+	if len(items) == 0 {
+		return nil, errors.New("no valid otpauth TOTP URIs were found in this file")
+	}
+	return items, nil
 }
 
 func totpHash(name string) func() hash.Hash {
