@@ -131,6 +131,8 @@ export function SaveSettings(arg1:main.Settings):Promise<void>;
 
 export function SetActiveVaultDevice(arg1:string):Promise<void>;
 
+export function SelectTOTPImportFile():Promise<Array<main.TOTPImportItem>>;
+
 export function SetKeyMode(arg1:number):Promise<void>;
 
 export function SetPasskeyPIN(arg1:string,arg2:string):Promise<void>;
