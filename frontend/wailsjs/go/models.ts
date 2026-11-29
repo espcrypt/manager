@@ -783,6 +783,7 @@ export namespace passkey {
 	    version: string;
 	    chip: string;
 	    deviceId: string;
+	    ready: boolean;
 	    pinSet: boolean;
 	    pinRetries: number;
 	    credentials: number;
@@ -803,6 +804,7 @@ export namespace passkey {
 	        this.version = source["version"];
 	        this.chip = source["chip"];
 	        this.deviceId = source["deviceId"];
+	        this.ready = source["ready"];
 	        this.pinSet = source["pinSet"];
 	        this.pinRetries = source["pinRetries"];
 	        this.credentials = source["credentials"];
