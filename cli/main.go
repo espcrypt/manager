@@ -34,6 +34,7 @@ Usage:
   espcrypt close <vault>|--all    dismount
   espcrypt mirror                 the two mirrored boards (USB or Wi-Fi) and whether they match
   espcrypt sync                   copy the newer side of the mirror to the other (USB or Wi-Fi)
+  espcrypt update <image> [board] install a signed OTA firmware image over USB
   espcrypt version
 
 [board] is a serial number suffix (for example 46D98C) or a port; without it
@@ -227,6 +228,31 @@ func run(cmd string, a []string) error {
 			return err
 		}
 		fmt.Println(b.label(), "locked")
+		return nil
+	case "update":
+		if arg(a, 0) == "" {
+			return errors.New("name the signed OTA image, for example out/esp32s3-espcrypt-ota.bin")
+		}
+		image, err := os.ReadFile(arg(a, 0))
+		if err != nil {
+			return err
+		}
+		b, err := pick(bs, arg(a, 1))
+		if err != nil {
+			return err
+		}
+		last := -1
+		err = b.dev.UpdateFirmware(image, func(done, total int) {
+			if pct := done * 100 / total; pct/10 != last/10 {
+				last = pct
+				fmt.Fprintf(os.Stderr, "\r%s: %3d%%", b.label(), pct)
+			}
+		})
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return err
+		}
+		fmt.Println(b.label(), "updated; the board restarts into the new firmware")
 		return nil
 	case "keyfiles":
 		b, err := pick(bs, arg(a, 0))
