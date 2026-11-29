@@ -237,7 +237,7 @@ func (d *Device) call(q request, dst any) error {
 
 type deviceError struct{ error }
 
-var errWriteTimeout = errors.New("the board does not read its serial port (no custom Vault firmware running?)")
+var errWriteTimeout = errors.New("the board does not read its serial port (is espcrypt firmware running?)")
 
 func writeWithTimeout(p serial.Port, b []byte, timeout time.Duration) error {
 	if err := serialx.Write(p, b, timeout); err != nil {
@@ -302,7 +302,7 @@ func exchange(p serial.Port, q request, dst any) error {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
-	return errors.New("ESP32 did not respond; check that the custom Vault firmware is running")
+	return errors.New("ESP32 did not respond; check that espcrypt firmware is running")
 }
 
 func replyTimeout(command string) time.Duration {
