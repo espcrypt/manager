@@ -60,6 +60,7 @@ type View struct {
 	Mounted         bool   `json:"mounted"`
 	MountPoint      string `json:"mountPoint"`
 	KeyfileOnDevice bool   `json:"keyfileOnDevice"`
+	KeyfileChecked  bool   `json:"keyfileChecked"`
 	Size            int64  `json:"size"`
 	TwoKey          bool   `json:"twoKey"`
 
@@ -495,6 +496,7 @@ func (m *Manager) List() []View {
 		cancel()
 	}
 	onDevice := map[string]bool{}
+	listed := false
 	var activeDevice KeyStore
 	activeSerial, legacySerial := "", ""
 	if d, err := m.device(); err == nil {
@@ -504,6 +506,7 @@ func (m *Manager) List() []View {
 			legacySerial = legacy.LegacySerial()
 		}
 		if objs, err := d.ListDataObjects(); err == nil {
+			listed = true
 			for _, o := range objs {
 				onDevice[o.FID] = true
 			}
@@ -530,13 +533,14 @@ func (m *Manager) List() []View {
 	out := make([]View, 0, len(registered))
 	for _, v := range registered {
 		matchesActive := v.DeviceSerial == "" || (activeDevice != nil && (v.DeviceSerial == activeSerial || v.DeviceSerial == legacySerial || m.matches(activeDevice, v.DeviceSerial)))
-		vv := View{Vault: v, KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], Missing: []string{}}
+		vv := View{Vault: v, KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], KeyfileChecked: matchesActive && listed, Missing: []string{}}
 		if v.TwoKey() {
-			vv.TwoKey, vv.KeyfileOnDevice = true, true
+			vv.TwoKey, vv.KeyfileOnDevice, vv.KeyfileChecked = true, true, true
 			for _, ref := range [][2]string{{v.DeviceSerial, v.KeyfileFID}, {v.SecondDeviceSerial, v.SecondKeyfileFID}} {
 				fids := deviceFIDs(ref[0])
 				if fids == nil {
 					vv.Missing = append(vv.Missing, ChipLabel(ref[0]))
+					vv.KeyfileChecked = false
 				}
 				if !fids[ref[1]] {
 					vv.KeyfileOnDevice = false
