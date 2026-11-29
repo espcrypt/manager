@@ -22,7 +22,7 @@ func TestFirmwareSignature(t *testing.T) {
 			}
 			continue
 		}
-		b[factoryAppOffset+0x2000] ^= 1
+		b[factoryAppOffset(b)+0x2000] ^= 1
 		if verifySignature(b) == nil {
 			t.Errorf("%s: tampered image accepted", f)
 		}
