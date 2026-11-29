@@ -89,8 +89,8 @@
   <section class="card flex flex-col items-center py-12 text-center">
     <div class="mb-4 grid h-16 w-16 place-items-center rounded-3xl bg-violet-500/10 text-violet-300"><Icon name="key" class="h-8 w-8" /></div>
     <div class="text-lg font-semibold">No ESP32 security key connected</div>
-    <p class="mt-2 max-w-lg text-sm text-neutral-400">Install the Passkey or Vault + Passkey firmware on an ESP32-S3 (for example an ESP32-S3-Zero or XIAO ESP32-S3). It becomes a FIDO2 security key that Windows, macOS and browsers use on their own for passkeys and two-factor sign-in. Confirm each sign-in with the BOOT button.</p>
-    <button class="btn btn-primary mt-5" onclick={() => { app.flashFirmware = 'passkey'; app.page = 'esp32' }}><Icon name="bolt" /> Install Passkey firmware</button>
+    <p class="mt-2 max-w-lg text-sm text-neutral-400">Passkeys are part of espcrypt firmware on an ESP32-S3 (for example an ESP32-S3-Zero or XIAO ESP32-S3). The same board also provides the Vault, SSH keys and security features.</p>
+    <button class="btn btn-primary mt-5" onclick={() => { app.flashFirmware = 'espcrypt'; app.page = 'esp32' }}><Icon name="bolt" /> Install espcrypt</button>
   </section>
 {:else}
   <section class="card mb-5">
@@ -99,7 +99,7 @@
       <div class="min-w-56 flex-1">
         <div class="font-medium">{dev?.error ? `Security key on ${port}` : `ESP32-S3 security key · ${fmtId(dev)}${st.combined ? ' · also an ESP Crypt' : ''}`}</div>
         <div class="text-xs text-neutral-400">
-          {#if dev?.error}<span class="text-amber-300">{dev.error}</span>{:else}{st.combined ? 'Vault + Passkey firmware' : `Passkey firmware ${st.version}`} · {port} · {st.credentials} of {st.maxCredentials} passkeys · PIN {st.pinSet ? `set (${st.pinRetries} tries left)` : 'not set'}{/if}
+          {#if dev?.error}<span class="text-amber-300">{dev.error}</span>{:else}{st.combined ? 'espcrypt' : `legacy Passkey firmware ${st.version}`} · {port} · {st.credentials} of {st.maxCredentials} passkeys · PIN {st.pinSet ? `set (${st.pinRetries} tries left)` : 'not set'}{/if}
         </div>
       </div>
       {#if devices.length > 1}
@@ -108,7 +108,7 @@
         </select>
       {/if}
       <button class="btn btn-sm" disabled={!!dev?.error} onclick={() => run(() => Go.WinkPasskeyDevice(port))}><Icon name="bolt" /> Blink LED</button>
-      {#if st && !dev?.error && !st.combined}<button class="btn btn-sm" disabled={!!busy} onclick={() => withBusy('firmware', () => Go.UpdatePasskeyFirmware(port), 'Signed Passkey firmware installed')}>{busy === 'firmware' ? 'Updating…' : 'Update firmware'}</button>{/if}
+      {#if st && !dev?.error && !st.combined}<button class="btn btn-sm" onclick={() => { app.flashFirmware = 'espcrypt'; app.page = 'esp32' }}>Move to espcrypt</button>{/if}
     </div>
   </section>
 
@@ -169,7 +169,7 @@
 
         <div class="card text-xs text-neutral-400">
           <div class="mb-1 font-medium text-neutral-200">Good to know</div>
-          The private keys are derived on the chip and never leave it. Like the Vault firmware, this reflashable profile does not encrypt the flash with eFuses: someone who takes the board and reads its flash could copy the keys. Keep the key with you, and set a PIN.
+          The private keys are derived on the chip and never leave it. espcrypt does not encrypt the flash with eFuses: someone who takes the board and reads its flash could copy the keys. Keep the key with you, and set a PIN.
         </div>
       </aside>
     </div>
