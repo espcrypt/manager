@@ -121,6 +121,7 @@ type DeviceStatus struct {
 }
 
 type RadioStatus struct {
+	Supported        bool            `json:"supported"`
 	Name             string          `json:"name"`
 	Features         map[string]bool `json:"features"`
 	SSID             string          `json:"ssid"`
