@@ -94,14 +94,27 @@
       <button class="btn btn-sm btn-ghost" disabled={!!busy} onclick={newName} title="Give this ESP32 a new random name"><Icon name="refresh" /> New name</button>
     </div>
     {#if radio.safeMode}
-      <p class="callout callout-warn mt-4">Wi-Fi stopped the ESP32 twice in a row, so it now starts without it. Save again to retry.</p>
+      <p class="callout callout-warn mt-4">The radio stopped the ESP32 three times in a row, so it now starts without Wi-Fi and Bluetooth. Save again to retry.</p>
+    {/if}
+    {#if info.lastCrash}
+      <p class="callout callout-warn mt-4 font-mono text-xs break-all">Last crash: {info.lastCrash}</p>
     {/if}
   </section>
+
+  {#if radio.ble}
+    <section class="card mb-5">
+      <div class="card-title"><Icon name="key" /> Bluetooth</div>
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        {#if radio.bleConnected}<span class="badge badge-ok">connected</span>{:else if radio.bleActive}<span class="badge badge-ok">advertising as {radio.name}</span>{:else}<span class="badge badge-muted">off</span>{/if}
+      </div>
+      <p class="hint mt-2">Paired computers reach the vault over Bluetooth automatically when the board is not on USB or Wi-Fi.{radio.bleFido ? ' Passkeys and security-key sign-ins also work over Bluetooth on Android, Windows, macOS and Linux: pick the security-key option in the sign-in dialog and press BOOT to confirm. iPhone and iPad use security keys only over USB-C, Lightning or NFC.' : ''}</p>
+    </section>
+  {/if}
 
   <section class="card mb-5">
     <div class="card-title"><Icon name="database" /> Mirror over Wi-Fi</div>
     <label class="check items-start"><input type="checkbox" class="mt-0.5 shrink-0" disabled={!!busy} bind:checked={form.mirror} />
-      <span><span class="font-medium">Keep a mirror in sync over Wi-Fi</span><span class="hint block">A mirrored ESP32 that is not plugged in, for example the backup elsewhere in the house, stays in sync while it is on the same network. Only mirror sync works over Wi-Fi: vaults, keyfiles, SSH and passkeys always need USB.</span></span></label>
+      <span><span class="font-medium">Keep a mirror in sync over Wi-Fi</span><span class="hint block">A mirrored ESP32 that is not plugged in, for example the backup elsewhere in the house, stays in sync while it is on the same network. A paired computer can also open vaults, keyfiles and SSH keys over Wi-Fi or Bluetooth once you unlock with the passphrase. A board on USB is always preferred.</span></span></label>
     <div class="mt-4 grid gap-3 sm:grid-cols-2">
       <div><label class="label" for="ssid">Network name</label>
         <input id="ssid" class="input" disabled={!!busy} bind:value={form.ssid} placeholder="Wi-Fi name (2.4 GHz)" autocomplete="off" spellcheck="false" /></div>
