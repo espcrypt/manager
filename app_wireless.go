@@ -29,6 +29,7 @@ type WirelessInfo struct {
 	Paired    bool                  `json:"paired"`
 	PairedAs  string                `json:"pairedAs"`
 	Name      string                `json:"name"`
+	LastCrash string                `json:"lastCrash"`
 }
 
 type WirelessConfig struct {
@@ -43,16 +44,19 @@ const (
 
 	remoteLostAfter  = 30 * time.Second
 	remotePrefixWiFi = "wifi://"
+	remotePrefixBLE  = "ble://"
 )
 
 func isRemotePort(port string) bool {
-	return strings.HasPrefix(port, remotePrefixWiFi)
+	return strings.HasPrefix(port, remotePrefixWiFi) || strings.HasPrefix(port, remotePrefixBLE)
 }
 
 func transportOf(port string) string {
 	switch {
 	case strings.HasPrefix(port, remotePrefixWiFi):
 		return "wifi"
+	case strings.HasPrefix(port, remotePrefixBLE):
+		return "ble"
 	}
 	return "usb"
 }
@@ -108,6 +112,9 @@ func (a *App) GetWireless(id string) (WirelessInfo, error) {
 	info := WirelessInfo{DeviceID: e.Info.Serial, Label: e.Info.Label, Transport: transportOf(e.Info.Port)}
 	if p, ok := a.pairing(e.Info.Serial); ok {
 		info.Paired, info.PairedAs, info.Name = true, p.KeyID, p.Name
+	}
+	if st, err := e.Device.CachedStatus(5 * time.Second); err == nil {
+		info.LastCrash = st.LastCrash
 	}
 	if info.Transport != "usb" {
 		st, err := e.Device.CachedStatus(5 * time.Second)
@@ -331,7 +338,8 @@ func (a *App) remoteOnce(failures map[string]int) {
 	}
 
 	var wifiBoards []espcrypt.WiFiBoard
-	scanned := false
+	var bleBoards []espcrypt.BLEBoard
+	scanned, bleScanned := false, false
 	for _, p := range pairings {
 
 		if a.entryByDeviceID(p.DeviceID) != nil {
@@ -345,6 +353,19 @@ func (a *App) remoteOnce(failures map[string]int) {
 		for _, b := range wifiBoards {
 			if strings.EqualFold(b.ID, p.DeviceID) {
 				dev = &espcrypt.Device{Port: remotePrefixWiFi + b.IP, Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: b.IP}}
+			}
+		}
+		if dev == nil {
+			if !bleScanned {
+				bleBoards, _ = espcrypt.DiscoverBLE(3 * time.Second)
+				bleScanned = true
+			}
+			for _, b := range bleBoards {
+				if b.Name != "" && strings.EqualFold(b.Name, p.Name) {
+					link := &espcrypt.BLEDialer{Pairing: p.Pairing}
+					link.SetAddress(b.Address)
+					dev = &espcrypt.Device{Port: remotePrefixBLE + p.DeviceID, Link: link}
+				}
 			}
 		}
 		if dev == nil {
