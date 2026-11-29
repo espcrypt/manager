@@ -115,6 +115,8 @@ type DeviceStatus struct {
 	Built   string `json:"built"`
 
 	Firmware string `json:"firmware"`
+	ClockSet bool   `json:"clockSet"`
+	TOTP     bool   `json:"totp"`
 
 	Via   string       `json:"via"`
 	Radio *RadioStatus `json:"radio,omitempty"`
@@ -189,6 +191,7 @@ type request struct {
 	Data    string `json:"data,omitempty"`
 	Offset  *int   `json:"offset,omitempty"`
 	Rev     uint32 `json:"rev,omitempty"`
+	Time    uint64 `json:"time,omitempty"`
 }
 
 type response struct {
@@ -395,6 +398,11 @@ func (d *Device) Transport() string {
 func (d *Device) Status() (DeviceStatus, error) {
 	var st DeviceStatus
 	err := d.call(request{Command: "status"}, &st)
+	if err == nil && st.TOTP && !st.ClockSet {
+		if d.call(request{Command: "set_time", Time: uint64(time.Now().Unix())}, nil) == nil {
+			st.ClockSet = true
+		}
+	}
 	if err == nil {
 		d.cacheMu.Lock()
 		d.last, d.lastAt = st, time.Now()
