@@ -10,6 +10,8 @@
   let algorithm = $state('SHA1')
   let digits = $state(6)
   let period = $state(30)
+  let bootPresses = $state(1)
+  let bootHoldMS = $state(1000)
   let message = $state('')
 
   async function refresh() {
@@ -20,7 +22,7 @@
   async function add(e) {
     e.preventDefault()
     busy = true
-    const ok = await run(() => Go.AddTOTPSlot(label, secret, algorithm, Number(digits), Number(period)), 'TOTP slot programmed')
+    const ok = await run(() => Go.AddTOTPSlot(label, secret, algorithm, Number(digits), Number(period), Number(bootPresses), Number(bootHoldMS)), 'TOTP slot programmed')
     busy = false
     if (ok) {
       label = ''
@@ -38,7 +40,14 @@
 
   onMount(() => {
     refresh()
-    const timer = setInterval(refresh, 1000)
+    const timer = setInterval(() => {
+      let expired = false
+      slots = slots.map((slot) => {
+        if (slot.remaining <= 1) { expired = true; return slot }
+        return { ...slot, remaining: slot.remaining - 1 }
+      })
+      if (expired) refresh()
+    }, 1000)
     return () => clearInterval(timer)
   })
 </script>
@@ -59,7 +68,7 @@
       <div class="divide-y divide-neutral-700/50">
         {#each slots as slot (slot.id)}
           <div class="flex items-center gap-3 py-3">
-            <div class="min-w-0 flex-1"><div class="font-medium">{slot.label}</div><div class="text-xs text-neutral-500">{slot.algorithm} · {slot.digits} digits · {slot.period}s</div></div>
+            <div class="min-w-0 flex-1"><div class="font-medium">{slot.label}</div><div class="text-xs text-neutral-500">{slot.algorithm} · {slot.digits} digits · {slot.period}s · BOOT {slot.bootPresses}× / hold {slot.bootHoldMs}ms</div></div>
             <div class="font-mono text-2xl tracking-widest text-violet-200">{slot.code}</div>
             <div class="w-8 text-right text-xs text-neutral-500">{slot.remaining}s</div>
             <button class="btn btn-sm btn-ghost text-rose-300" disabled={busy} onclick={() => remove(slot)}>Erase</button>
@@ -79,6 +88,10 @@
       <div class="grid grid-cols-2 gap-3">
         <label class="label">Digits<select class="input mt-1" bind:value={digits} disabled={busy}><option value={6}>6</option><option value={7}>7</option><option value={8}>8</option></select></label>
         <label class="label">Period (seconds)<input class="input mt-1" type="number" min="15" max="120" step="1" bind:value={period} disabled={busy} /></label>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="label">BOOT presses<input class="input mt-1" type="number" min="1" max="8" step="1" bind:value={bootPresses} disabled={busy} /></label>
+        <label class="label">Hold (ms)<input class="input mt-1" type="number" min="0" max="5000" step="100" bind:value={bootHoldMS} disabled={busy} /></label>
       </div>
       <div class="sm:col-span-2"><button class="btn btn-primary" disabled={busy || !label || !secret}>{busy ? 'Programming…' : 'Program slot'}</button></div>
     </form>
