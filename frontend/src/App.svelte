@@ -18,6 +18,7 @@
   import Keyfiles from './pages/Keyfiles.svelte'
   import SSH from './pages/SSH.svelte'
   import Passkeys from './pages/Passkeys.svelte'
+  import TOTP from './pages/TOTP.svelte'
   import Mirror from './pages/Mirror.svelte'
   import Wireless from './pages/Wireless.svelte'
   import ESP32 from './pages/ESP32.svelte'
@@ -30,6 +31,7 @@
     { id: 'keyfiles', label: 'VeraCrypt keyfiles', icon: 'file', comp: Keyfiles, intro: 'Manage VeraCrypt keyfiles in the passphrase-encrypted device container. Vault keyfiles are created automatically.' },
     { id: 'ssh', label: 'SSH keys', icon: 'terminal', comp: SSH, intro: 'SSH keys generated on your ESP32: ssh and git sign in with them, and the private keys never leave the chip.' },
     { id: 'passkeys', label: 'Passkeys', icon: 'key', comp: Passkeys, intro: 'espcrypt includes passkeys, PIN and security settings on ESP32-S3. Windows, macOS and browsers use the key directly.' },
+    { id: 'totp', label: 'TOTP slots', icon: 'key', comp: TOTP, intro: 'Program up to eight TOTP secrets in the encrypted device Vault.' },
     { id: 'mirror', label: 'Backup & mirror', icon: 'database', comp: Mirror, intro: 'Keep a second ESP32 as an exact, automatically synced copy, or save an encrypted backup file.' },
     { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Optionally keep a mirrored ESP32 in sync over Wi-Fi when it is not plugged in. Off until you turn it on here over USB.' },
     { id: 'security', label: 'Security & updates', icon: 'shield', comp: Security, intro: 'Vault passphrase, vault locking, app updates and the security profile.' },
