@@ -231,8 +231,8 @@ func verifySignature(img []byte) error {
 			continue
 		}
 		digest := sha256.Sum256(img[:off])
-		if !bytes.Equal(digest[:], b[4:36]) && off > factoryAppOffset {
-			digest = sha256.Sum256(img[factoryAppOffset:off])
+		if appOff := factoryAppOffset(img); !bytes.Equal(digest[:], b[4:36]) && off > appOff {
+			digest = sha256.Sum256(img[appOff:off])
 		}
 		if !bytes.Equal(digest[:], b[4:36]) {
 			continue
@@ -287,7 +287,20 @@ func appDescription(app []byte) (version, built string) {
 	return field(16, 48), strings.TrimSpace(field(96, 112) + " " + field(80, 96))
 }
 
-const factoryAppOffset = 0x40000
+const defaultFactoryAppOffset = 0x80000
+
+func factoryAppOffset(img []byte) int {
+	for off := 0x8000; off+32 <= len(img) && off < 0x9000; off += 32 {
+		e := img[off : off+32]
+		if e[0] != 0xAA || e[1] != 0x50 {
+			break
+		}
+		if e[2] == 0x00 && e[3] == 0x10 {
+			return int(binary.LittleEndian.Uint32(e[4:8]))
+		}
+	}
+	return defaultFactoryAppOffset
+}
 
 func (a *App) ListFirmwareReleases() []FirmwareRelease {
 	_, release, err := firmwareDir()
@@ -304,8 +317,8 @@ func (a *App) ListFirmwareReleases() []FirmwareRelease {
 			}
 			_, hasOTA := releaseImage(chip, fw, "ota")
 			bf := FirmwareRelease{Firmware: fw, Chip: chip, Size: len(factory), Release: release, OTA: hasOTA}
-			if len(factory) > factoryAppOffset {
-				bf.Version, bf.Built = appDescription(factory[factoryAppOffset:])
+			if appOff := factoryAppOffset(factory); len(factory) > appOff {
+				bf.Version, bf.Built = appDescription(factory[appOff:])
 			}
 			out = append(out, bf)
 		}
