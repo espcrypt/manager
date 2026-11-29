@@ -508,7 +508,7 @@ func (a *App) RestoreFromFile() (string, error) {
 			mirrorMu.Unlock()
 			msg += " The passkeys are restored once it is unlocked."
 		} else {
-			msg += " The passkeys in the backup need the Vault + Passkey firmware on this board."
+			msg += " The passkeys in the backup need espcrypt firmware on this board."
 		}
 	}
 	a.logf("info", "[Backup] Backup from %s (%s) restored to %s", f.Created, f.Chip, e.Info.Label)
