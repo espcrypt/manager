@@ -164,7 +164,7 @@ func (a *App) GetMirrorStatus() MirrorStatus {
 		if mainErr != nil {
 			missing = "the main ESP32"
 		}
-		s.Message = "Connect " + missing + " by USB, or put it on the same Wi-Fi with Mirror over Wi-Fi turned on. Changes are copied as soon as both are reachable."
+		s.Message = "Connect " + missing + " by USB. Mirror sync runs while both boards are reachable over USB."
 	case containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash) == "both":
 		s.State, s.Message = "conflict", "Both ESP32s changed since the last sync. Choose which one to keep."
 	case containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash) != "":
