@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,6 +53,7 @@ type LogEntry struct {
 type Status struct {
 	Connected         bool               `json:"connected"`
 	DeviceType        string             `json:"deviceType"`
+	Firmware          string             `json:"firmware"`
 	SecureBoot        bool               `json:"secureBoot"`
 	FlashEncrypted    bool               `json:"flashEncrypted"`
 	VaultStorageReady bool               `json:"vaultStorageReady"`
@@ -73,12 +73,13 @@ type Status struct {
 }
 
 type VaultDeviceInfo struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Port   string `json:"port"`
-	Chip   string `json:"chip"`
-	Serial string `json:"serial"`
-	Active bool   `json:"active"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Port     string `json:"port"`
+	Chip     string `json:"chip"`
+	Firmware string `json:"firmware"`
+	Serial   string `json:"serial"`
+	Active   bool   `json:"active"`
 
 	Second   bool `json:"second"`
 	Unlocked bool `json:"unlocked"`
@@ -300,7 +301,19 @@ func (a *App) GetStatus() Status {
 			return st
 		}
 		st.Connected = true
-		st.DeviceType = strings.ToLower(strings.ReplaceAll(cs.Chip, "-", "")) + "-vault"
+		st.Firmware = cs.Firmware
+		if st.Firmware == "vaultkey" || st.Firmware == "passkey" {
+			st.Firmware = FirmwareVaultKey
+		} else if st.Firmware == "vault" || st.Firmware == "" {
+			st.Firmware = FirmwareVault
+		} else if st.Firmware != FirmwareVaultKey && st.Firmware != FirmwareVault {
+			if cs.Passkey {
+				st.Firmware = FirmwareVaultKey
+			} else {
+				st.Firmware = FirmwareVault
+			}
+		}
+		st.DeviceType = st.Firmware
 		st.Port = port
 		st.Transport = transportOf(port)
 		serial := cs.DeviceID
@@ -322,6 +335,7 @@ func (a *App) GetStatus() Status {
 		a.mu.Lock()
 		if a.vaultdevs[id] == entry {
 			entry.Info.Chip = cs.Chip
+			entry.Info.Firmware = st.Firmware
 			entry.Info.Serial = serial
 			entry.Info.Label = cs.Chip + " · " + serial
 		}
