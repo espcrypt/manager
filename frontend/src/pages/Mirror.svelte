@@ -91,9 +91,9 @@
           <div class="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{role}</div>
           <div class="mt-1 font-medium">{b.label}</div>
           <div class="mt-2 flex flex-wrap gap-2 text-xs">
+            <span class="badge badge-muted">{b.firmware || (b.passkey ? 'espcrypt' : 'espcrypt lite')}</span>
             {#if b.connected}<span class="badge badge-ok">{b.transport === 'wifi' ? 'over Wi-Fi' : 'over USB'}</span>{:else}<span class="badge badge-muted">not connected</span>{/if}
             {#if b.connected}{#if b.unlocked}<span class="badge badge-ok">unlocked</span>{:else}<span class="badge badge-warn">locked</span>{/if}{/if}
-            {#if b.passkey}<span class="badge badge-muted">+ passkeys</span>{/if}
           </div>
           {#if b.connected}<div class="mt-2 text-xs text-neutral-500">Revision {b.rev}{b.passkey ? ` · passkeys ${b.passkeyRev}` : ''}</div>{/if}
           {#if b.connected && !b.unlocked && ms.state === 'unlock'}
