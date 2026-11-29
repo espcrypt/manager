@@ -123,7 +123,7 @@
       { label: 'Encrypted container (keyfiles, SSH keys)', used: app.status.storage?.containerBytes ?? 0, max: app.status.storage?.maxContainerBytes ?? 0, bytes: true },
       ...(app.status.storage?.objects !== undefined && app.status.pin?.verified ? [{ label: 'Keyfiles and SSH keys', used: app.status.storage.objects, max: app.status.storage.maxObjects }] : []),
     ]} />
-      <p class="hint mt-3">{st.passkey ? 'This board runs Vault + Passkey: the security key\'s passkeys use the same flash storage.' : 'Each keyfile or SSH key takes a few hundred bytes of the encrypted container.'}{st.pin?.verified ? '' : ' Unlock the Vault to see how many keyfiles and SSH keys are stored.'}</p>
+      <p class="hint mt-3">{st.passkey ? 'This board runs espcrypt: passkeys use the same flash storage as the Vault and SSH keys.' : 'Each keyfile or SSH key takes a few hundred bytes of the encrypted container.'}{st.pin?.verified ? '' : ' Unlock the Vault to see how many keyfiles and SSH keys are stored.'}</p>
     </section>
   {/if}
 
