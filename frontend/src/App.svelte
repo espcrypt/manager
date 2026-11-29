@@ -10,7 +10,7 @@
     if (!ok) updating = false
   }
   import { onMount } from 'svelte'
-  import { app, Go, startEvents, refreshStatus, run, shortPort } from './lib/store.svelte.js'
+  import { app, Go, startEvents, refreshStatus, run, shortPort, transportLabel } from './lib/store.svelte.js'
   import Icon from './lib/Icon.svelte'
   import { EventsOn } from '../wailsjs/runtime/runtime.js'
   import Vaults from './pages/Vaults.svelte'
@@ -33,7 +33,7 @@
     { id: 'passkeys', label: 'Passkeys', icon: 'key', comp: Passkeys, intro: 'espcrypt includes passkeys, PIN and security settings on ESP32-S3. Windows, macOS and browsers use the key directly.' },
     { id: 'totp', label: 'TOTP slots', icon: 'key', comp: TOTP, intro: 'Program up to eight TOTP secrets in the encrypted device Vault.' },
     { id: 'mirror', label: 'Backup & mirror', icon: 'database', comp: Mirror, intro: 'Keep a second ESP32 as an exact, automatically synced copy, or save an encrypted backup file.' },
-    { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Optionally keep a mirrored ESP32 in sync over Wi-Fi when it is not plugged in. Off until you turn it on here over USB.' },
+    { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Reach paired ESP32 boards over Wi-Fi or Bluetooth when they are not plugged in: vaults, mirror sync and backups. Pair once over USB.' },
     { id: 'security', label: 'Security & updates', icon: 'shield', comp: Security, intro: 'Vault passphrase, vault locking, app updates and the security profile.' },
     { group: 'Device' },
     { id: 'esp32', label: 'ESP32 firmware', icon: 'chip', comp: ESP32, intro: 'Install signed custom firmware for ESP32-C3, ESP32-C6 and ESP32-S3.' },
@@ -141,11 +141,11 @@
     </nav>
     <div class="space-y-4 border-t border-neutral-700/40 px-4 pt-5 pb-4 text-xs">
       <label class="block space-y-2">
-        <span class="block text-neutral-500">Active ESP Crypt · {app.devices.filter((d) => d.transport !== 'wifi').length}</span>
+        <span class="block text-neutral-500">Active ESP Crypt · {app.devices.length}</span>
         <select class="input w-full text-xs" value={activeDeviceId} onchange={selectDevice} aria-label="Select active ESP Crypt" title={app.devices.find((d) => d.active)?.label ?? ''}>
           <option value="">No active chip</option>
-          {#each app.devices.filter((d) => d.transport !== 'wifi') as device (device.id)}
-            <option value={device.id} title={`${device.label} · ${device.port}`}>{device.chip} · {device.serial ? device.serial.slice(-6) : shortPort(device.port)}</option>
+          {#each app.devices as device (device.id)}
+            <option value={device.id} title={`${device.label} · ${device.port}`}>{device.chip} · {device.serial ? device.serial.slice(-6) : shortPort(device.port)}{device.transport && device.transport !== 'usb' ? ` · ${transportLabel(device.transport)}` : ''}</option>
           {/each}
         </select>
       </label>
