@@ -543,6 +543,7 @@ export namespace main {
 	export class Status {
 	    connected: boolean;
 	    deviceType: string;
+	    firmware: string;
 	    secureBoot: boolean;
 	    flashEncrypted: boolean;
 	    vaultStorageReady: boolean;
@@ -565,6 +566,7 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.connected = source["connected"];
 	        this.deviceType = source["deviceType"];
+	        this.firmware = source["firmware"];
 	        this.secureBoot = source["secureBoot"];
 	        this.flashEncrypted = source["flashEncrypted"];
 	        this.vaultStorageReady = source["vaultStorageReady"];
@@ -625,6 +627,7 @@ export namespace main {
 	    label: string;
 	    port: string;
 	    chip: string;
+	    firmware: string;
 	    serial: string;
 	    active: boolean;
 	    second: boolean;
@@ -642,6 +645,7 @@ export namespace main {
 	        this.label = source["label"];
 	        this.port = source["port"];
 	        this.chip = source["chip"];
+	        this.firmware = source["firmware"];
 	        this.serial = source["serial"];
 	        this.active = source["active"];
 	        this.second = source["second"];
