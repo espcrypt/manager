@@ -72,7 +72,15 @@ func (a *App) registerVaultDevice(dev *espcrypt.Device, status espcrypt.DeviceSt
 			return nil
 		}
 	}
-	entry := &vaultDeviceConnection{Info: VaultDeviceInfo{ID: id, Label: label, Port: port, Chip: status.Chip, Serial: serial,
+	firmware := status.Firmware
+	if firmware == "" {
+		if status.Passkey {
+			firmware = FirmwareVaultKey
+		} else {
+			firmware = FirmwareVault
+		}
+	}
+	entry := &vaultDeviceConnection{Info: VaultDeviceInfo{ID: id, Label: label, Port: port, Chip: status.Chip, Firmware: firmware, Serial: serial,
 		Transport: transportOf(port)}, Device: dev}
 	a.vaultdevs[id] = entry
 
