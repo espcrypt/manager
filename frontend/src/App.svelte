@@ -33,7 +33,7 @@
     { id: 'passkeys', label: 'Passkeys', icon: 'key', comp: Passkeys, intro: 'espcrypt includes passkeys, PIN and security settings on ESP32-S3. Windows, macOS and browsers use the key directly.' },
     { id: 'totp', label: 'TOTP slots', icon: 'key', comp: TOTP, intro: 'Program up to eight TOTP secrets in the encrypted device Vault.' },
     { id: 'mirror', label: 'Backup & mirror', icon: 'database', comp: Mirror, intro: 'Keep a second ESP32 as an exact, automatically synced copy, or save an encrypted backup file.' },
-    { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Reach paired ESP32 boards over Wi-Fi or Bluetooth when they are not plugged in: vaults, mirror sync and backups. Pair once over USB.' },
+    { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Reach paired ESP32 boards over Wi-Fi when they are not plugged in: vaults, mirror sync and backups. Pair once over USB.' },
     { id: 'security', label: 'Security & updates', icon: 'shield', comp: Security, intro: 'Vault passphrase, vault locking, app updates and the security profile.' },
     { group: 'Device' },
     { id: 'esp32', label: 'ESP32 firmware', icon: 'chip', comp: ESP32, intro: 'Install signed custom firmware for ESP32-C3, ESP32-C6 and ESP32-S3.' },
