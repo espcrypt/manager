@@ -173,6 +173,31 @@ export namespace espcrypt {
 }
 
 export namespace main {
+	export class TOTPSlot {
+	    id: number;
+	    label: string;
+	    code: string;
+	    remaining: number;
+	    algorithm: string;
+	    digits: number;
+	    period: number;
+
+	    static createFrom(source: any = {}) {
+	        return new TOTPSlot(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.code = source["code"];
+	        this.remaining = source["remaining"];
+	        this.algorithm = source["algorithm"];
+	        this.digits = source["digits"];
+	        this.period = source["period"];
+	    }
+	}
+
 	
 	export class AgentStatus {
 	    running: boolean;
