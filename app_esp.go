@@ -182,6 +182,7 @@ func (a *App) leavePasskeyFirmware(o *ESPOptions) error {
 func (a *App) FlashFirmware(r FlashRequest) (result error) {
 	a.romBusy.Add(1)
 	defer a.romBusy.Add(-1)
+	defaultFirmware := r.Firmware == ""
 	if r.Firmware == "" {
 		r.Firmware = FirmwareVault
 	}
@@ -202,6 +203,9 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 	l, err := a.espConnect(r.ESPOptions)
 	if err != nil {
 		return err
+	}
+	if defaultFirmware && l.Chip == "ESP32-S3" {
+		r.Firmware = FirmwareVaultKey
 	}
 	flashed := false
 	defer func() {
@@ -271,7 +275,7 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 	if r.Firmware == FirmwarePasskey {
 		a.logf("info", "[ESP32] Passkey firmware flashed to %s; verifying restart…", l.Chip)
 	} else if r.Firmware == FirmwareVaultKey {
-		a.logf("info", "[ESP32] Vault + Passkey firmware flashed to %s; verifying restart…", l.Chip)
+		a.logf("info", "[ESP32] espcrypt firmware flashed to %s; verifying restart…", l.Chip)
 	} else {
 		a.logf("info", "[ESP32] Custom Vault firmware flashed to %s; it restarts and connects automatically.", l.Chip)
 	}
@@ -467,9 +471,9 @@ func (a *App) updateOverUSB(id, port, fw string) error {
 
 func vaultFirmwareOf(st espcrypt.DeviceStatus) string {
 	switch st.Firmware {
-	case FirmwareVaultKey:
+	case FirmwareVaultKey, "vaultkey":
 		return FirmwareVaultKey
-	case FirmwareVault:
+	case FirmwareVault, "vault":
 		return FirmwareVault
 	}
 	if st.Passkey {
