@@ -100,7 +100,7 @@
           <button class="btn btn-sm btn-ghost text-rose-300" title="Delete" onclick={() => del(o)}><Icon name="trash" /></button>
         </div>
       {:else}
-        <p class="py-6 text-center text-sm text-neutral-500">No keyfiles yet. Creating a vault adds one automatically.</p>
+        <p class="py-6 text-center text-sm text-neutral-500">{locked ? 'Unlock the ESP Crypt to see your keyfiles.' : 'No keyfiles yet. Creating a vault adds one automatically.'}</p>
       {/each}
     </div>
     {#if locked}<p class="hint mt-3">Unlock the ESP Crypt to add or export keyfiles.</p>{/if}
