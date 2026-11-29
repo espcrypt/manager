@@ -173,6 +173,27 @@ export namespace espcrypt {
 }
 
 export namespace main {
+	export class TOTPImportItem {
+	    label: string;
+	    secret: string;
+	    algorithm: string;
+	    digits: number;
+	    period: number;
+
+	    static createFrom(source: any = {}) {
+	        return new TOTPImportItem(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.secret = source["secret"];
+	        this.algorithm = source["algorithm"];
+	        this.digits = source["digits"];
+	        this.period = source["period"];
+	    }
+	}
+
 	export class TOTPSlot {
 	    id: number;
 	    label: string;
