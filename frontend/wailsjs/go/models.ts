@@ -181,6 +181,8 @@ export namespace main {
 	    algorithm: string;
 	    digits: number;
 	    period: number;
+	    bootPresses: number;
+	    bootHoldMs: number;
 
 	    static createFrom(source: any = {}) {
 	        return new TOTPSlot(source);
@@ -195,6 +197,8 @@ export namespace main {
 	        this.algorithm = source["algorithm"];
 	        this.digits = source["digits"];
 	        this.period = source["period"];
+	        this.bootPresses = source["bootPresses"];
+	        this.bootHoldMs = source["bootHoldMs"];
 	    }
 	}
 
