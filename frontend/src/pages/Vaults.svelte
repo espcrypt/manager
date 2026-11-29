@@ -237,7 +237,7 @@
             <div class="min-w-0">
               <div class="truncate text-sm font-medium">{v.name}</div>
               <div class="truncate text-xs text-neutral-500" title={v.path}>
-                {#if !v.exists}<span class="text-amber-300">file missing · </span>{:else if v.twoKey && !v.mounted && v.missing?.length}<span class="text-amber-300">needs {v.missing.join(' + ')} · </span>{:else if !v.twoKey && st.connected && st.pin?.verified && !v.keyfileOnDevice}<span class="text-amber-300">keyfile not on this device · </span>{/if}{v.mounted ? v.mountPoint : v.path}
+                {#if !v.exists}<span class="text-amber-300">file missing · </span>{:else if v.twoKey && !v.mounted && v.missing?.length}<span class="text-amber-300">needs {v.missing.join(' + ')} · </span>{:else if !v.twoKey && st.connected && !st.pin?.verified}<span class="text-neutral-400">unlock to check the keyfile · </span>{:else if !v.twoKey && st.connected && v.keyfileChecked && !v.keyfileOnDevice}<span class="text-amber-300">keyfile not on this device · </span>{/if}{v.mounted ? v.mountPoint : v.path}
               </div>
             </div>
           </div>
