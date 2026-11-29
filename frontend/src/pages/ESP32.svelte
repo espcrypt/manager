@@ -44,7 +44,7 @@
       if (opt.port !== app.flashPort) opt.port = app.flashPort
       app.flashPort = ''
     }
-    const fresh = ports.find((p) => p.likely && !p.passkey && !app.devices.some((d) => d.port === p.name))
+    const fresh = ports.find((p) => p.likely && !(p.passkey && !p.vault) && !app.devices.some((d) => d.port === p.name))
     const active = activeDevice?.port
     const activeListed = ports.some((p) => p.name === active) ? active : ''
     if (!opt.port || !ports.some((p) => p.name === opt.port)) opt.port = fresh?.name || activeListed || ports.find((p) => p.likely)?.name || ''
@@ -110,7 +110,7 @@
     const erases = registered
       ? `${opt.port} already runs ${registered.firmware || activeFirmware} (${registered.label}). Its stored data and passphrase are erased for good.`
       : selected?.passkey
-        ? `${opt.port} runs the Passkey firmware. Its passkeys and PIN are erased for good; sites that use them will no longer accept this key.`
+        ? `${opt.port} runs legacy security-key firmware. Its passkeys and PIN are erased for good; sites that use them will no longer accept this key.`
         : 'Everything on the board is erased.'
     const role = firmware === 'espcrypt'
       ? 'Afterwards the board is espcrypt: the Vault, passkeys, SSH keys and the security features connect to this app.'
@@ -152,7 +152,7 @@
   <div class="flex flex-wrap items-center gap-4">
     <div class="grid h-11 w-11 place-items-center rounded-xl {selected?.likely ? 'bg-violet-500/15 text-violet-300' : 'bg-neutral-700/60 text-neutral-400'}"><Icon name="usb" class="h-5 w-5" /></div>
     <div class="min-w-56 flex-1">
-      <div class="font-medium">{#if registered}{registered.chip} · {registered.serial ? registered.serial.slice(-6) : registered.port} runs {registered.firmware || activeFirmware}{:else if selected?.passkey}ESP32-S3 on {shortPort(selected.name)} runs legacy Passkey firmware{:else if selected}ESP32 on {shortPort(selected.name)} · no firmware from this app yet{:else}No ESP32 connected{/if}</div>
+      <div class="font-medium">{#if registered}{registered.chip} · {registered.serial ? registered.serial.slice(-6) : registered.port} runs {registered.firmware || activeFirmware}{:else if selected?.passkey && !selected?.vault}ESP32-S3 on {shortPort(selected.name)} runs legacy security-key firmware{:else if selected}ESP32 on {shortPort(selected.name)} · no firmware from this app yet{:else}No ESP32 connected{/if}</div>
       <div class="text-xs text-neutral-400">{#if selected}{selected.kind}{:else}Plug in an ESP32-C3, ESP32-C6 or ESP32-S3 board by USB.{/if}{#if chip} · {chip.chip}, {chip.flashMb} MB flash{#if chip.securityInfoAvailable} · Secure Boot {chip.secureBoot ? 'on' : 'off'}, flash encryption {chip.flashEncrypted ? 'on' : 'off'}{/if}{/if}</div>
     </div>
     <div class="flex flex-wrap items-center gap-2">
@@ -175,7 +175,7 @@
         <p class="mt-1 text-xs text-neutral-400">Vault only. For ESP32-C3 and ESP32-C6 boards.</p>
       </button>
       <button type="button" class="rounded-xl border p-3 text-left transition {firmware === 'espcrypt' ? 'border-violet-500/60 bg-violet-500/10' : 'border-neutral-700/50 hover:border-neutral-500/60'}" onclick={() => (firmware = 'espcrypt')}>
-        <div class="flex items-center gap-2 text-sm font-medium"><Icon name="lock" class="h-4 w-4 text-violet-300" /><Icon name="key" class="-ml-1 h-4 w-4 text-violet-300" /> espcrypt</div>
+        <div class="flex items-center gap-2 text-sm font-medium"><Icon name="lock" class="h-4 w-4 text-violet-300" /> espcrypt</div>
         <p class="mt-1 text-xs text-neutral-400">Vault, passkeys, SSH keys and security features. ESP32-S3 only.</p>
       </button>
     </div>
@@ -198,7 +198,7 @@
     {:else if chip && !chipBundle && !customFactory}<p class="mt-2 text-sm text-amber-300">No {fwName} build is available for {chip.chip}.</p>{/if}
     {#if factoryBlocked}<p class="mt-2 text-sm text-rose-300">This chip has hardware Secure Boot or flash encryption enabled (or its state could not be read), so it cannot be erased and reflashed here.</p>{/if}
     {#if registered}<p class="mt-2 text-sm text-amber-200">{shortPort(opt.port)} already runs espcrypt firmware. Installing erases its stored data{firmware === 'espcrypt lite' ? '; use Update to keep it' : ''}.</p>
-    {:else if selected?.passkey}<p class="mt-2 text-sm text-amber-200">{shortPort(opt.port)} runs the Passkey firmware. Installing erases its passkeys; the app restarts it into flash mode first.</p>{/if}
+    {:else if selected?.passkey && !selected?.vault}<p class="mt-2 text-sm text-amber-200">{shortPort(opt.port)} runs legacy security-key firmware. Installing erases its passkeys; the app restarts it into flash mode first.</p>{/if}
   </section>
 
   <section class="card">
