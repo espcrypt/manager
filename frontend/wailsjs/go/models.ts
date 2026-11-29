@@ -333,6 +333,7 @@ export namespace main {
 	    rev: number;
 	    passkeyRev: number;
 	    passkey: boolean;
+	    firmware: string;
 	    transport: string;
 	    hash: string;
 	
@@ -349,6 +350,7 @@ export namespace main {
 	        this.rev = source["rev"];
 	        this.passkeyRev = source["passkeyRev"];
 	        this.passkey = source["passkey"];
+	        this.firmware = source["firmware"];
 	        this.transport = source["transport"];
 	        this.hash = source["hash"];
 	    }
