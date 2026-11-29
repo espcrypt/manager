@@ -427,10 +427,10 @@ type backupFile struct {
 	PasskeyRev uint32 `json:"passkeyRev,omitempty"`
 }
 
-func (a *App) BackupToFile() (string, error) {
-	e, err := a.activeVault()
-	if err != nil {
-		return "", err
+func (a *App) BackupToFile(deviceID string) (string, error) {
+	e := a.vaultEntry(deviceID)
+	if e == nil {
+		return "", errors.New("connect the ESP Crypt you want to back up")
 	}
 	st, err := e.Device.Status()
 	if err != nil {
@@ -465,11 +465,12 @@ func (a *App) BackupToFile() (string, error) {
 
 var pendingPasskeyRestore = map[string]string{}
 
-func (a *App) RestoreFromFile() (string, error) {
-	e, err := a.activeVault()
-	if err != nil {
-		return "", err
+func (a *App) RestoreFromFile(deviceID string) (string, error) {
+	e := a.vaultEntry(deviceID)
+	if e == nil {
+		return "", errors.New("connect the ESP Crypt you want to restore to")
 	}
+	var err error
 	_, raw, err := a.openFile("Restore ESP Crypt backup", runtime.FileFilter{DisplayName: "ESP Crypt backup (*.espcrypt, *.espvault)", Pattern: "*.espcrypt;*.espvault"})
 	if err != nil {
 		return "", err
