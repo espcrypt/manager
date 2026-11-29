@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, ask, refreshStatus } from '../lib/store.svelte.js'
+  import { app, Go, run, ask, refreshStatus, transportLabel } from '../lib/store.svelte.js'
   import Icon from '../lib/Icon.svelte'
 
   let ms = $state({ configured: false })
@@ -92,7 +92,7 @@
           <div class="mt-1 font-medium">{b.label}</div>
           <div class="mt-2 flex flex-wrap gap-2 text-xs">
             <span class="badge badge-muted">{b.firmware || (b.passkey ? 'espcrypt' : 'espcrypt lite')}</span>
-            {#if b.connected}<span class="badge badge-ok">{b.transport === 'wifi' ? 'over Wi-Fi' : 'over USB'}</span>{:else}<span class="badge badge-muted">not connected</span>{/if}
+            {#if b.connected}<span class="badge badge-ok">over {transportLabel(b.transport)}</span>{:else}<span class="badge badge-muted">not connected</span>{/if}
             {#if b.connected}{#if b.unlocked}<span class="badge badge-ok">unlocked</span>{:else}<span class="badge badge-warn">locked</span>{/if}{/if}
           </div>
           {#if b.connected}<div class="mt-2 text-xs text-neutral-500">Revision {b.rev}{b.passkey ? ` · passkeys ${b.passkeyRev}` : ''}</div>{/if}
@@ -166,7 +166,7 @@
   <div class="flex flex-wrap gap-2">
     <select class="input max-w-sm" bind:value={backupTargetId} disabled={!!busy} aria-label="Backup device">
       <option value="">Choose a connected ESP Crypt</option>
-      {#each app.devices as d (d.id)}<option value={d.id}>{short(d)} · {d.transport === 'wifi' ? 'Wi-Fi' : 'USB'}</option>{/each}
+      {#each app.devices as d (d.id)}<option value={d.id}>{short(d)} · {transportLabel(d.transport)}</option>{/each}
     </select>
     <button class="btn" disabled={!backupTarget || !!busy} onclick={backupFile}><Icon name="download" /> {busy === 'file' ? 'Saving…' : 'Back up to file…'}</button>
     <button class="btn" disabled={!backupTarget || !!busy} onclick={restoreFile}><Icon name="upload" /> {busy === 'restore' ? 'Restoring…' : 'Restore from file…'}</button>
