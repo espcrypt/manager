@@ -21,6 +21,8 @@ type totpRecord struct {
 	Algorithm string `json:"algorithm"`
 	Digits    int    `json:"digits"`
 	Period    int    `json:"period"`
+	BootPresses int  `json:"bootPresses"`
+	BootHoldMS  int  `json:"bootHoldMs"`
 }
 
 type TOTPSlot struct {
@@ -31,6 +33,8 @@ type TOTPSlot struct {
 	Algorithm string `json:"algorithm"`
 	Digits    int    `json:"digits"`
 	Period    int    `json:"period"`
+	BootPresses int  `json:"bootPresses"`
+	BootHoldMS  int  `json:"bootHoldMs"`
 }
 
 func totpHash(name string) func() hash.Hash {
@@ -95,12 +99,12 @@ func (a *App) ListTOTPSlots() ([]TOTPSlot, error) {
 		}
 		code, remaining := makeTOTP(secret, record.Algorithm, record.Digits, record.Period, now)
 		wipeBytes(secret)
-		result = append(result, TOTPSlot{ID: object.ID, Label: object.Label, Code: code, Remaining: remaining, Algorithm: record.Algorithm, Digits: record.Digits, Period: record.Period})
+		result = append(result, TOTPSlot{ID: object.ID, Label: object.Label, Code: code, Remaining: remaining, Algorithm: record.Algorithm, Digits: record.Digits, Period: record.Period, BootPresses: record.BootPresses, BootHoldMS: record.BootHoldMS})
 	}
 	return result, nil
 }
 
-func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period int) error {
+func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period, bootPresses, bootHoldMS int) error {
 	label = strings.TrimSpace(label)
 	secret = strings.ToUpper(strings.Join(strings.Fields(secret), ""))
 	if label == "" || len(label) > 64 {
@@ -111,6 +115,9 @@ func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period int) e
 	}
 	if period < 15 || period > 120 {
 		return errors.New("TOTP period must be 15 to 120 seconds")
+	}
+	if bootPresses < 1 || bootPresses > 8 || bootHoldMS < 0 || bootHoldMS > 5000 {
+		return errors.New("BOOT trigger must use 1 to 8 presses and a 0 to 5000 ms hold")
 	}
 	algorithm = strings.ToUpper(algorithm)
 	if algorithm != "SHA1" && algorithm != "SHA256" && algorithm != "SHA512" {
@@ -134,12 +141,21 @@ func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period int) e
 	for _, object := range objects {
 		if object.App == "TOTP" {
 			count++
+			data, readErr := d.ReadDataObject(byte(object.ID))
+			if readErr == nil {
+				var existing totpRecord
+				if json.Unmarshal(data, &existing) == nil && existing.BootPresses == bootPresses && existing.BootHoldMS == bootHoldMS {
+					wipeBytes(data)
+					return errors.New("another TOTP slot already uses that BOOT trigger")
+				}
+				wipeBytes(data)
+			}
 		}
 	}
 	if count >= 8 {
 		return errors.New("all 8 TOTP slots are in use")
 	}
-	record := totpRecord{Version: 1, Secret: base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secretBytes), Algorithm: algorithm, Digits: digits, Period: period}
+	record := totpRecord{Version: 1, Secret: base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secretBytes), Algorithm: algorithm, Digits: digits, Period: period, BootPresses: bootPresses, BootHoldMS: bootHoldMS}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
