@@ -132,7 +132,7 @@
         {#if !others.length}
           <div class="mb-4 flex items-center gap-4 rounded-xl border border-dashed border-neutral-600 p-6">
             <div class="h-3 w-3 animate-pulse rounded-full bg-violet-400"></div>
-            <div class="text-sm"><div class="font-medium">Connect your second ESP32</div><div class="text-neutral-400">Plug it in by USB. It needs the Vault firmware; a new board can be flashed on the ESP32 firmware page.</div></div>
+            <div class="text-sm"><div class="font-medium">Connect your second ESP32</div><div class="text-neutral-400">Plug it in by USB. It needs espcrypt firmware; a new board can be flashed on the firmware page.</div></div>
             <button class="btn btn-sm ml-auto" onclick={() => (app.page = 'esp32')}>Flash firmware</button>
           </div>
         {:else}
