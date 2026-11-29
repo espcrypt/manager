@@ -44,19 +44,16 @@ const (
 
 	remoteLostAfter  = 30 * time.Second
 	remotePrefixWiFi = "wifi://"
-	remotePrefixBLE  = "ble://"
 )
 
 func isRemotePort(port string) bool {
-	return strings.HasPrefix(port, remotePrefixWiFi) || strings.HasPrefix(port, remotePrefixBLE)
+	return strings.HasPrefix(port, remotePrefixWiFi)
 }
 
 func transportOf(port string) string {
 	switch {
 	case strings.HasPrefix(port, remotePrefixWiFi):
 		return "wifi"
-	case strings.HasPrefix(port, remotePrefixBLE):
-		return "ble"
 	}
 	return "usb"
 }
@@ -338,8 +335,7 @@ func (a *App) remoteOnce(failures map[string]int) {
 	}
 
 	var wifiBoards []espcrypt.WiFiBoard
-	var bleBoards []espcrypt.BLEBoard
-	scanned, bleScanned := false, false
+	scanned := false
 	for _, p := range pairings {
 
 		if a.entryByDeviceID(p.DeviceID) != nil {
@@ -353,19 +349,6 @@ func (a *App) remoteOnce(failures map[string]int) {
 		for _, b := range wifiBoards {
 			if strings.EqualFold(b.ID, p.DeviceID) {
 				dev = &espcrypt.Device{Port: remotePrefixWiFi + b.IP, Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: b.IP}}
-			}
-		}
-		if dev == nil {
-			if !bleScanned {
-				bleBoards, _ = espcrypt.DiscoverBLE(3 * time.Second)
-				bleScanned = true
-			}
-			for _, b := range bleBoards {
-				if b.Name != "" && strings.EqualFold(b.Name, p.Name) {
-					link := &espcrypt.BLEDialer{Pairing: p.Pairing}
-					link.SetAddress(b.Address)
-					dev = &espcrypt.Device{Port: remotePrefixBLE + p.DeviceID, Link: link}
-				}
 			}
 		}
 		if dev == nil {
