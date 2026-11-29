@@ -7,6 +7,10 @@ export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }
 
+export function SelectTOTPImportFile() {
+  return window['go']['main']['App']['SelectTOTPImportFile']();
+}
+
 export function AddTOTPSlot(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
   return window['go']['main']['App']['AddTOTPSlot'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
