@@ -113,6 +113,12 @@
   </section>
 
   {#if st && !dev.error}
+    {#if st.combined && !st.ready}
+      <div class="callout callout-warn mb-5" role="alert">
+        <div class="font-medium">The authenticator has not initialized</div>
+        <div class="mt-1 text-sm">The board is visible over USB, but its passkey store did not start. Reconnect the board and check Activity log for a passkey initialization error before trying to register it with a site.</div>
+      </div>
+    {/if}
     <div class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
       <section class="card min-w-0">
         <div class="card-title"><Icon name="key" /> Passkeys on this key</div>
