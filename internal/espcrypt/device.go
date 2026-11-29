@@ -114,9 +114,10 @@ type DeviceStatus struct {
 	Version string `json:"version"`
 	Built   string `json:"built"`
 
-	Firmware string `json:"firmware"`
-	ClockSet bool   `json:"clockSet"`
-	TOTP     bool   `json:"totp"`
+	Firmware  string `json:"firmware"`
+	ClockSet  bool   `json:"clockSet"`
+	LastCrash string `json:"lastCrash"`
+	TOTP      bool   `json:"totp"`
 
 	Via   string       `json:"via"`
 	Radio *RadioStatus `json:"radio,omitempty"`
@@ -131,6 +132,11 @@ type RadioStatus struct {
 	IP               string          `json:"ip"`
 	Port             int             `json:"port"`
 	BLEConnected     bool            `json:"bleConnected"`
+	BLE              bool            `json:"ble"`
+	BLEActive        bool            `json:"bleActive"`
+	BLEVault         bool            `json:"bleVault"`
+	BLEFido          bool            `json:"bleFido"`
+	WiFiActive       bool            `json:"wifiActive"`
 	PasskeySupported bool            `json:"passkeySupported"`
 
 	SafeMode bool          `json:"safeMode"`
