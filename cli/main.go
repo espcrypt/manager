@@ -194,8 +194,11 @@ func run(cmd string, a []string) error {
 				state = "unlocked"
 			}
 			fw := b.st.Firmware
-			if fw == "" {
-				fw = "vault"
+			switch fw {
+			case "vaultkey":
+				fw = "espcrypt"
+			case "vault", "":
+				fw = "espcrypt lite"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d/%d entries\t%s %s\t%s\n", b.st.DeviceID, b.st.Chip, state,
 				b.st.Storage.UsedEntries, b.st.Storage.TotalEntries, fw, b.st.Version, b.port)
