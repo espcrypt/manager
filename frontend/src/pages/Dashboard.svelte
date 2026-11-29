@@ -24,7 +24,7 @@
   let storageReady = $derived(st.vaultStorageReady)
   let initialized = $derived(storageReady && st.pin && !st.pin.notInitialized)
   let steps = $derived([
-    { done: st.connected, title: 'Connect custom Vault firmware', text: st.connected ? `Connected: ${st.serial || st.port}` : 'Flash the signed, reflashable C3, C6 or S3 Vault image from the ESP32 page, then connect its serial port.', page: 'esp32', action: 'Open ESP32' },
+    { done: st.connected, title: 'Connect espcrypt firmware', text: st.connected ? `Connected: ${st.serial || st.port}` : 'Flash espcrypt lite on C3/C6 or espcrypt on S3 from the firmware page, then connect its serial port.', page: 'esp32', action: 'Open firmware' },
     { done: storageReady, title: 'Prepare Vault storage', text: storageReady ? 'NVS is ready; keyfiles are kept in a passphrase-encrypted container.' : 'Initialize NVS. This does not burn eFuses or erase the flash.', page: 'security', action: 'Prepare storage' },
     { done: initialized, title: 'Set a Vault passphrase', text: 'Choose a long passphrase to encrypt VeraCrypt keyfiles stored on the device.', page: 'security', action: 'Set passphrase' },
     { done: !!st.pin?.verified, title: 'Unlock the Vault', text: 'Enter your passphrase to create or use device keyfiles.', unlock: true, action: 'Unlock' },
@@ -96,10 +96,10 @@
     <div class="grid grid-cols-2 gap-2">
       <button class="btn justify-start" onclick={() => (app.page = 'vaults')}><Icon name="lock" /> {vaults.length} vault(s)</button>
       <button class="btn justify-start" onclick={() => (app.page = 'keyfiles')}><Icon name="file" /> VeraCrypt keyfiles</button>
-      <button class="btn justify-start" onclick={() => (app.page = 'ssh')}><Icon name="terminal" /> SSH keys</button>
+      {#if st.firmware === 'espcrypt' || st.passkey}<button class="btn justify-start" onclick={() => (app.page = 'ssh')}><Icon name="terminal" /> SSH keys</button>{/if}
       <button class="btn justify-start" onclick={() => (app.page = 'security')}><Icon name="shield" /> Passphrase & security</button>
       <button class="btn justify-start" onclick={() => (app.page = 'esp32')}><Icon name="chip" /> Firmware & device</button>
     </div>
-    <p class="hint mt-4">The custom firmware stores VeraCrypt keyfiles and SSH keys in a passphrase-encrypted container. SSH private keys are generated on the chip and never leave it.</p>
+    <p class="hint mt-4">{#if st.firmware === 'espcrypt' || st.passkey}espcrypt stores VeraCrypt keyfiles and SSH keys in a passphrase-encrypted container. SSH private keys are generated on the chip and never leave it.{:else}espcrypt lite stores VeraCrypt keyfiles in a passphrase-encrypted container.{/if}</p>
   </section>
 </div>
