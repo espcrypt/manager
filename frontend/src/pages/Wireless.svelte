@@ -79,9 +79,8 @@
   <div class="card text-sm text-neutral-400">Reading the settings of {dev.label}…</div>
 {:else if info && !info.supported}
   <div class="callout callout-warn">
-    <div class="font-medium">This firmware cannot mirror over Wi-Fi yet</div>
-    <div class="mt-1 text-amber-100/80">Update {dev.label} on the ESP32 firmware page; keyfiles, SSH keys and passkeys are kept.</div>
-    <button class="btn btn-sm mt-3" onclick={() => (app.page = 'esp32')}><Icon name="chip" /> ESP32 firmware</button>
+    <div class="font-medium">Wi-Fi sync is unavailable in this firmware build</div>
+    <div class="mt-1 text-amber-100/80">The board can store Wi-Fi settings, but this build has no Wi-Fi network service. Wi-Fi pairing and mirror sync will not work; USB mirror sync is still available.</div>
   </div>
 {:else if info && radio}
   <section class="card mb-5">
