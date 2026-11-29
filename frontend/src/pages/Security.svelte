@@ -29,19 +29,27 @@
 
   let pin = $state({ first: '', repeat: '' })
   let change = $state({ old: '', first: '', repeat: '' })
+  let busy = $state('')
   let st = $derived(app.status)
   let needsStorage = $derived(st.connected && !st.vaultStorageReady)
   let needsPIN = $derived(st.vaultStorageReady && st.pin?.notInitialized)
   const byteLength = (value) => new TextEncoder().encode(value).length
 
+  async function withBusy(name, fn, message) {
+    if (busy) return false
+    busy = name
+    try { return await run(fn, message) }
+    finally { busy = '' }
+  }
+
   async function provision() {
-    if (await run(() => Go.InitializeVaultStorage(), 'Vault storage initialized')) await refreshStatus()
+    if (await withBusy('storage', () => Go.InitializeVaultStorage(), 'Vault storage initialized')) await refreshStatus()
   }
 
   async function setupPIN(e) {
     e.preventDefault()
     if (pin.first !== pin.repeat) return run(() => Promise.reject('The passphrases do not match'))
-    if (await run(() => Go.SetupVaultPIN(pin.first), 'Vault passphrase set')) {
+    if (await withBusy('setup', () => Go.SetupVaultPIN(pin.first), 'Vault passphrase set')) {
       pin = { first: '', repeat: '' }
       await refreshStatus()
     }
@@ -55,7 +63,7 @@
   async function changePIN(e) {
     e.preventDefault()
     if (change.first !== change.repeat) return run(() => Promise.reject('The new passphrases do not match'))
-    if (await run(() => Go.ChangePIN(change.old, change.first), 'Vault passphrase changed')) {
+    if (await withBusy('change', () => Go.ChangePIN(change.old, change.first), 'Vault passphrase changed')) {
       change = { old: '', first: '', repeat: '' }
       await refreshStatus()
     }
@@ -148,24 +156,26 @@
     <section class="card max-w-2xl">
       <div class="card-title"><Icon name="database" /> Initialize Vault storage</div>
       <p class="mb-4 text-sm text-neutral-400">This initializes the NVS partition without erasing it or changing eFuses.</p>
-      <button class="btn btn-primary" onclick={provision}>Initialize storage</button>
+      <button class="btn btn-primary" disabled={!!busy} aria-busy={busy === 'storage'} onclick={provision}>{busy === 'storage' ? 'Initializing storage…' : 'Initialize storage'}</button>
     </section>
   {:else if needsPIN}
-    <form class="card max-w-xl space-y-3" onsubmit={setupPIN}>
+    <form class="card max-w-xl space-y-3" aria-busy={busy === 'setup'} onsubmit={setupPIN}>
       <div class="card-title"><Icon name="shield" /> Set Vault passphrase</div>
       <p class="text-sm text-neutral-400">Use a PIN or passphrase of 4–64 bytes. It encrypts the keyfile container; longer is much harder to brute-force if someone takes the chip. There is no recovery.</p>
-      <input class="input" type="password" autocomplete="new-password" placeholder="PIN or passphrase (4–64 bytes)" bind:value={pin.first} />
-      <input class="input" type="password" autocomplete="new-password" placeholder="Repeat passphrase" bind:value={pin.repeat} />
-      <button class="btn btn-primary" disabled={byteLength(pin.first) < 4 || byteLength(pin.first) > 64}>Set passphrase</button>
+      <input class="input" type="password" autocomplete="new-password" placeholder="PIN or passphrase (4–64 bytes)" bind:value={pin.first} disabled={!!busy} />
+      <input class="input" type="password" autocomplete="new-password" placeholder="Repeat passphrase" bind:value={pin.repeat} disabled={!!busy} />
+      {#if busy === 'setup'}<p class="hint" role="status">Setting passphrase and deriving the encryption key… Keep the board connected; this can take a little while.</p>{/if}
+      <button class="btn btn-primary" disabled={!!busy || byteLength(pin.first) < 4 || byteLength(pin.first) > 64}>{busy === 'setup' ? 'Setting passphrase…' : 'Set passphrase'}</button>
     </form>
   {:else}
     <form class="card max-w-xl space-y-3" onsubmit={changePIN}>
       <div class="card-title"><Icon name="shield" /> Change Vault passphrase</div>
       <p class="text-sm text-neutral-400">The keyfile container will be encrypted with the new passphrase.</p>
-      <input class="input" type="password" autocomplete="current-password" placeholder="Current passphrase" bind:value={change.old} />
-      <input class="input" type="password" autocomplete="new-password" placeholder="New PIN or passphrase (4–64 bytes)" bind:value={change.first} />
-      <input class="input" type="password" autocomplete="new-password" placeholder="Repeat new passphrase" bind:value={change.repeat} />
-      <button class="btn btn-primary" disabled={!change.old || byteLength(change.first) < 4 || byteLength(change.first) > 64}>Change passphrase</button>
+      <input class="input" type="password" autocomplete="current-password" placeholder="Current passphrase" bind:value={change.old} disabled={!!busy} />
+      <input class="input" type="password" autocomplete="new-password" placeholder="New PIN or passphrase (4–64 bytes)" bind:value={change.first} disabled={!!busy} />
+      <input class="input" type="password" autocomplete="new-password" placeholder="Repeat new passphrase" bind:value={change.repeat} disabled={!!busy} />
+      {#if busy === 'change'}<p class="hint" role="status">Changing the passphrase and re-encrypting the container… Keep the board connected.</p>{/if}
+      <button class="btn btn-primary" disabled={!!busy || !change.old || byteLength(change.first) < 4 || byteLength(change.first) > 64}>{busy === 'change' ? 'Changing passphrase…' : 'Change passphrase'}</button>
     </form>
   {/if}
 {/if}
