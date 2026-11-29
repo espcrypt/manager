@@ -150,3 +150,7 @@ export async function withVaultPIN(fn, ok, reason = 'Unlock your ESP Crypt to co
     finishProgress()
   }
 }
+
+export function transportLabel(transport) {
+  return transport === 'wifi' ? 'Wi-Fi' : transport === 'ble' ? 'Bluetooth' : 'USB'
+}
