@@ -9,6 +9,8 @@ export function AgentStatus():Promise<main.AgentStatus>;
 
 export function AppVersion():Promise<string>;
 
+export function AddTOTPSlot(arg1:string,arg2:string,arg3:string,arg4:number,arg5:number):Promise<void>;
+
 export function BackupToFile(arg1:string):Promise<string>;
 
 export function ChangePIN(arg1:string,arg2:string):Promise<void>;
@@ -34,6 +36,8 @@ export function DeleteDataObject(arg1:number):Promise<void>;
 export function DeletePasskey(arg1:string,arg2:string):Promise<void>;
 
 export function DeleteSSHKey(arg1:string,arg2:number):Promise<void>;
+
+export function DeleteTOTPSlot(arg1:number):Promise<void>;
 
 export function Disconnect():Promise<void>;
 
@@ -74,6 +78,8 @@ export function ListPasskeyDevices():Promise<Array<main.PasskeyDeviceInfo>>;
 export function ListPasskeys(arg1:string):Promise<Array<passkey.Credential>>;
 
 export function ListSSHKeys():Promise<Array<main.SSHKeyView>>;
+
+export function ListTOTPSlots():Promise<Array<main.TOTPSlot>>;
 
 export function ListSerialPorts():Promise<Array<esp.PortInfo>>;
 
