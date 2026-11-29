@@ -131,11 +131,6 @@ type RadioStatus struct {
 	WiFiConnected    bool            `json:"wifiConnected"`
 	IP               string          `json:"ip"`
 	Port             int             `json:"port"`
-	BLEConnected     bool            `json:"bleConnected"`
-	BLE              bool            `json:"ble"`
-	BLEActive        bool            `json:"bleActive"`
-	BLEVault         bool            `json:"bleVault"`
-	BLEFido          bool            `json:"bleFido"`
 	WiFiActive       bool            `json:"wifiActive"`
 	PasskeySupported bool            `json:"passkeySupported"`
 
@@ -207,9 +202,16 @@ type response struct {
 	Result json.RawMessage `json:"result"`
 }
 
-func (d *Device) call(q request, dst any) error {
+func (d *Device) call(q request, dst any) (err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	defer func() {
+		if err != nil && strings.HasPrefix(err.Error(), "VAULT_LOCKED") {
+			d.cacheMu.Lock()
+			d.last.Unlocked = false
+			d.cacheMu.Unlock()
+		}
+	}()
 	q.ID = requestID.Add(1)
 	if d.retired {
 		return errors.New("this ESP32 connection was closed")
