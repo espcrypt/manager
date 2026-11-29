@@ -29,7 +29,7 @@
     { id: 'vaults', label: 'Vaults', icon: 'lock', comp: Vaults, intro: 'Create and unlock encrypted VeraCrypt containers with your ESP Crypt keyfiles.' },
     { id: 'keyfiles', label: 'VeraCrypt keyfiles', icon: 'file', comp: Keyfiles, intro: 'Manage VeraCrypt keyfiles in the passphrase-encrypted device container. Vault keyfiles are created automatically.' },
     { id: 'ssh', label: 'SSH keys', icon: 'terminal', comp: SSH, intro: 'SSH keys generated on your ESP32: ssh and git sign in with them, and the private keys never leave the chip.' },
-    { id: 'passkeys', label: 'Passkeys', icon: 'key', comp: Passkeys, intro: 'ESP32-S3 security keys running the Passkey firmware: passkeys, PIN and settings. Windows, macOS and browsers use the key directly.' },
+    { id: 'passkeys', label: 'Passkeys', icon: 'key', comp: Passkeys, intro: 'espcrypt includes passkeys, PIN and security settings on ESP32-S3. Windows, macOS and browsers use the key directly.' },
     { id: 'mirror', label: 'Backup & mirror', icon: 'database', comp: Mirror, intro: 'Keep a second ESP32 as an exact, automatically synced copy, or save an encrypted backup file.' },
     { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Optionally keep a mirrored ESP32 in sync over Wi-Fi when it is not plugged in. Off until you turn it on here over USB.' },
     { id: 'security', label: 'Security & updates', icon: 'shield', comp: Security, intro: 'Vault passphrase, vault locking, app updates and the security profile.' },
@@ -38,12 +38,18 @@
     { id: 'log', label: 'Activity log', icon: 'list', comp: Log, intro: 'Everything the app did, with timestamps.' },
   ]
   let page = $derived(nav.find((n) => n.id === app.page) ?? nav[0])
+  let fullFirmware = $derived(!app.status.connected || app.status.firmware === 'espcrypt' || app.status.passkey)
+  let visibleNav = $derived(nav.filter((n) => fullFirmware || !['ssh', 'passkeys'].includes(n.id)))
   let Current = $derived(page.comp ?? Vaults)
 
   let pinInput = $state('')
   let confirmInput = $state('')
   let unlocking = $state(false)
   let activeDeviceId = $derived(app.devices.find((device) => device.active)?.id ?? '')
+
+  $effect(() => {
+    if (!fullFirmware && ['ssh', 'passkeys'].includes(app.page)) app.page = 'dashboard'
+  })
 
   async function selectDevice(e) {
     const id = e.currentTarget.value
@@ -118,7 +124,7 @@
 <div class="flex h-full">
   <aside class="flex w-60 shrink-0 flex-col border-r border-neutral-700/40 bg-[#141414]">
     <nav class="flex-1 space-y-0.5 overflow-y-auto px-3 pt-4">
-      {#each nav as n}
+      {#each visibleNav as n}
         {#if n.group}
           <div class="px-3 pt-5 pb-1.5 text-[10px] font-semibold tracking-widest text-neutral-500 uppercase">{n.group}</div>
         {:else}
