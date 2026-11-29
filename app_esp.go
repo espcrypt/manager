@@ -179,7 +179,7 @@ func (a *App) leavePasskeyFirmware(o *ESPOptions) error {
 	return errors.New("the passkey board did not come back in download mode; hold BOOT while plugging it in and try again")
 }
 
-func (a *App) FlashFirmware(r FlashRequest) error {
+func (a *App) FlashFirmware(r FlashRequest) (result error) {
 	a.romBusy.Add(1)
 	defer a.romBusy.Add(-1)
 	if r.Firmware == "" {
@@ -203,9 +203,20 @@ func (a *App) FlashFirmware(r FlashRequest) error {
 	if err != nil {
 		return err
 	}
-	defer l.Close()
-
-	defer l.HardReset()
+	flashed := false
+	defer func() {
+		l.HardReset()
+		l.Close()
+		if !flashed || l.Chip != "ESP32-S3" || (r.Firmware != FirmwarePasskey && r.Firmware != FirmwareVaultKey) {
+			return
+		}
+		if err := a.waitForPasskeyFirmware(r.Firmware); err != nil {
+			a.logf("error", "[ESP32] Flash was written and verified, but the firmware did not start: %v", err)
+			result = err
+			return
+		}
+		a.logf("info", "[ESP32] Firmware restarted and enumerated over USB")
+	}()
 	if !l.SecurityInfoAvailable {
 		return errors.New("could not read ROM security state; refusing to erase or flash this device")
 	}
@@ -246,6 +257,7 @@ func (a *App) FlashFirmware(r FlashRequest) error {
 			a.logf("error", "[ESP32] %v", err)
 			return err
 		}
+		flashed = true
 		a.logf("info", "[ESP32] Firmware reinstalled on %s; the Vault data was kept", l.Chip)
 		runtime.EventsEmit(a.ctx, "device:changed", false)
 		return nil
@@ -255,15 +267,42 @@ func (a *App) FlashFirmware(r FlashRequest) error {
 		a.logf("error", "[ESP32] %v", err)
 		return err
 	}
+	flashed = true
 	if r.Firmware == FirmwarePasskey {
-		a.logf("info", "[ESP32] Passkey firmware flashed to %s; it restarts as a security key.", l.Chip)
+		a.logf("info", "[ESP32] Passkey firmware flashed to %s; verifying restart…", l.Chip)
 	} else if r.Firmware == FirmwareVaultKey {
-		a.logf("info", "[ESP32] Vault + Passkey firmware flashed to %s; it restarts as an ESP Crypt and a security key.", l.Chip)
+		a.logf("info", "[ESP32] Vault + Passkey firmware flashed to %s; verifying restart…", l.Chip)
 	} else {
 		a.logf("info", "[ESP32] Custom Vault firmware flashed to %s; it restarts and connects automatically.", l.Chip)
 	}
 	runtime.EventsEmit(a.ctx, "device:changed", false)
 	return nil
+}
+
+func (a *App) waitForPasskeyFirmware(firmware string) error {
+	deadline := time.Now().Add(15 * time.Second)
+	romSeen := false
+	for time.Now().Before(deadline) {
+		ports, err := esp.ListPorts()
+		if err == nil {
+			for _, port := range ports {
+				if port.VID == "303A" && port.PID == "1001" {
+					romSeen = true
+				}
+				if firmware == FirmwareVaultKey && port.Vault {
+					return nil
+				}
+				if firmware == FirmwarePasskey && port.Passkey && !port.Vault {
+					return nil
+				}
+			}
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if romSeen {
+		return errors.New("the ESP32-S3 stayed in ROM download mode (USB JTAG 303A:1001)")
+	}
+	return errors.New("the ESP32-S3 did not return with its passkey firmware USB device")
 }
 
 func (a *App) UpdateVaultFirmware(file string) error {

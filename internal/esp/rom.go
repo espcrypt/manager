@@ -576,14 +576,13 @@ func (l *Loader) HardReset() {
 
 		time.Sleep(500 * time.Millisecond)
 		return
+	} else {
+		l.log("Watchdog reset failed: " + err.Error() + "; trying DTR/RTS reset")
 	}
 	if l.dead {
 		return
 	}
-	_ = l.port.SetDTR(false)
-	_ = l.port.SetRTS(true)
-	time.Sleep(150 * time.Millisecond)
-	_ = l.port.SetRTS(false)
+	l.reset(ResetClassic)
 }
 
 func (l *Loader) Close() { _ = l.port.Close() }
@@ -600,13 +599,19 @@ func (l *Loader) WatchdogReset() error {
 	case "ESP32-C6":
 		wdtCfg0, wdtCfg1, wdtProt = c6LPWDTBase+0x00, c6LPWDTBase+0x04, c6LPWDTBase+0x18
 	default:
-		_ = l.writeRegMask(s3RTCOption1, 0, 0x1)
+		if err := l.writeRegMask(s3RTCOption1, 0, 0x1); err != nil {
+			return err
+		}
 	}
 	if err := l.writeReg(wdtProt, wdtWKey); err != nil {
 		return err
 	}
 
-	_ = l.writeReg(wdtCfg1, 5000)
-	_ = l.writeReg(wdtCfg0, 1<<31|5<<28|1<<8|2)
+	if err := l.writeReg(wdtCfg1, 5000); err != nil {
+		return err
+	}
+	if err := l.writeReg(wdtCfg0, 1<<31|5<<28|1<<8|2); err != nil {
+		return err
+	}
 	return nil
 }
