@@ -26,6 +26,7 @@ type Status struct {
 	Version        string `json:"version"`
 	Chip           string `json:"chip"`
 	DeviceID       string `json:"deviceId"`
+	Ready          bool   `json:"ready"`
 	PinSet         bool   `json:"pinSet"`
 	PinRetries     int    `json:"pinRetries"`
 	Credentials    int    `json:"credentials"`
