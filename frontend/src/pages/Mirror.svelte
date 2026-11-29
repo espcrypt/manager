@@ -9,8 +9,10 @@
   let step = $state(0)
   let mainId = $derived(app.devices.find((d) => d.active)?.id ?? '')
   let backupId = $state('')
+  let backupTargetId = $state('')
   let others = $derived(app.devices.filter((d) => d.id !== mainId))
   let backupDev = $derived(app.devices.find((d) => d.id === backupId))
+  let backupTarget = $derived(app.devices.find((d) => d.id === backupTargetId))
   let mainDev = $derived(app.devices.find((d) => d.id === mainId))
   const short = (d) => (d ? `${d.chip} · ${d.serial ? d.serial.slice(-6) : d.port}` : '')
 
@@ -26,6 +28,8 @@
   $effect(() => {
     if (backupId && !others.some((d) => d.id === backupId)) backupId = ''
     if (!backupId) backupId = (others.find((d) => d.second) ?? (others.length === 1 ? others[0] : null))?.id ?? ''
+    if (backupTargetId && !app.devices.some((d) => d.id === backupTargetId)) backupTargetId = ''
+    if (!backupTargetId) backupTargetId = mainDev?.id ?? app.devices[0]?.id ?? ''
   })
 
   async function withBusy(name, fn, ok) {
@@ -58,7 +62,7 @@
   }
 
   async function backupFile() {
-    const r = await withBusy('file', () => Go.BackupToFile())
+    const r = await withBusy('file', () => Go.BackupToFile(backupTargetId))
     if (r && r !== true) run(() => Promise.resolve(), `Backup saved: ${r.split(/[\\/]/).pop()}`)
   }
 
@@ -66,7 +70,7 @@
     const active = app.devices.find((d) => d.active)
     if (!(await ask({ title: `Restore a backup to ${short(active)}?`, danger: true, confirmText: 'Choose file and restore', typeToConfirm: 'RESTORE',
       message: `Everything on ${short(active)} is replaced with the backup. Afterwards it opens with the passphrase that was used when the backup was made.` }))) return
-    const r = await withBusy('restore', () => Go.RestoreFromFile())
+    const r = await withBusy('restore', () => Go.RestoreFromFile(backupTargetId))
     if (r && r !== true) run(() => Promise.resolve(), r)
   }
 
@@ -158,9 +162,13 @@
 
 <section class="card">
   <div class="card-title"><Icon name="file" /> Backup file</div>
-  <p class="mb-4 max-w-2xl text-sm text-neutral-400">Save the active ESP32's data to a file, for example on a USB stick or in your cloud storage. The file only holds encrypted data: it opens with your Vault passphrase{app.status.passkey ? ', and passkeys are only included while the ESP32 is unlocked' : ''}.</p>
+  <p class="mb-4 max-w-2xl text-sm text-neutral-400">Save a USB-connected or Wi-Fi-connected ESP32's encrypted data to a file, or restore a file to that board. Passkeys are included when supported and unlocked.</p>
   <div class="flex flex-wrap gap-2">
-    <button class="btn" disabled={!app.status.connected || !!busy} onclick={backupFile}><Icon name="download" /> {busy === 'file' ? 'Saving…' : 'Back up to file…'}</button>
-    <button class="btn" disabled={!app.status.connected || !!busy} onclick={restoreFile}><Icon name="upload" /> {busy === 'restore' ? 'Restoring…' : 'Restore from file…'}</button>
+    <select class="input max-w-sm" bind:value={backupTargetId} disabled={!!busy} aria-label="Backup device">
+      <option value="">Choose a connected ESP Crypt</option>
+      {#each app.devices as d (d.id)}<option value={d.id}>{short(d)} · {d.transport === 'wifi' ? 'Wi-Fi' : 'USB'}</option>{/each}
+    </select>
+    <button class="btn" disabled={!backupTarget || !!busy} onclick={backupFile}><Icon name="download" /> {busy === 'file' ? 'Saving…' : 'Back up to file…'}</button>
+    <button class="btn" disabled={!backupTarget || !!busy} onclick={restoreFile}><Icon name="upload" /> {busy === 'restore' ? 'Restoring…' : 'Restore from file…'}</button>
   </div>
 </section>
