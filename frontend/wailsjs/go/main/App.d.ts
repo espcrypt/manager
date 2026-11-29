@@ -9,7 +9,7 @@ export function AgentStatus():Promise<main.AgentStatus>;
 
 export function AppVersion():Promise<string>;
 
-export function BackupToFile():Promise<string>;
+export function BackupToFile(arg1:string):Promise<string>;
 
 export function ChangePIN(arg1:string,arg2:string):Promise<void>;
 
@@ -115,7 +115,7 @@ export function ResetPasskeyDevice(arg1:string):Promise<void>;
 
 export function ResolveMirrorConflict(arg1:string):Promise<void>;
 
-export function RestoreFromFile():Promise<string>;
+export function RestoreFromFile(arg1:string):Promise<string>;
 
 export function RevealPath(arg1:string):Promise<void>;
 
