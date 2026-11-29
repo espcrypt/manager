@@ -33,6 +33,7 @@ export async function act(fn, ok) {
     return r === undefined || r === null ? true : r
   } catch (e) {
     const msg = String(e?.message ?? e)
+    if (isLocked(msg)) refreshStatus()
     if (msg !== 'cancelled') toast(cleanError(msg), 'err')
     throw e
   } finally {
@@ -48,6 +49,10 @@ function finishProgress() {
 
 export async function run(fn, ok) {
   try { return await act(fn, ok) } catch { return undefined }
+}
+
+export function isLocked(e) {
+  return String(e?.message ?? e).startsWith('VAULT_LOCKED')
 }
 
 export async function refreshStatus() {
@@ -152,5 +157,5 @@ export async function withVaultPIN(fn, ok, reason = 'Unlock your ESP Crypt to co
 }
 
 export function transportLabel(transport) {
-  return transport === 'wifi' ? 'Wi-Fi' : transport === 'ble' ? 'Bluetooth' : 'USB'
+  return transport === 'wifi' ? 'Wi-Fi' : 'USB'
 }
