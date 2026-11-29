@@ -7,8 +7,8 @@ export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }
 
-export function BackupToFile() {
-  return window['go']['main']['App']['BackupToFile']();
+export function BackupToFile(arg1) {
+  return window['go']['main']['App']['BackupToFile'](arg1);
 }
 
 export function ChangePIN(arg1, arg2) {
@@ -219,8 +219,8 @@ export function ResolveMirrorConflict(arg1) {
   return window['go']['main']['App']['ResolveMirrorConflict'](arg1);
 }
 
-export function RestoreFromFile() {
-  return window['go']['main']['App']['RestoreFromFile']();
+export function RestoreFromFile(arg1) {
+  return window['go']['main']['App']['RestoreFromFile'](arg1);
 }
 
 export function RevealPath(arg1) {
