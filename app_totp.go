@@ -1,0 +1,170 @@
+package main
+
+import (
+	"crypto/hmac"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base32"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"strings"
+	"time"
+)
+
+type totpRecord struct {
+	Version   int    `json:"version"`
+	Secret    string `json:"secret"`
+	Algorithm string `json:"algorithm"`
+	Digits    int    `json:"digits"`
+	Period    int    `json:"period"`
+}
+
+type TOTPSlot struct {
+	ID        int    `json:"id"`
+	Label     string `json:"label"`
+	Code      string `json:"code"`
+	Remaining int    `json:"remaining"`
+	Algorithm string `json:"algorithm"`
+	Digits    int    `json:"digits"`
+	Period    int    `json:"period"`
+}
+
+func totpHash(name string) func() hash.Hash {
+	switch name {
+	case "SHA256":
+		return sha256.New
+	case "SHA512":
+		return sha512.New
+	default:
+		return sha1.New
+	}
+}
+
+func makeTOTP(secret []byte, algorithm string, digits, period int, now time.Time) (string, int) {
+	remaining := period - int(now.Unix()%int64(period))
+	var counter [8]byte
+	binary.BigEndian.PutUint64(counter[:], uint64(now.Unix()/int64(period)))
+	mac := hmac.New(totpHash(algorithm), secret)
+	_, _ = mac.Write(counter[:])
+	sum := mac.Sum(nil)
+	offset := int(sum[len(sum)-1] & 0x0f)
+	n := binary.BigEndian.Uint32(sum[offset:offset+4]) & 0x7fffffff
+	modulus := uint32(1)
+	for i := 0; i < digits; i++ {
+		modulus *= 10
+	}
+	return fmt.Sprintf("%0*d", digits, n%modulus), remaining
+}
+
+func (a *App) ListTOTPSlots() ([]TOTPSlot, error) {
+	d, err := a.keyStore()
+	if err != nil {
+		return nil, err
+	}
+	objects, err := d.ListDataObjects()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]TOTPSlot, 0, 8)
+	now := time.Now()
+	for _, object := range objects {
+		if object.App != "TOTP" {
+			continue
+		}
+		data, err := d.ReadDataObject(byte(object.ID))
+		if err != nil {
+			return nil, err
+		}
+		var record totpRecord
+		if json.Unmarshal(data, &record) != nil || record.Version != 1 {
+			wipeBytes(data)
+			continue
+		}
+		if record.Digits < 6 || record.Digits > 8 || record.Period < 15 || record.Period > 120 || (record.Algorithm != "SHA1" && record.Algorithm != "SHA256" && record.Algorithm != "SHA512") {
+			wipeBytes(data)
+			continue
+		}
+		secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(record.Secret)
+		wipeBytes(data)
+		if err != nil {
+			continue
+		}
+		code, remaining := makeTOTP(secret, record.Algorithm, record.Digits, record.Period, now)
+		wipeBytes(secret)
+		result = append(result, TOTPSlot{ID: object.ID, Label: object.Label, Code: code, Remaining: remaining, Algorithm: record.Algorithm, Digits: record.Digits, Period: record.Period})
+	}
+	return result, nil
+}
+
+func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period int) error {
+	label = strings.TrimSpace(label)
+	secret = strings.ToUpper(strings.Join(strings.Fields(secret), ""))
+	if label == "" || len(label) > 64 {
+		return errors.New("slot name must contain 1 to 64 characters")
+	}
+	if digits != 6 && digits != 7 && digits != 8 {
+		return errors.New("TOTP slots must use 6, 7, or 8 digits")
+	}
+	if period < 15 || period > 120 {
+		return errors.New("TOTP period must be 15 to 120 seconds")
+	}
+	algorithm = strings.ToUpper(algorithm)
+	if algorithm != "SHA1" && algorithm != "SHA256" && algorithm != "SHA512" {
+		return errors.New("choose SHA1, SHA256, or SHA512")
+	}
+	secretBytes, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.TrimRight(secret, "="))
+	if err != nil || len(secretBytes) < 10 || len(secretBytes) > 64 {
+		wipeBytes(secretBytes)
+		return errors.New("enter a valid Base32 secret of 16 to 103 characters")
+	}
+	defer wipeBytes(secretBytes)
+	d, err := a.keyStore()
+	if err != nil {
+		return err
+	}
+	objects, err := d.ListDataObjects()
+	if err != nil {
+		return err
+	}
+	count := 0
+	for _, object := range objects {
+		if object.App == "TOTP" {
+			count++
+		}
+	}
+	if count >= 8 {
+		return errors.New("all 8 TOTP slots are in use")
+	}
+	record := totpRecord{Version: 1, Secret: base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secretBytes), Algorithm: algorithm, Digits: digits, Period: period}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	defer wipeBytes(data)
+	if _, err := d.CreateDataObject(label, "TOTP", true, data); err != nil {
+		return err
+	}
+	a.logf("info", "TOTP slot %q programmed in encrypted device storage", label)
+	return nil
+}
+
+func (a *App) DeleteTOTPSlot(id int) error {
+	d, err := a.keyStore()
+	if err != nil {
+		return err
+	}
+	objects, err := d.ListDataObjects()
+	if err != nil {
+		return err
+	}
+	for _, object := range objects {
+		if object.ID == id && object.App == "TOTP" {
+			return d.DeleteDataObject(byte(id))
+		}
+	}
+	return errors.New("TOTP slot not found")
+}
