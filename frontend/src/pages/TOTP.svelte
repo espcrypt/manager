@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte'
-  import { app, Go, run } from '../lib/store.svelte.js'
+  import { app, Go, run, ask } from '../lib/store.svelte.js'
 
   let slots = $state([])
   let loading = $state(true)
@@ -38,6 +38,36 @@
     if (ok) await refresh()
   }
 
+  async function importFile() {
+    const incoming = await run(() => Go.SelectTOTPImportFile())
+    if (!incoming?.length) return
+    const present = new Set(slots.map((slot) => slot.label.trim().toLowerCase()))
+    let imported = 0
+    busy = true
+    for (const item of incoming) {
+      const duplicate = present.has(item.label.trim().toLowerCase())
+      if (duplicate && !(await ask({ title: 'Duplicate TOTP account', message: `${item.label} already has a slot. Add this as another slot?`, confirmText: 'Add another slot' }))) continue
+      const used = new Set(slots.map((slot) => `${slot.bootPresses}:${slot.bootHoldMs}`))
+      let press = 0
+      for (let n = 1; n <= 8; n++) {
+        if (!used.has(`${n}:0`)) { press = n; break }
+      }
+      if (!press) {
+        message = 'No free BOOT trigger is available for another slot.'
+        break
+      }
+      const ok = await run(() => Go.AddTOTPSlot(item.label, item.secret, item.algorithm, item.digits, item.period, press, 0), `Imported ${item.label}`)
+      if (ok) {
+        imported++
+        present.add(item.label.trim().toLowerCase())
+        slots = [...slots, { id: -imported, label: item.label, code: '', remaining: 0, algorithm: item.algorithm, digits: item.digits, period: item.period, bootPresses: press, bootHoldMs: 0 }]
+      }
+    }
+    busy = false
+    await refresh()
+    message = imported ? `Imported ${imported} TOTP slot${imported === 1 ? '' : 's'}.` : message
+  }
+
   onMount(() => {
     refresh()
     const timer = setInterval(() => {
@@ -58,7 +88,7 @@
   <div class="card text-sm text-neutral-300">Unlock the Vault to program and use TOTP slots.</div>
 {:else}
   <section class="card mb-5">
-    <div class="card-title">TOTP slots</div>
+    <div class="mb-4 flex items-center justify-between gap-3"><div class="card-title mb-0">TOTP slots</div><button class="btn btn-sm" disabled={busy} onclick={importFile}>Import from file</button></div>
     <p class="mb-4 text-sm text-neutral-400">Up to 8 time-based one-time-password secrets are stored inside the encrypted Vault on the ESP32.</p>
     {#if loading}
       <p class="text-sm text-neutral-400">Reading slots…</p>
