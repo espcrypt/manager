@@ -124,7 +124,7 @@ func (a *App) GetWireless(id string) (WirelessInfo, error) {
 		}
 		return info, err
 	}
-	info.Supported, info.Radio, info.Name = true, &r, r.Name
+	info.Supported, info.Radio, info.Name = r.Supported, &r, r.Name
 
 	if info.Paired {
 		found := false
