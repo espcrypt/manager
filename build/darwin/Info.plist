@@ -61,5 +61,7 @@
         {{end}}
         <key>NSLocalNetworkUsageDescription</key>
         <string>ESP Crypt finds and connects to your ESP Crypt on the local network to keep a mirrored ESP32 in sync over Wi-Fi.</string>
-    </dict>
+        <key>NSBluetoothAlwaysUsageDescription</key>
+        <string>ESP Crypt uses Bluetooth to reach your paired ESP32 boards for vault access, mirror sync and backups without a cable.</string>
+</dict>
 </plist>
