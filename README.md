@@ -55,7 +55,7 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 
 1. Install and open ESP Crypt.
 2. Plug in a board and open the **ESP32** page.
-3. Pick a firmware (Vault, Passkey, or Vault + Passkey) and click **Install**.
+3. Pick a firmware (`espcrypt` or `espcrypt lite`) and click **Install**.
 4. Choose a long passphrase.
 
 There is no way to recover a forgotten passphrase. Set up a backup board or a
