@@ -53,7 +53,9 @@ type TOTPImportItem struct {
 var totpURIExpression = regexp.MustCompile(`(?i)otpauth://totp/[^\s<>"']+`)
 
 func (a *App) SelectTOTPImportFile() ([]TOTPImportItem, error) {
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Import TOTP accounts", Filters: []runtime.FileFilter{{DisplayName: "Authenticator exports", Pattern: "*"}}})
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Import TOTP accounts",
+	})
 	if err != nil || path == "" {
 		return nil, errors.New("cancelled")
 	}
