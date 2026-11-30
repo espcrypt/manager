@@ -287,11 +287,11 @@ func (m *Manager) FindByPath(path string) (Vault, bool) {
 
 func (m *Manager) device() (KeyStore, error) {
 	if m.Device == nil {
-		return nil, errors.New(ErrDeviceMissing + ": connect your custom ESP Crypt to use vaults")
+		return nil, errors.New(ErrDeviceMissing + ": connect your custom espcrypt to use vaults")
 	}
 	d, err := m.Device()
 	if err != nil || d == nil {
-		return nil, errors.New(ErrDeviceMissing + ": connect your custom ESP Crypt to use vaults")
+		return nil, errors.New(ErrDeviceMissing + ": connect your custom espcrypt to use vaults")
 	}
 	return d, nil
 }
@@ -302,7 +302,7 @@ func (m *Manager) unlockedDevice() (KeyStore, error) {
 		return nil, err
 	}
 	if !d.PinVerified() {
-		return nil, errors.New(ErrVaultLocked + ": unlock your ESP Crypt with its passphrase")
+		return nil, errors.New(ErrVaultLocked + ": unlock your espcrypt with its passphrase")
 	}
 	return d, nil
 }
@@ -378,7 +378,7 @@ func (m *Manager) keyDevices(v Vault) ([]KeyStore, error) {
 			return nil, err
 		}
 		if v.DeviceSerial != "" && !m.matches(d, v.DeviceSerial) {
-			return nil, fmt.Errorf("%s: this vault belongs to %s; select that ESP Crypt", ErrDeviceMismatch, v.DeviceSerial)
+			return nil, fmt.Errorf("%s: this vault belongs to %s; select that espcrypt", ErrDeviceMismatch, v.DeviceSerial)
 		}
 		return []KeyStore{d}, nil
 	}
@@ -405,15 +405,15 @@ func (m *Manager) keyDevices(v Vault) ([]KeyStore, error) {
 	}
 	switch len(missing) {
 	case 2:
-		return nil, fmt.Errorf("%s: this vault needs two ESP Crypts; connect and unlock %s and %s", ErrDeviceMissing, missing[0], missing[1])
+		return nil, fmt.Errorf("%s: this vault needs two espcrypts; connect and unlock %s and %s", ErrDeviceMissing, missing[0], missing[1])
 	case 1:
-		return nil, fmt.Errorf("%s: this vault needs two ESP Crypts; connect and unlock %s too", ErrDeviceMissing, missing[0])
+		return nil, fmt.Errorf("%s: this vault needs two espcrypts; connect and unlock %s too", ErrDeviceMissing, missing[0])
 	}
 	if lockedActive {
-		return nil, errors.New(ErrVaultLocked + ": unlock your ESP Crypt with its passphrase")
+		return nil, errors.New(ErrVaultLocked + ": unlock your espcrypt with its passphrase")
 	}
 	if lockedOther != "" {
-		return nil, fmt.Errorf("%s[%s]: this vault needs two ESP Crypts; unlock %s too", ErrDeviceLocked, lockedOther, ChipLabel(lockedOther))
+		return nil, fmt.Errorf("%s[%s]: this vault needs two espcrypts; unlock %s too", ErrDeviceLocked, lockedOther, ChipLabel(lockedOther))
 	}
 	return devices, nil
 }
@@ -428,7 +428,7 @@ func (m *Manager) readKeyfiles(v Vault) ([][]byte, error) {
 		kf, err := devices[i].ReadDataObject(byte(ref.id))
 		if err != nil {
 			clearKeyBytes(kfs...)
-			where := "this ESP Crypt"
+			where := "this espcrypt"
 			if v.TwoKey() {
 				where = ChipLabel(ref.serial)
 			}
@@ -637,9 +637,9 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		d2 := m.deviceBySerial(r.SecondDevice)
 		switch {
 		case d2 == nil:
-			return View{}, fmt.Errorf("%s: 2-ESP mode needs a second ESP Crypt; connect and unlock %s too", ErrDeviceMissing, ChipLabel(r.SecondDevice))
+			return View{}, fmt.Errorf("%s: 2-ESP mode needs a second espcrypt; connect and unlock %s too", ErrDeviceMissing, ChipLabel(r.SecondDevice))
 		case deviceHasSerial(d2, d.Serial()):
-			return View{}, errors.New("2-ESP mode needs two different ESP Crypts; choose another second chip")
+			return View{}, errors.New("2-ESP mode needs two different espcrypts; choose another second chip")
 		case !d2.PinVerified():
 			return View{}, fmt.Errorf("%s[%s]: 2-ESP mode needs both chips; unlock %s too", ErrDeviceLocked, r.SecondDevice, ChipLabel(r.SecondDevice))
 		}
@@ -655,7 +655,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		}
 	}
 	for i, dev := range devices {
-		where := "your ESP Crypt"
+		where := "your espcrypt"
 		if len(devices) > 1 {
 			where = ChipLabel(dev.Serial())
 		}
@@ -706,7 +706,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		m.log("info", "[Vault] %q created at %s (2-key: keyfile %s on %s, keyfile %s on %s)", r.Name, r.Path,
 			v.KeyfileFID, ChipLabel(v.DeviceSerial), v.SecondKeyfileFID, ChipLabel(v.SecondDeviceSerial))
 	} else {
-		m.log("info", "[Vault] %q created at %s (keyfile %s on the ESP Crypt)", r.Name, r.Path, v.KeyfileFID)
+		m.log("info", "[Vault] %q created at %s (keyfile %s on the espcrypt)", r.Name, r.Path, v.KeyfileFID)
 	}
 	return m.Unlock(ctx, v.ID, r.Password)
 }
@@ -842,7 +842,7 @@ func (m *Manager) AddExisting(path string, keyfileID int, hasPassword bool) (Vie
 		}
 	}
 	if fid == "" {
-		return View{}, errors.New("that keyfile is not on the ESP Crypt")
+		return View{}, errors.New("that keyfile is not on the espcrypt")
 	}
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	v := Vault{ID: idFor(path), Name: name, Path: path, KeyfileID: keyfileID, KeyfileFID: fid, HasPassword: hasPassword,
@@ -952,7 +952,7 @@ func (m *Manager) OpenFile(ctx context.Context, path, password string, keyfileID
 		if keyfileID < 0 {
 			switch len(candidates) {
 			case 0:
-				return OpenResult{}, errors.New("there is no keyfile on this ESP Crypt that could open this vault")
+				return OpenResult{}, errors.New("there is no keyfile on this espcrypt that could open this vault")
 			case 1:
 				keyfileID = candidates[0].ID
 			default:
