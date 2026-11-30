@@ -20,7 +20,7 @@ import (
 
 var version = "dev"
 
-const usage = `espcrypt - ESP Crypt from the command line
+const usage = `espcrypt - espcrypt from the command line
 
 Usage:
   espcrypt status                 boards on USB: chip, lock state, storage, firmware
@@ -76,7 +76,7 @@ func boards() ([]*board, error) {
 		}
 	}
 	if len(out) == 0 && len(busy) > 0 && os.Getenv("ESPCRYPT_ALLOW_NO_USB") == "" {
-		return nil, errors.New("the boards are in use by ESP Crypt: close the app, or do this in the app")
+		return nil, errors.New("the boards are in use by espcrypt: close the app, or do this in the app")
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].st.DeviceID < out[j].st.DeviceID })
 	return out, nil
@@ -90,7 +90,7 @@ func closeAll(bs []*board) {
 
 func pick(bs []*board, sel string) (*board, error) {
 	if len(bs) == 0 {
-		return nil, errors.New("no ESP Crypt on USB")
+		return nil, errors.New("no espcrypt on USB")
 	}
 	if sel == "" {
 		if len(bs) > 1 {
@@ -130,7 +130,7 @@ func ensureUnlocked(b *board) error {
 		return nil
 	}
 	if !b.st.Initialized {
-		return errors.New("this board has no passphrase yet: set one in ESP Crypt")
+		return errors.New("this board has no passphrase yet: set one in espcrypt")
 	}
 	pin, err := passphrase("Passphrase for " + b.label() + ": ")
 	if err != nil {
@@ -182,7 +182,7 @@ func run(cmd string, a []string) error {
 	switch cmd {
 	case "status":
 		if len(bs) == 0 {
-			fmt.Println("No ESP Crypt on USB.")
+			fmt.Println("No espcrypt on USB.")
 			return nil
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
@@ -347,7 +347,7 @@ func listVaults() error {
 	m := vault.NewManager(func() (vault.KeyStore, error) { return nil, errors.New("no board") })
 	views := m.List()
 	if len(views) == 0 {
-		fmt.Println("No vaults yet: create one in ESP Crypt.")
+		fmt.Println("No vaults yet: create one in espcrypt.")
 		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
