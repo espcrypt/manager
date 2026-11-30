@@ -156,15 +156,38 @@ func connectPort(p serial.Port, mode ResetMode, log func(string)) (*Loader, erro
 		}
 	}
 	if !synced {
+		// The reset sequences above may have left the chip in ROM download
+		// mode; boards without a reachable BOOT/RESET button (espcrypt lite
+		// cases) would stay stuck there, so restart them into their firmware.
+		l.resetIntoApp()
 		p.Close()
 		return nil, errors.New("no connection to the ROM bootloader. Hold BOOT, tap RESET, release BOOT and try again")
 	}
 	log("Connected to bootloader")
 	if err := l.detect(); err != nil {
+		// The chip may be unknown here, so no chip-specific watchdog writes.
+		l.resetIntoApp()
 		p.Close()
 		return nil, err
 	}
 	return l, nil
+}
+
+// resetIntoApp restarts the chip with the boot strap released: RTS pulses the
+// reset while DTR stays low, so the chip boots its flashed firmware instead of
+// the ROM loader (esptool's hard reset). ResetClassic/ResetUSBJTAG do the
+// opposite and must never be used to leave download mode.
+func (l *Loader) resetIntoApp() {
+	if l.dead {
+		return
+	}
+	p := l.port
+	_ = p.SetDTR(false)
+	_ = p.SetRTS(true)
+	time.Sleep(200 * time.Millisecond)
+	_ = p.SetRTS(false)
+	_ = p.SetDTR(false)
+	time.Sleep(200 * time.Millisecond)
 }
 
 func (l *Loader) reset(mode ResetMode) {
@@ -385,6 +408,9 @@ func (l *Loader) detect() error {
 			l.MAC = strings.Join(parts, ":")
 		}
 	}
+	// Like esptool's _post_connect: on C3/C6 the RTC WDT and super watchdog
+	// survive the USB Serial/JTAG reset into the ROM loader.
+	_ = l.disableWatchdogs()
 	if _, _, err := l.command(cmdSPIAttach, make([]byte, 8), 0, 3*time.Second); err != nil {
 		return fmt.Errorf("attaching SPI flash failed: %w", err)
 	}
@@ -579,11 +605,52 @@ func (l *Loader) HardReset() {
 	} else {
 		l.log("Watchdog reset failed: " + err.Error() + "; trying DTR/RTS reset")
 	}
-	if l.dead {
-		return
-	}
-	l.reset(ResetClassic)
+	// ResetClassic would hold DTR high while the chip leaves reset, which is
+	// the download-mode strap: the board would stay in the ROM loader.
+	l.resetIntoApp()
 }
+
+// disableWatchdogs is esptool's disable_watchdogs() for ESP32-C3/C6 over USB
+// Serial/JTAG: stop the RTC (LP) WDT and let the super watchdog feed itself.
+// Other chips are left alone.
+func (l *Loader) disableWatchdogs() error {
+	var wdtCfg0, wdtProt, swdConf, swdProt, swdKey, swdAutoFeed uint32
+	switch l.Chip {
+	case "ESP32-C3":
+		const rtcBase = 0x60008000
+		wdtCfg0, wdtProt = rtcBase+0x90, rtcBase+0xA8
+		swdConf, swdProt, swdKey, swdAutoFeed = rtcBase+0xAC, rtcBase+0xB0, 0x8F1D312A, 1<<31
+	case "ESP32-C6":
+		wdtCfg0, wdtProt = c6LPWDTBase+0x00, c6LPWDTBase+0x18
+		swdConf, swdProt, swdKey, swdAutoFeed = c6LPWDTBase+0x1C, c6LPWDTBase+0x20, 0x50D83AA1, 1<<18
+	default:
+		return nil
+	}
+	const wdtWKey = 0x50D83AA1
+	if err := l.writeReg(wdtProt, wdtWKey); err != nil {
+		return err
+	}
+	if err := l.writeReg(wdtCfg0, 0); err != nil {
+		return err
+	}
+	if err := l.writeReg(wdtProt, 0); err != nil {
+		return err
+	}
+	if err := l.writeReg(swdProt, swdKey); err != nil {
+		return err
+	}
+	v, err := l.readReg(swdConf)
+	if err != nil {
+		return err
+	}
+	if err := l.writeReg(swdConf, v|swdAutoFeed); err != nil {
+		return err
+	}
+	return l.writeReg(swdProt, 0)
+}
+
+// ResetIntoApp is resetIntoApp for callers outside the package (tests/tools).
+func (l *Loader) ResetIntoApp() { l.resetIntoApp() }
 
 func (l *Loader) Close() { _ = l.port.Close() }
 
@@ -602,6 +669,12 @@ func (l *Loader) WatchdogReset() error {
 		if err := l.writeRegMask(s3RTCOption1, 0, 0x1); err != nil {
 			return err
 		}
+	}
+	// Without this the C3 restarts from the WDT straight back into the ROM
+	// loader (measured on ESP32-C3 v0.4 over USB Serial/JTAG); with it the
+	// board boots its firmware, as with esptool. No-op on other chips.
+	if err := l.disableWatchdogs(); err != nil {
+		return err
 	}
 	if err := l.writeReg(wdtProt, wdtWKey); err != nil {
 		return err
