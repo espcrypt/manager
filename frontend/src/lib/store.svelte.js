@@ -107,7 +107,7 @@ export function startEvents() {
   EventsOn('app:navigate', (page) => { if (page) app.page = page })
   Go.TakePendingVaultOpen().then((p) => { if (p) { app.page = 'vaults'; app.openRequest = p } })
   EventsOn('agent:needpin', (k) => {
-    app.pinPrompt = { reason: `SSH wants to use key ${k}. Unlock your ESP Crypt.` }
+    app.pinPrompt = { reason: `SSH wants to use key ${k}. Unlock your espcrypt.` }
   })
   EventsOn('agent:needdevice', (e) => {
     app.pinPrompt = { reason: `SSH wants to use key ${e.comment}. 2-ESP mode needs ${e.label} unlocked too.`, deviceId: e.deviceId, label: e.label }
@@ -129,7 +129,7 @@ function cleanError(msg) {
   return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '')
 }
 
-export async function withVaultPIN(fn, ok, reason = 'Unlock your ESP Crypt to continue.', attempts = 3) {
+export async function withVaultPIN(fn, ok, reason = 'Unlock your espcrypt to continue.', attempts = 3) {
   try {
     const r = await fn()
     if (ok) toast(ok)
