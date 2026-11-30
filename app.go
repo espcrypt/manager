@@ -64,6 +64,7 @@ type Status struct {
 	Agent             AgentStatus        `json:"agent"`
 
 	Passkey bool             `json:"passkey"`
+	SSH     bool             `json:"ssh"`
 	Storage espcrypt.Storage `json:"storage"`
 
 	FirmwareVersion string `json:"firmwareVersion"`
@@ -157,7 +158,7 @@ func (a *App) startup(ctx context.Context) {
 		a.mu.Unlock()
 		_ = a.persistSettings()
 	}
-	a.logf("info", "ESP Crypt started")
+	a.logf("info", "espcrypt started")
 	go func() {
 		if n := veracrypt.CleanupStaleMounts(); n > 0 {
 			a.logf("info", "[Vault] Cleaned up %d stale VeraCrypt helper mount(s)", n)
@@ -255,7 +256,7 @@ func (a *App) keyStore() (vault.KeyStore, error) {
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
 	if entry == nil {
-		return nil, errors.New("select a connected custom ESP Crypt")
+		return nil, errors.New("select a connected custom espcrypt")
 	}
 	status, err := entry.Device.Status()
 	if err != nil {
@@ -273,7 +274,7 @@ func (a *App) Disconnect() {
 	a.mu.Unlock()
 	if id != "" {
 		if err := a.DisconnectVaultDevice(id); err != nil {
-			a.logf("error", "Could not disconnect ESP Crypt: %v", err)
+			a.logf("error", "Could not disconnect espcrypt: %v", err)
 		}
 	}
 }
@@ -328,6 +329,7 @@ func (a *App) GetStatus() Status {
 		st.FlashEncrypted = cs.FlashEncrypted
 		st.VaultStorageReady = cs.StorageReady
 		st.Passkey = cs.Passkey
+		st.SSH = cs.SSH || st.Firmware == FirmwareVaultKey
 		st.Storage = cs.Storage
 		st.FirmwareVersion, st.FirmwareBuilt = cs.Version, cs.Built
 		st.PIN = espcrypt.PinStatusFrom(cs, nil)
@@ -358,7 +360,7 @@ func (a *App) Login(pin string) error {
 			return errors.New("initialize Vault storage before setting or checking the passphrase")
 		}
 		if ps := espcrypt.PinStatusFrom(status, nil); ps.NotInitialized {
-			return errors.New("set a passphrase for the custom ESP Crypt first")
+			return errors.New("set a passphrase for the custom espcrypt first")
 		}
 		if err := entry.Device.Unlock(pin); err != nil {
 			a.logf("error", "Custom Vault unlock failed: %v", err)
@@ -368,7 +370,7 @@ func (a *App) Login(pin string) error {
 		a.logf("info", "Custom Vault unlocked")
 		return nil
 	}
-	return errors.New("connect the custom ESP Crypt firmware first")
+	return errors.New("connect the custom espcrypt firmware first")
 }
 
 func (a *App) Logout() error {
@@ -387,7 +389,7 @@ func (a *App) Logout() error {
 		a.logf("info", "Custom Vault locked")
 		return nil
 	}
-	return errors.New("no custom ESP Crypt connected")
+	return errors.New("no custom espcrypt connected")
 }
 
 func (a *App) ChangePIN(oldPIN, newPIN string) error {
@@ -404,5 +406,5 @@ func (a *App) ChangePIN(oldPIN, newPIN string) error {
 		a.logf("info", "Custom Vault passphrase changed")
 		return nil
 	}
-	return errors.New("no custom ESP Crypt connected")
+	return errors.New("no custom espcrypt connected")
 }
