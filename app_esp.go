@@ -241,6 +241,9 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 	if err := esp.ValidateFactoryImageForChip(data, l.Chip); err != nil {
 		return err
 	}
+	if !factoryBootable(data) {
+		return notBootableError(fmt.Sprintf("The %s factory image for %s", r.Firmware, l.Chip))
+	}
 	if len(data) > l.FlashLen {
 		return fmt.Errorf("factory image is %d MB but this board has %d MB flash", (len(data)+(1<<20)-1)>>20, l.FlashLen>>20)
 	}
@@ -324,7 +327,7 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
 	if entry == nil {
-		return errors.New("select a connected custom ESP Crypt first")
+		return errors.New("select a connected custom espcrypt first")
 	}
 	dev := entry.Device
 	status, err := dev.Status()
@@ -342,6 +345,9 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	}
 	if err := esp.ValidateImageForChip(data, status.Chip); err != nil {
 		return err
+	}
+	if !hasAppDescriptor(data) {
+		return notBootableError(fmt.Sprintf("The %s update for %s", fw, status.Chip))
 	}
 	if err := dev.Lock(); err != nil {
 		return fmt.Errorf("could not lock Vault before update: %w", err)
@@ -453,6 +459,9 @@ func (a *App) updateOverUSB(id, port, fw string) error {
 	}
 	if err := esp.ValidateFactoryImageForChip(image, l.Chip); err != nil {
 		return err
+	}
+	if !factoryBootable(image) {
+		return notBootableError(fmt.Sprintf("The %s factory image for %s", fw, l.Chip))
 	}
 	if len(image) <= nvsEnd || len(image) > l.FlashLen {
 		return fmt.Errorf("factory image size %d is invalid for this %d MB board", len(image), l.FlashLen>>20)
