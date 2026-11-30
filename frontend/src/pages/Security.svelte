@@ -20,7 +20,7 @@
   }
   async function installNow() {
     installing = true
-    if (!(await run(() => Go.InstallUpdate(), 'Installing; ESP Crypt restarts'))) installing = false
+    if (!(await run(() => Go.InstallUpdate(), 'Installing; espcrypt restarts'))) installing = false
   }
   async function setAuto(on) {
     settings.noAutoUpdate = !on
@@ -70,15 +70,15 @@
   }
 </script>
 
-<section class="card mb-5 max-w-3xl">
+<section class="card mb-6 max-w-3xl">
   <div class="card-title"><Icon name="key" /> Key mode</div>
-  <p class="mb-4 text-sm text-neutral-400">Choose how many ESP Crypts protect new vaults and SSH keys. Existing vaults keep the mode they were created with.</p>
+  <p class="mb-4 text-sm text-neutral-400">Choose how many espcrypts protect new vaults and SSH keys. Existing vaults keep the mode they were created with.</p>
   <div class="grid gap-3 sm:grid-cols-2">
-    <button type="button" class="rounded-xl border p-4 text-left transition {app.keyMode === 1 ? 'border-violet-500/60 bg-violet-500/10' : 'border-neutral-700/50 hover:border-neutral-500/60'}" onclick={() => setMode(1)}>
+    <button type="button" class="choice {app.keyMode === 1 ? 'choice-on' : ''}" onclick={() => setMode(1)}>
       <div class="flex items-center gap-2 font-medium"><Icon name="chip" class="h-4 w-4 text-violet-300" /> 1 ESP</div>
       <p class="mt-1 text-xs text-neutral-400">The active chip alone opens vaults and signs SSH logins.</p>
     </button>
-    <button type="button" class="rounded-xl border p-4 text-left transition {app.keyMode === 2 ? 'border-violet-500/60 bg-violet-500/10' : 'border-neutral-700/50 hover:border-neutral-500/60'}" onclick={() => setMode(2)}>
+    <button type="button" class="choice {app.keyMode === 2 ? 'choice-on' : ''}" onclick={() => setMode(2)}>
       <div class="flex items-center gap-2 font-medium"><Icon name="chip" class="h-4 w-4 text-violet-300" /><Icon name="chip" class="-ml-1.5 h-4 w-4 text-violet-300" /> 2 ESPs</div>
       <p class="mt-1 text-xs text-neutral-400">New vaults get a keyfile on each of two chips and open only while both are connected and unlocked. New SSH keys are made on both chips.</p>
     </button>
@@ -89,23 +89,23 @@
 </section>
 
 {#if settings}
-  <section class="card mb-5 max-w-3xl">
+  <section class="card mb-6 max-w-3xl">
     <div class="card-title"><Icon name="lock" /> Vaults</div>
     <label class="check items-start"><input type="checkbox" class="mt-0.5 shrink-0" bind:checked={settings.lockOnRemove} onchange={saveSettings} />
-      <span><span class="font-medium">Lock vaults when the ESP Crypt is unplugged</span><span class="hint block">Open vaults stay open while the board, or its mirror board over USB, stays connected. Vaults never lock on a timer.</span></span></label>
+      <span><span class="font-medium">Lock vaults when the espcrypt is unplugged</span><span class="hint block">Open vaults stay open while the board, or its mirror board over USB, stays connected. Vaults never lock on a timer.</span></span></label>
   </section>
 {/if}
 
 {#if settings}
-  <section class="card mb-5 max-w-3xl">
+  <section class="card mb-6 max-w-3xl">
     <div class="card-title"><Icon name="refresh" /> App updates</div>
     <div class="flex flex-wrap items-center gap-3">
       <div class="min-w-48 flex-1 text-sm">
-        <div>This is ESP Crypt <span class="font-medium text-neutral-100">{version === 'dev' ? 'development build' : version || '…'}</span></div>
+        <div>This is espcrypt <span class="font-medium text-neutral-100">{version === 'dev' ? 'development build' : version || '…'}</span></div>
         <div class="text-xs text-neutral-400">
           {#if checking}Checking GitHub…
           {:else if check?.error}<span class="text-amber-300">{check.error}</span>
-          {:else if check?.available}<span class="text-violet-300">ESP Crypt {check.latest} is available</span>
+          {:else if check?.available}<span class="text-violet-300">espcrypt {check.latest} is available</span>
           {:else if check && !check.latest}No release has been published yet.
           {:else if check}You have the latest version{check.latest ? ` (${check.latest})` : ''}.
           {:else}Not checked yet.{/if}
@@ -122,10 +122,10 @@
 {/if}
 
 {#if !st.connected}
-  <div class="card text-sm text-neutral-400">Connect your custom ESP Crypt from the ESP32 page first.</div>
+  <div class="card text-sm text-neutral-400">Connect your custom espcrypt from the ESP32 page first.</div>
 {:else}
   {#if st.storage?.totalEntries}
-    <section class="card mb-5 max-w-3xl">
+    <section class="card mb-6 max-w-3xl">
       <div class="card-title"><Icon name="database" /> Storage on this board</div>
       <StorageBar storage={st.storage} items={[
       { label: 'Encrypted container (keyfiles, SSH keys)', used: app.status.storage?.containerBytes ?? 0, max: app.status.storage?.maxContainerBytes ?? 0, bytes: true },
@@ -135,7 +135,7 @@
     </section>
   {/if}
 
-  <section class="card mb-5">
+  <section class="card mb-6">
     <div class="card-title"><Icon name="shield" /> Reflashable device profile</div>
     <p class="mb-4 text-sm text-neutral-300">This firmware does not enable hardware Secure Boot or flash encryption and does not write eFuses. Current device state: Secure Boot {st.secureBoot ? 'already active' : 'off'}, flash encryption {st.flashEncrypted ? 'already active' : 'off'}. Existing hardware security settings can restrict ROM reflashing.</p>
     <dl class="kv">
@@ -147,7 +147,7 @@
     </dl>
   </section>
 
-  <section class="card mb-5 max-w-3xl border-amber-500/30">
+  <section class="card mb-6 max-w-3xl border-amber-500/30">
     <div class="card-title text-amber-100"><Icon name="warning" /> What this protects</div>
     <p class="text-sm text-neutral-300">Keyfiles are stored inside an AES-GCM encrypted container derived from your passphrase. The rest of flash is not hardware-encrypted. Someone with physical access can replace the reflashable firmware and could capture a passphrase entered later, so use a long, unique passphrase and keep control of the board.</p>
   </section>
