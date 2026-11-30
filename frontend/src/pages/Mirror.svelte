@@ -78,7 +78,7 @@
 </script>
 
 {#if ms.configured}
-  <section class="card mb-5">
+  <section class="card mb-6">
     <div class="mb-4 flex flex-wrap items-center gap-3">
       <div class="card-title mb-0"><Icon name="database" /> Mirror</div>
       <span class="badge {badge(ms.state)}">{ms.message}</span>
@@ -87,7 +87,7 @@
     <div class="grid items-center gap-3 md:grid-cols-[1fr_auto_1fr]">
       {#each [['Main', ms.main], ['Backup', ms.backup]] as [role, b], i}
         {#if i === 1}<div class="text-center text-2xl text-violet-300">⇄</div>{/if}
-        <div class="rounded-xl border border-neutral-700/50 p-4">
+        <div class="rounded-md border border-line p-4">
           <div class="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{role}</div>
           <div class="mt-1 font-medium">{b.label}</div>
           <div class="mt-2 flex flex-wrap gap-2 text-xs">
@@ -120,16 +120,16 @@
     <p class="hint mt-3">Changes are copied automatically, in both directions, whenever both ESP32s are connected. The data stays encrypted while it is copied: the app never sees keyfiles, SSH keys or passkeys.{ms.main.passkey && ms.backup.passkey ? ' Passkeys are copied while both ESP32s are unlocked.' : ''}</p>
   </section>
 {:else}
-  <section class="card mb-5">
+  <section class="card mb-6">
     <div class="card-title"><Icon name="database" /> Mirror: two ESP32s with the same data</div>
     {#if step === 0}
       <p class="mb-4 max-w-2xl text-sm text-neutral-400">A second ESP32 becomes an exact copy of your main one: keyfiles, SSH keys and passkeys. Lose or break one, and the other just keeps working. Every change on either ESP32 is copied to the other automatically while both are connected.</p>
       <button class="btn btn-primary" disabled={!mainId} onclick={() => (step = 2)}><Icon name="plus" /> Set up a mirror</button>
-      {#if !mainId}<p class="hint mt-2">Choose the main ESP Crypt in the sidebar first.</p>{:else}<p class="hint mt-2">Main: {short(mainDev)} (the active ESP32 in the sidebar).</p>{/if}
+      {#if !mainId}<p class="hint mt-2">Choose the main espcrypt in the sidebar first.</p>{:else}<p class="hint mt-2">Main: {short(mainDev)} (the active ESP32 in the sidebar).</p>{/if}
     {:else}
-      <ol class="mb-5 flex gap-2 text-xs">
+      <ol class="mb-6 flex gap-2 text-xs">
         {#each ['Connect the backup', 'Copy'] as s, i}
-          <li class="rounded-full px-3 py-1 {step >= i + 2 ? 'bg-violet-500/20 text-violet-200' : 'bg-neutral-800 text-neutral-500'}">{i + 1}. {s}</li>
+          <li class="rounded-md px-3 py-1 {step >= i + 2 ? 'bg-violet-500/20 text-violet-200' : 'bg-neutral-800 text-neutral-500'}">{i + 1}. {s}</li>
         {/each}
       </ol>
       {#if step === 2}
@@ -165,7 +165,7 @@
   <p class="mb-4 max-w-2xl text-sm text-neutral-400">Save a USB-connected or Wi-Fi-connected ESP32's encrypted data to a file, or restore a file to that board. Passkeys are included when supported and unlocked.</p>
   <div class="flex flex-wrap gap-2">
     <select class="input max-w-sm" bind:value={backupTargetId} disabled={!!busy} aria-label="Backup device">
-      <option value="">Choose a connected ESP Crypt</option>
+      <option value="">Choose a connected espcrypt</option>
       {#each app.devices as d (d.id)}<option value={d.id}>{short(d)} · {transportLabel(d.transport)}</option>{/each}
     </select>
     <button class="btn" disabled={!backupTarget || !!busy} onclick={backupFile}><Icon name="download" /> {busy === 'file' ? 'Saving…' : 'Back up to file…'}</button>
