@@ -74,7 +74,7 @@ func (d *Device) GenerateSSHKey(label string) (SSHKey, error) {
 
 func (d *Device) SignSSH(id int, digest []byte) ([]byte, error) {
 	if len(digest) != sha256.Size {
-		return nil, errors.New("ESP Crypt SSH keys sign SHA-256 digests only")
+		return nil, errors.New("espcrypt SSH keys sign SHA-256 digests only")
 	}
 	var out struct {
 		R string `json:"r"`
@@ -107,7 +107,7 @@ func (s *sshSigner) Public() crypto.PublicKey { return s.key.Public }
 
 func (s *sshSigner) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
 	if opts != nil && opts.HashFunc() != crypto.SHA256 {
-		return nil, fmt.Errorf("unsupported hash %v; ESP Crypt SSH keys use SHA-256", opts.HashFunc())
+		return nil, fmt.Errorf("unsupported hash %v; espcrypt SSH keys use SHA-256", opts.HashFunc())
 	}
 	return s.d.SignSSH(s.key.ID, digest)
 }
