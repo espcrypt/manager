@@ -53,7 +53,7 @@
 </script>
 
 {#if !app.status.connected}
-  <div class="card text-sm text-neutral-400">Connect your custom ESP Crypt to see its keyfiles.</div>
+  <div class="card text-sm text-neutral-400">Connect your custom espcrypt to see its keyfiles.</div>
 {:else if !initialized}
   <section class="card max-w-2xl border-amber-500/30">
     <div class="card-title text-amber-100"><Icon name="shield" /> Vault storage is not initialized</div>
@@ -61,13 +61,13 @@
     <button class="btn btn-primary" onclick={() => (app.page = 'security')}>Open passphrase setup</button>
   </section>
 {:else}
-  <div class="callout callout-info mb-5 flex items-center gap-4">
+  <div class="callout callout-info mb-6 flex items-center gap-4">
     <Icon name="lock" class="h-5 w-5 shrink-0" />
       <div class="flex-1 text-sm">You normally don't need this page: every vault gets its own keyfile automatically. Use it to import an existing VeraCrypt keyfile or make an offline backup.</div>
     <button class="btn btn-sm" onclick={() => (app.page = 'vaults')}>Go to vaults</button>
   </div>
   {#if app.status.storage?.totalEntries}
-    <section class="card mb-5">
+    <section class="card mb-6">
       <StorageBar storage={app.status.storage} items={[
       { label: 'Encrypted container (keyfiles, SSH keys)', used: app.status.storage?.containerBytes ?? 0, max: app.status.storage?.maxContainerBytes ?? 0, bytes: true },
       ...(app.status.storage?.objects !== undefined && app.status.pin?.verified ? [{ label: 'Keyfiles and SSH keys', used: app.status.storage.objects, max: app.status.storage.maxObjects }] : []),
@@ -76,11 +76,11 @@
   {/if}
   <section class="card">
     <div class="mb-4 flex flex-wrap items-center justify-between">
-      <div class="card-title mb-0"><Icon name="file" /> Keyfiles on your ESP Crypt</div>
+      <div class="card-title mb-0"><Icon name="file" /> Keyfiles on your espcrypt</div>
       <button class="btn btn-sm" disabled={locked} onclick={() => (showNew = !showNew)}><Icon name="plus" /> Add keyfile</button>
     </div>
     {#if showNew}
-      <form class="mb-4 grid gap-3 rounded-xl border border-neutral-700/50 bg-neutral-900/40 p-4 md:grid-cols-[1fr_180px_auto_auto]" onsubmit={create}>
+      <form class="mb-4 grid gap-3 rounded-md border border-line bg-white/[0.02] p-4 md:grid-cols-[1fr_180px_auto_auto]" onsubmit={create}>
         <input class="input" bind:value={label} placeholder="Name" />
         <select class="input" bind:value={size}><option value={64}>64 bytes (standard)</option><option value={256}>256 bytes</option><option value={1024}>1 KB</option></select>
         <button class="btn btn-primary" disabled={!label}>Generate</button>
@@ -100,9 +100,9 @@
           <button class="btn btn-sm btn-ghost text-rose-300" title="Delete" onclick={() => del(o)}><Icon name="trash" /></button>
         </div>
       {:else}
-        <p class="py-6 text-center text-sm text-neutral-500">{locked ? 'Unlock the ESP Crypt to see your keyfiles.' : 'No keyfiles yet. Creating a vault adds one automatically.'}</p>
+        <p class="py-6 text-center text-sm text-neutral-500">{locked ? 'Unlock the espcrypt to see your keyfiles.' : 'No keyfiles yet. Creating a vault adds one automatically.'}</p>
       {/each}
     </div>
-    {#if locked}<p class="hint mt-3">Unlock the ESP Crypt to add or export keyfiles.</p>{/if}
+    {#if locked}<p class="hint mt-3">Unlock the espcrypt to add or export keyfiles.</p>{/if}
   </section>
 {/if}
