@@ -50,7 +50,7 @@ func (a *App) secondVault() *vaultDeviceConnection {
 func (a *App) requireSecondVault() (*vaultDeviceConnection, error) {
 	second := a.secondVault()
 	if second == nil {
-		return nil, errors.New(vault.ErrDeviceMissing + ": 2-ESP mode needs a second ESP Crypt; connect and unlock another chip too")
+		return nil, errors.New(vault.ErrDeviceMissing + ": 2-ESP mode needs a second espcrypt; connect and unlock another chip too")
 	}
 	st, err := second.Device.Status()
 	if err != nil {
@@ -64,7 +64,7 @@ func (a *App) requireSecondVault() (*vaultDeviceConnection, error) {
 
 func (a *App) SetKeyMode(mode int) error {
 	if mode != 1 && mode != 2 {
-		return errors.New("choose 1 or 2 ESP Crypts")
+		return errors.New("choose 1 or 2 espcrypts")
 	}
 	a.mu.Lock()
 	a.settings.KeyMode = mode
@@ -73,9 +73,9 @@ func (a *App) SetKeyMode(mode int) error {
 		return err
 	}
 	if mode == 2 {
-		a.logf("info", "2-ESP mode on: new vaults and SSH keys need two ESP Crypts")
+		a.logf("info", "2-ESP mode on: new vaults and SSH keys need two espcrypts")
 	} else {
-		a.logf("info", "1-ESP mode: new vaults and SSH keys use only the active ESP Crypt")
+		a.logf("info", "1-ESP mode: new vaults and SSH keys use only the active espcrypt")
 	}
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	return nil
@@ -87,11 +87,11 @@ func (a *App) SetSecondVaultDevice(id string) error {
 	a.mu.Lock()
 	if id != "" && a.vaultdevs[id] == nil {
 		a.mu.Unlock()
-		return errors.New("select a connected ESP Crypt")
+		return errors.New("select a connected espcrypt")
 	}
 	if id != "" && id == a.activeVaultID {
 		a.mu.Unlock()
-		return errors.New("the second chip must be a different ESP Crypt than the active one")
+		return errors.New("the second chip must be a different espcrypt than the active one")
 	}
 	old := a.secondVaultLocked()
 	a.mu.Unlock()
@@ -116,7 +116,7 @@ func (a *App) UnlockVaultDevice(id, pin string) error {
 	entry := a.vaultdevs[id]
 	a.mu.Unlock()
 	if entry == nil {
-		return errors.New("that ESP Crypt is no longer connected")
+		return errors.New("that espcrypt is no longer connected")
 	}
 	if err := entry.Device.Unlock(pin); err != nil {
 		a.logf("error", "Unlock of %s failed: %v", entry.Info.Label, err)
@@ -209,7 +209,7 @@ func (a *App) resolveSecondDevice(r *vault.CreateRequest) error {
 	}
 	r.SecondDevice = second.Info.serialKey()
 	if r.SecondDevice == "" {
-		return errors.New("the second ESP Crypt reports no serial number; update its firmware")
+		return errors.New("the second espcrypt reports no serial number; update its firmware")
 	}
 	return nil
 }
