@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="docs/banner.png" alt="ESP Crypt" width="100%">
+  <img src="docs/banner.png" alt="espcrypt" width="100%">
 </p>
 
-# ESP Crypt
+# espcrypt
 
-ESP Crypt turns a cheap ESP32 board into a hardware key for your computer:
+espcrypt turns a cheap ESP32 board into a hardware key for your computer:
 encrypted VeraCrypt vaults, SSH keys and passkeys, protected by your passphrase.
 The app installs the firmware on the board for you and keeps itself up to date.
 
 <p align="center">
-  <img src="docs/devices.jpg" alt="ESP32 boards in 3D-printed cases with the ESP Crypt logo" width="640">
+  <img src="docs/devices.jpg" alt="ESP32 boards in 3D-printed cases with the espcrypt logo" width="640">
 </p>
 
 ## Download
@@ -34,29 +34,37 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 - **Vaults:** VeraCrypt containers that only open while your board is plugged
   in and unlocked. Unplug the board and they lock.
 - **SSH keys:** made on the board and used for ssh, git and VS Code Remote. The
-  private key never leaves the board.
-- **Passkeys:** an ESP32-S3 also works as a security key for passkeys and
-  two-factor login.
+  private key never leaves the board. Works with both firmwares.
+- **Passkeys:** an ESP32-S3 with the `espcrypt` firmware also works as a
+  security key for passkeys and two-factor login.
 - **Backup board:** keep a second board as a mirror, over USB or Wi-Fi, so
   losing one board loses nothing.
 - **Command line:** `espcrypt status`, `unlock`, `open`, `close`, `sync` and
   more.
 
-## Supported boards
+## Firmware and boards
 
-| Board | Vaults and SSH | Passkeys |
-| --- | --- | --- |
-| Waveshare ESP32-S3-Zero | ✓ | ✓ |
-| Seeed XIAO ESP32-S3 | ✓ | ✓ |
-| ESP32-C3 SuperMini | ✓ | – |
-| ESP32-C6 SuperMini | ✓ | – |
+| Board | Firmware | Vaults and SSH | Passkeys |
+| --- | --- | --- | --- |
+| espcrypt HID (preassembled) | `espcrypt` | ✓ | ✓ |
+| espcrypt HID Lite (preassembled) | `espcrypt lite` | ✓ | – |
+| Waveshare ESP32-S3-Zero | `espcrypt` | ✓ | ✓ |
+| Seeed XIAO ESP32-S3 | `espcrypt` | ✓ | ✓ |
+| ESP32-C3 SuperMini | `espcrypt lite` | ✓ | – |
+| ESP32-C6 SuperMini | `espcrypt lite` | ✓ | – |
+
+`espcrypt lite` never asks for a button press, so it also works in closed cases
+without a reachable BOOT button. The app restarts a board into its firmware
+after every ROM action (Identify, install, update), and it refuses firmware
+images that the bootloader could not start.
 
 ## Getting started
 
-1. Install and open ESP Crypt.
-2. Plug in a board and open the **ESP32** page.
-3. Pick a firmware (`espcrypt` or `espcrypt lite`) and click **Install**.
-4. Choose a long passphrase.
+1. Install and open espcrypt.
+2. Plug in a board and open the **Firmware** page.
+3. Pick a firmware (`espcrypt` on an ESP32-S3, `espcrypt lite` on a C3 or C6)
+   and click **Install**. A preassembled espcrypt HID already has it.
+4. Follow the steps on the **Overview** page and choose a long passphrase.
 
 There is no way to recover a forgotten passphrase. Set up a backup board or a
 backup file early.
