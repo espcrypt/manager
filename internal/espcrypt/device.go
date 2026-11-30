@@ -118,6 +118,9 @@ type DeviceStatus struct {
 	ClockSet  bool   `json:"clockSet"`
 	LastCrash string `json:"lastCrash"`
 	TOTP      bool   `json:"totp"`
+	// SSH is reported by firmware that has SSH keys built in (espcrypt lite
+	// from 0.1.14 on); the full espcrypt firmware always has them.
+	SSH bool `json:"ssh"`
 
 	Via   string       `json:"via"`
 	Radio *RadioStatus `json:"radio,omitempty"`
@@ -294,14 +297,14 @@ func exchange(p serial.Port, q request, dst any) error {
 			line := bytes.TrimSpace(pending[:end])
 			pending = pending[end+1:]
 			if len(line) > maxResponse {
-				return errors.New("ESP Crypt response is too large")
+				return errors.New("espcrypt response is too large")
 			}
 			if done, err := matchResponse(line, q, dst); done {
 				return err
 			}
 		}
 		if len(pending) > maxResponse {
-			return errors.New("ESP Crypt response is too large")
+			return errors.New("espcrypt response is too large")
 		}
 		if err != nil {
 			if ne, ok := err.(interface{ Timeout() bool }); ok && ne.Timeout() {
@@ -340,7 +343,7 @@ func matchResponse(line []byte, q request, dst any) (bool, error) {
 			r.Error = "device rejected the command"
 		}
 		if r.Error == "locked" {
-			r.Error = "VAULT_LOCKED: unlock your ESP Crypt with its PIN"
+			r.Error = "VAULT_LOCKED: unlock your espcrypt with its PIN"
 		}
 		return true, deviceError{errors.New(r.Error)}
 	}
@@ -387,7 +390,7 @@ func (d *Device) callRemoteLocked(q request, dst any) error {
 				return fmt.Errorf("reading ESP32 response over %s failed: %w", d.Link.Transport(), err)
 			}
 			if len(line) > maxResponse {
-				return errors.New("ESP Crypt response is too large")
+				return errors.New("espcrypt response is too large")
 			}
 			if done, err := matchResponse(line, q, dst); done {
 				return err
@@ -649,7 +652,7 @@ func (d *Device) ExportContainer() ([]byte, uint32, error) {
 		}
 		b, err := base64.StdEncoding.DecodeString(chunk.Data)
 		if err != nil || chunk.Offset != off || (len(b) == 0 && off < chunk.Total) {
-			return nil, 0, errors.New("invalid backup data from the ESP Crypt")
+			return nil, 0, errors.New("invalid backup data from the espcrypt")
 		}
 		out = append(out, b...)
 		off += len(b)
