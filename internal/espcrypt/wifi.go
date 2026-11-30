@@ -106,7 +106,7 @@ func (t *tcpConn) ReadLine(timeout time.Duration) ([]byte, error) {
 		}
 		line = append(line, part...)
 		if len(line) > maxResponse {
-			return nil, errors.New("ESP Crypt response is too large")
+			return nil, errors.New("espcrypt response is too large")
 		}
 		if !isPrefix {
 			return line, nil
