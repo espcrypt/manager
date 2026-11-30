@@ -37,7 +37,7 @@ func loadSettings() (map[string]json.RawMessage, mirrorCfg, map[string]pairing, 
 	pairs := map[string]pairing{}
 	b, err := os.ReadFile(settingsPath())
 	if err != nil {
-		return nil, c, nil, errors.New("no ESP Crypt settings yet: set up the mirror in the app first")
+		return nil, c, nil, errors.New("no espcrypt settings yet: set up the mirror in the app first")
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return nil, c, nil, err
