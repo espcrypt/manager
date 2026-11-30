@@ -61,7 +61,7 @@ func (a *App) activeVault() (*vaultDeviceConnection, error) {
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
 	if entry == nil {
-		return nil, errors.New("select a connected custom ESP Crypt")
+		return nil, errors.New("select a connected custom espcrypt")
 	}
 	return entry, nil
 }
@@ -200,8 +200,8 @@ func (b agentBackend) Approve(comment string, pub ssh.PublicKey) error {
 	if a.twoKeyMode() {
 		second := a.secondVault()
 		if second == nil {
-			a.logf("warn", "SSH signature with %s refused: 2-ESP mode needs a second ESP Crypt connected", comment)
-			return errors.New("2-ESP mode: connect the second ESP Crypt")
+			a.logf("warn", "SSH signature with %s refused: 2-ESP mode needs a second espcrypt connected", comment)
+			return errors.New("2-ESP mode: connect the second espcrypt")
 		}
 		if err := a.waitUnlocked(second, comment, false); err != nil {
 			return err
@@ -260,9 +260,9 @@ func (a *App) SetSSHConfig(enable bool) error {
 		return err
 	}
 	if enable {
-		a.logf("info", "~/.ssh/config now uses the ESP Crypt agent (backup: config.espcrypt.bak)")
+		a.logf("info", "~/.ssh/config now uses the espcrypt agent (backup: config.espcrypt.bak)")
 	} else {
-		a.logf("info", "ESP Crypt agent removed from ~/.ssh/config")
+		a.logf("info", "espcrypt agent removed from ~/.ssh/config")
 	}
 	return nil
 }
@@ -295,7 +295,7 @@ func (a *App) sshDevice(deviceID string) (*vaultDeviceConnection, error) {
 	entry := a.vaultdevs[deviceID]
 	a.mu.Unlock()
 	if entry == nil {
-		return nil, errors.New("that ESP Crypt is no longer connected")
+		return nil, errors.New("that espcrypt is no longer connected")
 	}
 	return entry, nil
 }
@@ -319,7 +319,7 @@ func (a *App) GenerateSSHKey(label string) (SSHKeyView, error) {
 	var second *vaultDeviceConnection
 	if a.twoKeyMode() {
 		if st, err := entry.Device.Status(); err != nil || !st.Unlocked {
-			return SSHKeyView{}, errors.New("VAULT_LOCKED: unlock your ESP Crypt with its passphrase")
+			return SSHKeyView{}, errors.New("VAULT_LOCKED: unlock your espcrypt with its passphrase")
 		}
 		if second, err = a.requireSecondVault(); err != nil {
 			return SSHKeyView{}, err
