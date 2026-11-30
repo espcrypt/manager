@@ -26,7 +26,7 @@ func main() {
 	}
 
 	err := wails.Run(&options.App{
-		Title:     "ESP Crypt",
+		Title:     "espcrypt",
 		Width:     1280,
 		Height:    820,
 		MinWidth:  980,
@@ -35,7 +35,7 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
-		BackgroundColour: &options.RGBA{R: 26, G: 26, B: 26, A: 1},
+		BackgroundColour: &options.RGBA{R: 13, G: 13, B: 16, A: 1},
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
 
