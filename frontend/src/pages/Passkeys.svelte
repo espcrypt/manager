@@ -90,14 +90,14 @@
     <div class="mb-4 grid h-16 w-16 place-items-center rounded-3xl bg-violet-500/10 text-violet-300"><Icon name="key" class="h-8 w-8" /></div>
     <div class="text-lg font-semibold">No ESP32 security key connected</div>
     <p class="mt-2 max-w-lg text-sm text-neutral-400">Passkeys are part of espcrypt firmware on an ESP32-S3 (for example an ESP32-S3-Zero or XIAO ESP32-S3). The same board also provides the Vault, SSH keys and security features.</p>
-    <button class="btn btn-primary mt-5" onclick={() => { app.flashFirmware = 'espcrypt'; app.page = 'esp32' }}><Icon name="bolt" /> Install espcrypt</button>
+    <button class="btn btn-primary mt-6" onclick={() => { app.flashFirmware = 'espcrypt'; app.page = 'esp32' }}><Icon name="bolt" /> Install espcrypt</button>
   </section>
 {:else}
-  <section class="card mb-5">
+  <section class="card mb-6">
     <div class="flex flex-wrap items-center gap-4">
       <div class="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-violet-500/15 text-violet-300"><Icon name="key" class="h-6 w-6" /></div>
       <div class="min-w-56 flex-1">
-        <div class="font-medium">{dev?.error ? `Security key on ${port}` : `ESP32-S3 security key · ${fmtId(dev)}${st.combined ? ' · also an ESP Crypt' : ''}`}</div>
+        <div class="font-medium">{dev?.error ? `Security key on ${port}` : `ESP32-S3 security key · ${fmtId(dev)}${st.combined ? ' · also an espcrypt' : ''}`}</div>
         <div class="text-xs text-neutral-400">
           {#if dev?.error}<span class="text-amber-300">{dev.error}</span>{:else}{st.combined ? 'espcrypt' : `legacy Passkey firmware ${st.version}`} · {port} · {st.credentials} of {st.maxCredentials} passkeys · PIN {st.pinSet ? `set (${st.pinRetries} tries left)` : 'not set'}{/if}
         </div>
@@ -114,12 +114,12 @@
 
   {#if st && !dev.error}
     {#if st.combined && !st.ready}
-      <div class="callout callout-warn mb-5" role="alert">
+      <div class="callout callout-warn mb-6" role="alert">
         <div class="font-medium">The authenticator has not initialized</div>
         <div class="mt-1 text-sm">The board is visible over USB, but its passkey store did not start. Reconnect the board and check Activity log for a passkey initialization error before trying to register it with a site.</div>
       </div>
     {/if}
-    <div class="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+    <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
       <section class="card min-w-0">
         <div class="card-title"><Icon name="key" /> Passkeys on this key</div>
         <div class="divide-y divide-neutral-700/50">
@@ -139,7 +139,7 @@
         <p class="hint mt-3">Only passkeys (discoverable credentials) are listed. Keys used as a second factor next to a password are not stored on the key and work without being listed.</p>
       </section>
 
-      <aside class="space-y-5">
+      <aside class="space-y-6">
         <form class="card space-y-3" onsubmit={savePIN}>
           <div class="card-title"><Icon name="shield" /> {st.pinSet ? 'Change PIN' : 'Set a PIN'}</div>
           <p class="text-xs text-neutral-400">{st.pinSet ? 'Sites and Windows ask for this PIN before using the key.' : 'Passkeys need a PIN: Windows and most sites ask for one. Without a PIN, anyone with the key and a button press can sign in.'}</p>
