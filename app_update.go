@@ -124,7 +124,7 @@ func (a *App) updateLoop() {
 	for {
 		if !a.GetSettings().NoAutoUpdate {
 			if info, err := a.CheckForUpdate(); err == nil && info.Available {
-				a.logf("info", "[Update] ESP Crypt %s is available (this is %s)", info.Latest, info.Current)
+				a.logf("info", "[Update] espcrypt %s is available (this is %s)", info.Latest, info.Current)
 				if a.ctx != nil {
 					wruntime.EventsEmit(a.ctx, "update:available", info)
 				}
@@ -149,7 +149,7 @@ func (a *App) InstallUpdate() error {
 		return err
 	}
 	if !info.Available {
-		return errors.New("ESP Crypt is up to date")
+		return errors.New("espcrypt is up to date")
 	}
 	dir, err := os.MkdirTemp("", "espcrypt-update-")
 	if err != nil {
@@ -201,7 +201,7 @@ func (a *App) download(info UpdateInfo, path string) error {
 				return err
 			}
 			done += int64(n)
-			a.progress("update", int(done), int(total), "Downloading ESP Crypt "+info.Latest+"…")
+			a.progress("update", int(done), int(total), "Downloading espcrypt "+info.Latest+"…")
 		}
 		if rerr == io.EOF {
 			break
@@ -289,7 +289,7 @@ func (a *App) reportUpdateResult() {
 	r := strings.TrimSpace(string(b))
 	switch {
 	case r == "exit 0":
-		a.logf("info", "[Update] ESP Crypt %s was installed", appVersion)
+		a.logf("info", "[Update] espcrypt %s was installed", appVersion)
 	case strings.HasPrefix(r, "error "):
 		a.logf("error", "[Update] The installer did not run: %s", strings.TrimPrefix(r, "error "))
 	default:
