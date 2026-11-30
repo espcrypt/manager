@@ -54,7 +54,7 @@ func (a *App) TestNotification() error {
 	if a.NotificationsStatus() != "allowed" {
 		return fmt.Errorf("notifications are %s — allow them in your system settings", a.NotificationsStatus())
 	}
-	a.notifyForce("ESP Crypt connected", "Click to manage your encrypted vaults.", "dashboard")
+	a.notifyForce("espcrypt connected", "Click to manage your encrypted vaults.", "dashboard")
 	return nil
 }
 
@@ -87,10 +87,10 @@ func (a *App) QuitApp() {
 
 func (a *App) appMenu() *menu.Menu {
 	m := menu.NewMenu()
-	app := m.AddSubmenu("ESP Crypt")
+	app := m.AddSubmenu("espcrypt")
 	app.AddText("Show window", keys.CmdOrCtrl("0"), func(*menu.CallbackData) { a.ShowWindow("") })
 	app.AddSeparator()
-	app.AddText("Quit ESP Crypt", keys.CmdOrCtrl("q"), func(*menu.CallbackData) { a.QuitApp() })
+	app.AddText("Quit espcrypt", keys.CmdOrCtrl("q"), func(*menu.CallbackData) { a.QuitApp() })
 	m.Append(menu.EditMenu())
 	m.Append(menu.WindowMenu())
 	return m
