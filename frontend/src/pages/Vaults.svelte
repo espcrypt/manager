@@ -66,7 +66,7 @@
       if (pw === null) return
     }
     busyId = v.id
-    await withVaultPIN(() => Go.UnlockVault(v.id, pw), `${v.name} is unlocked`, `Unlock your ESP Crypt to open ${v.name}.`).catch(() => {})
+    await withVaultPIN(() => Go.UnlockVault(v.id, pw), `${v.name} is unlocked`, `Unlock your espcrypt to open ${v.name}.`).catch(() => {})
     busyId = ''
     load()
   }
@@ -96,7 +96,7 @@
       encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat,
       keyCount: twoKey ? 2 : 1, secondDevice: twoKey ? secondId : '' }
     busyId = 'create'
-    const r = await withVaultPIN(() => Go.CreateVault(req), `Vault "${form.name}" created and unlocked`, twoKey ? 'Unlock your active ESP Crypt to create the first keyfile.' : 'Unlock your ESP Crypt to create the vault keyfile.').catch(() => {})
+    const r = await withVaultPIN(() => Go.CreateVault(req), `Vault "${form.name}" created and unlocked`, twoKey ? 'Unlock your active espcrypt to create the first keyfile.' : 'Unlock your espcrypt to create the vault keyfile.').catch(() => {})
     busyId = ''
     if (r) showCreate = false
     load()
@@ -115,13 +115,13 @@
   }
   async function tryOpen(path, pw, keyfileId) {
     busyId = 'open'
-    const r = await withVaultPIN(() => Go.OpenVaultFile(path, pw, keyfileId, !!pw), null, 'Unlock your ESP Crypt to open the vault.').catch(() => undefined)
+    const r = await withVaultPIN(() => Go.OpenVaultFile(path, pw, keyfileId, !!pw), null, 'Unlock your espcrypt to open the vault.').catch(() => undefined)
     busyId = ''
     load()
     if (r?.choices?.length) { chooser = { path, pw, choices: r.choices, pick: r.choices[0].id }; return }
     if (r?.vault) { toast(`${r.vault.name} is unlocked`); return }
     if (!pw && app.status.pin?.verified) {
-      const again = await promptText('Does this vault have a password?', '', 'It could not be opened with the ESP Crypt keyfile alone. Enter its password to try again.', { secret: true, confirmText: 'Unlock' })
+      const again = await promptText('Does this vault have a password?', '', 'It could not be opened with the espcrypt keyfile alone. Enter its password to try again.', { secret: true, confirmText: 'Unlock' })
       if (again) await tryOpen(path, again, keyfileId)
     }
   }
@@ -132,7 +132,7 @@
   }
   async function forget(v) {
     if (!(await ask({ title: `Remove ${v.name} from the list?`, confirmText: 'Remove from list',
-      message: 'The vault file and its keyfile on the ESP Crypt are kept. You can add it again later with "Add existing".' }))) return
+      message: 'The vault file and its keyfile on the espcrypt are kept. You can add it again later with "Add existing".' }))) return
     await run(() => Go.ForgetVault(v.id), 'Removed from list')
     load()
   }
@@ -142,7 +142,7 @@
       old = await promptText('Current password', '', `Enter the current password of ${v.name}.`, { secret: true, confirmText: 'Next' })
       if (old === null) return
     }
-    const nw = await promptText(v.hasPassword ? 'New password' : 'Add a password', '', 'Leave empty to remove the password (the ESP Crypt keyfile still protects the vault).', { secret: true, confirmText: 'Next' })
+    const nw = await promptText(v.hasPassword ? 'New password' : 'Add a password', '', 'Leave empty to remove the password (the espcrypt keyfile still protects the vault).', { secret: true, confirmText: 'Next' })
     if (nw === null) return
     if (nw) {
       const again = await promptText('Repeat new password', '', '', { secret: true, confirmText: 'Change password' })
@@ -168,7 +168,7 @@
   <div class="card text-sm text-neutral-400">Loading…</div>
 {:else}
   {#if !info.installed}
-    <div class="card mb-5 flex items-center gap-5">
+    <div class="card mb-6 flex items-center gap-6">
       <div class="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-neutral-700/60"><Icon name="download" class="h-6 w-6" /></div>
       <div class="flex-1">
         <div class="font-medium">{info.broken ? 'Repair the vault engine' : 'One-time setup: install the vault engine'}</div>
@@ -178,7 +178,7 @@
       <button class="btn btn-primary" disabled={installing} onclick={install}>{installing ? 'Installing…' : info.broken ? 'Repair' : 'Install'}</button>
     </div>
   {:else if info.fuse === 'macfuse'}
-    <div class="callout callout-warn mb-5 flex items-center gap-4">
+    <div class="callout callout-warn mb-6 flex items-center gap-4">
       <Icon name="disk" class="h-5 w-5 shrink-0" />
       <div class="flex-1 text-sm">Your VeraCrypt uses macFUSE. A wrong password then makes macOS show "VeraCrypt quit unexpectedly" (harmless). The FUSE-T edition doesn't have this problem.</div>
       <button class="btn btn-sm" disabled={installing} onclick={install}>{installing ? 'Installing…' : 'Switch to FUSE-T'}</button>
@@ -186,22 +186,22 @@
   {/if}
 
   {#if !st.connected}
-    <div class="callout callout-info mb-5 flex items-center gap-4">
+    <div class="callout callout-info mb-6 flex items-center gap-4">
       <Icon name="usb" class="h-5 w-5 shrink-0" />
-      <div class="flex-1"><span class="font-medium">Connect your custom ESP Crypt.</span> Vaults can only be created or unlocked while the custom firmware is connected.</div>
+      <div class="flex-1"><span class="font-medium">Connect your custom espcrypt.</span> Vaults can only be created or unlocked while the custom firmware is connected.</div>
       <button class="btn btn-sm" onclick={() => (app.page = 'dashboard')}>Setup</button>
     </div>
   {:else if st.pin?.notInitialized}
-    <div class="callout callout-warn mb-5 flex items-center gap-4">
+    <div class="callout callout-warn mb-6 flex items-center gap-4">
       <Icon name="shield" class="h-5 w-5 shrink-0" />
       <div class="flex-1"><span class="font-medium">Vault storage or passphrase is not set up yet.</span> Finish the steps on the Security page first.</div>
       <button class="btn btn-sm btn-primary" onclick={() => (app.page = 'security')}>Set up passphrase</button>
     </div>
   {:else if !st.pin?.verified}
-    <form class="card mb-5 flex flex-wrap items-center gap-4" onsubmit={unlockDevice}>
+    <form class="card mb-6 flex flex-wrap items-center gap-4" onsubmit={unlockDevice}>
       <div class="grid h-10 w-10 place-items-center rounded-xl bg-amber-500/15 text-amber-300"><Icon name="lock" class="h-5 w-5" /></div>
       <div class="min-w-48 flex-1">
-        <div class="font-medium">Your ESP Crypt is locked</div>
+        <div class="font-medium">Your espcrypt is locked</div>
         <div class="text-xs text-neutral-400">Enter your Vault passphrase to use your vaults.{st.pin?.retries >= 0 ? ` ${st.pin.retries} attempts left.` : ''}</div>
       </div>
       <input class="input w-60" type="password" placeholder="Vault passphrase" bind:value={pin} autocomplete="off" />
@@ -221,7 +221,7 @@
       <div class="mb-4 grid h-16 w-16 place-items-center rounded-3xl bg-violet-500/10 text-violet-300"><Icon name="lock" class="h-8 w-8" /></div>
       <div class="text-lg font-semibold">Create your first vault</div>
       <p class="mt-2 max-w-md text-sm text-neutral-400">A vault is an encrypted drive. Its keyfile is stored in the ESP32's passphrase-encrypted container, so the vault opens only while your device is connected and unlocked.</p>
-      <button class="btn btn-primary mt-5" disabled={!info.installed || !st.connected || st.pin?.notInitialized} onclick={openCreate}><Icon name="plus" /> New vault</button>
+      <button class="btn btn-primary mt-6" disabled={!info.installed || !st.connected || st.pin?.notInitialized} onclick={openCreate}><Icon name="plus" /> New vault</button>
     </div>
   {:else}
     <div class="card overflow-hidden p-0">
@@ -280,16 +280,16 @@
             {#if form.size === 0}<input class="input w-32" type="number" min="5" bind:value={form.customSize} /><span class="self-center text-sm text-neutral-400">MB</span>{/if}
           </div>
         </div>
-        <div class="rounded-xl border border-neutral-700/50 bg-neutral-900/40 p-4">
+        <div class="rounded-md border border-line bg-white/[0.02] p-4">
           <div class="flex items-start gap-3">
             <Icon name="shield" class="mt-0.5 h-5 w-5 text-violet-300" />
             {#if twoKey}
-              <div class="text-sm"><span class="font-medium">Protected by two ESP Crypts.</span> <span class="text-neutral-400">Each chip generates its own keyfile. The vault opens only while both chips are connected and unlocked, and locks when either one is locked or unplugged.</span></div>
+              <div class="text-sm"><span class="font-medium">Protected by two espcrypts.</span> <span class="text-neutral-400">Each chip generates its own keyfile. The vault opens only while both chips are connected and unlocked, and locks when either one is locked or unplugged.</span></div>
             {:else}
-              <div class="text-sm"><span class="font-medium">Protected by your ESP Crypt.</span> <span class="text-neutral-400">A unique keyfile is generated in the passphrase-encrypted device container. The vault can't be opened without the connected device and its passphrase.</span></div>
+              <div class="text-sm"><span class="font-medium">Protected by your espcrypt.</span> <span class="text-neutral-400">A unique keyfile is generated in the passphrase-encrypted device container. The vault can't be opened without the connected device and its passphrase.</span></div>
             {/if}
           </div>
-          <label class="check mt-3"><input type="checkbox" bind:checked={twoKey} /> Require two ESP Crypts (2-ESP mode)</label>
+          <label class="check mt-3"><input type="checkbox" bind:checked={twoKey} /> Require two espcrypts (2-ESP mode)</label>
           {#if twoKey}
             <div class="mt-3 space-y-2 rounded-lg border border-neutral-700/50 p-3 text-sm">
               <div class="flex flex-wrap items-center justify-between gap-3"><span class="text-neutral-400">Key 1</span><span>{app.devices.find((d) => d.active) ? shortLabel(app.devices.find((d) => d.active)) : 'no active chip'} <span class="text-neutral-500">(active)</span></span></div>
@@ -300,7 +300,7 @@
                     {#each otherDevices as d (d.id)}<option value={d.id}>{shortLabel(d)}{d.unlocked ? '' : ' · locked'}</option>{/each}
                   </select>
                 {:else}
-                  <span class="text-amber-300">Connect a second ESP Crypt</span>
+                  <span class="text-amber-300">Connect a second espcrypt</span>
                 {/if}
               </div>
               {#if secondDev && !secondDev.unlocked}<p class="hint">You'll be asked for the passphrase of {shortLabel(secondDev)} when you create the vault.</p>{/if}
@@ -345,7 +345,7 @@
   <div class="fixed inset-0 z-30 grid place-items-center bg-black/60 p-6 backdrop-blur-sm">
     <form class="card w-[30rem]" onsubmit={(e) => { e.preventDefault(); const c = chooser; chooser = null; tryOpen(c.path, c.pw, +c.pick) }}>
       <div class="card-title">Which keyfile belongs to this vault?</div>
-      <p class="hint mb-4">Your ESP Crypt holds several keyfiles and the app could not tell which one opens <span class="text-neutral-200">{chooser.path.split(/[\\/]/).pop()}</span>.</p>
+      <p class="hint mb-4">Your espcrypt holds several keyfiles and the app could not tell which one opens <span class="text-neutral-200">{chooser.path.split(/[\\/]/).pop()}</span>.</p>
       <div class="space-y-1.5">
         {#each chooser.choices as c}
           <label class="check rounded-lg border border-neutral-700/50 px-3 py-2"><input type="radio" name="kf" value={c.id} bind:group={chooser.pick} /> {c.label}</label>
