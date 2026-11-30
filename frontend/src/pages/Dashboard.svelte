@@ -39,16 +39,16 @@
   }
 </script>
 
-<section class="card mb-5">
+<section class="card mb-6">
   <div class="mb-1 flex flex-wrap items-center justify-between">
     <div class="card-title mb-0"><Icon name="check" /> Getting started</div>
     <span class="text-xs text-neutral-400">{doneCount} of {steps.length} done</span>
   </div>
-  <div class="mb-4 h-1.5 overflow-hidden rounded-full bg-neutral-700/60"><div class="h-full bg-violet-500 transition-all" style="width:{(doneCount / steps.length) * 100}%"></div></div>
-  <div class="grid gap-2 lg:grid-cols-2">
+  <div class="mb-5 h-1 overflow-hidden rounded-full bg-white/[0.07]"><div class="h-full bg-violet-500 transition-all" style="width:{(doneCount / steps.length) * 100}%"></div></div>
+  <div class="grid gap-3 lg:grid-cols-2">
     {#each steps as s, i}
-      <div class="step {i === next ? 'border-violet-500/40 bg-violet-500/5' : ''}">
-        <div class="step-num {s.done ? 'bg-violet-500 text-neutral-950' : i === next ? 'bg-neutral-200 text-neutral-900' : 'bg-neutral-700 text-neutral-300'}">
+      <div class="step {i === next ? 'border-violet-500/50 bg-violet-500/[0.06]' : ''}">
+        <div class="step-num {s.done ? 'bg-violet-500/20 text-violet-300' : i === next ? 'bg-violet-500 text-white' : 'bg-white/[0.06] text-neutral-400'}">
           {#if s.done}<Icon name="check" class="h-4 w-4" />{:else}{i + 1}{/if}
         </div>
         <div class="min-w-0 flex-1">
@@ -63,9 +63,9 @@
   </div>
 </section>
 
-<div class="grid gap-5 xl:grid-cols-2">
+<div class="grid gap-6 xl:grid-cols-2">
   <section class="card">
-    <div class="card-title"><Icon name="chip" /> Custom ESP Crypt</div>
+    <div class="card-title"><Icon name="chip" /> Custom espcrypt</div>
     {#if st.connected}
       <dl class="kv">
         <dt>Device</dt><dd>{st.serial || st.deviceType}</dd>
@@ -76,7 +76,7 @@
         <dt>Vault passphrase</dt><dd class="font-sans">{st.pin?.text || 'unknown'}</dd>
         <dt>Serial port</dt><dd class="text-xs">{st.port}</dd>
       </dl>
-      <button class="btn btn-sm mt-5" onclick={() => run(async () => { await Go.Disconnect(); await refreshStatus() })}>Disconnect</button>
+      <button class="btn btn-sm mt-6" onclick={() => run(async () => { await Go.Disconnect(); await refreshStatus() })}>Disconnect</button>
       <button class="btn btn-sm mt-2" onclick={() => (app.page = 'esp32')}>Connect or flash another board</button>
     {:else}
       <p class="mb-4 text-sm text-neutral-400">Connect the custom firmware here. A board in ROM download mode must be flashed from the ESP32 page first.</p>
@@ -96,10 +96,10 @@
     <div class="grid grid-cols-2 gap-2">
       <button class="btn justify-start" onclick={() => (app.page = 'vaults')}><Icon name="lock" /> {vaults.length} vault(s)</button>
       <button class="btn justify-start" onclick={() => (app.page = 'keyfiles')}><Icon name="file" /> VeraCrypt keyfiles</button>
-      {#if st.firmware === 'espcrypt' || st.passkey}<button class="btn justify-start" onclick={() => (app.page = 'ssh')}><Icon name="terminal" /> SSH keys</button>{/if}
+      {#if st.ssh || st.firmware === 'espcrypt' || st.passkey}<button class="btn justify-start" onclick={() => (app.page = 'ssh')}><Icon name="terminal" /> SSH keys</button>{/if}
       <button class="btn justify-start" onclick={() => (app.page = 'security')}><Icon name="shield" /> Passphrase & security</button>
       <button class="btn justify-start" onclick={() => (app.page = 'esp32')}><Icon name="chip" /> Firmware & device</button>
     </div>
-    <p class="hint mt-4">{#if st.firmware === 'espcrypt' || st.passkey}espcrypt stores VeraCrypt keyfiles and SSH keys in a passphrase-encrypted container. SSH private keys are generated on the chip and never leave it.{:else}espcrypt lite stores VeraCrypt keyfiles in a passphrase-encrypted container.{/if}</p>
+    <p class="hint mt-4">{#if st.ssh || st.firmware === 'espcrypt' || st.passkey}{st.firmware || 'espcrypt'} stores VeraCrypt keyfiles and SSH keys in a passphrase-encrypted container. SSH private keys are generated on the chip and never leave it.{:else}{st.firmware || 'espcrypt'} stores VeraCrypt keyfiles in a passphrase-encrypted container.{/if}</p>
   </section>
 </div>
