@@ -1,50 +1,102 @@
 @import "tailwindcss";
 
+/*
+ * espcrypt design tokens. The neutral ramp is a cool zinc so the grey UI and
+ * the violet accent read as one palette; the radius scale is tightened so every
+ * page gets the same, less rounded look without per-page overrides.
+ */
 @theme {
-  --font-sans: ui-sans-serif, -apple-system, "Segoe UI", Inter, system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
+  --font-sans: "IBM Plex Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+
+  --color-neutral-50: #fafafa;
+  --color-neutral-100: #f4f4f5;
+  --color-neutral-200: #e4e4e7;
+  --color-neutral-300: #d4d4d8;
+  --color-neutral-400: #a1a1aa;
+  --color-neutral-500: #71717a;
+  --color-neutral-600: #52525b;
+  --color-neutral-700: #3f3f46;
+  --color-neutral-800: #27272a;
+  --color-neutral-900: #18181b;
+  --color-neutral-950: #09090b;
+
+  --color-surface: #131317;
+  --color-surface-2: #18181d;
+  --color-base: #0d0d10;
+  --color-sidebar: #09090b;
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.12);
+
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+  --radius-xl: 7px;
+  --radius-2xl: 8px;
+  --radius-3xl: 10px;
 }
 
-html, body { background: #1a1a1a; color: #e5e5e5; user-select: none; -webkit-user-select: none; }
+html, body { background: var(--color-base); color: #e4e4e7; user-select: none; -webkit-user-select: none;
+  -webkit-font-smoothing: antialiased; }
 input, textarea, select, .selectable, pre, code { user-select: text; -webkit-user-select: text; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+code { font-family: var(--font-mono); font-size: 0.92em; }
 .kv dd, .truncate-anywhere { overflow-wrap: anywhere; }
 @layer base {
   main p, main li, main dd, main .card, main .callout, main .hint, main .font-medium, main .font-mono { overflow-wrap: break-word; word-break: break-word; }
   main .flex > *, main .grid > * { min-width: 0; }
   main select { text-overflow: ellipsis; }
+  :focus-visible { outline: 2px solid rgb(139 92 246 / 0.7); outline-offset: 2px; }
+  summary { list-style: none; }
+  summary::-webkit-details-marker { display: none; }
 }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #3a3a3a; border-radius: 8px; border: 2px solid #1a1a1a; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a2a30; border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: #3a3a42; background-clip: content-box; border: 3px solid transparent; }
 
 @layer components {
-  .card { @apply rounded-2xl border border-neutral-700/50 bg-neutral-800/60 p-5 shadow-sm shadow-black/30; }
-  .card-title { @apply mb-4 flex items-center gap-2 text-base font-semibold text-neutral-100; }
-  .btn { @apply inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border whitespace-nowrap border-neutral-600/70 bg-neutral-700/70 px-3.5 py-2 text-sm font-medium text-neutral-100 transition hover:bg-neutral-600 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40; }
-  .btn-sm { @apply h-8 px-2.5 py-1 text-xs; }
-  .btn-primary { @apply border-violet-500/60 bg-violet-600 text-white hover:bg-violet-500; }
-  .btn-danger { @apply border-rose-500/50 bg-rose-600/90 text-white hover:bg-rose-500; }
-  .btn-ghost { @apply border-transparent bg-transparent hover:bg-neutral-700/60; }
-  .page-intro { @apply mb-6 max-w-3xl text-sm leading-relaxed text-neutral-400; }
-  .step { @apply flex items-start gap-4 rounded-xl border border-neutral-700/50 bg-neutral-900/40 p-4; }
-  .step-num { @apply grid h-8 w-8 shrink-0 place-items-center rounded-full text-sm font-semibold; }
-  .callout { @apply rounded-xl border p-4 text-sm leading-relaxed; }
-  .callout-warn { @apply border-amber-500/30 bg-amber-500/10 text-amber-100; }
-  .callout-info { @apply border-neutral-600/60 bg-neutral-700/30 text-neutral-200; }
-  .input { @apply h-9 w-full rounded-lg border border-neutral-600/70 bg-neutral-900/80 px-3 py-2 text-sm text-neutral-100 placeholder-neutral-500 outline-none transition focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20; }
-  .input-sm { @apply h-8 py-1 text-xs; }
-  .label { @apply mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-400; }
-  .badge { @apply inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium; }
-  .badge-ok { @apply bg-violet-500/15 text-violet-300 ring-1 ring-violet-500/30; }
-  .badge-warn { @apply bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30; }
-  .badge-err { @apply bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30; }
-  .badge-muted { @apply bg-neutral-700/40 text-neutral-300 ring-1 ring-neutral-600/40; }
+  .card { @apply rounded-lg border border-line bg-surface p-6; }
+  .card-title { @apply mb-5 flex items-center gap-2.5 text-[15px] font-semibold tracking-tight text-neutral-100; }
+  .card-title > svg:first-child { @apply text-violet-400; }
+  .section-label { @apply mb-3 text-[11px] font-semibold tracking-[0.08em] text-neutral-500 uppercase; }
+
+  .btn { @apply inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md border border-line-strong bg-white/[0.05] px-3.5 text-[13px] font-medium whitespace-nowrap text-neutral-100 transition-colors hover:border-white/20 hover:bg-white/[0.09] disabled:cursor-not-allowed disabled:opacity-40; }
+  .btn-sm { @apply h-8 gap-1.5 px-2.5 text-xs; }
+  .btn-primary { @apply border-violet-500 bg-violet-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.14)] hover:border-violet-400 hover:bg-violet-500; }
+  .btn-danger { @apply border-rose-500/70 bg-rose-600 text-white hover:border-rose-400 hover:bg-rose-500; }
+  .btn-ghost { @apply border-transparent bg-transparent hover:border-transparent hover:bg-white/[0.07]; }
+
+  .page-intro { @apply max-w-3xl text-[13px] leading-relaxed text-neutral-400; }
+  .step { @apply flex items-start gap-4 rounded-md border border-line bg-white/[0.015] p-4; }
+  .step-num { @apply grid h-7 w-7 shrink-0 place-items-center rounded-md text-xs font-semibold; }
+
+  .callout { @apply rounded-md border p-4 text-[13px] leading-relaxed; }
+  .callout-warn { @apply border-amber-500/30 bg-amber-500/[0.07] text-amber-100; }
+  .callout-info { @apply border-violet-500/25 bg-violet-500/[0.06] text-neutral-200; }
+
+  .input { @apply h-9 w-full rounded-md border border-line-strong bg-base px-3 text-[13px] text-neutral-100 placeholder-neutral-500 outline-none transition-colors hover:border-white/20 focus:border-violet-500 focus:ring-3 focus:ring-violet-500/20; }
+  .input-sm { @apply h-8 text-xs; }
+  .label { @apply mb-1.5 block text-[11px] font-semibold tracking-[0.06em] text-neutral-400 uppercase; }
+
+  .badge { @apply inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-0.5 text-[11px] font-medium whitespace-nowrap; }
+  .badge-ok { @apply bg-violet-500/15 text-violet-300 ring-1 ring-violet-500/30 ring-inset; }
+  .badge-warn { @apply bg-amber-500/12 text-amber-300 ring-1 ring-amber-500/30 ring-inset; }
+  .badge-err { @apply bg-rose-500/12 text-rose-300 ring-1 ring-rose-500/30 ring-inset; }
+  .badge-muted { @apply bg-white/[0.05] text-neutral-300 ring-1 ring-white/10 ring-inset; }
+
   .hint { @apply text-xs leading-relaxed text-neutral-400; }
-  .check { @apply flex cursor-pointer items-center gap-2 text-sm text-neutral-200; }
+  .check { @apply flex cursor-pointer items-center gap-2.5 text-[13px] text-neutral-200; }
   .check input { @apply h-4 w-4 accent-violet-500; }
-  .tab { @apply rounded-lg px-3 py-1.5 text-sm text-neutral-400 hover:text-neutral-100; }
-  .tab-active { @apply bg-neutral-700 text-white; }
-  .kv { @apply grid grid-cols-[140px_1fr] gap-x-4 gap-y-2 text-sm; }
+  .tab { @apply rounded-md px-3 py-1.5 text-[13px] text-neutral-400 transition-colors hover:text-neutral-100; }
+  .tab-active { @apply bg-white/[0.08] text-white; }
+  .kv { @apply grid grid-cols-[150px_1fr] gap-x-5 gap-y-2.5 text-[13px]; }
   .kv dt { @apply text-neutral-400; }
-  .kv dd { @apply break-all font-mono text-neutral-200; }
+  .kv dd { @apply font-mono text-[12.5px] break-all text-neutral-200; }
+
+  /* Selectable option tiles (firmware choice, key mode, …). */
+  .choice { @apply rounded-md border border-line bg-white/[0.015] p-4 text-left transition-colors hover:border-white/20; }
+  .choice-on { @apply border-violet-500/70 bg-violet-500/[0.08] hover:border-violet-500/70; }
+  .icon-tile { @apply grid shrink-0 place-items-center rounded-md bg-white/[0.06] text-neutral-300; }
+  .icon-tile-accent { @apply bg-violet-500/15 text-violet-300; }
 }
