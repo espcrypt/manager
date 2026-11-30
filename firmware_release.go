@@ -44,6 +44,9 @@ type FirmwareRelease struct {
 	Size     int    `json:"size"`
 	Release  string `json:"release"`
 	OTA      bool   `json:"ota"`
+	// Bootable is false for images the ESP-IDF bootloader would refuse
+	// (no app descriptor); the app never installs those.
+	Bootable bool `json:"bootable"`
 }
 
 var fwState struct {
@@ -276,6 +279,25 @@ func releaseImage(chip, firmware, kind string) ([]byte, bool) {
 	return b, true
 }
 
+// hasAppDescriptor reports whether an app image starts its first segment with
+// the ESP-IDF app descriptor (magic 0xABCD5432). The ESP-IDF bootloader refuses
+// apps without it, so such an image would leave the board in its bootloader;
+// espcrypt lite v0.1.13 for ESP32-C3/C6 was released like that.
+func hasAppDescriptor(app []byte) bool {
+	const descOff = 24 + 8
+	return len(app) >= descOff+4 && binary.LittleEndian.Uint32(app[descOff:]) == 0xABCD5432
+}
+
+// factoryBootable is hasAppDescriptor for the app inside a merged factory image.
+func factoryBootable(img []byte) bool {
+	off := factoryAppOffset(img)
+	return len(img) > off && hasAppDescriptor(img[off:])
+}
+
+func notBootableError(what string) error {
+	return fmt.Errorf("%s has no ESP-IDF app descriptor, so the bootloader would refuse to start it and the board would stay in its bootloader. It was not installed; use a fixed firmware release", what)
+}
+
 func appDescription(app []byte) (version, built string) {
 	const descOff = 24 + 8
 	if len(app) < descOff+112 || binary.LittleEndian.Uint32(app[descOff:]) != 0xABCD5432 {
@@ -315,8 +337,9 @@ func (a *App) ListFirmwareReleases() []FirmwareRelease {
 			if !ok {
 				continue
 			}
-			_, hasOTA := releaseImage(chip, fw, "ota")
-			bf := FirmwareRelease{Firmware: fw, Chip: chip, Size: len(factory), Release: release, OTA: hasOTA}
+			ota, hasOTA := releaseImage(chip, fw, "ota")
+			bf := FirmwareRelease{Firmware: fw, Chip: chip, Size: len(factory), Release: release, OTA: hasOTA,
+				Bootable: factoryBootable(factory) && (!hasOTA || hasAppDescriptor(ota))}
 			if appOff := factoryAppOffset(factory); len(factory) > appOff {
 				bf.Version, bf.Built = appDescription(factory[appOff:])
 			}
