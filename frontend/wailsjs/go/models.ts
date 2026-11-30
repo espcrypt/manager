@@ -92,13 +92,14 @@ export namespace espcrypt {
 	    }
 	}
 	export class RadioStatus {
+	    supported: boolean;
 	    name: string;
 	    features: Record<string, boolean>;
 	    ssid: string;
 	    wifiConnected: boolean;
 	    ip: string;
 	    port: number;
-	    bleConnected: boolean;
+	    wifiActive: boolean;
 	    passkeySupported: boolean;
 	    safeMode: boolean;
 	    clients?: RadioClient[];
@@ -109,13 +110,14 @@ export namespace espcrypt {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
 	        this.name = source["name"];
 	        this.features = source["features"];
 	        this.ssid = source["ssid"];
 	        this.wifiConnected = source["wifiConnected"];
 	        this.ip = source["ip"];
 	        this.port = source["port"];
-	        this.bleConnected = source["bleConnected"];
+	        this.wifiActive = source["wifiActive"];
 	        this.passkeySupported = source["passkeySupported"];
 	        this.safeMode = source["safeMode"];
 	        this.clients = this.convertValues(source["clients"], RadioClient);
@@ -173,56 +175,6 @@ export namespace espcrypt {
 }
 
 export namespace main {
-	export class TOTPImportItem {
-	    label: string;
-	    secret: string;
-	    algorithm: string;
-	    digits: number;
-	    period: number;
-
-	    static createFrom(source: any = {}) {
-	        return new TOTPImportItem(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.label = source["label"];
-	        this.secret = source["secret"];
-	        this.algorithm = source["algorithm"];
-	        this.digits = source["digits"];
-	        this.period = source["period"];
-	    }
-	}
-
-	export class TOTPSlot {
-	    id: number;
-	    label: string;
-	    code: string;
-	    remaining: number;
-	    algorithm: string;
-	    digits: number;
-	    period: number;
-	    bootPresses: number;
-	    bootHoldMs: number;
-
-	    static createFrom(source: any = {}) {
-	        return new TOTPSlot(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.label = source["label"];
-	        this.code = source["code"];
-	        this.remaining = source["remaining"];
-	        this.algorithm = source["algorithm"];
-	        this.digits = source["digits"];
-	        this.period = source["period"];
-	        this.bootPresses = source["bootPresses"];
-	        this.bootHoldMs = source["bootHoldMs"];
-	    }
-	}
-
 	
 	export class AgentStatus {
 	    running: boolean;
@@ -240,30 +192,6 @@ export namespace main {
 	        this.socket = source["socket"];
 	        this.configPath = source["configPath"];
 	        this.configInstalled = source["configInstalled"];
-	    }
-	}
-	export class FirmwareRelease {
-	    firmware: string;
-	    chip: string;
-	    version: string;
-	    built: string;
-	    size: number;
-	    release: string;
-	    ota: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new FirmwareRelease(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.firmware = source["firmware"];
-	        this.chip = source["chip"];
-	        this.version = source["version"];
-	        this.built = source["built"];
-	        this.size = source["size"];
-	        this.release = source["release"];
-	        this.ota = source["ota"];
 	    }
 	}
 	export class ChipInfo {
@@ -306,6 +234,32 @@ export namespace main {
 	        this.port = source["port"];
 	        this.reset = source["reset"];
 	        this.baud = source["baud"];
+	    }
+	}
+	export class FirmwareRelease {
+	    firmware: string;
+	    chip: string;
+	    version: string;
+	    built: string;
+	    size: number;
+	    release: string;
+	    ota: boolean;
+	    bootable: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FirmwareRelease(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.firmware = source["firmware"];
+	        this.chip = source["chip"];
+	        this.version = source["version"];
+	        this.built = source["built"];
+	        this.size = source["size"];
+	        this.release = source["release"];
+	        this.ota = source["ota"];
+	        this.bootable = source["bootable"];
 	    }
 	}
 	export class FlashRequest {
@@ -605,6 +559,7 @@ export namespace main {
 	    pinCached: boolean;
 	    agent: AgentStatus;
 	    passkey: boolean;
+	    ssh: boolean;
 	    storage: espcrypt.Storage;
 	    firmwareVersion: string;
 	    firmwareBuilt: string;
@@ -628,6 +583,7 @@ export namespace main {
 	        this.pinCached = source["pinCached"];
 	        this.agent = this.convertValues(source["agent"], AgentStatus);
 	        this.passkey = source["passkey"];
+	        this.ssh = source["ssh"];
 	        this.storage = this.convertValues(source["storage"], espcrypt.Storage);
 	        this.firmwareVersion = source["firmwareVersion"];
 	        this.firmwareBuilt = source["firmwareBuilt"];
@@ -651,6 +607,54 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class TOTPImportItem {
+	    label: string;
+	    secret: string;
+	    algorithm: string;
+	    digits: number;
+	    period: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TOTPImportItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.secret = source["secret"];
+	        this.algorithm = source["algorithm"];
+	        this.digits = source["digits"];
+	        this.period = source["period"];
+	    }
+	}
+	export class TOTPSlot {
+	    id: number;
+	    label: string;
+	    code: string;
+	    remaining: number;
+	    algorithm: string;
+	    digits: number;
+	    period: number;
+	    bootPresses: number;
+	    bootHoldMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TOTPSlot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.code = source["code"];
+	        this.remaining = source["remaining"];
+	        this.algorithm = source["algorithm"];
+	        this.digits = source["digits"];
+	        this.period = source["period"];
+	        this.bootPresses = source["bootPresses"];
+	        this.bootHoldMs = source["bootHoldMs"];
+	    }
 	}
 	export class UpdateInfo {
 	    current: string;
@@ -733,6 +737,7 @@ export namespace main {
 	    paired: boolean;
 	    pairedAs: string;
 	    name: string;
+	    lastCrash: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new WirelessInfo(source);
@@ -748,6 +753,7 @@ export namespace main {
 	        this.paired = source["paired"];
 	        this.pairedAs = source["pairedAs"];
 	        this.name = source["name"];
+	        this.lastCrash = source["lastCrash"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -956,6 +962,7 @@ export namespace vault {
 	    mounted: boolean;
 	    mountPoint: string;
 	    keyfileOnDevice: boolean;
+	    keyfileChecked: boolean;
 	    size: number;
 	    twoKey: boolean;
 	    missing: string[];
@@ -984,6 +991,7 @@ export namespace vault {
 	        this.mounted = source["mounted"];
 	        this.mountPoint = source["mountPoint"];
 	        this.keyfileOnDevice = source["keyfileOnDevice"];
+	        this.keyfileChecked = source["keyfileChecked"];
 	        this.size = source["size"];
 	        this.twoKey = source["twoKey"];
 	        this.missing = source["missing"];
