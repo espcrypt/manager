@@ -74,7 +74,7 @@
 </script>
 
 {#if !dev}
-  <div class="card text-sm text-neutral-400">Choose an ESP Crypt in the sidebar.</div>
+  <div class="card text-sm text-neutral-400">Choose an espcrypt in the sidebar.</div>
 {:else if loading && !info}
   <div class="card text-sm text-neutral-400">Reading the settings of {dev.label}…</div>
 {:else if info && !info.supported}
@@ -83,7 +83,7 @@
     <div class="mt-1 text-amber-100/80">The board can store Wi-Fi settings, but this build has no Wi-Fi network service. Wi-Fi pairing and mirror sync will not work; USB mirror sync is still available.</div>
   </div>
 {:else if info && radio}
-  <section class="card mb-5">
+  <section class="card mb-6">
     <div class="flex flex-wrap items-center gap-3">
       <div class="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-violet-500/15 text-violet-300"><Icon name="wifi" class="h-5 w-5" /></div>
       <div class="min-w-48 flex-1">
@@ -101,7 +101,7 @@
     {/if}
   </section>
 
-  <section class="card mb-5">
+  <section class="card mb-6">
     <div class="card-title"><Icon name="database" /> Mirror over Wi-Fi</div>
     <label class="check items-start"><input type="checkbox" class="mt-0.5 shrink-0" disabled={!!busy} bind:checked={form.mirror} />
       <span><span class="font-medium">Keep a mirror in sync over Wi-Fi</span><span class="hint block">A mirrored ESP32 that is not plugged in, for example the backup elsewhere in the house, stays in sync while it is on the same network. A paired computer can also open vaults, keyfiles and SSH keys over Wi-Fi once you unlock with the passphrase. A board on USB is always preferred.</span></span></label>
@@ -140,7 +140,7 @@
     {/if}
   </section>
 
-  <div class="sticky bottom-0 z-10 -mx-8 -mb-6 mt-5 flex flex-wrap items-center gap-3 border-t border-neutral-700/50 bg-[#1a1a1a]/95 px-8 py-3 backdrop-blur">
+  <div class="sticky bottom-0 z-10 -mx-8 -mb-6 mt-6 flex flex-wrap items-center gap-3 border-t border-neutral-700/50 bg-[#1a1a1a]/95 px-8 py-3 backdrop-blur">
     <div class="min-w-0 flex-1 text-sm">
       {#if needsNetwork}<span class="text-amber-300">Enter the Wi-Fi network first.</span>
       {:else if changed}<span class="font-medium text-neutral-100">Unsaved changes.</span> <span class="text-neutral-400">Saving asks for a press of BOOT on the ESP32, which then restarts.</span>
