@@ -89,11 +89,11 @@
 </script>
 
 {#if !app.status.connected}
-  <div class="card text-sm text-neutral-400">Connect an ESP Crypt to manage TOTP slots.</div>
+  <div class="card text-sm text-neutral-400">Connect an espcrypt to manage TOTP slots.</div>
 {:else if !app.status.pin?.verified}
-  <div class="card text-sm text-neutral-300">Unlock your ESP Crypt to see and program TOTP slots.</div>
+  <div class="card text-sm text-neutral-300">Unlock your espcrypt to see and program TOTP slots.</div>
 {:else}
-  <section class="card mb-5">
+  <section class="card mb-6">
     <div class="mb-4 flex items-center justify-between gap-3"><div class="card-title mb-0">TOTP slots</div><button class="btn btn-sm" disabled={busy || loading} onclick={importFile}>Import from file</button></div>
     <p class="mb-4 text-sm text-neutral-400">Up to 8 time-based one-time-password secrets are stored inside the encrypted Vault on the ESP32.</p>
     {#if loading}
