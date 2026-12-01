@@ -233,10 +233,10 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 			if r.Firmware != FirmwareVault {
 				return fmt.Errorf("the security key firmware needs an ESP32-S3 (USB OTG); this board is an %s", l.Chip)
 			}
-			return fmt.Errorf("no Vault firmware for %s could be downloaded (supported: ESP32-C3, ESP32-C6 and ESP32-S3; the app needs internet once)", l.Chip)
+			return fmt.Errorf("no espcrypt firmware for %s could be downloaded (supported: ESP32-C3, ESP32-C6 and ESP32-S3; the app needs internet once)", l.Chip)
 		}
 		data = bundled
-		a.logf("info", "[ESP32] Using the latest %s firmware for %s", r.Firmware, l.Chip)
+		a.logf("info", "[ESP32] Using the latest %s firmware for %s", firmwareDisplayName(r.Firmware), l.Chip)
 	}
 	if err := esp.ValidateFactoryImageForChip(data, l.Chip); err != nil {
 		return err
@@ -327,7 +327,7 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
 	if entry == nil {
-		return errors.New("select a connected custom espcrypt first")
+		return errors.New("select a connected espvault first")
 	}
 	dev := entry.Device
 	status, err := dev.Status()
@@ -455,7 +455,7 @@ func (a *App) updateOverUSB(id, port, fw string) error {
 	}
 	image, ok := releaseImage(l.Chip, fw, "factory")
 	if !ok {
-		return fmt.Errorf("no %s firmware for %s could be downloaded", fw, l.Chip)
+		return fmt.Errorf("no %s firmware for %s could be downloaded", firmwareDisplayName(fw), l.Chip)
 	}
 	if err := esp.ValidateFactoryImageForChip(image, l.Chip); err != nil {
 		return err
