@@ -91,7 +91,7 @@ func (a *App) usbEntry(id string) (*vaultDeviceConnection, error) {
 	e := a.vaultdevs[id]
 	a.mu.Unlock()
 	if e == nil {
-		return nil, errors.New("connect this espcrypt first")
+		return nil, errors.New("connect this espvault first")
 	}
 	if isRemotePort(e.Info.Port) {
 		return nil, errors.New("wireless settings can only be changed over USB: plug the ESP32 in")
@@ -104,7 +104,7 @@ func (a *App) GetWireless(id string) (WirelessInfo, error) {
 	e := a.vaultdevs[id]
 	a.mu.Unlock()
 	if e == nil {
-		return WirelessInfo{}, errors.New("connect this espcrypt first")
+		return WirelessInfo{}, errors.New("connect this espvault first")
 	}
 	info := WirelessInfo{DeviceID: e.Info.Serial, Label: e.Info.Label, Transport: transportOf(e.Info.Port)}
 	if p, ok := a.pairing(e.Info.Serial); ok {
@@ -211,7 +211,7 @@ func (a *App) UnpairWireless(id, keyID string) error {
 	e := a.vaultdevs[id]
 	a.mu.Unlock()
 	if e == nil {
-		return errors.New("connect this espcrypt first")
+		return errors.New("connect this espvault first")
 	}
 	own, hasOwn := a.pairing(e.Info.Serial)
 	if keyID == "" && hasOwn {
