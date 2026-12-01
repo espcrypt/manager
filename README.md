@@ -37,6 +37,8 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
   private key never leaves the board. Works with both firmwares.
 - **Passkeys:** an ESP32-S3 with the `espcrypt` firmware also works as a
   security key for passkeys and two-factor login.
+- **Slots:** up to eight TOTP codes and static passwords; on an ESP32-S3 a BOOT
+  press pattern types them. Imports otpauth links from authenticator exports.
 - **Backup board:** keep a second board as a mirror, over USB or Wi-Fi, so
   losing one board loses nothing.
 - **Command line:** `espcrypt status`, `unlock`, `open`, `close`, `sync` and
@@ -46,8 +48,8 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 
 | Board | Firmware | Vaults and SSH | Passkeys |
 | --- | --- | --- | --- |
-| espcrypt HID (preassembled) | `espcrypt` | ✓ | ✓ |
-| espcrypt HID Lite (preassembled) | `espcrypt lite` | ✓ | – |
+| espvault, ESP32-S3 (preassembled) | `espcrypt` | ✓ | ✓ |
+| espvault, ESP32-C3 (preassembled) | `espcrypt lite` | ✓ | – |
 | Waveshare ESP32-S3-Zero | `espcrypt` | ✓ | ✓ |
 | Seeed XIAO ESP32-S3 | `espcrypt` | ✓ | ✓ |
 | ESP32-C3 SuperMini | `espcrypt lite` | ✓ | – |
@@ -63,8 +65,8 @@ images that the bootloader could not start.
 1. Install and open espcrypt.
 2. Plug in a board and open the **Firmware** page.
 3. Pick a firmware (`espcrypt` on an ESP32-S3, `espcrypt lite` on a C3 or C6)
-   and click **Install**. A preassembled espcrypt HID already has it.
-4. Follow the steps on the **Overview** page and choose a long passphrase.
+   and click **Install**. A preassembled espvault already has it.
+4. Follow the steps on the **Home** page and choose a long passphrase.
 
 There is no way to recover a forgotten passphrase. Set up a backup board or a
 backup file early.
