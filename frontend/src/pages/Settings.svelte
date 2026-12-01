@@ -34,6 +34,15 @@
         <span><span class="font-medium">Lock open vaults when the espvault is unplugged</span><span class="hint block">Vaults stay open while the espvault, or its synced copy, stays connected. Vaults never lock on a timer.</span></span></label>
     </section>
 
+    <section class="card space-y-4">
+      <div class="card-head mb-0"><div><div class="card-title"><Icon name="clock" /> Background</div>
+        <p class="card-desc">espvault types slots on its own, also when it is locked and without espcrypt. One-time codes need the time, which espcrypt gives the espvault when it is plugged in, also while espcrypt runs in the background.</p></div></div>
+      <label class="check items-start"><input type="checkbox" class="mt-0.5 shrink-0" bind:checked={settings.runInBackground} onchange={save} />
+        <span><span class="font-medium">Keep running when the window is closed</span><span class="hint block">Takes effect after espcrypt restarts. Open espcrypt again to show the window.</span></span></label>
+      <label class="check items-start {settings.runInBackground ? '' : 'opacity-50'}"><input type="checkbox" class="mt-0.5 shrink-0" disabled={!settings.runInBackground} checked={!settings.noStartAtLogin} onchange={(e) => { settings.noStartAtLogin = !e.currentTarget.checked; save() }} />
+        <span><span class="font-medium">Start in the background when you sign in to Windows</span><span class="hint block">No window opens; one-time codes work as soon as the espvault is plugged in.</span></span></label>
+    </section>
+
     <section class="card">
       <div class="card-head">
         <div>
