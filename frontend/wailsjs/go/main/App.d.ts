@@ -11,6 +11,10 @@ export function AppVersion():Promise<string>;
 
 export function AddTOTPSlot(arg1:string,arg2:string,arg3:string,arg4:number,arg5:number,arg6:number,arg7:number):Promise<void>;
 
+export function AddPasswordSlot(arg1:string,arg2:string,arg3:boolean,arg4:number,arg5:number):Promise<void>;
+
+export function CopySlot(arg1:number):Promise<void>;
+
 export function BackupToFile(arg1:string):Promise<string>;
 
 export function ChangePIN(arg1:string,arg2:string):Promise<void>;
