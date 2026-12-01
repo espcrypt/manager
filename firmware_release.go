@@ -36,6 +36,18 @@ const (
 	FirmwareVaultKey = "espcrypt"
 )
 
+// firmwareDisplayName is the name of a firmware as users see it.
+func firmwareDisplayName(fw string) string {
+	switch fw {
+	case FirmwareVaultKey, "vaultkey":
+		return "espcrypt"
+	case FirmwarePasskey:
+		return "legacy passkey"
+	default:
+		return "espcrypt lite"
+	}
+}
+
 type FirmwareRelease struct {
 	Firmware string `json:"firmware"`
 	Chip     string `json:"chip"`
@@ -54,6 +66,8 @@ var fwState struct {
 	dir     string
 	release string
 	checked time.Time
+	failed  bool
+	lastErr error
 }
 
 func firmwareCache() string { return filepath.Join(vault.ConfigDir(), "firmware") }
@@ -68,14 +82,34 @@ func firmwareDir() (dir, release string, err error) {
 	}
 	fwState.Lock()
 	defer fwState.Unlock()
-	if fwState.dir != "" && time.Since(fwState.checked) < 30*time.Minute {
+	// A successful check is reused for 30 minutes; after a failed one (offline,
+	// GitHub API rate limit) the next call tries again after 2 minutes instead
+	// of serving an older cached release for half an hour.
+	wait := 30 * time.Minute
+	if fwState.failed {
+		wait = 2 * time.Minute
+	}
+	if fwState.dir != "" && time.Since(fwState.checked) < wait {
 		return fwState.dir, fwState.release, nil
 	}
 	fwState.checked = time.Now()
-	if d, tag, derr := downloadLatestFirmware(); derr == nil {
-		fwState.dir, fwState.release = d, tag
-	} else if fwState.dir == "" {
-
+	d, tag, derr := downloadLatestFirmware()
+	if derr != nil {
+		// The REST API allows 60 unauthenticated requests per hour per IP;
+		// the release download links on github.com have no such limit.
+		if d2, tag2, err2 := downloadLatestFirmwareWithoutAPI(); err2 == nil {
+			d, tag, derr = d2, tag2, nil
+		} else {
+			derr = fmt.Errorf("%v; without the API: %v", derr, err2)
+		}
+	}
+	if derr == nil {
+		fwState.dir, fwState.release, fwState.failed = d, tag, false
+		return fwState.dir, fwState.release, nil
+	}
+	fwState.failed = true
+	fwState.lastErr = derr
+	if fwState.dir == "" {
 		if d, tag := newestCachedFirmware(); d != "" {
 			fwState.dir, fwState.release = d, tag
 		} else {
@@ -83,6 +117,94 @@ func firmwareDir() (dir, release string, err error) {
 		}
 	}
 	return fwState.dir, fwState.release, nil
+}
+
+// downloadLatestFirmwareWithoutAPI finds the latest tag through the
+// github.com/<repo>/releases/latest redirect and fetches SHA256SUMS and the
+// images it lists from the release download URLs.
+func downloadLatestFirmwareWithoutAPI() (string, string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, "HEAD", "https://github.com/"+firmwareRepo+"/releases/latest", nil)
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("User-Agent", "espcrypt-app")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	i := strings.LastIndex(loc, "/tag/")
+	if i < 0 {
+		return "", "", fmt.Errorf("unexpected redirect %q (%s)", loc, resp.Status)
+	}
+	tag := loc[i+len("/tag/"):]
+	if !regexp.MustCompile(`^v[0-9]+(\.[0-9]+)*$`).MatchString(tag) {
+		return "", "", fmt.Errorf("unexpected release tag %q", tag)
+	}
+	dir := filepath.Join(firmwareCache(), tag)
+	if _, err := os.Stat(filepath.Join(dir, "SHA256SUMS")); err == nil {
+		return dir, tag, nil
+	}
+	base := "https://github.com/" + firmwareRepo + "/releases/download/" + tag + "/"
+	sums, err := fetchURL(ctx, base+"SHA256SUMS")
+	if err != nil {
+		return "", "", err
+	}
+	want := parseSums(sums)
+	if len(want) == 0 {
+		return "", "", errors.New("SHA256SUMS is empty")
+	}
+	urls := map[string]string{"SHA256SUMS": base + "SHA256SUMS"}
+	for name := range want {
+		urls[name] = base + name
+	}
+	return storeRelease(ctx, dir, tag, sums, want, func(name string) ([]byte, error) { return fetchURL(ctx, urls[name]) })
+}
+
+func fetchURL(ctx context.Context, url string) ([]byte, error) {
+	r, err := githubGet(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	return io.ReadAll(io.LimitReader(r.Body, 16<<20))
+}
+
+// storeRelease verifies every image (SHA256SUMS and signature) and moves the
+// complete release into the cache only when all of them pass.
+func storeRelease(ctx context.Context, dir, tag string, sums []byte, want map[string]string, fetch func(string) ([]byte, error)) (string, string, error) {
+	tmp, err := os.MkdirTemp(firmwareCacheEnsure(), ".download-")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(tmp)
+	for name, sum := range want {
+		b, err := fetch(name)
+		if err != nil {
+			return "", "", err
+		}
+		if got := sha256.Sum256(b); hex.EncodeToString(got[:]) != sum {
+			return "", "", fmt.Errorf("%s does not match SHA256SUMS", name)
+		}
+		if err := checkFirmwareSignature(name, b); err != nil {
+			return "", "", err
+		}
+		if err := os.WriteFile(filepath.Join(tmp, name), b, 0o644); err != nil {
+			return "", "", err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "SHA256SUMS"), sums, 0o644); err != nil {
+		return "", "", err
+	}
+	_ = os.RemoveAll(dir)
+	if err := os.Rename(tmp, dir); err != nil {
+		return "", "", err
+	}
+	return dir, tag, nil
 }
 
 func newestCachedFirmware() (string, string) {
@@ -150,20 +272,7 @@ func downloadLatestFirmware() (string, string, error) {
 	if urls["SHA256SUMS"] == "" {
 		return "", "", errors.New("the release has no SHA256SUMS")
 	}
-	tmp, err := os.MkdirTemp(firmwareCacheEnsure(), ".download-")
-	if err != nil {
-		return "", "", err
-	}
-	defer os.RemoveAll(tmp)
-	fetch := func(name string) ([]byte, error) {
-		r, err := githubGet(ctx, urls[name])
-		if err != nil {
-			return nil, err
-		}
-		defer r.Body.Close()
-		return io.ReadAll(io.LimitReader(r.Body, 16<<20))
-	}
-	sums, err := fetch("SHA256SUMS")
+	sums, err := fetchURL(ctx, urls["SHA256SUMS"])
 	if err != nil {
 		return "", "", err
 	}
@@ -171,32 +280,12 @@ func downloadLatestFirmware() (string, string, error) {
 	if len(want) == 0 {
 		return "", "", errors.New("SHA256SUMS is empty")
 	}
-	for name, sum := range want {
+	for name := range want {
 		if urls[name] == "" {
 			return "", "", fmt.Errorf("the release lacks %s", name)
 		}
-		b, err := fetch(name)
-		if err != nil {
-			return "", "", err
-		}
-		if got := sha256.Sum256(b); hex.EncodeToString(got[:]) != sum {
-			return "", "", fmt.Errorf("%s does not match SHA256SUMS", name)
-		}
-		if err := checkFirmwareSignature(name, b); err != nil {
-			return "", "", err
-		}
-		if err := os.WriteFile(filepath.Join(tmp, name), b, 0o644); err != nil {
-			return "", "", err
-		}
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "SHA256SUMS"), sums, 0o644); err != nil {
-		return "", "", err
-	}
-	_ = os.RemoveAll(dir)
-	if err := os.Rename(tmp, dir); err != nil {
-		return "", "", err
-	}
-	return dir, tag, nil
+	return storeRelease(ctx, dir, tag, sums, want, func(name string) ([]byte, error) { return fetchURL(ctx, urls[name]) })
 }
 
 func firmwareCacheEnsure() string {
@@ -329,6 +418,12 @@ func (a *App) ListFirmwareReleases() []FirmwareRelease {
 	if err != nil {
 		a.logf("warn", "[ESP32] %v", err)
 		return nil
+	}
+	fwState.Lock()
+	failed, lastErr := fwState.failed, fwState.lastErr
+	fwState.Unlock()
+	if failed && lastErr != nil {
+		a.logf("warn", "[ESP32] Could not check for a newer firmware release, showing %s: %v", release, lastErr)
 	}
 	var out []FirmwareRelease
 	for _, fw := range []string{FirmwareVault, FirmwareVaultKey} {
