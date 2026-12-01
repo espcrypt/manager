@@ -35,6 +35,9 @@ type Settings struct {
 	OpenAfterUnlock bool          `json:"openAfterUnlock"`
 	NotifyOnConnect bool          `json:"notifyOnConnect"`
 	RunInBackground bool          `json:"runInBackground"`
+	// NoStartAtLogin turns off starting espcrypt hidden at sign-in (on by
+	// default, so espvault gets its clock and slots type without opening the app).
+	NoStartAtLogin bool `json:"noStartAtLogin"`
 	NoAutoUpdate    bool          `json:"noAutoUpdate"`
 
 	Mirror MirrorConfig `json:"mirror"`
@@ -161,6 +164,7 @@ func (a *App) startup(ctx context.Context) {
 		_ = a.persistSettings()
 	}
 	a.logf("info", "espcrypt started")
+	a.applyStartAtLogin()
 	go func() {
 		if n := veracrypt.CleanupStaleMounts(); n > 0 {
 			a.logf("info", "[Vault] Cleaned up %d stale VeraCrypt helper mount(s)", n)
@@ -238,7 +242,15 @@ func (a *App) SaveSettings(s Settings) error {
 	a.mu.Lock()
 	a.settings = s
 	a.mu.Unlock()
+	a.applyStartAtLogin()
 	return a.persistSettings()
+}
+
+func (a *App) applyStartAtLogin() {
+	s := a.GetSettings()
+	if err := setStartAtLogin(s.RunInBackground && !s.NoStartAtLogin); err != nil {
+		a.logf("warn", "Could not update starting espcrypt at sign-in: %v", err)
+	}
 }
 
 func (a *App) persistSettings() error {
