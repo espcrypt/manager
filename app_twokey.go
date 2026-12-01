@@ -12,7 +12,10 @@ import (
 	"espcrypt/internal/vault"
 )
 
-func (a *App) twoKeyMode() bool { return a.GetSettings().KeyMode == 2 }
+// twoKeyMode is retired: new vaults and SSH keys always use one espvault.
+// Vaults that were created with two espvaults still open (the vault manager
+// reads that from the vault itself); the second-device helpers below serve them.
+func (a *App) twoKeyMode() bool { return false }
 
 func (a *App) allKeyStores() []vault.KeyStore {
 	a.mu.Lock()
@@ -50,7 +53,7 @@ func (a *App) secondVault() *vaultDeviceConnection {
 func (a *App) requireSecondVault() (*vaultDeviceConnection, error) {
 	second := a.secondVault()
 	if second == nil {
-		return nil, errors.New(vault.ErrDeviceMissing + ": 2-ESP mode needs a second espcrypt; connect and unlock another chip too")
+		return nil, errors.New(vault.ErrDeviceMissing + ": 2-ESP mode needs a second espvault; connect and unlock another chip too")
 	}
 	st, err := second.Device.Status()
 	if err != nil {
@@ -63,8 +66,8 @@ func (a *App) requireSecondVault() (*vaultDeviceConnection, error) {
 }
 
 func (a *App) SetKeyMode(mode int) error {
-	if mode != 1 && mode != 2 {
-		return errors.New("choose 1 or 2 espcrypts")
+	if mode != 1 {
+		return errors.New("two-espvault mode is no longer available")
 	}
 	a.mu.Lock()
 	a.settings.KeyMode = mode
@@ -73,9 +76,9 @@ func (a *App) SetKeyMode(mode int) error {
 		return err
 	}
 	if mode == 2 {
-		a.logf("info", "2-ESP mode on: new vaults and SSH keys need two espcrypts")
+		a.logf("info", "2-ESP mode on: new vaults and SSH keys need two espvaults")
 	} else {
-		a.logf("info", "1-ESP mode: new vaults and SSH keys use only the active espcrypt")
+		a.logf("info", "1-ESP mode: new vaults and SSH keys use only the active espvault")
 	}
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	return nil
@@ -87,11 +90,11 @@ func (a *App) SetSecondVaultDevice(id string) error {
 	a.mu.Lock()
 	if id != "" && a.vaultdevs[id] == nil {
 		a.mu.Unlock()
-		return errors.New("select a connected espcrypt")
+		return errors.New("select a connected espvault")
 	}
 	if id != "" && id == a.activeVaultID {
 		a.mu.Unlock()
-		return errors.New("the second chip must be a different espcrypt than the active one")
+		return errors.New("the second chip must be a different espvault than the active one")
 	}
 	old := a.secondVaultLocked()
 	a.mu.Unlock()
@@ -116,7 +119,7 @@ func (a *App) UnlockVaultDevice(id, pin string) error {
 	entry := a.vaultdevs[id]
 	a.mu.Unlock()
 	if entry == nil {
-		return errors.New("that espcrypt is no longer connected")
+		return errors.New("that espvault is no longer connected")
 	}
 	if err := entry.Device.Unlock(pin); err != nil {
 		a.logf("error", "Unlock of %s failed: %v", entry.Info.Label, err)
@@ -209,7 +212,7 @@ func (a *App) resolveSecondDevice(r *vault.CreateRequest) error {
 	}
 	r.SecondDevice = second.Info.serialKey()
 	if r.SecondDevice == "" {
-		return errors.New("the second espcrypt reports no serial number; update its firmware")
+		return errors.New("the second espvault reports no serial number; update its firmware")
 	}
 	return nil
 }
