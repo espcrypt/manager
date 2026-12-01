@@ -3,6 +3,7 @@ module espcrypt
 go 1.26.0
 
 require (
+	fyne.io/systray v1.12.2
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/wailsapp/wails/v2 v2.13.0
 	go.bug.st/serial v1.8.0
