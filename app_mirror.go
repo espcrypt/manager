@@ -322,11 +322,11 @@ func (a *App) StartMirror(mainID, backupID string) error {
 	mirrorMu.Lock()
 	defer mirrorMu.Unlock()
 	if mainID == "" || backupID == "" || mainID == backupID {
-		return errors.New("choose two different espcrypts")
+		return errors.New("choose two different espvaults")
 	}
 	m, b := a.vaultEntry(mainID), a.vaultEntry(backupID)
 	if m == nil || b == nil {
-		return errors.New("connect both espcrypts first")
+		return errors.New("connect both espvaults first")
 	}
 	ms, err := m.Device.Status()
 	if err != nil {
@@ -382,7 +382,7 @@ func (a *App) ResolveMirrorConflict(keep string) error {
 	c := a.mirrorConfig()
 	m, b := a.vaultEntry(c.Main), a.vaultEntry(c.Backup)
 	if m == nil || b == nil {
-		return errors.New("connect both espcrypts first")
+		return errors.New("connect both espvaults first")
 	}
 	if keep != "main" && keep != "backup" {
 		return errors.New("choose main or backup")
@@ -431,7 +431,7 @@ type backupFile struct {
 func (a *App) BackupToFile(deviceID string) (string, error) {
 	e := a.vaultEntry(deviceID)
 	if e == nil {
-		return "", errors.New("connect the espcrypt you want to back up")
+		return "", errors.New("connect the espvault you want to back up")
 	}
 	st, err := e.Device.Status()
 	if err != nil {
@@ -456,7 +456,7 @@ func (a *App) BackupToFile(deviceID string) (string, error) {
 	}
 	b, _ := json.MarshalIndent(f, "", "  ")
 	name := "espcrypt-backup-" + strings.ToLower(strings.ReplaceAll(st.Chip, "-", "")) + "-" + time.Now().Format("2006-01-02") + ".espcrypt"
-	path, err := a.saveFile("Save espcrypt backup", name, b, runtime.FileFilter{DisplayName: "espcrypt backup (*.espcrypt)", Pattern: "*.espcrypt"})
+	path, err := a.saveFile("Save espvault backup", name, b, runtime.FileFilter{DisplayName: "espvault backup (*.espcrypt)", Pattern: "*.espcrypt"})
 	if err != nil {
 		return "", err
 	}
@@ -469,16 +469,16 @@ var pendingPasskeyRestore = map[string]string{}
 func (a *App) RestoreFromFile(deviceID string) (string, error) {
 	e := a.vaultEntry(deviceID)
 	if e == nil {
-		return "", errors.New("connect the espcrypt you want to restore to")
+		return "", errors.New("connect the espvault you want to restore to")
 	}
 	var err error
-	_, raw, err := a.openFile("Restore espcrypt backup", runtime.FileFilter{DisplayName: "espcrypt backup (*.espcrypt, *.espvault)", Pattern: "*.espcrypt;*.espvault"})
+	_, raw, err := a.openFile("Restore espvault backup", runtime.FileFilter{DisplayName: "espvault backup (*.espcrypt, *.espvault)", Pattern: "*.espcrypt;*.espvault"})
 	if err != nil {
 		return "", err
 	}
 	var f backupFile
 	if json.Unmarshal(raw, &f) != nil || f.Format != "espcrypt-backup" || f.Container == "" {
-		return "", errors.New("this is not an espcrypt backup file")
+		return "", errors.New("this is not an espvault backup file")
 	}
 	data, err := base64.StdEncoding.DecodeString(f.Container)
 	if err != nil {
@@ -510,7 +510,7 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 			mirrorMu.Unlock()
 			msg += " The passkeys are restored once it is unlocked."
 		} else {
-			msg += " The passkeys in the backup need espcrypt firmware on this board."
+			msg += " The passkeys in the backup need espcrypt firmware (ESP32-S3) on this board."
 		}
 	}
 	a.logf("info", "[Backup] Backup from %s (%s) restored to %s", f.Created, f.Chip, e.Info.Label)
