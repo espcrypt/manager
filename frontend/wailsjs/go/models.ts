@@ -197,11 +197,14 @@ export namespace main {
 	export class TOTPSlot {
 	    id: number;
 	    label: string;
+	    kind: string;
 	    code: string;
 	    remaining: number;
 	    algorithm: string;
 	    digits: number;
 	    period: number;
+	    length: number;
+	    enter: boolean;
 	    bootPresses: number;
 	    bootHoldMs: number;
 
@@ -213,11 +216,14 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.label = source["label"];
+	        this.kind = source["kind"];
 	        this.code = source["code"];
 	        this.remaining = source["remaining"];
 	        this.algorithm = source["algorithm"];
 	        this.digits = source["digits"];
 	        this.period = source["period"];
+	        this.length = source["length"];
+	        this.enter = source["enter"];
 	        this.bootPresses = source["bootPresses"];
 	        this.bootHoldMs = source["bootHoldMs"];
 	    }
