@@ -16,6 +16,17 @@
   let typesPasswords = $derived(canType && newerThan(st.firmwareVersion, '0.1.14'))
   let free = $derived(MAX - slots.length)
 
+  // What espvault did with the last BOOT pattern (espcrypt 0.1.17 and later).
+  const triggerResults = {
+    'typed': ['typed', 'text-emerald-300'],
+    'no slot': ['no slot uses this pattern', 'text-amber-300'],
+    'locked': ['the espvault was locked', 'text-amber-300'],
+    'no clock': ['the clock was not set yet; open this app once after plugging in', 'text-amber-300'],
+    'invalid slot': ['the slot could not be read; edit or add it again', 'text-amber-300'],
+    'busy': ['ignored, the press answered a passkey or confirmation prompt', 'text-amber-300'],
+  }
+  let lastTrigger = $derived(st.trigger?.seq > 0 ? st.trigger : null)
+
   function newerThan(v, base) {
     const p = (s) => String(s ?? '').replace(/^v/, '').split(/[.+-]/).slice(0, 3).map((n) => parseInt(n, 10) || 0)
     const a = p(v), b = p(base)
@@ -208,6 +219,10 @@
       <span class="flex-1">This espvault runs espcrypt {st.firmwareVersion || '0.1.14 or older'}, which cannot type passwords yet: pressing BOOT for a password slot does nothing. Update the firmware to type them.</span>
       <button class="btn btn-sm" onclick={() => (app.page = 'esp32')}>Update firmware</button>
     </div>
+  {/if}
+  {#if canType && lastTrigger}
+    {@const r = triggerResults[lastTrigger.result] ?? [lastTrigger.result, 'text-neutral-300']}
+    <p class="mt-4 text-[13px] text-neutral-400">Last BOOT press: {times(lastTrigger.presses)}{lastTrigger.holdMs >= 1000 ? `, last held ${(lastTrigger.holdMs / 1000).toFixed(1)} s` : ''} · <span class={r[1]}>{r[0]}</span></p>
   {/if}
   <p class="hint mt-4">
     {#if canType}Put the cursor in the code or password field and press BOOT on the espvault in the pattern of the slot. It types with the US keyboard layout.{!typesPasswords ? ' This firmware types one-time codes only; passwords are typed from the espcrypt release after 0.1.14.' : ''}
