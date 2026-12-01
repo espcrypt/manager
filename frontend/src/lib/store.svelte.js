@@ -7,7 +7,6 @@ export const app = $state({
   page: 'vaults',
   status: { connected: false, pin: {}, soPin: {}, dkek: {}, agent: {} },
   devices: [],
-  keyMode: 1,
   toasts: [],
   progress: null,
   logs: [],
@@ -17,6 +16,7 @@ export const app = $state({
   ports: [],
   flashPort: '',
   flashFirmware: '',
+  vaultsTab: 'vaults',
 })
 
 let toastId = 0
@@ -59,7 +59,6 @@ export async function refreshStatus() {
   try {
     app.status = await Go.GetStatus()
     app.devices = (await Go.ListVaultDevices()) ?? []
-    app.keyMode = (await Go.GetSettings())?.keyMode === 2 ? 2 : 1
     app.ports = (await Go.ListSerialPorts().catch(() => [])) ?? []
   } catch {}
 }
@@ -107,10 +106,10 @@ export function startEvents() {
   EventsOn('app:navigate', (page) => { if (page) app.page = page })
   Go.TakePendingVaultOpen().then((p) => { if (p) { app.page = 'vaults'; app.openRequest = p } })
   EventsOn('agent:needpin', (k) => {
-    app.pinPrompt = { reason: `SSH wants to use key ${k}. Unlock your espcrypt.` }
+    app.pinPrompt = { reason: `SSH wants to use key ${k}. Unlock your espvault.` }
   })
   EventsOn('agent:needdevice', (e) => {
-    app.pinPrompt = { reason: `SSH wants to use key ${e.comment}. 2-ESP mode needs ${e.label} unlocked too.`, deviceId: e.deviceId, label: e.label }
+    app.pinPrompt = { reason: `SSH wants to use key ${e.comment}. Unlock ${e.label} too.`, deviceId: e.deviceId, label: e.label }
   })
 }
 
@@ -129,7 +128,7 @@ function cleanError(msg) {
   return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '')
 }
 
-export async function withVaultPIN(fn, ok, reason = 'Unlock your espcrypt to continue.', attempts = 3) {
+export async function withVaultPIN(fn, ok, reason = 'Unlock your espvault to continue.', attempts = 3) {
   try {
     const r = await fn()
     if (ok) toast(ok)
@@ -155,6 +154,14 @@ export async function withVaultPIN(fn, ok, reason = 'Unlock your espcrypt to con
     finishProgress()
   }
 }
+
+// Firmware names as users see them: espcrypt (ESP32-S3, with passkeys and
+// slots) and espcrypt lite (ESP32-C3/C6). The device itself is an espvault.
+export function firmwareName(fw) {
+  return fw === 'vaultkey' || fw === 'espcrypt' ? 'espcrypt' : fw === 'passkey' ? 'legacy passkey firmware' : 'espcrypt lite'
+}
+
+export const deviceLabel = (d) => (d ? `${d.chip} · ${d.serial ? d.serial.slice(-6) : shortPort(d.port)}` : '')
 
 export function transportLabel(transport) {
   return transport === 'wifi' ? 'Wi-Fi' : 'USB'
