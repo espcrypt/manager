@@ -124,6 +124,16 @@ type DeviceStatus struct {
 
 	Via   string       `json:"via"`
 	Radio *RadioStatus `json:"radio,omitempty"`
+
+	// Trigger is what the firmware did with the last BOOT pattern (0.1.17+).
+	Trigger *TriggerStatus `json:"trigger,omitempty"`
+}
+
+type TriggerStatus struct {
+	Seq     int    `json:"seq"`
+	Presses int    `json:"presses"`
+	HoldMS  int    `json:"holdMs"`
+	Result  string `json:"result"`
 }
 
 type RadioStatus struct {
