@@ -33,7 +33,7 @@ func (a *App) ConnectVaultDevice(port string) error {
 	}
 	if !espcrypt.SupportedChip(status.Chip) {
 		dev.Close()
-		return errors.New("the connected firmware is not the custom espcrypt firmware")
+		return errors.New("the connected board does not run espcrypt firmware")
 	}
 	return a.registerVaultDevice(dev, status)
 }
@@ -67,7 +67,7 @@ func (a *App) registerVaultDevice(dev *espcrypt.Device, status espcrypt.DeviceSt
 			a.mu.Unlock()
 			dev.Close()
 			if existing.Info.Port != port {
-				return fmt.Errorf("this espcrypt is already registered on %s", existing.Info.Port)
+				return fmt.Errorf("this espvault is already registered on %s", existing.Info.Port)
 			}
 			return nil
 		}
@@ -158,7 +158,7 @@ func (a *App) SetActiveVaultDevice(id string) error {
 		target = a.vaultdevs[id]
 		if target == nil {
 			a.mu.Unlock()
-			return errors.New("select a registered espcrypt")
+			return errors.New("select a registered espvault")
 		}
 	}
 	a.mu.Unlock()
@@ -168,28 +168,28 @@ func (a *App) SetActiveVaultDevice(id string) error {
 	if target != nil {
 		status, err := target.Device.CachedStatus(5 * time.Second)
 		if err != nil {
-			return fmt.Errorf("selected espcrypt is not responding: %w", err)
+			return fmt.Errorf("selected espvault is not responding: %w", err)
 		}
 		if !espcrypt.SupportedChip(status.Chip) {
-			return errors.New("selected port is no longer running custom espcrypt firmware")
+			return errors.New("selected port is no longer running espcrypt firmware")
 		}
 	}
 
 	a.mu.Lock()
 	if a.activeVaultID != oldID || (id != "" && a.vaultdevs[id] != target) {
 		a.mu.Unlock()
-		return errors.New("the selected espcrypt changed; retry the switch")
+		return errors.New("the selected espvault changed; retry the switch")
 	}
 	a.activeVaultID = id
 	a.settings.ActiveVaultID = id
 	a.mu.Unlock()
 	if err := a.persistSettings(); err != nil {
-		a.logf("error", "Could not save the active espcrypt: %v", err)
+		a.logf("error", "Could not save the active espvault: %v", err)
 	}
 	if target == nil {
-		a.logf("info", "No active espcrypt selected")
+		a.logf("info", "No active espvault selected")
 	} else {
-		a.logf("info", "Active espcrypt is now %s on %s", target.Info.Label, target.Info.Port)
+		a.logf("info", "Active espvault is now %s on %s", target.Info.Label, target.Info.Port)
 	}
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	runtime.EventsEmit(a.ctx, "device:changed", target != nil)
@@ -229,7 +229,7 @@ func (a *App) disconnectVaultDevice(id string) error {
 		return fmt.Errorf("close the vaults that use %s before disconnecting: %w", entry.Info.Label, err)
 	}
 	if err := entry.Device.Lock(); err != nil {
-		return fmt.Errorf("could not lock espcrypt: %w", err)
+		return fmt.Errorf("could not lock espvault: %w", err)
 	}
 	a.mu.Lock()
 	if a.vaultdevs[id] == entry {
@@ -262,12 +262,12 @@ func (a *App) InitializeVaultStorage() error {
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
 	if entry == nil {
-		return errors.New("select a connected custom espcrypt first")
+		return errors.New("select a connected espvault first")
 	}
 	if err := entry.Device.InitializeStorage(); err != nil {
 		return err
 	}
-	a.logf("info", "espcrypt NVS is ready")
+	a.logf("info", "espvault storage is ready")
 	runtime.EventsEmit(a.ctx, "device:changed", true)
 	return nil
 }
@@ -280,7 +280,7 @@ func (a *App) SetupVaultPIN(pin string) error {
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
 	if entry == nil {
-		return errors.New("select a connected custom espcrypt first")
+		return errors.New("select a connected espvault first")
 	}
 	status, err := entry.Device.Status()
 	if err != nil {
