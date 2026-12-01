@@ -71,6 +71,8 @@ type Status struct {
 	FirmwareBuilt   string `json:"firmwareBuilt"`
 
 	Transport string `json:"transport"`
+
+	Trigger *espcrypt.TriggerStatus `json:"trigger,omitempty"`
 }
 
 type VaultDeviceInfo struct {
@@ -332,6 +334,7 @@ func (a *App) GetStatus() Status {
 		st.SSH = cs.SSH || st.Firmware == FirmwareVaultKey
 		st.Storage = cs.Storage
 		st.FirmwareVersion, st.FirmwareBuilt = cs.Version, cs.Built
+		st.Trigger = cs.Trigger
 		st.PIN = espcrypt.PinStatusFrom(cs, nil)
 		st.PINCached = false
 		a.mu.Lock()
