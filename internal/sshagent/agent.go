@@ -24,7 +24,7 @@ type Backend interface {
 	Signed(comment string)
 }
 
-var errReadOnly = errors.New("this agent only uses SSH keys on the espcrypt")
+var errReadOnly = errors.New("this agent only uses SSH keys on the espvault")
 
 type hsmAgent struct{ b Backend }
 
@@ -94,7 +94,7 @@ func (a *hsmAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Sig
 		}
 		return sig, err
 	}
-	return nil, errors.New("key not found on the espcrypt")
+	return nil, errors.New("key not found on the espvault")
 }
 
 func (a *hsmAgent) Signers() ([]ssh.Signer, error) {
