@@ -14,8 +14,7 @@
     keys = (await Go.ListSSHKeys().catch(() => [])) ?? []
   }
   onMount(async () => { settings = await Go.GetSettings(); load() })
-  let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}:${d.second}`).join(',') + app.keyMode)
-  $effect(() => { app.status.connected; app.status.pin?.verified; app.status.serial; deviceState; load() })
+  $effect(() => { app.status.connected; app.status.pin?.verified; app.status.serial; load() })
 
   let locked = $derived(!app.status.pin?.verified)
   let initialized = $derived(app.status.vaultStorageReady && app.status.pin && !app.status.pin.notInitialized)
@@ -27,7 +26,7 @@
   async function generate(e) {
     e.preventDefault()
     busy = true
-    const k = await withVaultPIN(() => Go.GenerateSSHKey(label), twoKey ? 'SSH key pair created on both ESP32s' : 'SSH key created on the ESP32', 'Unlock your espcrypt to create the SSH key.')
+    const k = await withVaultPIN(() => Go.GenerateSSHKey(label), 'SSH key created on your espvault', 'Unlock your espvault to create the SSH key.')
     busy = false
     if (k && k !== true) { label = ''; showNew = false; load() }
   }
@@ -37,21 +36,10 @@
   }
   async function del(k) {
     if (!(await ask({ title: 'Delete SSH key', danger: true, confirmText: 'Delete forever', typeToConfirm: k.label,
-      message: `"${k.label}" is erased from ${k.deviceLabel}. The private key exists nowhere else, so servers that trust only this key will no longer let you in.` }))) return
+      message: `"${k.label}" is erased from ${k.deviceLabel}. The private key exists nowhere else, so servers that only trust this key will no longer let you in.` }))) return
     await run(() => Go.DeleteSSHKey(k.deviceId, k.id), 'SSH key deleted')
     load()
   }
-  let twoKey = $derived(app.keyMode === 2)
-  let secondDevice = $derived(app.devices.find((d) => d.second))
-  let groups = $derived.by(() => {
-    const out = []
-    for (const k of keys) {
-      let g = out.find((x) => x.deviceId === k.deviceId)
-      if (!g) out.push((g = { deviceId: k.deviceId, label: k.deviceLabel, second: k.second, keys: [] }))
-      g.keys.push(k)
-    }
-    return out
-  })
 
   async function turnOn() {
     await run(async () => {
@@ -60,7 +48,7 @@
       settings.agentAutostart = true
       await Go.SaveSettings($state.snapshot(settings))
       await refreshStatus()
-    }, 'SSH now uses your espcrypt')
+    }, 'SSH now uses your espvault')
   }
   async function turnOff() {
     await run(async () => {
@@ -73,93 +61,88 @@
   }
 </script>
 
-<div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+<div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
   <div class="min-w-0 space-y-6">
-    <section class="card">
-      <div class="flex items-start gap-6">
-        <div class="grid h-14 w-14 shrink-0 place-items-center rounded-2xl {ready ? 'bg-violet-500/15 text-violet-300' : 'bg-neutral-700/60 text-neutral-300'}"><Icon name="terminal" class="h-7 w-7" /></div>
-        <div class="flex-1">
-          <div class="text-lg font-semibold">{ready ? 'SSH uses your espcrypt' : ag.running ? 'SSH agent is running, ssh does not use it yet' : 'SSH agent is off'}</div>
-          <p class="mt-1 text-sm text-neutral-400">{ready ? 'ssh, scp, git and VS Code Remote sign in with the keys on your active ESP32. The private keys never leave the chip.' : ag.running ? 'Turn it on to point ~/.ssh/config at the agent, or set SSH_AUTH_SOCK yourself (see Technical details).' : 'Turn it on and ssh/git sign in with keys generated on your ESP32. No ssh-add or key files on disk.'}</p>
-          <div class="mt-4 flex gap-2">
-            {#if ready}
-              <button class="btn" onclick={turnOff}><Icon name="stop" /> Turn off</button>
-            {:else}
-              <button class="btn btn-primary" onclick={turnOn}><Icon name="play" /> Turn on</button>
-            {/if}
-          </div>
-        </div>
+    <section class="card flex flex-wrap items-center gap-5">
+      <div class="icon-tile h-11 w-11 {ready ? 'icon-tile-accent' : ''}"><Icon name="terminal" class="h-5 w-5" /></div>
+      <div class="min-w-64 flex-1">
+        <div class="flex items-center gap-2 font-medium text-neutral-50"><span class="dot {ready ? 'bg-emerald-400' : ag.running ? 'bg-amber-400' : 'bg-neutral-600'}"></span>{ready ? 'SSH uses your espvault' : ag.running ? 'The agent runs, but ssh does not use it yet' : 'SSH agent is off'}</div>
+        <p class="mt-1 text-[13px] text-neutral-400">{ready ? 'ssh, scp, git and VS Code Remote sign in with the keys on your espvault.' : 'Turn it on and ssh and git sign in with keys made on your espvault. No key files on disk.'}</p>
       </div>
+      {#if ready}
+        <button class="btn" onclick={turnOff}><Icon name="stop" /> Turn off</button>
+      {:else}
+        <button class="btn btn-primary" onclick={turnOn}><Icon name="play" /> Turn on</button>
+      {/if}
     </section>
 
     {#if !app.status.connected}
-      <div class="card text-sm text-neutral-400">Connect your custom espcrypt to see its SSH keys.</div>
+      <div class="card empty">
+        <div class="empty-icon"><Icon name="usb" class="h-6 w-6" /></div>
+        <div class="empty-title">No espvault connected</div>
+        <p class="empty-text">Plug in your espvault to see its SSH keys.</p>
+      </div>
     {:else if !initialized}
-      <section class="card border-amber-500/30">
-        <div class="card-title text-amber-100"><Icon name="shield" /> Vault storage is not initialized</div>
-        <p class="mb-4 text-sm text-neutral-300">Set a Vault passphrase first; SSH keys are stored in the same encrypted container as your keyfiles.</p>
-        <button class="btn btn-primary" onclick={() => (app.page = 'security')}>Open passphrase setup</button>
-      </section>
+      <div class="card empty">
+        <div class="empty-icon"><Icon name="shield" class="h-6 w-6" /></div>
+        <div class="empty-title">Choose a passphrase first</div>
+        <p class="empty-text">SSH keys are stored encrypted with the passphrase of your espvault.</p>
+        <button class="btn btn-primary mt-5" onclick={() => (app.page = 'security')}>Set passphrase</button>
+      </div>
     {:else}
-      <section class="card">
-        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div class="card-title mb-0"><Icon name="key" /> {twoKey ? 'SSH keys · 2-ESP mode' : `SSH keys on ${app.status.serial}`}</div>
-          <button class="btn btn-sm" disabled={locked} onclick={() => (showNew = !showNew)}><Icon name="plus" /> New SSH key</button>
+      <section class="card p-0">
+        <div class="flex flex-wrap items-center gap-3 border-b border-line px-6 py-4">
+          <div class="mr-auto">
+            <div class="card-title">SSH keys</div>
+            <p class="card-desc">ECDSA P-256 keys made by the espvault's hardware random generator. Only signatures leave it.</p>
+          </div>
+          <button class="btn btn-primary" disabled={locked} onclick={() => (showNew = !showNew)}><Icon name="plus" /> New SSH key</button>
         </div>
         {#if showNew}
-          <form class="mb-4 grid gap-3 rounded-md border border-line bg-white/[0.02] p-4 md:grid-cols-[1fr_auto]" onsubmit={generate}>
-            <input class="input" bind:value={label} placeholder="Name, e.g. laptop or github" />
-            <button class="btn btn-primary" disabled={!label || busy || (twoKey && !secondDevice)}>{busy ? 'Generating…' : twoKey ? 'Generate on both ESP32s' : 'Generate on ESP32'}</button>
-            <p class="hint md:col-span-2">An ECDSA P-256 key (ecdsa-sha2-nistp256) is generated by the chip's hardware random generator. It cannot be exported; only signatures leave the device.{twoKey ? ` In 2-ESP mode a key is generated on ${app.status.serial} and on ${secondDevice?.label ?? 'the second chip (connect one first)'}.` : ''}</p>
+          <form class="flex flex-wrap gap-3 border-b border-line bg-white/[0.015] px-6 py-4" onsubmit={generate}>
+            <input class="input min-w-56 flex-1" bind:value={label} placeholder="Name, e.g. laptop or github" />
+            <button class="btn btn-primary" disabled={!label || busy}>{busy ? 'Generating…' : 'Generate'}</button>
           </form>
         {/if}
-        {#if twoKey}
-          <div class="callout callout-info mb-3 text-xs">
-            <span class="font-medium">2-ESP mode:</span> the agent signs only while both chips are connected and unlocked. To make a server require both chips, add both public keys to <code>authorized_keys</code> and set <code>AuthenticationMethods publickey,publickey</code> in its <code>sshd_config</code>.
-          </div>
-        {/if}
-        {#each groups as g (g.deviceId)}
-          {#if groups.length > 1 || twoKey}<div class="mt-3 text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{g.label}{g.second ? ' · second chip' : ' · active'}</div>{/if}
-          <div class="divide-y divide-neutral-700/50">
-            {#each g.keys as k (k.deviceId + ':' + k.id)}
-              <div class="flex items-center gap-4 py-3">
-                <div class="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-neutral-700/60 text-violet-300"><Icon name="key" /></div>
-                <div class="min-w-0 flex-1">
-                  <div class="text-sm font-medium">{k.label}</div>
-                  <div class="truncate font-mono text-xs text-neutral-500">{k.type} · {k.fingerprint}</div>
-                </div>
-                <button class="btn btn-sm" onclick={() => run(() => Go.CopyText(k.authorized), 'Public key copied')}><Icon name="copy" /> Copy public key</button>
-                <button class="btn btn-sm btn-ghost" title="Rename" disabled={k.second ? !secondDevice?.unlocked : locked} onclick={() => rename(k)}><Icon name="edit" /></button>
-                <button class="btn btn-sm btn-ghost text-rose-300" title="Delete" disabled={k.second ? !secondDevice?.unlocked : locked} onclick={() => del(k)}><Icon name="trash" /></button>
+        <div class="list px-6">
+          {#each keys as k (k.deviceId + ':' + k.id)}
+            <div class="row">
+              <div class="row-icon text-violet-300"><Icon name="key" /></div>
+              <div class="min-w-0 flex-1">
+                <div class="truncate text-[14px] font-medium text-neutral-50">{k.label}</div>
+                <div class="truncate font-mono text-[12px] text-neutral-500">{k.fingerprint}</div>
               </div>
-            {/each}
-          </div>
-        {:else}
-          <p class="py-6 text-center text-sm text-neutral-500">{locked ? 'Unlock the espcrypt to see and create SSH keys.' : 'No SSH keys yet. Create one, then add its public key to your server or GitHub.'}</p>
-        {/each}
-        {#if locked && keys.length}<p class="hint mt-3">Locked: ssh can still see these keys; signing asks you to unlock the Vault first.</p>{/if}
+              <button class="btn btn-sm" onclick={() => run(() => Go.CopyText(k.authorized), 'Public key copied')}><Icon name="copy" /> Copy public key</button>
+              <button class="btn btn-sm btn-ghost btn-icon" title="Rename" disabled={locked} onclick={() => rename(k)}><Icon name="edit" /></button>
+              <button class="btn btn-sm btn-ghost-danger btn-icon" title="Delete" disabled={locked} onclick={() => del(k)}><Icon name="trash" /></button>
+            </div>
+          {:else}
+            <p class="py-10 text-center text-[13px] text-neutral-500">{locked ? 'Unlock your espvault to see and create SSH keys.' : 'No SSH keys yet. Make one, then add its public key to your server or GitHub.'}</p>
+          {/each}
+        </div>
       </section>
+      {#if locked && keys.length}<p class="hint">ssh can still see these keys while the espvault is locked; signing asks you to unlock it first.</p>{/if}
     {/if}
   </div>
 
   <aside class="space-y-6">
-    <div class="card">
-      <div class="card-title"><Icon name="shield" /> Options</div>
+    <section class="card">
+      <div class="card-title mb-4"><Icon name="cog" /> Options</div>
       <div class="space-y-3">
         <label class="check"><input type="checkbox" bind:checked={settings.confirmSign} onchange={save} /> Ask before every SSH sign-in</label>
         <label class="check"><input type="checkbox" bind:checked={settings.agentAutostart} onchange={save} /> Start the agent with the app</label>
       </div>
-      <p class="hint mt-3">When the Vault is locked and ssh needs a key, the app asks for your passphrase and the connection continues once it is unlocked.</p>
-    </div>
-    <details class="card text-sm">
-      <summary class="cursor-pointer font-medium">Technical details</summary>
-      <dl class="kv mt-3 text-xs"><dt>Agent</dt><dd>{ag.socket}</dd><dt>~/.ssh/config</dt><dd class="font-sans">{ag.configInstalled ? 'IdentityAgent set for all hosts' : 'not set'}</dd></dl>
-      <div class="mt-3 text-xs text-neutral-400">Use it in a terminal without changing ~/.ssh/config:</div>
-      <pre class="selectable mt-1 rounded-md border border-line bg-base p-3 text-xs">$env:SSH_AUTH_SOCK = "{ag.socket}"</pre>
-      <div class="mt-3 text-xs text-neutral-400">Sign git commits with your ESP32:</div>
-      <pre class="selectable mt-1 rounded-md border border-line bg-base p-3 text-xs">git config --global gpg.format ssh
+      <p class="hint mt-4">When the espvault is locked and ssh needs a key, the app asks for the passphrase and the connection continues once it is unlocked.</p>
+    </section>
+    <details class="card">
+      <summary class="card-title cursor-pointer"><Icon name="code" /> Use in a terminal</summary>
+      <p class="hint mt-4">Without changing ~/.ssh/config:</p>
+      <pre class="selectable mt-1.5 rounded-md border border-line bg-base p-3 font-mono text-[12px]">$env:SSH_AUTH_SOCK = "{ag.socket}"</pre>
+      <p class="hint mt-4">Sign git commits:</p>
+      <pre class="selectable mt-1.5 rounded-md border border-line bg-base p-3 font-mono text-[12px]">git config --global gpg.format ssh
 git config --global user.signingkey "key::&lt;public key&gt;"
 git config --global commit.gpgsign true</pre>
+      <p class="hint mt-4">~/.ssh/config: {ag.configInstalled ? 'IdentityAgent is set for all hosts.' : 'not changed.'}</p>
     </details>
   </aside>
 </div>
