@@ -225,7 +225,7 @@
     <p class="mt-4 text-[13px] text-neutral-400">Last BOOT press: {times(lastTrigger.presses)}{lastTrigger.holdMs >= 1000 ? `, last held ${(lastTrigger.holdMs / 1000).toFixed(1)} s` : ''} · <span class={r[1]}>{r[0]}</span></p>
   {/if}
   <p class="hint mt-4">
-    {#if canType}Put the cursor in the code or password field and press BOOT on the espvault in the pattern of the slot. It types with the US keyboard layout.{!typesPasswords ? ' This firmware types one-time codes only; passwords are typed from the espcrypt release after 0.1.14.' : ''}
+    {#if canType}Put the cursor in the code or password field and press BOOT on the espvault in the pattern of the slot. It types with the US keyboard layout{newerThan(st.firmwareVersion, '0.1.16') ? ', also while the espvault is locked and without espcrypt. One-time codes need the time, which espcrypt sets when it runs (also in the background)' : '; espcrypt 0.1.16 and older only type while the espvault is unlocked'}.{!typesPasswords ? ' This firmware types one-time codes only; passwords are typed from the espcrypt release after 0.1.14.' : ''}
     {:else}espcrypt lite has no keyboard, so slots are copied from here. The app works out the codes from the secret stored on the espvault.{/if}
   </p>
 {/if}
