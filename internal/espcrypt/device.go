@@ -627,6 +627,46 @@ func (d *Device) ReadDataObject(id byte) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(out.Data)
 }
 
+// SlotEntry is one slot in the firmware's slot store (espcrypt 0.1.17+), kept
+// outside the passphrase vault so BOOT types it without unlocking.
+type SlotEntry struct {
+	ID    int    `json:"id"`
+	Label string `json:"label"`
+	Data  string `json:"data"`
+}
+
+// ErrNoSlotStore is returned by firmware without the slot store.
+var ErrNoSlotStore = errors.New("this firmware keeps slots in the passphrase vault")
+
+func slotStoreErr(err error) error {
+	if err != nil && strings.Contains(err.Error(), "unknown command") {
+		return ErrNoSlotStore
+	}
+	return err
+}
+
+func (d *Device) ListSlots() ([]SlotEntry, error) {
+	var out struct {
+		Slots []SlotEntry `json:"slots"`
+	}
+	err := d.call(request{Command: "slot_list"}, &out)
+	return out.Slots, slotStoreErr(err)
+}
+
+// WriteSlot stores a slot; id 0 adds a new one, another id replaces that slot.
+func (d *Device) WriteSlot(id int, label string, content []byte) (int, error) {
+	var out struct {
+		ID int `json:"id"`
+	}
+	err := d.call(request{Command: "slot_write", IDValue: id, Label: label,
+		Data: base64.StdEncoding.EncodeToString(content)}, &out)
+	return out.ID, slotStoreErr(err)
+}
+
+func (d *Device) DeleteSlot(id int) error {
+	return slotStoreErr(d.call(request{Command: "slot_delete", IDValue: id}, nil))
+}
+
 func (d *Device) DeleteDataObject(id byte) error {
 	return d.call(request{Command: "delete", IDValue: int(id)}, nil)
 }
