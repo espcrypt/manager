@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"net/url"
 	"os"
 	"regexp"
@@ -20,24 +23,48 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+// Slots live in the encrypted device container as data objects with app "TOTP"
+// (the name the firmware looks for). A slot holds either a TOTP secret or a
+// static password; on espvault (ESP32-S3) a BOOT press pattern types it.
+const (
+	slotApp          = "TOTP"
+	maxSlots         = 8
+	maxPasswordChars = 64
+	slotKindTOTP     = "totp"
+	slotKindPassword = "password"
+)
+
 type totpRecord struct {
 	Version     int    `json:"version"`
-	Secret      string `json:"secret"`
-	Algorithm   string `json:"algorithm"`
-	Digits      int    `json:"digits"`
-	Period      int    `json:"period"`
+	Kind        string `json:"kind,omitempty"`
+	Secret      string `json:"secret,omitempty"`
+	Algorithm   string `json:"algorithm,omitempty"`
+	Digits      int    `json:"digits,omitempty"`
+	Period      int    `json:"period,omitempty"`
+	Password    string `json:"password,omitempty"`
+	Enter       bool   `json:"enter,omitempty"`
 	BootPresses int    `json:"bootPresses"`
 	BootHoldMS  int    `json:"bootHoldMs"`
+}
+
+func (r totpRecord) kind() string {
+	if r.Kind == slotKindPassword {
+		return slotKindPassword
+	}
+	return slotKindTOTP
 }
 
 type TOTPSlot struct {
 	ID          int    `json:"id"`
 	Label       string `json:"label"`
+	Kind        string `json:"kind"`
 	Code        string `json:"code"`
 	Remaining   int    `json:"remaining"`
 	Algorithm   string `json:"algorithm"`
 	Digits      int    `json:"digits"`
 	Period      int    `json:"period"`
+	Length      int    `json:"length"`
+	Enter       bool   `json:"enter"`
 	BootPresses int    `json:"bootPresses"`
 	BootHoldMS  int    `json:"bootHoldMs"`
 }
@@ -50,7 +77,10 @@ type TOTPImportItem struct {
 	Period    int    `json:"period"`
 }
 
-var totpURIExpression = regexp.MustCompile(`(?i)otpauth://totp/[^\s<>"']+`)
+// otpauth links in any text: JSON, CSV (iCloud Keychain, 1Password, Bitwarden,
+// Aegis, 2FAS …), HTML or plain lists. The label part may contain spaces (some
+// exports do not percent-encode it), the query part never does.
+var totpURIExpression = regexp.MustCompile(`(?i)otpauth://[a-z]+/[^?\r\n"<>]*\?[^\s"'<>]*`)
 
 func (a *App) SelectTOTPImportFile() ([]TOTPImportItem, error) {
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
@@ -64,85 +94,250 @@ func (a *App) SelectTOTPImportFile() ([]TOTPImportItem, error) {
 		return nil, err
 	}
 	defer wipeBytes(data)
-	items, err := parseTOTPImport(data)
+	items, skipped, err := parseTOTPImport(data)
+	for _, s := range skipped {
+		a.logf("warn", "TOTP import: skipped %s", s)
+	}
 	if err != nil {
 		return nil, err
 	}
-	a.logf("info", "Read %d TOTP entries from import file %s", len(items), path)
+	a.logf("info", "Read %d TOTP accounts from %s", len(items), path)
 	return items, nil
 }
 
-func parseTOTPImport(data []byte) ([]TOTPImportItem, error) {
-	text := strings.ReplaceAll(string(data), `\/`, "/")
-	text = strings.ReplaceAll(text, "&amp;", "&")
-	matches := totpURIExpression.FindAllString(text, -1)
-	items := make([]TOTPImportItem, 0, len(matches))
+type importCandidate struct {
+	uri      string
+	fallback string // a name from the surrounding CSV row, used when the link has no label
+}
+
+// parseTOTPImport finds every otpauth://totp link in an export file. CSV rows
+// are read field by field so a link keeps its full label and the row's title
+// can name links without one; everything else is searched as plain text.
+func parseTOTPImport(data []byte) ([]TOTPImportItem, []string, error) {
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	if utf16 := decodeUTF16(data); utf16 != nil {
+		data = utf16
+	}
+	text := string(data)
+	for _, r := range []struct{ from, to string }{{`\/`, "/"}, {`&`, "&"}, {`=`, "="}, {`=`, "="}, {"&amp;", "&"}} {
+		text = strings.ReplaceAll(text, r.from, r.to)
+	}
+
+	candidates := csvCandidates(text)
+	if len(candidates) == 0 {
+		for _, raw := range totpURIExpression.FindAllString(text, -1) {
+			candidates = append(candidates, importCandidate{uri: raw})
+		}
+	}
+
+	items := make([]TOTPImportItem, 0, len(candidates))
+	var skipped []string
 	seen := make(map[string]bool)
-	for _, raw := range matches {
-		raw = strings.TrimRight(raw, ".,;)]}")
-		u, err := url.Parse(raw)
-		if err != nil || !strings.EqualFold(u.Scheme, "otpauth") || !strings.EqualFold(u.Host, "totp") {
-			continue
+	found := 0
+	for _, c := range candidates {
+		item, reason := parseOTPAuth(c.uri, c.fallback)
+		key := item.Secret
+		if reason != "" {
+			key = "\x00" + strings.TrimRight(strings.TrimSpace(c.uri), ".,;)]}")
 		}
-		q := u.Query()
-		secret := strings.ToUpper(strings.Join(strings.Fields(q.Get("secret")), ""))
-		secretBytes, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.TrimRight(secret, "="))
-		if err != nil || len(secretBytes) < 10 || len(secretBytes) > 64 {
-			wipeBytes(secretBytes)
-			continue
-		}
-		wipeBytes(secretBytes)
-		path, err := url.PathUnescape(u.EscapedPath())
-		if err != nil {
-			continue
-		}
-		path = strings.TrimPrefix(path, "/")
-		issuer, account, hasIssuer := strings.Cut(path, ":")
-		if !hasIssuer {
-			account = path
-			issuer = q.Get("issuer")
-		}
-		if queryIssuer := q.Get("issuer"); queryIssuer != "" {
-			issuer = queryIssuer
-		}
-		label := strings.TrimSpace(account)
-		if issuer != "" && label != "" {
-			label = strings.TrimSpace(issuer) + ": " + label
-		} else if label == "" {
-			label = strings.TrimSpace(issuer)
-		}
-		if label == "" {
-			continue
-		}
-		algorithm := strings.ToUpper(q.Get("algorithm"))
-		if algorithm == "" {
-			algorithm = "SHA1"
-		}
-		if algorithm != "SHA1" && algorithm != "SHA256" && algorithm != "SHA512" {
-			continue
-		}
-		digits, period := 6, 30
-		if q.Get("digits") != "" {
-			if _, err := fmt.Sscan(q.Get("digits"), &digits); err != nil || (digits != 6 && digits != 7 && digits != 8) {
-				continue
-			}
-		}
-		if q.Get("period") != "" {
-			if _, err := fmt.Sscan(q.Get("period"), &period); err != nil || period < 15 || period > 120 {
-				continue
-			}
-		}
-		key := strings.ToLower(label) + "\x00" + secret
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		items = append(items, TOTPImportItem{Label: label, Secret: secret, Algorithm: algorithm, Digits: digits, Period: period})
+		found++
+		if reason != "" {
+			skipped = append(skipped, reason)
+			continue
+		}
+		items = append(items, item)
 	}
 	if len(items) == 0 {
-		return nil, errors.New("no valid otpauth TOTP URIs were found in this file")
+		switch {
+		case found > 0:
+			return nil, skipped, fmt.Errorf("found %d otpauth link(s), but none can be used: %s", found, strings.Join(skipped, "; "))
+		case strings.Contains(strings.ToLower(text), "otpauth-migration://"):
+			return nil, nil, errors.New("this is a Google Authenticator transfer code; export the accounts as otpauth links or from another app instead")
+		default:
+			return nil, nil, errors.New("no otpauth:// links were found in this file")
+		}
 	}
-	return items, nil
+	return items, skipped, nil
+}
+
+// csvCandidates returns the otpauth links of a CSV export with a name for each
+// row (Title, then URL host, then Username), or nothing when the text is not CSV.
+func csvCandidates(text string) []importCandidate {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.ContainsAny(trimmed[:1], "{[<") {
+		return nil
+	}
+	var out []importCandidate
+	for _, sep := range []rune{',', ';', '\t'} {
+		r := csv.NewReader(strings.NewReader(text))
+		r.Comma = sep
+		r.FieldsPerRecord = -1
+		r.LazyQuotes = true
+		header := map[string]int{}
+		rows := 0
+		var found []importCandidate
+		for {
+			rec, err := r.Read()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				found = nil
+				break
+			}
+			rows++
+			if rows == 1 {
+				for i, h := range rec {
+					header[strings.ToLower(strings.TrimSpace(h))] = i
+				}
+			}
+			for _, field := range rec {
+				f := strings.TrimSpace(field)
+				low := strings.ToLower(f)
+				i := strings.Index(low, "otpauth://")
+				if i < 0 || strings.HasPrefix(low[i:], "otpauth-migration") {
+					continue
+				}
+				uri := f[i:]
+				if j := strings.IndexAny(uri, "\r\n\"<>"); j >= 0 {
+					uri = uri[:j]
+				}
+				found = append(found, importCandidate{uri: uri, fallback: rowName(rec, header)})
+			}
+		}
+		if len(found) > 0 {
+			out = append(out, found...)
+			break
+		}
+	}
+	return out
+}
+
+func rowName(rec []string, header map[string]int) string {
+	get := func(names ...string) string {
+		for _, n := range names {
+			if i, ok := header[n]; ok && i < len(rec) {
+				if v := strings.TrimSpace(rec[i]); v != "" && !strings.Contains(strings.ToLower(v), "otpauth://") {
+					return v
+				}
+			}
+		}
+		return ""
+	}
+	name := get("title", "name", "issuer", "account", "service")
+	if name == "" {
+		if u, err := url.Parse(get("url", "website", "login_uri", "uri")); err == nil && u.Host != "" {
+			name = strings.TrimPrefix(u.Host, "www.")
+		}
+	}
+	user := get("username", "login_username", "login", "email", "user")
+	switch {
+	case name != "" && user != "" && !strings.Contains(name, user):
+		return name + ": " + user
+	case name != "":
+		return name
+	default:
+		return user
+	}
+}
+
+// parseOTPAuth turns one otpauth link into an import item, or says why not.
+func parseOTPAuth(raw, fallback string) (TOTPImportItem, string) {
+	raw = strings.TrimRight(strings.TrimSpace(raw), ".,;)]}")
+	u, err := url.Parse(strings.ReplaceAll(raw, " ", "%20"))
+	if err != nil || !strings.EqualFold(u.Scheme, "otpauth") {
+		return TOTPImportItem{}, "a link that is not a valid otpauth URI"
+	}
+	q := u.Query()
+	path, err := url.PathUnescape(u.EscapedPath())
+	if err != nil {
+		path = u.Path
+	}
+	path = strings.TrimSpace(strings.TrimPrefix(path, "/"))
+	issuer, account, hasIssuer := strings.Cut(path, ":")
+	if !hasIssuer {
+		account, issuer = path, ""
+	}
+	if queryIssuer := strings.TrimSpace(q.Get("issuer")); queryIssuer != "" {
+		issuer = queryIssuer
+	}
+	issuer, account = strings.TrimSpace(issuer), strings.TrimSpace(account)
+	label := account
+	switch {
+	case issuer != "" && account != "" && !strings.EqualFold(issuer, account):
+		label = issuer + ": " + account
+	case label == "":
+		label = issuer
+	}
+	if label == "" {
+		label = strings.TrimSpace(fallback)
+	}
+	if label == "" {
+		label = "Imported account"
+	}
+	if len(label) > 64 {
+		label = strings.TrimSpace(label[:64])
+	}
+	name := label
+	if !strings.EqualFold(u.Host, "totp") {
+		return TOTPImportItem{}, fmt.Sprintf("%s (%s codes are not supported, only TOTP)", name, strings.ToUpper(u.Host))
+	}
+	secret, ok := normalizeSecret(q.Get("secret"))
+	if !ok {
+		return TOTPImportItem{}, name + " (missing or invalid secret)"
+	}
+	algorithm := strings.ToUpper(strings.ReplaceAll(q.Get("algorithm"), "-", ""))
+	if algorithm == "" {
+		algorithm = "SHA1"
+	}
+	if algorithm != "SHA1" && algorithm != "SHA256" && algorithm != "SHA512" {
+		return TOTPImportItem{}, fmt.Sprintf("%s (algorithm %s is not supported)", name, algorithm)
+	}
+	digits, period := 6, 30
+	if v := strings.TrimSpace(q.Get("digits")); v != "" {
+		if _, err := fmt.Sscan(v, &digits); err != nil || digits < 6 || digits > 8 {
+			return TOTPImportItem{}, fmt.Sprintf("%s (%s digits are not supported)", name, v)
+		}
+	}
+	if v := strings.TrimSpace(q.Get("period")); v != "" {
+		if _, err := fmt.Sscan(v, &period); err != nil || period < 15 || period > 120 {
+			return TOTPImportItem{}, fmt.Sprintf("%s (a %s second period is not supported)", name, v)
+		}
+	}
+	return TOTPImportItem{Label: label, Secret: secret, Algorithm: algorithm, Digits: digits, Period: period}, ""
+}
+
+// normalizeSecret accepts Base32 in any case, with spaces, dashes or padding.
+func normalizeSecret(secret string) (string, bool) {
+	secret = strings.ToUpper(strings.Join(strings.Fields(secret), ""))
+	secret = strings.TrimRight(strings.ReplaceAll(secret, "-", ""), "=")
+	b, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(secret)
+	ok := err == nil && len(b) >= 5 && len(b) <= 64
+	wipeBytes(b)
+	return secret, ok
+}
+
+func decodeUTF16(b []byte) []byte {
+	le := len(b) >= 2 && b[0] == 0xff && b[1] == 0xfe
+	be := len(b) >= 2 && b[0] == 0xfe && b[1] == 0xff
+	if !le && !be {
+		return nil
+	}
+	var sb strings.Builder
+	for i := 2; i+1 < len(b); i += 2 {
+		v := uint16(b[i]) | uint16(b[i+1])<<8
+		if be {
+			v = uint16(b[i])<<8 | uint16(b[i+1])
+		}
+		if v < 0xd800 || v > 0xdfff {
+			sb.WriteRune(rune(v))
+		}
+	}
+	return []byte(sb.String())
 }
 
 func totpHash(name string) func() hash.Hash {
@@ -172,6 +367,28 @@ func makeTOTP(secret []byte, algorithm string, digits, period int, now time.Time
 	return fmt.Sprintf("%0*d", digits, n%modulus), remaining
 }
 
+func validTOTPRecord(r totpRecord) bool {
+	return r.Digits >= 6 && r.Digits <= 8 && r.Period >= 15 && r.Period <= 120 &&
+		(r.Algorithm == "SHA1" || r.Algorithm == "SHA256" || r.Algorithm == "SHA512")
+}
+
+// readSlot reads and decodes one slot record. The caller wipes nothing: the
+// raw bytes are wiped here.
+func readSlot(d interface {
+	ReadDataObject(byte) ([]byte, error)
+}, id int) (totpRecord, error) {
+	data, err := d.ReadDataObject(byte(id))
+	if err != nil {
+		return totpRecord{}, err
+	}
+	defer wipeBytes(data)
+	var record totpRecord
+	if json.Unmarshal(data, &record) != nil || record.Version != 1 {
+		return totpRecord{}, errors.New("this slot has an unknown format")
+	}
+	return record, nil
+}
+
 func (a *App) ListTOTPSlots() ([]TOTPSlot, error) {
 	d, err := a.keyStore()
 	if err != nil {
@@ -181,62 +398,54 @@ func (a *App) ListTOTPSlots() ([]TOTPSlot, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := make([]TOTPSlot, 0, 8)
+	result := make([]TOTPSlot, 0, maxSlots)
 	now := time.Now()
 	for _, object := range objects {
-		if object.App != "TOTP" {
+		if object.App != slotApp {
 			continue
 		}
-		data, err := d.ReadDataObject(byte(object.ID))
+		record, err := readSlot(d, object.ID)
 		if err != nil {
-			return nil, err
-		}
-		var record totpRecord
-		if json.Unmarshal(data, &record) != nil || record.Version != 1 {
-			wipeBytes(data)
+			if isDeviceLockedErr(err) || strings.HasPrefix(err.Error(), "VAULT_LOCKED") {
+				return nil, err
+			}
 			continue
 		}
-		if record.Digits < 6 || record.Digits > 8 || record.Period < 15 || record.Period > 120 || (record.Algorithm != "SHA1" && record.Algorithm != "SHA256" && record.Algorithm != "SHA512") {
-			wipeBytes(data)
+		slot := TOTPSlot{ID: object.ID, Label: object.Label, Kind: record.kind(), Enter: record.Enter, BootPresses: record.BootPresses, BootHoldMS: record.BootHoldMS}
+		if slot.Kind == slotKindPassword {
+			slot.Length = len(record.Password)
+			result = append(result, slot)
+			continue
+		}
+		if !validTOTPRecord(record) {
 			continue
 		}
 		secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(record.Secret)
-		wipeBytes(data)
 		if err != nil {
 			continue
 		}
-		code, remaining := makeTOTP(secret, record.Algorithm, record.Digits, record.Period, now)
+		slot.Code, slot.Remaining = makeTOTP(secret, record.Algorithm, record.Digits, record.Period, now)
 		wipeBytes(secret)
-		result = append(result, TOTPSlot{ID: object.ID, Label: object.Label, Code: code, Remaining: remaining, Algorithm: record.Algorithm, Digits: record.Digits, Period: record.Period, BootPresses: record.BootPresses, BootHoldMS: record.BootHoldMS})
+		slot.Algorithm, slot.Digits, slot.Period = record.Algorithm, record.Digits, record.Period
+		result = append(result, slot)
 	}
 	return result, nil
 }
 
-func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period, bootPresses, bootHoldMS int) error {
+func checkSlotLabel(label string) (string, error) {
 	label = strings.TrimSpace(label)
-	secret = strings.ToUpper(strings.Join(strings.Fields(secret), ""))
 	if label == "" || len(label) > 64 {
-		return errors.New("slot name must contain 1 to 64 characters")
+		return "", errors.New("the slot name must contain 1 to 64 characters")
 	}
-	if digits != 6 && digits != 7 && digits != 8 {
-		return errors.New("TOTP slots must use 6, 7, or 8 digits")
+	return label, nil
+}
+
+// storeSlot writes a new slot after checking the slot count and that no other
+// slot uses the same BOOT trigger.
+func (a *App) storeSlot(label string, record totpRecord) error {
+	if record.BootPresses < 1 || record.BootPresses > 8 || record.BootHoldMS < 0 || record.BootHoldMS > 5000 {
+		return errors.New("the BOOT trigger must use 1 to 8 presses and a 0 to 5000 ms hold")
 	}
-	if period < 15 || period > 120 {
-		return errors.New("TOTP period must be 15 to 120 seconds")
-	}
-	if bootPresses < 1 || bootPresses > 8 || bootHoldMS < 0 || bootHoldMS > 5000 {
-		return errors.New("BOOT trigger must use 1 to 8 presses and a 0 to 5000 ms hold")
-	}
-	algorithm = strings.ToUpper(algorithm)
-	if algorithm != "SHA1" && algorithm != "SHA256" && algorithm != "SHA512" {
-		return errors.New("choose SHA1, SHA256, or SHA512")
-	}
-	secretBytes, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.TrimRight(secret, "="))
-	if err != nil || len(secretBytes) < 10 || len(secretBytes) > 64 {
-		wipeBytes(secretBytes)
-		return errors.New("enter a valid Base32 secret of 16 to 103 characters")
-	}
-	defer wipeBytes(secretBytes)
 	d, err := a.keyStore()
 	if err != nil {
 		return err
@@ -247,32 +456,110 @@ func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period, bootP
 	}
 	count := 0
 	for _, object := range objects {
-		if object.App == "TOTP" {
-			count++
-			data, readErr := d.ReadDataObject(byte(object.ID))
-			if readErr == nil {
-				var existing totpRecord
-				if json.Unmarshal(data, &existing) == nil && existing.BootPresses == bootPresses && existing.BootHoldMS == bootHoldMS {
-					wipeBytes(data)
-					return errors.New("another TOTP slot already uses that BOOT trigger")
-				}
-				wipeBytes(data)
-			}
+		if object.App != slotApp {
+			continue
+		}
+		count++
+		if existing, err := readSlot(d, object.ID); err == nil && existing.BootPresses == record.BootPresses && existing.BootHoldMS == record.BootHoldMS {
+			return fmt.Errorf("slot %q already uses that BOOT trigger", object.Label)
 		}
 	}
-	if count >= 8 {
-		return errors.New("all 8 TOTP slots are in use")
+	if count >= maxSlots {
+		return fmt.Errorf("all %d slots are in use; delete one first", maxSlots)
 	}
-	record := totpRecord{Version: 1, Secret: base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(secretBytes), Algorithm: algorithm, Digits: digits, Period: period, BootPresses: bootPresses, BootHoldMS: bootHoldMS}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
 	defer wipeBytes(data)
-	if _, err := d.CreateDataObject(label, "TOTP", true, data); err != nil {
+	if _, err := d.CreateDataObject(label, slotApp, true, data); err != nil {
 		return err
 	}
-	a.logf("info", "TOTP slot %q programmed in encrypted device storage", label)
+	return nil
+}
+
+func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period, bootPresses, bootHoldMS int) error {
+	label, err := checkSlotLabel(label)
+	if err != nil {
+		return err
+	}
+	if digits != 6 && digits != 7 && digits != 8 {
+		return errors.New("TOTP codes must have 6, 7 or 8 digits")
+	}
+	if period < 15 || period > 120 {
+		return errors.New("the TOTP period must be 15 to 120 seconds")
+	}
+	algorithm = strings.ToUpper(strings.ReplaceAll(algorithm, "-", ""))
+	if algorithm != "SHA1" && algorithm != "SHA256" && algorithm != "SHA512" {
+		return errors.New("choose SHA1, SHA256 or SHA512")
+	}
+	secret, ok := normalizeSecret(secret)
+	if !ok {
+		return errors.New("enter a valid Base32 secret (8 to 103 characters, A–Z and 2–7)")
+	}
+	record := totpRecord{Version: 1, Secret: secret, Algorithm: algorithm, Digits: digits, Period: period, BootPresses: bootPresses, BootHoldMS: bootHoldMS}
+	if err := a.storeSlot(label, record); err != nil {
+		return err
+	}
+	a.logf("info", "TOTP slot %q saved in encrypted device storage", label)
+	return nil
+}
+
+// AddPasswordSlot stores a static password. espvault types it with the US
+// keyboard layout, so only printable ASCII is accepted.
+func (a *App) AddPasswordSlot(label, password string, enter bool, bootPresses, bootHoldMS int) error {
+	label, err := checkSlotLabel(label)
+	if err != nil {
+		return err
+	}
+	if password == "" || len(password) > maxPasswordChars {
+		return fmt.Errorf("the password must contain 1 to %d characters", maxPasswordChars)
+	}
+	for _, c := range password {
+		if c < 0x20 || c > 0x7e {
+			return errors.New("the password can only contain letters A–Z, digits, spaces and the symbols on a US keyboard")
+		}
+	}
+	record := totpRecord{Version: 1, Kind: slotKindPassword, Password: password, Enter: enter, BootPresses: bootPresses, BootHoldMS: bootHoldMS}
+	if err := a.storeSlot(label, record); err != nil {
+		return err
+	}
+	a.logf("info", "Password slot %q saved in encrypted device storage", label)
+	return nil
+}
+
+// CopySlot copies the current TOTP code or the password of a slot to the
+// clipboard and clears the clipboard again after 30 seconds if it still holds it.
+func (a *App) CopySlot(id int) error {
+	d, err := a.keyStore()
+	if err != nil {
+		return err
+	}
+	record, err := readSlot(d, id)
+	if err != nil {
+		return err
+	}
+	value := record.Password
+	if record.kind() == slotKindTOTP {
+		if !validTOTPRecord(record) {
+			return errors.New("this TOTP slot has invalid settings")
+		}
+		secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(record.Secret)
+		if err != nil {
+			return errors.New("this TOTP slot has an invalid secret")
+		}
+		value, _ = makeTOTP(secret, record.Algorithm, record.Digits, record.Period, time.Now())
+		wipeBytes(secret)
+	}
+	if err := runtime.ClipboardSetText(a.ctx, value); err != nil {
+		return err
+	}
+	go func() {
+		time.Sleep(30 * time.Second)
+		if current, err := runtime.ClipboardGetText(a.ctx); err == nil && current == value {
+			_ = runtime.ClipboardSetText(a.ctx, "")
+		}
+	}()
 	return nil
 }
 
@@ -286,9 +573,13 @@ func (a *App) DeleteTOTPSlot(id int) error {
 		return err
 	}
 	for _, object := range objects {
-		if object.ID == id && object.App == "TOTP" {
-			return d.DeleteDataObject(byte(id))
+		if object.ID == id && object.App == slotApp {
+			if err := d.DeleteDataObject(byte(id)); err != nil {
+				return err
+			}
+			a.logf("info", "Slot %q deleted", object.Label)
+			return nil
 		}
 	}
-	return errors.New("TOTP slot not found")
+	return errors.New("slot not found")
 }
