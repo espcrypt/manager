@@ -63,17 +63,23 @@
   let adding = $state(null)
   function openAdd() {
     const t = freeTrigger() ?? { presses: 1, hold: 0 }
-    adding = { kind: 'totp', label: '', secret: '', algorithm: 'SHA1', digits: 6, period: 30, password: '', show: false, enter: false, presses: t.presses, hold: t.hold, advanced: false }
+    adding = { id: null, kind: 'totp', label: '', secret: '', algorithm: 'SHA1', digits: 6, period: 30, password: '', show: false, enter: false, presses: t.presses, hold: t.hold, advanced: false }
   }
-  let triggerTaken = $derived(!!adding && canType && used().has(`${adding.presses}:${adding.hold}`))
-  let addValid = $derived(!!adding && !!adding.label.trim() && !!(adding.kind === 'totp' ? adding.secret.trim() : adding.password) && !triggerTaken)
+  // Edit a slot: name, BOOT pattern and, for a password, the password and Enter.
+  function openEdit(slot) {
+    adding = { id: slot.id, kind: slot.kind, label: slot.label, secret: '', algorithm: slot.algorithm, digits: slot.digits, period: slot.period, password: '', show: false, enter: !!slot.enter, presses: slot.bootPresses, hold: slot.bootHoldMs, advanced: false }
+  }
+  let triggerTaken = $derived(!!adding && canType && used(slots.filter((s) => s.id !== adding.id)).has(`${adding.presses}:${adding.hold}`))
+  let addValid = $derived(!!adding && !!adding.label.trim() && (adding.id != null || !!(adding.kind === 'totp' ? adding.secret.trim() : adding.password)) && !triggerTaken)
 
   async function add(e) {
     e.preventDefault()
     if (!addValid) return
     const a = $state.snapshot(adding)
     busy = true
-    const ok = a.kind === 'totp'
+    const ok = a.id != null
+      ? await run(() => Go.UpdateSlot(a.id, a.label, a.kind === 'password' ? a.password : '', canType && a.enter, Number(a.presses), Number(a.hold)), `${a.label.trim()} saved`)
+      : a.kind === 'totp'
       ? await run(() => Go.AddTOTPSlot(a.label, a.secret, a.algorithm, Number(a.digits), Number(a.period), Number(a.presses), Number(a.hold)), `${a.label.trim()} added`)
       : await run(() => Go.AddPasswordSlot(a.label, a.password, canType && a.enter, Number(a.presses), Number(a.hold)), `${a.label.trim()} added`)
     busy = false
@@ -188,6 +194,7 @@
               <span class="font-mono text-[15px] tracking-[0.2em] text-neutral-500">••••••••</span>
             {/if}
             <button class="btn btn-sm btn-ghost btn-icon" title="Copy" disabled={busy} onclick={() => copy(slot)}><Icon name="copy" /></button>
+            <button class="btn btn-sm btn-ghost btn-icon" title="Edit" disabled={busy} onclick={() => openEdit(slot)}><Icon name="edit" /></button>
             <button class="btn btn-sm btn-ghost-danger btn-icon" title="Delete" disabled={busy} onclick={() => remove(slot)}><Icon name="trash" /></button>
           </div>
         {/each}
@@ -196,6 +203,12 @@
     {#if error}<p class="px-6 pb-4 text-[13px] text-amber-300">{error}</p>{/if}
   </section>
 
+  {#if canType && !typesPasswords && slots.some((s) => s.kind === 'password')}
+    <div class="callout callout-warn mt-4 flex items-center gap-3">
+      <span class="flex-1">This espvault runs espcrypt {st.firmwareVersion || '0.1.14 or older'}, which cannot type passwords yet: pressing BOOT for a password slot does nothing. Update the firmware to type them.</span>
+      <button class="btn btn-sm" onclick={() => (app.page = 'esp32')}>Update firmware</button>
+    </div>
+  {/if}
   <p class="hint mt-4">
     {#if canType}Put the cursor in the code or password field and press BOOT on the espvault in the pattern of the slot. It types with the US keyboard layout.{!typesPasswords ? ' This firmware types one-time codes only; passwords are typed from the espcrypt release after 0.1.14.' : ''}
     {:else}espcrypt lite has no keyboard, so slots are copied from here. The app works out the codes from the secret stored on the espvault.{/if}
@@ -205,7 +218,8 @@
 {#if adding}
   <div class="modal-backdrop">
     <form class="modal" onsubmit={add}>
-      <div class="card-title mb-5"><Icon name="plus" /> Add slot</div>
+      <div class="card-title mb-5"><Icon name={adding.id != null ? 'edit' : 'plus'} /> {adding.id != null ? 'Edit slot' : 'Add slot'}</div>
+      {#if adding.id == null}
       <div class="mb-5 grid grid-cols-2 gap-2">
         <button type="button" class="choice {adding.kind === 'totp' ? 'choice-on' : ''}" onclick={() => (adding.kind = 'totp')}>
           <div class="flex items-center gap-2 text-[13.5px] font-medium text-neutral-50"><Icon name="clock" class="h-4 w-4 text-violet-300" /> One-time code</div>
@@ -216,9 +230,12 @@
           <p class="mt-1 text-[12px] text-neutral-400">A static password, typed or copied.</p>
         </button>
       </div>
+      {/if}
       <div class="space-y-4">
         <label class="field"><span class="label">Name</span><input class="input" bind:value={adding.label} maxlength="64" placeholder={adding.kind === 'totp' ? 'e.g. GitHub' : 'e.g. Laptop login'} /></label>
-        {#if adding.kind === 'totp'}
+        {#if adding.kind === 'totp' && adding.id != null}
+          <p class="hint">One-time code · {adding.digits} digits · {adding.period} s. The secret key stays as it is; to use another key, add the account again.</p>
+        {:else if adding.kind === 'totp'}
           <label class="field"><span class="label">Secret key</span><input class="input font-mono" bind:value={adding.secret} autocomplete="off" spellcheck="false" placeholder="JBSW Y3DP EHPK 3PXP" />
             <span class="hint mt-1.5 block">The key shown under "can't scan the QR code?" when you turn on two-factor sign-in.</span></label>
           <button type="button" class="text-[12.5px] text-neutral-400 hover:text-neutral-100" onclick={() => (adding.advanced = !adding.advanced)}>{adding.advanced ? 'Hide' : 'Show'} code settings</button>
@@ -232,7 +249,7 @@
         {:else}
           <div class="field"><label class="label" for="slotpw">Password</label>
             <div class="flex gap-2">
-              <input id="slotpw" class="input font-mono" type={adding.show ? 'text' : 'password'} bind:value={adding.password} maxlength="64" autocomplete="new-password" spellcheck="false" />
+              <input id="slotpw" class="input font-mono" type={adding.show ? 'text' : 'password'} bind:value={adding.password} maxlength="64" autocomplete="new-password" spellcheck="false" placeholder={adding.id != null ? 'Leave empty to keep the current password' : ''} />
               <button type="button" class="btn btn-icon h-9 w-9" title={adding.show ? 'Hide' : 'Show'} onclick={() => (adding.show = !adding.show)}><Icon name="eye" /></button>
             </div>
             <span class="hint mt-1.5 block">Up to 64 characters: letters, digits, spaces and the symbols of a US keyboard.</span></div>
@@ -252,7 +269,7 @@
       </div>
       <div class="mt-6 flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick={() => (adding = null)}>Cancel</button>
-        <button class="btn btn-primary" disabled={busy || !addValid}>{busy ? 'Saving…' : 'Add slot'}</button>
+        <button class="btn btn-primary" disabled={busy || !addValid}>{busy ? 'Saving…' : adding.id != null ? 'Save' : 'Add slot'}</button>
       </div>
     </form>
   </div>
