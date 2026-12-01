@@ -256,7 +256,7 @@ func (a *App) keyStore() (vault.KeyStore, error) {
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
 	if entry == nil {
-		return nil, errors.New("select a connected custom espcrypt")
+		return nil, errors.New("select a connected espvault")
 	}
 	status, err := entry.Device.Status()
 	if err != nil {
@@ -274,7 +274,7 @@ func (a *App) Disconnect() {
 	a.mu.Unlock()
 	if id != "" {
 		if err := a.DisconnectVaultDevice(id); err != nil {
-			a.logf("error", "Could not disconnect espcrypt: %v", err)
+			a.logf("error", "Could not disconnect espvault: %v", err)
 		}
 	}
 }
@@ -360,7 +360,7 @@ func (a *App) Login(pin string) error {
 			return errors.New("initialize Vault storage before setting or checking the passphrase")
 		}
 		if ps := espcrypt.PinStatusFrom(status, nil); ps.NotInitialized {
-			return errors.New("set a passphrase for the custom espcrypt first")
+			return errors.New("set a passphrase for the espvault first")
 		}
 		if err := entry.Device.Unlock(pin); err != nil {
 			a.logf("error", "Custom Vault unlock failed: %v", err)
@@ -370,7 +370,7 @@ func (a *App) Login(pin string) error {
 		a.logf("info", "Custom Vault unlocked")
 		return nil
 	}
-	return errors.New("connect the custom espcrypt firmware first")
+	return errors.New("connect an espvault first")
 }
 
 func (a *App) Logout() error {
@@ -389,7 +389,7 @@ func (a *App) Logout() error {
 		a.logf("info", "Custom Vault locked")
 		return nil
 	}
-	return errors.New("no custom espcrypt connected")
+	return errors.New("no espvault connected")
 }
 
 func (a *App) ChangePIN(oldPIN, newPIN string) error {
@@ -406,5 +406,5 @@ func (a *App) ChangePIN(oldPIN, newPIN string) error {
 		a.logf("info", "Custom Vault passphrase changed")
 		return nil
 	}
-	return errors.New("no custom espcrypt connected")
+	return errors.New("no espvault connected")
 }
