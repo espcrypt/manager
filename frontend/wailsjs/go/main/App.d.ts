@@ -169,6 +169,8 @@ export function TakePendingVaultOpen():Promise<string>;
 
 export function TestNotification():Promise<void>;
 
+export function UpdateSlot(arg1:number,arg2:string,arg3:string,arg4:boolean,arg5:number,arg6:number):Promise<void>;
+
 export function UnlockVault(arg1:string,arg2:string):Promise<vault.View>;
 
 export function UnlockVaultDevice(arg1:string,arg2:string):Promise<void>;
