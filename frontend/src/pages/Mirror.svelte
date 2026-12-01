@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, ask, refreshStatus, transportLabel } from '../lib/store.svelte.js'
+  import { app, Go, run, ask, refreshStatus, transportLabel, firmwareName } from '../lib/store.svelte.js'
   import Icon from '../lib/Icon.svelte'
 
   let ms = $state({ configured: false })
@@ -43,13 +43,13 @@
 
   async function start() {
     if (!(await ask({ title: `Make ${short(backupDev)} a mirror?`, danger: true, confirmText: 'Overwrite backup and start', typeToConfirm: 'MIRROR',
-      message: `Everything on ${short(backupDev)} is replaced with the data of ${short(mainDev)}: keyfiles, SSH keys and passkeys. The backup then opens with the main ESP32's passphrase. From then on, changes on either ESP32 are copied to the other one automatically whenever both are connected.` }))) return
+      message: `Everything on ${short(backupDev)} is replaced with the data of ${short(mainDev)}: keyfiles, SSH keys and passkeys. The backup then opens with the main espvault's passphrase. From then on, changes on either espvault are copied to the other one automatically whenever both are connected.` }))) return
     const ok = await withBusy('start', () => Go.StartMirror(mainId, backupId), 'Mirror set up: the backup now holds the same data')
     if (ok) step = 0
   }
 
   async function stop() {
-    if (!(await ask({ title: 'Stop mirroring?', confirmText: 'Stop mirroring', message: 'Both ESP32s keep their data, but changes are no longer copied between them.' }))) return
+    if (!(await ask({ title: 'Stop mirroring?', confirmText: 'Stop mirroring', message: 'Both espvaults keep their data, but changes are no longer copied between them.' }))) return
     await withBusy('stop', () => Go.StopMirror(), 'Mirror mode stopped')
   }
 
@@ -80,24 +80,24 @@
 {#if ms.configured}
   <section class="card mb-6">
     <div class="mb-4 flex flex-wrap items-center gap-3">
-      <div class="card-title mb-0"><Icon name="database" /> Mirror</div>
+      <div class="card-title"><Icon name="sync" /> Synced copy</div>
       <span class="badge {badge(ms.state)}">{ms.message}</span>
       <span class="ml-auto text-xs text-neutral-500">{ms.lastSync ? `Last sync ${ms.lastSync}` : ''}</span>
     </div>
     <div class="grid items-center gap-3 md:grid-cols-[1fr_auto_1fr]">
       {#each [['Main', ms.main], ['Backup', ms.backup]] as [role, b], i}
-        {#if i === 1}<div class="text-center text-2xl text-violet-300">⇄</div>{/if}
+        {#if i === 1}<div class="grid place-items-center text-violet-300"><Icon name="sync" class="h-5 w-5" /></div>{/if}
         <div class="rounded-md border border-line p-4">
-          <div class="text-[11px] font-semibold tracking-wider text-neutral-500 uppercase">{role}</div>
-          <div class="mt-1 font-medium">{b.label}</div>
+          <div class="text-[12.5px] font-medium text-neutral-400">{role}</div>
+          <div class="mt-1 font-medium text-neutral-50">{b.label}</div>
           <div class="mt-2 flex flex-wrap gap-2 text-xs">
-            <span class="badge badge-muted">{b.firmware || (b.passkey ? 'espcrypt' : 'espcrypt lite')}</span>
+            <span class="badge badge-muted">{firmwareName(b.firmware || (b.passkey ? 'espcrypt' : 'espcrypt lite'))}</span>
             {#if b.connected}<span class="badge badge-ok">over {transportLabel(b.transport)}</span>{:else}<span class="badge badge-muted">not connected</span>{/if}
             {#if b.connected}{#if b.unlocked}<span class="badge badge-ok">unlocked</span>{:else}<span class="badge badge-warn">locked</span>{/if}{/if}
           </div>
           {#if b.connected}<div class="mt-2 text-xs text-neutral-500">Revision {b.rev}{b.passkey ? ` · passkeys ${b.passkeyRev}` : ''}</div>{/if}
           {#if b.connected && !b.unlocked && ms.state === 'unlock'}
-            <button class="btn btn-sm mt-3" onclick={() => (app.pinPrompt = { reason: 'Unlock to sync the passkeys between both ESP32s.', deviceId: b.id, label: b.label })}><Icon name="unlock" /> Unlock</button>
+            <button class="btn btn-sm mt-3" onclick={() => (app.pinPrompt = { reason: 'Unlock to sync the passkeys between both espvaults.', deviceId: b.id, label: b.label })}><Icon name="unlock" /> Unlock</button>
           {/if}
         </div>
       {/each}
@@ -107,7 +107,7 @@
     {/if}
     {#if ms.state === 'conflict'}
       <div class="callout callout-warn mt-4 flex flex-wrap items-center gap-3">
-        <div class="flex-1 text-sm">Both ESP32s were changed separately. Pick the one with the data you want to keep; the other is overwritten.</div>
+        <div class="flex-1 text-sm">Both espvaults were changed separately. Pick the one with the data you want to keep; the other is overwritten.</div>
         <button class="btn btn-sm" disabled={!!busy} onclick={() => resolve('main')}>Keep main</button>
         <button class="btn btn-sm" disabled={!!busy} onclick={() => resolve('backup')}>Keep backup</button>
       </div>
@@ -117,35 +117,35 @@
       <button class="btn btn-sm" disabled={!!busy} onclick={() => withBusy('swap', () => Go.SwapMirror(), 'Main and backup swapped')}>Swap main and backup</button>
       <button class="btn btn-sm btn-ghost text-rose-300" disabled={!!busy} onclick={stop}>Stop mirroring</button>
     </div>
-    <p class="hint mt-3">Changes are copied automatically, in both directions, whenever both ESP32s are connected. The data stays encrypted while it is copied: the app never sees keyfiles, SSH keys or passkeys.{ms.main.passkey && ms.backup.passkey ? ' Passkeys are copied while both ESP32s are unlocked.' : ''}</p>
+    <p class="hint mt-3">Changes are copied automatically, in both directions, whenever both espvaults are connected. The data stays encrypted while it is copied: the app never sees keyfiles, SSH keys or passkeys.{ms.main.passkey && ms.backup.passkey ? ' Passkeys are copied while both espvaults are unlocked.' : ''}</p>
   </section>
 {:else}
   <section class="card mb-6">
-    <div class="card-title"><Icon name="database" /> Mirror: two ESP32s with the same data</div>
+    <div class="card-title mb-2"><Icon name="sync" /> Keep a synced copy</div>
     {#if step === 0}
-      <p class="mb-4 max-w-2xl text-sm text-neutral-400">A second ESP32 becomes an exact copy of your main one: keyfiles, SSH keys and passkeys. Lose or break one, and the other just keeps working. Every change on either ESP32 is copied to the other automatically while both are connected.</p>
+      <p class="mb-4 max-w-2xl text-sm text-neutral-400">A second espvault becomes an exact copy of your main one: keyfiles, SSH keys and passkeys. Lose or break one, and the other just keeps working. Every change on either espvault is copied to the other automatically while both are connected.</p>
       <button class="btn btn-primary" disabled={!mainId} onclick={() => (step = 2)}><Icon name="plus" /> Set up a mirror</button>
-      {#if !mainId}<p class="hint mt-2">Choose the main espcrypt in the sidebar first.</p>{:else}<p class="hint mt-2">Main: {short(mainDev)} (the active ESP32 in the sidebar).</p>{/if}
+      {#if !mainId}<p class="hint mt-2">Connect your espvault first.</p>{:else}<p class="hint mt-2">Main: {short(mainDev)} (the active espvault).</p>{/if}
     {:else}
       <ol class="mb-6 flex gap-2 text-xs">
         {#each ['Connect the backup', 'Copy'] as s, i}
-          <li class="rounded-md px-3 py-1 {step >= i + 2 ? 'bg-violet-500/20 text-violet-200' : 'bg-neutral-800 text-neutral-500'}">{i + 1}. {s}</li>
+          <li class="rounded-md px-3 py-1 {step >= i + 2 ? 'bg-violet-500/20 text-violet-200' : 'bg-white/[0.05] text-neutral-500'}">{i + 1}. {s}</li>
         {/each}
       </ol>
       {#if step === 2}
         {#if !others.length}
-          <div class="mb-4 flex items-center gap-4 rounded-xl border border-dashed border-neutral-600 p-6">
+          <div class="mb-4 flex items-center gap-4 rounded-md border border-dashed border-line-strong p-5">
             <div class="h-3 w-3 animate-pulse rounded-full bg-violet-400"></div>
-            <div class="text-sm"><div class="font-medium">Connect your second ESP32</div><div class="text-neutral-400">Plug it in by USB. It needs espcrypt firmware; a new board can be flashed on the firmware page.</div></div>
+            <div class="text-sm"><div class="font-medium">Connect your second espvault</div><div class="text-neutral-400">Plug it in by USB. A new espvault board first gets espcrypt on the Firmware page.</div></div>
             <button class="btn btn-sm ml-auto" onclick={() => (app.page = 'esp32')}>Flash firmware</button>
           </div>
         {:else}
           {#if backupDev}
             <p class="mb-4 text-sm text-neutral-400">{short(backupDev)} becomes the backup of {short(mainDev)}. Its current data is overwritten.</p>
           {:else}
-            <p class="mb-3 text-sm text-neutral-400">Several other ESP32s are connected. Which one becomes the backup of {short(mainDev)}? Its current data is overwritten.</p>
-            <select class="input mb-4 max-w-sm" bind:value={backupId} aria-label="Backup ESP32">
-              <option value="">Choose the backup ESP32</option>
+            <p class="mb-3 text-sm text-neutral-400">Several other espvaults are connected. Which one becomes the backup of {short(mainDev)}? Its current data is overwritten.</p>
+            <select class="input mb-4 max-w-sm" bind:value={backupId} aria-label="Backup espvault">
+              <option value="">Choose the backup espvault</option>
               {#each others as d (d.id)}<option value={d.id}>{short(d)}</option>{/each}
             </select>
           {/if}
@@ -161,11 +161,11 @@
 {/if}
 
 <section class="card">
-  <div class="card-title"><Icon name="file" /> Backup file</div>
-  <p class="mb-4 max-w-2xl text-sm text-neutral-400">Save a USB-connected or Wi-Fi-connected ESP32's encrypted data to a file, or restore a file to that board. Passkeys are included when supported and unlocked.</p>
+  <div class="card-title mb-2"><Icon name="file" /> Backup file</div>
+  <p class="mb-4 max-w-2xl text-sm text-neutral-400">Save a USB-connected or Wi-Fi-connected espvault's encrypted data to a file, or restore a file to that board. Passkeys are included when supported and unlocked.</p>
   <div class="flex flex-wrap gap-2">
     <select class="input max-w-sm" bind:value={backupTargetId} disabled={!!busy} aria-label="Backup device">
-      <option value="">Choose a connected espcrypt</option>
+      <option value="">Choose a connected espvault</option>
       {#each app.devices as d (d.id)}<option value={d.id}>{short(d)} · {transportLabel(d.transport)}</option>{/each}
     </select>
     <button class="btn" disabled={!backupTarget || !!busy} onclick={backupFile}><Icon name="download" /> {busy === 'file' ? 'Saving…' : 'Back up to file…'}</button>
