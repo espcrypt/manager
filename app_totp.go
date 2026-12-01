@@ -443,6 +443,13 @@ func checkSlotLabel(label string) (string, error) {
 // storeSlot writes a new slot after checking the slot count and that no other
 // slot uses the same BOOT trigger.
 func (a *App) storeSlot(label string, record totpRecord) error {
+	return a.writeSlot(0, label, record)
+}
+
+// writeSlot creates a slot, or with replace > 0 rewrites that slot. The device
+// has no update command, so a rewrite stores the new record first and then
+// deletes the old one; the old slot stays if storing fails.
+func (a *App) writeSlot(replace int, label string, record totpRecord) error {
 	if record.BootPresses < 1 || record.BootPresses > 8 || record.BootHoldMS < 0 || record.BootHoldMS > 5000 {
 		return errors.New("the BOOT trigger must use 1 to 8 presses and a 0 to 5000 ms hold")
 	}
@@ -454,15 +461,22 @@ func (a *App) storeSlot(label string, record totpRecord) error {
 	if err != nil {
 		return err
 	}
-	count := 0
+	count, found := 0, replace == 0
 	for _, object := range objects {
 		if object.App != slotApp {
 			continue
 		}
+		if object.ID == replace {
+			found = true
+			continue
+		}
 		count++
 		if existing, err := readSlot(d, object.ID); err == nil && existing.BootPresses == record.BootPresses && existing.BootHoldMS == record.BootHoldMS {
-			return fmt.Errorf("slot %q already uses that BOOT trigger", object.Label)
+			return fmt.Errorf("slot %q already uses that BOOT pattern", object.Label)
 		}
+	}
+	if !found {
+		return errors.New("slot not found")
 	}
 	if count >= maxSlots {
 		return fmt.Errorf("all %d slots are in use; delete one first", maxSlots)
@@ -474,6 +488,58 @@ func (a *App) storeSlot(label string, record totpRecord) error {
 	defer wipeBytes(data)
 	if _, err := d.CreateDataObject(label, slotApp, true, data); err != nil {
 		return err
+	}
+	if replace > 0 {
+		if err := d.DeleteDataObject(byte(replace)); err != nil {
+			return fmt.Errorf("the changed slot was saved, but the old one could not be removed: %w", err)
+		}
+	}
+	return nil
+}
+
+// UpdateSlot changes the name, BOOT pattern and, for a password slot, the
+// password (kept when empty) and the Enter setting. A TOTP secret never leaves
+// the device record, so it cannot be changed here; add the account again instead.
+func (a *App) UpdateSlot(id int, label, password string, enter bool, bootPresses, bootHoldMS int) error {
+	label, err := checkSlotLabel(label)
+	if err != nil {
+		return err
+	}
+	d, err := a.keyStore()
+	if err != nil {
+		return err
+	}
+	record, err := readSlot(d, id)
+	if err != nil {
+		return err
+	}
+	if record.kind() == slotKindPassword {
+		if password != "" {
+			if err := checkSlotPassword(password); err != nil {
+				return err
+			}
+			record.Password = password
+		}
+		record.Enter = enter
+	}
+	record.BootPresses, record.BootHoldMS = bootPresses, bootHoldMS
+	err = a.writeSlot(id, label, record)
+	record.Password, record.Secret = "", ""
+	if err != nil {
+		return err
+	}
+	a.logf("info", "Slot %q updated", label)
+	return nil
+}
+
+func checkSlotPassword(password string) error {
+	if password == "" || len(password) > maxPasswordChars {
+		return fmt.Errorf("the password must contain 1 to %d characters", maxPasswordChars)
+	}
+	for _, c := range password {
+		if c < 0x20 || c > 0x7e {
+			return errors.New("the password can only contain letters A–Z, digits, spaces and the symbols on a US keyboard")
+		}
 	}
 	return nil
 }
@@ -512,13 +578,8 @@ func (a *App) AddPasswordSlot(label, password string, enter bool, bootPresses, b
 	if err != nil {
 		return err
 	}
-	if password == "" || len(password) > maxPasswordChars {
-		return fmt.Errorf("the password must contain 1 to %d characters", maxPasswordChars)
-	}
-	for _, c := range password {
-		if c < 0x20 || c > 0x7e {
-			return errors.New("the password can only contain letters A–Z, digits, spaces and the symbols on a US keyboard")
-		}
+	if err := checkSlotPassword(password); err != nil {
+		return err
 	}
 	record := totpRecord{Version: 1, Kind: slotKindPassword, Password: password, Enter: enter, BootPresses: bootPresses, BootHoldMS: bootHoldMS}
 	if err := a.storeSlot(label, record); err != nil {
