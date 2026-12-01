@@ -90,7 +90,7 @@ func closeAll(bs []*board) {
 
 func pick(bs []*board, sel string) (*board, error) {
 	if len(bs) == 0 {
-		return nil, errors.New("no espcrypt on USB")
+		return nil, errors.New("no espvault on USB")
 	}
 	if sel == "" {
 		if len(bs) > 1 {
@@ -182,7 +182,7 @@ func run(cmd string, a []string) error {
 	switch cmd {
 	case "status":
 		if len(bs) == 0 {
-			fmt.Println("No espcrypt on USB.")
+			fmt.Println("No espvault on USB.")
 			return nil
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
@@ -196,9 +196,9 @@ func run(cmd string, a []string) error {
 			}
 			fw := b.st.Firmware
 			switch fw {
-			case "vaultkey":
+			case "vaultkey", "espcrypt":
 				fw = "espcrypt"
-			case "vault", "":
+			case "vault", "", "espcrypt lite":
 				fw = "espcrypt lite"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d/%d entries\t%s %s\t%s\n", b.st.DeviceID, b.st.Chip, state,
