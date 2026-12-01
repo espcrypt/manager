@@ -343,7 +343,7 @@ func matchResponse(line []byte, q request, dst any) (bool, error) {
 			r.Error = "device rejected the command"
 		}
 		if r.Error == "locked" {
-			r.Error = "VAULT_LOCKED: unlock your espcrypt with its PIN"
+			r.Error = "VAULT_LOCKED: unlock your espvault with its PIN"
 		}
 		return true, deviceError{errors.New(r.Error)}
 	}
@@ -652,7 +652,7 @@ func (d *Device) ExportContainer() ([]byte, uint32, error) {
 		}
 		b, err := base64.StdEncoding.DecodeString(chunk.Data)
 		if err != nil || chunk.Offset != off || (len(b) == 0 && off < chunk.Total) {
-			return nil, 0, errors.New("invalid backup data from the espcrypt")
+			return nil, 0, errors.New("invalid backup data from the espvault")
 		}
 		out = append(out, b...)
 		off += len(b)
