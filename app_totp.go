@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base32"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/csv"
 	"encoding/json"
@@ -21,6 +22,9 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/vault"
 )
 
 // Slots live in the encrypted device container as data objects with app "TOTP"
@@ -372,15 +376,24 @@ func validTOTPRecord(r totpRecord) bool {
 		(r.Algorithm == "SHA1" || r.Algorithm == "SHA256" || r.Algorithm == "SHA512")
 }
 
-// readSlot reads and decodes one slot record. The caller wipes nothing: the
-// raw bytes are wiped here.
-func readSlot(d interface {
-	ReadDataObject(byte) ([]byte, error)
-}, id int) (totpRecord, error) {
-	data, err := d.ReadDataObject(byte(id))
-	if err != nil {
-		return totpRecord{}, err
-	}
+// A slot as the app sees it, from either store.
+type slotEntry struct {
+	ID     int
+	Label  string
+	Record totpRecord
+}
+
+// slotStore is where the slots of the connected espvault live: the firmware's
+// own slot store (espcrypt 0.1.17+, typed without unlocking and without the
+// app) or, on older firmware and espcrypt lite, data objects in the vault.
+type slotStore interface {
+	list() ([]slotEntry, error)
+	// write stores a slot; id 0 adds one, another id replaces that slot.
+	write(id int, label string, data []byte) error
+	remove(id int) error
+}
+
+func decodeSlot(data []byte) (totpRecord, error) {
 	defer wipeBytes(data)
 	var record totpRecord
 	if json.Unmarshal(data, &record) != nil || record.Version != 1 {
@@ -389,29 +402,155 @@ func readSlot(d interface {
 	return record, nil
 }
 
-func (a *App) ListTOTPSlots() ([]TOTPSlot, error) {
-	d, err := a.keyStore()
+type deviceSlotStore struct{ d *espcrypt.Device }
+
+func (s deviceSlotStore) list() ([]slotEntry, error) {
+	entries, err := s.d.ListSlots()
 	if err != nil {
 		return nil, err
 	}
-	objects, err := d.ListDataObjects()
+	out := make([]slotEntry, 0, len(entries))
+	for _, e := range entries {
+		data, err := base64.StdEncoding.DecodeString(e.Data)
+		if err != nil {
+			continue
+		}
+		record, err := decodeSlot(data)
+		if err != nil {
+			continue
+		}
+		out = append(out, slotEntry{ID: e.ID, Label: e.Label, Record: record})
+	}
+	return out, nil
+}
+
+func (s deviceSlotStore) write(id int, label string, data []byte) error {
+	_, err := s.d.WriteSlot(id, label, data)
+	return err
+}
+
+func (s deviceSlotStore) remove(id int) error { return s.d.DeleteSlot(id) }
+
+type vaultSlotStore struct{ d vault.KeyStore }
+
+func (s vaultSlotStore) list() ([]slotEntry, error) {
+	objects, err := s.d.ListDataObjects()
 	if err != nil {
 		return nil, err
 	}
-	result := make([]TOTPSlot, 0, maxSlots)
-	now := time.Now()
+	var out []slotEntry
 	for _, object := range objects {
 		if object.App != slotApp {
 			continue
 		}
-		record, err := readSlot(d, object.ID)
+		data, err := s.d.ReadDataObject(byte(object.ID))
 		if err != nil {
 			if isDeviceLockedErr(err) || strings.HasPrefix(err.Error(), "VAULT_LOCKED") {
 				return nil, err
 			}
 			continue
 		}
-		slot := TOTPSlot{ID: object.ID, Label: object.Label, Kind: record.kind(), Enter: record.Enter, BootPresses: record.BootPresses, BootHoldMS: record.BootHoldMS}
+		record, err := decodeSlot(data)
+		if err != nil {
+			continue
+		}
+		out = append(out, slotEntry{ID: object.ID, Label: object.Label, Record: record})
+	}
+	return out, nil
+}
+
+// The vault has no update command: a rewrite stores the new slot first and then
+// deletes the old one, so the old slot stays if storing fails.
+func (s vaultSlotStore) write(id int, label string, data []byte) error {
+	if _, err := s.d.CreateDataObject(label, slotApp, true, data); err != nil {
+		return err
+	}
+	if id > 0 {
+		if err := s.d.DeleteDataObject(byte(id)); err != nil {
+			return fmt.Errorf("the changed slot was saved, but the old one could not be removed: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s vaultSlotStore) remove(id int) error { return s.d.DeleteDataObject(byte(id)) }
+
+// slots picks the store for the connected espvault. With the firmware slot
+// store, slots that an older app version put in the vault are moved over once,
+// so they type without unlocking too.
+func (a *App) slots() (slotStore, error) {
+	d, err := a.keyStore()
+	if err != nil {
+		return nil, err
+	}
+	dev, ok := d.(*espcrypt.Device)
+	if !ok {
+		return vaultSlotStore{d}, nil
+	}
+	if _, err := dev.ListSlots(); err != nil {
+		if errors.Is(err, espcrypt.ErrNoSlotStore) {
+			return vaultSlotStore{d}, nil
+		}
+		return nil, err
+	}
+	a.moveVaultSlots(dev)
+	return deviceSlotStore{dev}, nil
+}
+
+func (a *App) moveVaultSlots(dev *espcrypt.Device) {
+	objects, err := dev.ListDataObjects()
+	if err != nil {
+		return
+	}
+	for _, object := range objects {
+		if object.App != slotApp {
+			continue
+		}
+		data, err := dev.ReadDataObject(byte(object.ID))
+		if err != nil {
+			continue
+		}
+		_, err = dev.WriteSlot(0, object.Label, data)
+		wipeBytes(data)
+		if err != nil {
+			a.logf("warn", "Could not move slot %q out of the vault: %v", object.Label, err)
+			continue
+		}
+		if err := dev.DeleteDataObject(byte(object.ID)); err != nil {
+			a.logf("warn", "Slot %q was copied, but the old copy in the vault could not be removed: %v", object.Label, err)
+			continue
+		}
+		a.logf("info", "Slot %q now works without unlocking the espvault", object.Label)
+	}
+}
+
+func findSlot(store slotStore, id int) (slotEntry, error) {
+	entries, err := store.list()
+	if err != nil {
+		return slotEntry{}, err
+	}
+	for _, e := range entries {
+		if e.ID == id {
+			return e, nil
+		}
+	}
+	return slotEntry{}, errors.New("slot not found")
+}
+
+func (a *App) ListTOTPSlots() ([]TOTPSlot, error) {
+	store, err := a.slots()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := store.list()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]TOTPSlot, 0, maxSlots)
+	now := time.Now()
+	for _, e := range entries {
+		record := e.Record
+		slot := TOTPSlot{ID: e.ID, Label: e.Label, Kind: record.kind(), Enter: record.Enter, BootPresses: record.BootPresses, BootHoldMS: record.BootHoldMS}
 		if slot.Kind == slotKindPassword {
 			slot.Length = len(record.Password)
 			result = append(result, slot)
@@ -446,33 +585,28 @@ func (a *App) storeSlot(label string, record totpRecord) error {
 	return a.writeSlot(0, label, record)
 }
 
-// writeSlot creates a slot, or with replace > 0 rewrites that slot. The device
-// has no update command, so a rewrite stores the new record first and then
-// deletes the old one; the old slot stays if storing fails.
+// writeSlot creates a slot, or with replace > 0 rewrites that slot.
 func (a *App) writeSlot(replace int, label string, record totpRecord) error {
 	if record.BootPresses < 1 || record.BootPresses > 8 || record.BootHoldMS < 0 || record.BootHoldMS > 5000 {
 		return errors.New("the BOOT trigger must use 1 to 8 presses and a 0 to 5000 ms hold")
 	}
-	d, err := a.keyStore()
+	store, err := a.slots()
 	if err != nil {
 		return err
 	}
-	objects, err := d.ListDataObjects()
+	entries, err := store.list()
 	if err != nil {
 		return err
 	}
 	count, found := 0, replace == 0
-	for _, object := range objects {
-		if object.App != slotApp {
-			continue
-		}
-		if object.ID == replace {
+	for _, e := range entries {
+		if e.ID == replace {
 			found = true
 			continue
 		}
 		count++
-		if existing, err := readSlot(d, object.ID); err == nil && existing.BootPresses == record.BootPresses && existing.BootHoldMS == record.BootHoldMS {
-			return fmt.Errorf("slot %q already uses that BOOT pattern", object.Label)
+		if e.Record.BootPresses == record.BootPresses && e.Record.BootHoldMS == record.BootHoldMS {
+			return fmt.Errorf("slot %q already uses that BOOT pattern", e.Label)
 		}
 	}
 	if !found {
@@ -486,33 +620,26 @@ func (a *App) writeSlot(replace int, label string, record totpRecord) error {
 		return err
 	}
 	defer wipeBytes(data)
-	if _, err := d.CreateDataObject(label, slotApp, true, data); err != nil {
-		return err
-	}
-	if replace > 0 {
-		if err := d.DeleteDataObject(byte(replace)); err != nil {
-			return fmt.Errorf("the changed slot was saved, but the old one could not be removed: %w", err)
-		}
-	}
-	return nil
+	return store.write(replace, label, data)
 }
 
 // UpdateSlot changes the name, BOOT pattern and, for a password slot, the
-// password (kept when empty) and the Enter setting. A TOTP secret never leaves
-// the device record, so it cannot be changed here; add the account again instead.
+// password (kept when empty) and the Enter setting. A TOTP secret cannot be
+// changed here; add the account again instead.
 func (a *App) UpdateSlot(id int, label, password string, enter bool, bootPresses, bootHoldMS int) error {
 	label, err := checkSlotLabel(label)
 	if err != nil {
 		return err
 	}
-	d, err := a.keyStore()
+	store, err := a.slots()
 	if err != nil {
 		return err
 	}
-	record, err := readSlot(d, id)
+	e, err := findSlot(store, id)
 	if err != nil {
 		return err
 	}
+	record := e.Record
 	if record.kind() == slotKindPassword {
 		if password != "" {
 			if err := checkSlotPassword(password); err != nil {
@@ -524,7 +651,6 @@ func (a *App) UpdateSlot(id int, label, password string, enter bool, bootPresses
 	}
 	record.BootPresses, record.BootHoldMS = bootPresses, bootHoldMS
 	err = a.writeSlot(id, label, record)
-	record.Password, record.Secret = "", ""
 	if err != nil {
 		return err
 	}
@@ -567,7 +693,7 @@ func (a *App) AddTOTPSlot(label, secret, algorithm string, digits, period, bootP
 	if err := a.storeSlot(label, record); err != nil {
 		return err
 	}
-	a.logf("info", "TOTP slot %q saved in encrypted device storage", label)
+	a.logf("info", "TOTP slot %q saved on the espvault", label)
 	return nil
 }
 
@@ -585,21 +711,22 @@ func (a *App) AddPasswordSlot(label, password string, enter bool, bootPresses, b
 	if err := a.storeSlot(label, record); err != nil {
 		return err
 	}
-	a.logf("info", "Password slot %q saved in encrypted device storage", label)
+	a.logf("info", "Password slot %q saved on the espvault", label)
 	return nil
 }
 
 // CopySlot copies the current TOTP code or the password of a slot to the
 // clipboard and clears the clipboard again after 30 seconds if it still holds it.
 func (a *App) CopySlot(id int) error {
-	d, err := a.keyStore()
+	store, err := a.slots()
 	if err != nil {
 		return err
 	}
-	record, err := readSlot(d, id)
+	e, err := findSlot(store, id)
 	if err != nil {
 		return err
 	}
+	record := e.Record
 	value := record.Password
 	if record.kind() == slotKindTOTP {
 		if !validTOTPRecord(record) {
@@ -625,22 +752,17 @@ func (a *App) CopySlot(id int) error {
 }
 
 func (a *App) DeleteTOTPSlot(id int) error {
-	d, err := a.keyStore()
+	store, err := a.slots()
 	if err != nil {
 		return err
 	}
-	objects, err := d.ListDataObjects()
+	e, err := findSlot(store, id)
 	if err != nil {
 		return err
 	}
-	for _, object := range objects {
-		if object.ID == id && object.App == slotApp {
-			if err := d.DeleteDataObject(byte(id)); err != nil {
-				return err
-			}
-			a.logf("info", "Slot %q deleted", object.Label)
-			return nil
-		}
+	if err := store.remove(id); err != nil {
+		return err
 	}
-	return errors.New("slot not found")
+	a.logf("info", "Slot %q deleted", e.Label)
+	return nil
 }
