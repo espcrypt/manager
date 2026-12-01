@@ -165,6 +165,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.logf("info", "espcrypt started")
 	a.applyStartAtLogin()
+	a.startTray()
 	go func() {
 		if n := veracrypt.CleanupStaleMounts(); n > 0 {
 			a.logf("info", "[Vault] Cleaned up %d stale VeraCrypt helper mount(s)", n)
@@ -185,6 +186,7 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(context.Context) {
+	a.stopTray()
 	if err := a.LockAllVaults(); err != nil {
 		a.logf("error", "Could not lock open vaults during shutdown: %v", err)
 	}
