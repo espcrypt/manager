@@ -54,7 +54,7 @@ func (a *App) TestNotification() error {
 	if a.NotificationsStatus() != "allowed" {
 		return fmt.Errorf("notifications are %s — allow them in your system settings", a.NotificationsStatus())
 	}
-	a.notifyForce("espcrypt connected", "Click to manage your encrypted vaults.", "dashboard")
+	a.notifyForce("espvault connected", "Click to manage your encrypted vaults.", "dashboard")
 	return nil
 }
 
