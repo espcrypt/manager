@@ -15,6 +15,17 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+const backgroundArg = "--background"
+
+func startedInBackground(args []string) bool {
+	for _, arg := range args {
+		if arg == backgroundArg {
+			return true
+		}
+	}
+	return false
+}
+
 func main() {
 	app := NewApp()
 	app.loadSettings()
@@ -40,6 +51,9 @@ func main() {
 		OnShutdown:       app.shutdown,
 
 		HideWindowOnClose: app.GetSettings().RunInBackground,
+		// Started at sign-in: run without a window so espvault gets its clock
+		// and slots work; opening espcrypt again shows the window.
+		StartHidden: startedInBackground(os.Args[1:]),
 
 		Mac: &mac.Options{OnFileOpen: app.openVaultFromOS},
 		SingleInstanceLock: &options.SingleInstanceLock{
