@@ -63,13 +63,13 @@
 
   async function backupFile() {
     const r = await withBusy('file', () => Go.BackupToFile(backupTargetId))
-    if (r && r !== true) run(() => Promise.resolve(), `Backup saved: ${r.split(/[\\/]/).pop()}`)
+    if (r && r !== true) run(() => Promise.resolve(), `Encrypted backup saved: ${r.split(/[\\/]/).pop()}`)
   }
 
   async function restoreFile() {
-    const active = app.devices.find((d) => d.active)
-    if (!(await ask({ title: `Restore a backup to ${short(active)}?`, danger: true, confirmText: 'Choose file and restore', typeToConfirm: 'RESTORE',
-      message: `Everything on ${short(active)} is replaced with the backup. Afterwards it opens with the passphrase that was used when the backup was made.` }))) return
+    const target = backupTarget
+    if (!(await ask({ title: `Restore a backup to ${short(target)}?`, danger: true, confirmText: 'Choose file and restore', typeToConfirm: 'RESTORE',
+      message: `Everything on ${short(target)} is replaced with the backup: keyfiles, SSH keys and slots, plus passkeys if the file has them.\n\nAfterwards ${short(target)} opens with the passphrase that was in use when the backup was made, not with its current one. You can restore to the same espvault or to another one.` }))) return
     const r = await withBusy('restore', () => Go.RestoreFromFile(backupTargetId))
     if (r && r !== true) run(() => Promise.resolve(), r)
   }
@@ -162,7 +162,15 @@
 
 <section class="card">
   <div class="card-title mb-2"><Icon name="file" /> Backup file</div>
-  <p class="mb-4 max-w-2xl text-sm text-neutral-400">Save a USB-connected or Wi-Fi-connected espvault's encrypted data to a file, or restore a file to that board. Passkeys are included when supported and unlocked.</p>
+  <p class="mb-3 max-w-2xl text-sm text-neutral-400">Save everything on an espvault to a file, or put a file back on the same or another espvault.</p>
+  <div class="callout callout-info mb-4 flex max-w-2xl gap-3">
+    <Icon name="lock" class="mt-0.5 h-4 w-4 shrink-0 text-violet-300" />
+    <div>
+      <div class="font-medium text-neutral-100">The backup is encrypted with your passphrase</div>
+      The espvault hands over its data exactly as it is stored: encrypted. That is why it does not need to be unlocked to make a backup, and why the file is useless without the passphrase. After a restore, the espvault opens with the passphrase that was in use when the backup was made.
+      {#if backupTarget?.unlocked === false}<div class="mt-1 text-neutral-400">Passkeys are only included while the espvault is unlocked.</div>{/if}
+    </div>
+  </div>
   <div class="flex flex-wrap gap-2">
     <select class="input max-w-sm" bind:value={backupTargetId} disabled={!!busy} aria-label="Backup device">
       <option value="">Choose a connected espvault</option>
