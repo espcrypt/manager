@@ -48,7 +48,7 @@ func SetConfig(enable bool) error {
 	old, _ := os.ReadFile(p)
 	s := stripBlock(stripBlock(string(old), beginMarker, endMarker), legacyBeginMarker, legacyEndMarker)
 	if enable {
-		block := beginMarker + "\n# Added by ESP Crypt: ssh uses the SSH keys on your ESP Crypt.\nHost *\n    IdentityAgent \"" + ConfigPath() + "\"\n" + endMarker + "\n\n"
+		block := beginMarker + "\n# Added by espcrypt: ssh uses the SSH keys on your espvault.\nHost *\n    IdentityAgent \"" + ConfigPath() + "\"\n" + endMarker + "\n\n"
 		s = block + s
 	}
 	if len(old) > 0 {
