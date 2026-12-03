@@ -77,10 +77,20 @@
       encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat,
       keyCount: 1, secondDevice: '' }
     busyId = 'create'
-    const r = await withVaultPIN(() => Go.CreateVault(req), `Vault "${form.name}" created and unlocked`, 'Unlock your espvault to create the vault keyfile.').catch(() => {})
+    creating = form.name
+    const r = await withVaultPIN(() => Go.CreateVault(req), `Vault "${form.name}" is created and unlocked`, 'Unlock your espvault to create the vault keyfile.').catch(() => {})
     busyId = ''
+    creating = ''
     if (r) showCreate = false
     load()
+  }
+  // While a vault is being created the modal shows the progress; it can be
+  // hidden and the work goes on, with a toast when it is done.
+  let creating = $state('')
+  let createPct = $derived(app.progress?.total > 0 ? Math.min(100, Math.round((app.progress.done / app.progress.total) * 100)) : null)
+  function hideCreate() {
+    showCreate = false
+    if (creating) toast(`Still creating "${creating}" in the background. You'll see a message when it's done.`)
   }
 
   async function openFile() {
@@ -280,13 +290,38 @@
           </div>
         {/if}
       </div>
+      {#if busyId === 'create'}
+        <div class="mt-6 rounded-md border border-line p-4" role="status" aria-live="polite">
+          <div class="flex items-baseline justify-between gap-3 text-[13px]">
+            <span class="truncate text-neutral-200">{app.progress?.text || 'Creating the vault…'}</span>
+            {#if createPct !== null}<span class="shrink-0 text-neutral-400 tabular-nums">{createPct}%</span>{/if}
+          </div>
+          <div class="mt-2.5 h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
+            {#if createPct !== null}
+              <div class="h-full rounded-full bg-violet-500 transition-all duration-300" style="width:{Math.max(2, createPct)}%"></div>
+            {:else}
+              <div class="indeterminate h-full w-1/3 rounded-full bg-violet-500"></div>
+            {/if}
+          </div>
+          <p class="hint mt-2.5">Large vaults can take a few minutes. You can close this window; the vault keeps being created.</p>
+        </div>
+      {/if}
       <div class="mt-6 flex justify-end gap-2">
-        <button type="button" class="btn btn-ghost" onclick={() => (showCreate = false)}>Cancel</button>
+        {#if busyId === 'create'}
+          <button type="button" class="btn" onclick={hideCreate}>Continue in background</button>
+        {:else}
+          <button type="button" class="btn btn-ghost" onclick={() => (showCreate = false)}>Cancel</button>
+        {/if}
         <button class="btn btn-primary" disabled={busyId === 'create' || !form.name || sizeMB < 5 || (usePassword && !form.password)}>{busyId === 'create' ? 'Creating…' : 'Create vault'}</button>
       </div>
     </form>
   </div>
 {/if}
+
+<style>
+  .indeterminate { animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+</style>
 
 {#if chooser}
   <div class="modal-backdrop">
