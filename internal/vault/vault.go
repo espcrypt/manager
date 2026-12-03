@@ -165,7 +165,9 @@ type Manager struct {
 
 	Devices  func() []KeyStore
 	Progress func(text string)
-	Log      func(level, format string, args ...any)
+	// Step reports progress with a known total (done of total); nil falls back to Progress.
+	Step func(done, total int, text string)
+	Log     func(level, format string, args ...any)
 
 	SameData func(a, b string) bool
 	OnChange func()
@@ -216,6 +218,43 @@ func (m *Manager) progress(s string) {
 	if m.Progress != nil {
 		m.Progress(s)
 	}
+}
+
+// watchFileGrowth reports how far VeraCrypt has written the new container,
+// read from its file size, until the returned stop function is called. It
+// stays below 100% because VeraCrypt still formats after the last write.
+func (m *Manager) watchFileGrowth(path string, sizeMB int, text string) (stop func()) {
+	if m.Step == nil || sizeMB <= 0 {
+		return func() {}
+	}
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		last := -1
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				fi, err := os.Stat(path)
+				if err != nil {
+					continue
+				}
+				mb := int(fi.Size() >> 20)
+				if mb >= sizeMB {
+					mb = sizeMB * 99 / 100
+				}
+				if mb != last {
+					last = mb
+					m.Step(mb, sizeMB, text)
+				}
+			}
+		}
+	}()
+	return func() { close(done); <-finished }
 }
 
 func (m *Manager) log(level, format string, args ...any) {
@@ -682,11 +721,14 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		removeKeyfiles()
 		return View{}, err
 	}
-	m.progress(fmt.Sprintf("Creating the %d MB vault…", r.SizeMB))
+	text := fmt.Sprintf("Creating the %d MB vault…", r.SizeMB)
+	m.progress(text)
+	stopWatch := m.watchFileGrowth(r.Path, r.SizeMB, text)
 	_, err = veracrypt.Create(ctx, info, veracrypt.CreateOptions{
 		Path: r.Path, Size: fmt.Sprintf("%dM", r.SizeMB), Password: r.Password, PIM: r.PIM,
 		Encryption: r.Encryption, Hash: r.Hash, Filesystem: r.Filesystem, Quick: !r.FullFormat, Keyfiles: paths,
 	})
+	stopWatch()
 	cleanup()
 	if err != nil {
 		removeKeyfiles()
@@ -976,8 +1018,16 @@ func FreeDriveLetters() []string {
 	if runtime.GOOS != "windows" {
 		return nil
 	}
+	// A letter is only free when Windows has nothing on it. Checking the path
+	// alone is not enough: a mapped network drive that is offline fails os.Stat
+	// but still owns its letter, and VeraCrypt then refuses to mount there with
+	// its generic "wrong password/keyfile/PIM" error.
+	used := usedDriveLetters()
 	var out []string
 	for c := 'Z'; c >= 'D'; c-- {
+		if used[byte(c)] {
+			continue
+		}
 		if _, err := os.Stat(string(c) + `:\`); err != nil {
 			out = append(out, string(c))
 		}
