@@ -60,6 +60,6 @@
         </array>
         {{end}}
         <key>NSLocalNetworkUsageDescription</key>
-        <string>ESP Crypt finds and connects to your ESP Crypt on the local network to keep a mirrored ESP32 in sync over Wi-Fi.</string>
+        <string>espcrypt finds and connects to your espvault on the local network to keep a mirrored espvault in sync over Wi-Fi.</string>
 </dict>
 </plist>
