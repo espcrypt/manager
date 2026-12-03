@@ -2,6 +2,7 @@ Unicode true
 
 !define REQUEST_EXECUTION_LEVEL "user"
 !define WAILS_INSTALL_SCOPE "user"
+!define UNINST_KEY_NAME "Jeffrey ReijESP Crypt" # company + old product name
 !include "wails_tools.nsh"
 
 VIProductVersion "${INFO_PRODUCTVERSION}.0"
@@ -33,15 +34,18 @@ ManifestDPIAware true
 !insertmacro MUI_LANGUAGE "English" # Set the Language of the installer
 
 Name "${INFO_PRODUCTNAME}"
+# Folder and uninstall entry keep the old product name, so updates land on
+# the existing install instead of next to it.
+!define INSTALL_FOLDER "ESP Crypt"
 OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
 !ifdef WAILS_INSTALL_SCOPE
   !if "${WAILS_INSTALL_SCOPE}" == "user"
-    InstallDir "$LOCALAPPDATA\Programs\${INFO_PRODUCTNAME}"
+    InstallDir "$LOCALAPPDATA\Programs\${INSTALL_FOLDER}"
   !else
-    InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+    InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INSTALL_FOLDER}"
   !endif
 !else
-  InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
+  InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INSTALL_FOLDER}"
 !endif # Default installing folder ($PROGRAMFILES is Program Files folder).
 ShowInstDetails show # This will always show the installation details.
 
@@ -69,6 +73,9 @@ Section
 
     !insertmacro wails.files
 
+    # Shortcuts from before the rename.
+    Delete "$SMPROGRAMS\ESP Crypt.lnk"
+    Delete "$DESKTOP\ESP Crypt.lnk"
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 
