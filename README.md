@@ -55,8 +55,8 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 | ESP32-C3 SuperMini | `espcrypt lite` | ✓ | – |
 | ESP32-C6 SuperMini | `espcrypt lite` | ✓ | – |
 
-`espcrypt lite` never asks for a button press, so it also works in closed cases
-without a reachable BOOT button. The app restarts a board into its firmware
+Both firmwares ask for a press of the BOOT button to confirm sensitive changes
+(Wi-Fi settings, pairing); the LED blinks white while it waits. The app restarts a board into its firmware
 after every ROM action (Identify, install, update), and it refuses firmware
 images that the bootloader could not start.
 
