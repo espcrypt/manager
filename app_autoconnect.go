@@ -11,14 +11,19 @@ import (
 	"espcrypt/internal/espcrypt"
 )
 
-const autoConnectInterval = 3 * time.Second
-
-const vanishScans = 3
+// Plugging in or unplugging an espvault shows within about two seconds: the
+// ports are listed every second, and a port has to be missing twice in a row
+// (a board that restarts drops off the bus for a moment).
+const (
+	portWatchInterval   = time.Second
+	autoConnectInterval = 3 * time.Second
+	vanishScans         = 2
+)
 
 var missingScans = map[string]int{}
 
 func (a *App) autoConnectLoop() {
-	failed := map[string]time.Time{}
+	go a.portWatchLoop()
 	for {
 		if a.ctx != nil {
 			select {
@@ -27,10 +32,6 @@ func (a *App) autoConnectLoop() {
 			default:
 			}
 		}
-		if a.GetSettings().AutoConnect && a.romBusy.Load() == 0 {
-			a.autoConnectOnce(failed)
-		}
-
 		if a.romBusy.Load() == 0 {
 			a.vm.EnforceTwoKey(a.ctxOrBg())
 			a.restorePendingPasskeys()
@@ -40,7 +41,25 @@ func (a *App) autoConnectLoop() {
 	}
 }
 
-func (a *App) autoConnectOnce(failed map[string]time.Time) {
+func (a *App) portWatchLoop() {
+	failed := map[string]time.Time{}
+	for {
+		if a.ctx != nil {
+			select {
+			case <-a.ctx.Done():
+				return
+			default:
+			}
+		}
+		if a.romBusy.Load() == 0 {
+			a.autoConnectOnce(failed, a.GetSettings().AutoConnect)
+		}
+		time.Sleep(portWatchInterval)
+	}
+}
+
+// Notices unplugged boards always, and connects new ones when connect is true.
+func (a *App) autoConnectOnce(failed map[string]time.Time, connect bool) {
 	ports, err := esp.ListPorts()
 	if err != nil {
 		return
@@ -57,6 +76,9 @@ func (a *App) autoConnectOnce(failed map[string]time.Time) {
 		}
 	}
 	a.mu.Unlock()
+	if !connect {
+		return
+	}
 
 	type found struct {
 		dev *espcrypt.Device
