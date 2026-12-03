@@ -314,6 +314,13 @@ func (a *App) GetStatus() Status {
 
 		cs, err := entry.Device.CachedStatus(5 * time.Second)
 		if err != nil {
+			// One missed status (the board busy with a long command) is no
+			// reason to show it as locked for a moment: keep what it last said.
+			if last, ok := entry.Device.LastStatus(30 * time.Second); ok {
+				cs, err = last, nil
+			}
+		}
+		if err != nil {
 			st.Connected, st.Port, st.Transport = true, port, transportOf(port)
 			return st
 		}
@@ -385,6 +392,8 @@ func (a *App) Login(pin string) error {
 		}
 		a.rememberPIN(entry.Info.Serial, pin)
 		a.logf("info", "Custom Vault unlocked")
+		runtime.EventsEmit(a.ctx, "devices:changed", nil)
+		runtime.EventsEmit(a.ctx, "device:changed", true)
 		return nil
 	}
 	return errors.New("connect an espvault first")
@@ -404,6 +413,8 @@ func (a *App) Logout() error {
 			return err
 		}
 		a.logf("info", "Custom Vault locked")
+		runtime.EventsEmit(a.ctx, "devices:changed", nil)
+		runtime.EventsEmit(a.ctx, "device:changed", true)
 		return nil
 	}
 	return errors.New("no espvault connected")
