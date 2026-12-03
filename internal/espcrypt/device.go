@@ -35,9 +35,13 @@ type Device struct {
 	lastAt  time.Time
 
 	retired bool
+	// Set when the board is unplugged, so a command still waiting for its
+	// reply (an unlock can wait 95 s) stops at once instead of timing out.
+	gone atomic.Bool
 }
 
 func (d *Device) Retire() {
+	d.gone.Store(true)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.retired = true
@@ -240,7 +244,7 @@ func (d *Device) call(q request, dst any) (err error) {
 		if err != nil {
 			return err
 		}
-		err = exchange(p, q, dst)
+		err = exchange(p, q, dst, &d.gone)
 		if err == nil {
 			return nil
 		}
@@ -274,7 +278,7 @@ func writeWithTimeout(p serial.Port, b []byte, timeout time.Duration) error {
 	return nil
 }
 
-func exchange(p serial.Port, q request, dst any) error {
+func exchange(p serial.Port, q request, dst any, gone *atomic.Bool) error {
 	wire, err := json.Marshal(q)
 	if err != nil {
 		return deviceError{err}
@@ -295,6 +299,9 @@ func exchange(p serial.Port, q request, dst any) error {
 	buffer := make([]byte, 4096)
 	var pending []byte
 	for time.Now().Before(deadline) {
+		if gone != nil && gone.Load() {
+			return errors.New("the espvault was unplugged")
+		}
 		n, err := p.Read(buffer)
 		if n > 0 {
 			pending = append(pending, buffer[:n]...)
@@ -447,6 +454,13 @@ func (d *Device) CachedStatus(maxAge time.Duration) (DeviceStatus, error) {
 		d.mu.Unlock()
 	}
 	return d.Status()
+}
+
+// The last status the board gave, if it is no older than maxAge.
+func (d *Device) LastStatus(maxAge time.Duration) (DeviceStatus, bool) {
+	d.cacheMu.Lock()
+	defer d.cacheMu.Unlock()
+	return d.last, !d.lastAt.IsZero() && time.Since(d.lastAt) < maxAge
 }
 
 func (d *Device) LastStatusAt() time.Time {
@@ -714,6 +728,9 @@ func (d *Device) ExportContainer() ([]byte, uint32, error) {
 }
 
 func (d *Device) ImportContainer(data []byte, rev uint32) error {
+	// The board locks itself unless the imported data opens with the key it
+	// already had, and its passphrase state can change: ask again next time.
+	defer d.forgetStatus()
 	if err := d.call(request{Command: "backup_import_begin", Size: len(data), Rev: rev}, nil); err != nil {
 		return err
 	}
@@ -743,5 +760,6 @@ func (d *Device) ExportPasskeys() (string, uint32, error) {
 }
 
 func (d *Device) ImportPasskeys(data string) error {
+	defer d.forgetStatus()
 	return d.call(request{Command: "passkey_import", Data: data}, nil)
 }
