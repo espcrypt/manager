@@ -82,31 +82,50 @@
     app.logs = (await Go.GetLogs()) ?? []
     await refreshStatus()
     if ((!app.status.connected || app.status.pin?.notInitialized) && !app.openRequest) app.page = 'dashboard'
-    const t = setInterval(refreshStatus, 4000)
+    const t = setInterval(refreshStatus, 2000)
     return () => clearInterval(t)
   })
 
-  async function unlock(e) {
-    e.preventDefault()
-    if (unlocking || !pinInput) return
-    unlocking = true
-    const deviceId = app.pinPrompt?.deviceId
-    const ok = await run(() => (deviceId ? Go.UnlockVaultDevice(deviceId, pinInput) : Go.Login(pinInput)))
-    unlocking = false
-    pinInput = ''
-    await refreshStatus()
-    const unlocked = deviceId ? app.devices.find((d) => d.id === deviceId)?.unlocked : app.status.pin?.verified
-    if (ok && unlocked) {
-      const p = app.pinPrompt
-      app.pinPrompt = null
-      p?.resolve?.(true)
-    }
-  }
-  function cancelPin() {
+  // The board the prompt is for: a given one, or the active one.
+  let pinDevice = $derived(app.pinPrompt?.deviceId ? app.devices.find((d) => d.id === app.pinPrompt.deviceId) : null)
+  let pinTargetHere = $derived(app.pinPrompt?.deviceId ? !!pinDevice : st.connected)
+  let pinTargetUnlocked = $derived(app.pinPrompt?.deviceId ? !!pinDevice?.unlocked : !!st.pin?.verified)
+  let pinError = $state('')
+
+  function closePin(result) {
     const p = app.pinPrompt
     app.pinPrompt = null
-    p?.resolve?.(false)
+    pinInput = ''
+    pinError = ''
+    p?.resolve?.(result)
   }
+
+  // Unlocked some other way meanwhile (another prompt, "stay unlocked", the
+  // mirror): nothing left to ask.
+  $effect(() => {
+    if (app.pinPrompt && !unlocking && pinTargetUnlocked) closePin(true)
+  })
+
+  async function unlock(e) {
+    e?.preventDefault()
+    if (unlocking || !pinInput || !pinTargetHere) return
+    unlocking = true
+    pinError = ''
+    const deviceId = app.pinPrompt?.deviceId
+    let ok = false
+    try {
+      await (deviceId ? Go.UnlockVaultDevice(deviceId, pinInput) : Go.Login(pinInput))
+      ok = true
+    } catch (err) {
+      pinError = String(err?.message ?? err).replace(/^Error: /, '').replace(/^VAULT_[A-Z_]+(\[[^\]]*\])?: /, '')
+    }
+    pinInput = ''
+    await refreshStatus()
+    unlocking = false
+    // The board said yes: close, even if a cached status is a moment behind.
+    if (ok && app.pinPrompt) closePin(true)
+  }
+  const cancelPin = () => closePin(false)
 
   const normName = (s) => (s ?? '').normalize('NFC').replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
     .replace(/\s+/g, ' ').trim().toLowerCase()
@@ -285,14 +304,15 @@
     <form class="modal w-[26rem]" onsubmit={unlock}>
       <div class="card-title mb-1"><Icon name="unlock" /> Unlock {app.pinPrompt.label ?? 'your espvault'}</div>
       <p class="hint mb-4">{app.pinPrompt.reason || 'Enter the passphrase of your espvault.'}</p>
-      {#if !app.pinPrompt.deviceId && !st.connected}<p class="mb-3 text-sm text-amber-200">Connect your espvault first.</p>{/if}
+      {#if !pinTargetHere}<p class="mb-3 text-sm text-amber-200">Connect {app.pinPrompt.label ?? 'your espvault'} first. This closes by itself once it is unlocked.</p>{/if}
       <label class="label" for="pin">Passphrase</label>
-      <input id="pin" class="input h-10 text-[15px]" type="password" bind:value={pinInput} autocomplete="off"
-        onkeydown={(e) => { if (e.key === 'Enter' && pinInput && !unlocking) unlock(e) }} />
+      <input id="pin" class="input h-10 text-[15px]" type="password" bind:value={pinInput} autocomplete="off" disabled={unlocking} oninput={() => (pinError = '')} />
+      {#if pinError}<p class="mt-2 text-sm text-rose-300">{pinError}</p>{/if}
+      {#if unlocking}<p class="hint mt-2">Checking the passphrase on the espvault; this takes a few seconds.</p>{/if}
       {#if !app.pinPrompt.deviceId && st.pin?.retries >= 0}<p class="hint mt-2">{st.pin.retries} attempts left.</p>{/if}
       <div class="mt-5 flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick={cancelPin}>Cancel</button>
-        <button type="submit" class="btn btn-primary" disabled={!pinInput || unlocking || (!app.pinPrompt.deviceId && !st.connected)}>{unlocking ? 'Unlocking…' : 'Unlock'}</button>
+        <button type="submit" class="btn btn-primary" disabled={!pinInput || unlocking || !pinTargetHere}>{unlocking ? 'Unlocking…' : 'Unlock'}</button>
       </div>
     </form>
   </div>
