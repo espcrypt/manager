@@ -248,7 +248,7 @@
     <div>
       <div class="label">2. Firmware</div>
       <div class="grid gap-3 md:grid-cols-2">
-        {#each [['espcrypt lite', 'ESP32-C3 · C6', 'Vaults, SSH keys and slots copied from the app. Never needs the button.'], ['espcrypt', 'ESP32-S3', 'Vaults, SSH keys, passkeys, and slots typed with BOOT.']] as [f, chips, text]}
+        {#each [['espcrypt lite', 'ESP32-C3 · C6', 'Vaults, SSH keys and slots copied from the app. Asks for a BOOT press to confirm.'], ['espcrypt', 'ESP32-S3', 'Vaults, SSH keys, passkeys, and slots typed with BOOT.']] as [f, chips, text]}
           <button type="button" class="choice {firmware === f ? 'choice-on' : ''}" onclick={() => chooseFirmware(f)} aria-pressed={firmware === f}>
             <div class="flex items-center justify-between gap-2">
               <span class="text-[14px] font-semibold text-neutral-50">{f}</span>
