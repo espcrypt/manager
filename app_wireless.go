@@ -183,7 +183,7 @@ func (a *App) PairWireless(id string) error {
 		return err
 	}
 	host, _ := os.Hostname()
-	label := "ESP Crypt"
+	label := "espcrypt"
 	if host != "" {
 		label = strings.TrimSuffix(host, ".local")
 		if len(label) > 31 {
