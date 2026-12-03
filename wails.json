@@ -12,14 +12,14 @@
   },
   "info": {
     "companyName": "Jeffrey Reij",
-    "productName": "ESP Crypt",
+    "productName": "espcrypt",
     "productVersion": "0.0.0",
     "copyright": "\u00a9 2026 Jeffrey Reij",
     "comments": "Encrypted VeraCrypt vaults protected by custom ESP32-C3 and ESP32-S3 firmware",
     "fileAssociations": [
       {
         "ext": "hc32",
-        "name": "ESP Crypt",
+        "name": "espcrypt vault",
         "description": "Encrypted vault protected by custom ESP32 firmware",
         "iconName": "vaulticon",
         "role": "Editor"
