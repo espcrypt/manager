@@ -273,11 +273,17 @@ func (a *App) statusLoop() {
 			}
 			a.mu.Unlock()
 			for _, e := range entries {
-				_, _ = e.Device.CachedStatus(2 * time.Second)
+				// Fresh every round, so a board that locked itself (restart,
+				// sleep, unlocked elsewhere) shows as locked within 1.5 s.
+				before, _ := e.Device.CachedStatus(time.Minute)
+				if now, err := e.Device.CachedStatus(time.Second); err == nil && now.Unlocked != before.Unlocked {
+					runtime.EventsEmit(a.ctx, "devices:changed", nil)
+					runtime.EventsEmit(a.ctx, "device:changed", true)
+				}
 				a.keepUnlocked(e)
 			}
 		}
-		time.Sleep(3 * time.Second)
+		time.Sleep(1500 * time.Millisecond)
 	}
 }
 
