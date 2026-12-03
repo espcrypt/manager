@@ -19,6 +19,7 @@ func (a *App) newVaultManager() *vault.Manager {
 	m := vault.NewManager(a.keyStore)
 	m.Devices = a.allKeyStores
 	m.Progress = func(s string) { a.progress("vault", 0, 0, s) }
+	m.Step = func(done, total int, s string) { a.progress("vault", done, total, s) }
 	m.Log = a.logf
 	m.SameData = a.mirrorPartners
 	m.OnChange = func() {
