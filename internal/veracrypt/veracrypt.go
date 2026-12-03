@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Info struct {
@@ -351,6 +352,10 @@ func run(ctx context.Context, bin string, stdin []byte, args ...string) (string,
 func runRaw(ctx context.Context, bin string, stdin []byte, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	hideWindow(cmd)
+	// VeraCrypt can leave a child running (its background task, Explorer) that
+	// keeps our output pipes open. Without a limit, Run would wait for that
+	// child and the app would hang after the vault was already created or mounted.
+	cmd.WaitDelay = 3 * time.Second
 	if runtime.GOOS == "darwin" {
 
 		cmd.Env = append(os.Environ(), "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES")
@@ -362,6 +367,9 @@ func runRaw(ctx context.Context, bin string, stdin []byte, args ...string) (stri
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // VeraCrypt itself finished fine; only a child still held the pipes
+	}
 	text := strings.TrimSpace(out.String())
 	if err != nil {
 		msg := strings.TrimSpace(filterNoise(errb.String()) + "\n" + text)
