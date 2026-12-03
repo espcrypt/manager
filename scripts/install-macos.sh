@@ -61,7 +61,7 @@ ok "espcrypt installed in $BIN_DIR"
 if [ "${ESPCRYPT_CLI_ONLY:-0}" != "1" ]; then
   app_url="$(asset_url 'ESP-Crypt-[^"]*-macOS-universal\.zip')"
   if [ -n "$app_url" ]; then
-    say "Downloading ESP Crypt.app $tag"
+    say "Downloading espcrypt.app $tag"
     download "$app_url" "$tmp/app.zip"
     ditto -x -k "$tmp/app.zip" "$tmp/app"
     app="$(find "$tmp/app" -maxdepth 1 -name '*.app' | head -1)"
@@ -69,11 +69,11 @@ if [ "${ESPCRYPT_CLI_ONLY:-0}" != "1" ]; then
     pkill -x "ESP-Crypt" 2>/dev/null || true
     dest="/Applications"
     if [ ! -w "$dest" ]; then dest="$HOME/Applications"; mkdir -p "$dest"; fi
-    rm -rf "$dest/$(basename "$app")"
-    ditto "$app" "$dest/$(basename "$app")"
-    xattr -dr com.apple.quarantine "$dest/$(basename "$app")" 2>/dev/null || true
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dest/$(basename "$app")" >/dev/null 2>&1 || true
-    ok "$(basename "$app") installed in $dest"
+    rm -rf "$dest/ESP Crypt.app" "$dest/espcrypt.app"
+    ditto "$app" "$dest/espcrypt.app"
+    xattr -dr com.apple.quarantine "$dest/espcrypt.app" 2>/dev/null || true
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$dest/espcrypt.app" >/dev/null 2>&1 || true
+    ok "espcrypt.app installed in $dest"
   fi
 fi
 
