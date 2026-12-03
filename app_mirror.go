@@ -502,7 +502,15 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 	if err := e.Device.ImportContainer(data, f.Rev); err != nil {
 		return "", err
 	}
-	msg := "Backup restored. Unlock the ESP32 with the passphrase of the backup."
+	// The board now holds the backup, which opens with the passphrase used when
+	// it was made. A remembered passphrase is from before: "stay unlocked" must
+	// not try it, every wrong try counts on the board.
+	after, _ := e.Device.Status()
+	msg := "Backup restored and still unlocked: it uses the same passphrase."
+	if !after.Unlocked {
+		a.forgetPIN(e.Info.Serial)
+		msg = "Backup restored. Unlock the espvault with the passphrase that was in use when the backup was made."
+	}
 	if f.Passkeys != "" {
 		if st.Passkey {
 			mirrorMu.Lock()
@@ -515,6 +523,7 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 	}
 	a.logf("info", "[Backup] Backup from %s (%s) restored to %s", f.Created, f.Chip, e.Info.Label)
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
+	runtime.EventsEmit(a.ctx, "device:changed", true)
 	return msg, nil
 }
 
