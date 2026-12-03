@@ -220,9 +220,15 @@ func (a *App) installMac(dir, zip string) error {
 	if out, err := exec.Command("ditto", "-x", "-k", zip, dir).CombinedOutput(); err != nil {
 		return fmt.Errorf("unpacking the update failed: %v %s", err, out)
 	}
-	newApp := filepath.Join(dir, "ESP Crypt.app")
-	if _, err := os.Stat(newApp); err != nil {
-		return errors.New("the update does not contain ESP Crypt.app")
+	newApp := ""
+	for _, name := range []string{"espcrypt.app", "ESP Crypt.app"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			newApp = filepath.Join(dir, name)
+			break
+		}
+	}
+	if newApp == "" {
+		return errors.New("the update does not contain the espcrypt app")
 	}
 	exe, err := os.Executable()
 	if err != nil {
