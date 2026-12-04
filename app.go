@@ -387,7 +387,7 @@ func (a *App) Login(pin string) error {
 		if ps := espcrypt.PinStatusFrom(status, nil); ps.NotInitialized {
 			return errors.New("set a passphrase for the espvault first")
 		}
-		if err := entry.Device.Unlock(pin); err != nil {
+		if err := a.unlockDevice(entry, pin); err != nil {
 			a.logf("error", "Custom Vault unlock failed: %v", err)
 			return err
 		}
