@@ -47,6 +47,15 @@
     if (ok) reloadSoon()
   }
 
+  // Safe mode: the same settings saved again clear it; no BOOT press needed.
+  async function retryRadio() {
+    busy = 'retry'
+    const cfg = { features: { wifiMirror: !!radio.features?.wifiMirror, ble: !!radio.features?.ble }, ssid: null, password: null }
+    const ok = await run(() => Go.SetWireless(dev.id, cfg), 'Radio turned back on; the espvault restarts')
+    busy = ''
+    if (ok) reloadSoon()
+  }
+
   async function newName() {
     if (!(await ask({ title: 'Give this espvault a new random name?', confirmText: 'New name', message: 'The name is how this espvault shows up on your network.' }))) return
     busy = 'name'
@@ -94,7 +103,10 @@
       <button class="btn btn-sm btn-ghost" disabled={!!busy} onclick={newName} title="Give this espvault a new random name"><Icon name="refresh" /> New name</button>
     </div>
     {#if radio.safeMode}
-      <p class="callout callout-warn mt-4">The radio stopped the espvault three times in a row, so it now starts without Wi-Fi. Save again to retry.</p>
+      <div class="callout callout-warn mt-4 flex flex-wrap items-center gap-3">
+        <div class="min-w-0 flex-1">The espvault crashed three times in a row right after starting its radio, so it now starts without Wi-Fi and Bluetooth.{info.lastCrash ? '' : ' Update the firmware: newer firmware only counts real crashes, not unplugging.'}</div>
+        <button class="btn btn-sm" disabled={!!busy} onclick={retryRadio}><Icon name="refresh" /> {busy === 'retry' ? 'Restarting…' : 'Turn the radio back on'}</button>
+      </div>
     {/if}
     {#if info.lastCrash}
       <p class="callout callout-warn mt-4 font-mono text-xs break-all">Last crash: {info.lastCrash}</p>
