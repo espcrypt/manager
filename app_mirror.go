@@ -426,6 +426,9 @@ type backupFile struct {
 	Container  string `json:"container"`
 	Passkeys   string `json:"passkeys,omitempty"`
 	PasskeyRev uint32 `json:"passkeyRev,omitempty"`
+	// Slots, sealed by the espvault with the container key (not readable here).
+	Slots     string `json:"slots,omitempty"`
+	SlotCount int    `json:"slotCount,omitempty"`
 }
 
 func (a *App) BackupToFile(deviceID string) (string, error) {
@@ -454,6 +457,22 @@ func (a *App) BackupToFile(deviceID string) (string, error) {
 			note = " (without passkeys: unlock the ESP32 to include them)"
 		}
 	}
+	if st.TOTP {
+		switch {
+		case !st.Unlocked:
+			note += " (without slots: unlock the espvault to include them)"
+		default:
+			slots, n, err := e.Device.ExportSlots()
+			switch {
+			case err != nil && strings.Contains(err.Error(), "unknown command"):
+				note += " (without slots: update the firmware to include them)"
+			case err != nil:
+				return "", err
+			case n > 0:
+				f.Slots, f.SlotCount = slots, n
+			}
+		}
+	}
 	b, _ := json.MarshalIndent(f, "", "  ")
 	name := "espcrypt-backup-" + strings.ToLower(strings.ReplaceAll(st.Chip, "-", "")) + "-" + time.Now().Format("2006-01-02") + ".espcrypt"
 	path, err := a.saveFile("Save espvault backup", name, b, runtime.FileFilter{DisplayName: "espvault backup (*.espcrypt)", Pattern: "*.espcrypt"})
@@ -465,6 +484,7 @@ func (a *App) BackupToFile(deviceID string) (string, error) {
 }
 
 var pendingPasskeyRestore = map[string]string{}
+var pendingSlotRestore = map[string]string{}
 
 func (a *App) RestoreFromFile(deviceID string) (string, error) {
 	e := a.vaultEntry(deviceID)
@@ -521,6 +541,20 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 			msg += " The passkeys in the backup need espcrypt firmware (ESP32-S3) on this board."
 		}
 	}
+	if f.Slots != "" {
+		if st.TOTP {
+			mirrorMu.Lock()
+			pendingSlotRestore[e.Info.ID] = f.Slots
+			mirrorMu.Unlock()
+			if after.Unlocked {
+				msg += " The slots are being restored."
+			} else {
+				msg += " The slots are restored once it is unlocked."
+			}
+		} else {
+			msg += fmt.Sprintf(" The %d slots in the backup are not restored: slots need espcrypt on an ESP32-S3, which can type the codes.", f.SlotCount)
+		}
+	}
 	a.logf("info", "[Backup] Backup from %s (%s) restored to %s", f.Created, f.Chip, e.Info.Label)
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	runtime.EventsEmit(a.ctx, "device:changed", true)
@@ -545,5 +579,21 @@ func (a *App) restorePendingPasskeys() {
 			a.logf("info", "[Backup] Passkeys restored on %s", e.Info.Label)
 		}
 		delete(pendingPasskeyRestore, id)
+	}
+	for id, data := range pendingSlotRestore {
+		e := a.vaultEntry(id)
+		if e == nil {
+			continue
+		}
+		st, err := e.Device.Status()
+		if err != nil || !st.Unlocked {
+			continue
+		}
+		if err := e.Device.ImportSlots(data); err != nil {
+			a.logf("error", "[Backup] Restoring the slots on %s failed: %v", e.Info.Label, err)
+		} else {
+			a.logf("info", "[Backup] Slots restored on %s", e.Info.Label)
+		}
+		delete(pendingSlotRestore, id)
 	}
 }
