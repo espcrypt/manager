@@ -318,7 +318,7 @@
       <label class="label" for="pin">Passphrase</label>
       <input id="pin" class="input h-10 text-[15px]" type="password" bind:value={pinInput} autocomplete="off" disabled={pinBusy} oninput={() => (pinError = '')} />
       {#if pinError}<p class="mt-2 text-sm text-rose-300">{pinError}</p>{/if}
-      {#if unlocking}<p class="hint mt-2">Checking the passphrase on the espvault; this takes a few seconds.</p>{:else if pinBusy}<p class="hint mt-2">The app is already unlocking this espvault with the remembered passphrase. This closes by itself once it is unlocked.</p>{/if}
+      {#if unlocking}<p class="hint mt-2">Checking the passphrase on the espvault. After wrong tries it first waits (up to a minute), and an ESP32-C3 takes a while longer: keep it plugged in.</p>{:else if pinBusy}<p class="hint mt-2">The app is already unlocking this espvault with the remembered passphrase. This closes by itself once it is unlocked.</p>{/if}
       {#if !app.pinPrompt.deviceId && st.pin?.text && st.pin?.retries >= 0}<p class="hint mt-2">{st.pin.retries} attempts left.</p>{/if}
       <div class="mt-5 flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick={cancelPin}>Cancel</button>
