@@ -73,6 +73,8 @@ export function GetSettings():Promise<main.Settings>;
 
 export function GetStatus():Promise<main.Status>;
 
+export function GetUnlocking():Promise<Array<string>>;
+
 export function GetWireless(arg1:string):Promise<main.WirelessInfo>;
 
 export function ImportKeyfile(arg1:string):Promise<number>;
