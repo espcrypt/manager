@@ -11,6 +11,7 @@ export namespace esp {
 	    usbJtag: boolean;
 	    passkey: boolean;
 	    vault: boolean;
+	    known: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new PortInfo(source);
@@ -28,6 +29,7 @@ export namespace esp {
 	        this.usbJtag = source["usbJtag"];
 	        this.passkey = source["passkey"];
 	        this.vault = source["vault"];
+	        this.known = source["known"];
 	    }
 	}
 
