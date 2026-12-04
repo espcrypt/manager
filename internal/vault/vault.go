@@ -354,6 +354,26 @@ func (m *Manager) matches(d KeyStore, serial string) bool {
 	return deviceHasSerial(d, serial) || (m.SameData != nil && serial != "" && m.SameData(serial, d.Serial()))
 }
 
+// A board that got the data of the vault's own board (a restored backup, a copy)
+// holds the same keyfile under the same id. Opening still needs the right
+// keyfile: VeraCrypt refuses a wrong one, so this only saves a false "wrong
+// espvault".
+func holdsKeyfile(d KeyStore, id int, fid string) bool {
+	if fid == "" || !d.PinVerified() {
+		return false
+	}
+	objs, err := d.ListDataObjects()
+	if err != nil {
+		return false
+	}
+	for _, o := range objs {
+		if o != nil && o.ID == id && o.FID == fid {
+			return true
+		}
+	}
+	return false
+}
+
 func deviceHasSerial(d KeyStore, serial string) bool {
 	if serial == d.Serial() {
 		return true
@@ -416,7 +436,7 @@ func (m *Manager) keyDevices(v Vault) ([]KeyStore, error) {
 		if err != nil {
 			return nil, err
 		}
-		if v.DeviceSerial != "" && !m.matches(d, v.DeviceSerial) {
+		if v.DeviceSerial != "" && !m.matches(d, v.DeviceSerial) && !holdsKeyfile(d, v.KeyfileID, v.KeyfileFID) {
 			return nil, fmt.Errorf("%s: this vault belongs to %s; select that espvault", ErrDeviceMismatch, v.DeviceSerial)
 		}
 		return []KeyStore{d}, nil
@@ -571,7 +591,7 @@ func (m *Manager) List() []View {
 	}
 	out := make([]View, 0, len(registered))
 	for _, v := range registered {
-		matchesActive := v.DeviceSerial == "" || (activeDevice != nil && (v.DeviceSerial == activeSerial || v.DeviceSerial == legacySerial || m.matches(activeDevice, v.DeviceSerial)))
+		matchesActive := v.DeviceSerial == "" || (activeDevice != nil && (v.DeviceSerial == activeSerial || v.DeviceSerial == legacySerial || m.matches(activeDevice, v.DeviceSerial) || (listed && onDevice[v.KeyfileFID])))
 		vv := View{Vault: v, KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], KeyfileChecked: matchesActive && listed, Missing: []string{}}
 		if v.TwoKey() {
 			vv.TwoKey, vv.KeyfileOnDevice, vv.KeyfileChecked = true, true, true
