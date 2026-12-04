@@ -134,6 +134,10 @@ export function GetStatus() {
   return window['go']['main']['App']['GetStatus']();
 }
 
+export function GetUnlocking() {
+  return window['go']['main']['App']['GetUnlocking']();
+}
+
 export function GetWireless(arg1) {
   return window['go']['main']['App']['GetWireless'](arg1);
 }
