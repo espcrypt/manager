@@ -31,7 +31,13 @@ type ChipInfo struct {
 	SecureDownload        bool   `json:"secureDownload"`
 }
 
-func (a *App) ListSerialPorts() ([]esp.PortInfo, error) { return esp.ListPorts() }
+func (a *App) ListSerialPorts() ([]esp.PortInfo, error) {
+	ports, err := esp.ListPorts()
+	for i := range ports {
+		ports[i].Known = a.isKnownBoard(ports[i].Serial)
+	}
+	return ports, err
+}
 
 func (a *App) espConnect(o ESPOptions) (*esp.Loader, error) {
 	if o.Port == "" {
