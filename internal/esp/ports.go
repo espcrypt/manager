@@ -23,6 +23,8 @@ type PortInfo struct {
 
 	Passkey bool `json:"passkey"`
 	Vault   bool `json:"vault"`
+	// Known: this board has been an espvault on this computer before.
+	Known bool `json:"known"`
 }
 
 var knownBridges = map[string]string{
