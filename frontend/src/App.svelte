@@ -70,7 +70,20 @@
   let unlocking = $state(false)
   let st = $derived(app.status)
   let active = $derived(app.devices.find((device) => device.active))
-  let newBoards = $derived(app.ports.filter((p) => p.likely && !p.passkey && !app.devices.some((d) => d.port === p.name)))
+  // A board that just appeared, restarted or is still answering its first
+  // status is not "new" yet: only offer to install espcrypt once a port has
+  // stayed without an espvault for 12 seconds, and never for a port that was
+  // an espvault earlier in this session.
+  const portSeen = {}
+  const wasVault = new Set()
+  let now = $state(Date.now())
+  onMount(() => { const t = setInterval(() => (now = Date.now()), 2000); return () => clearInterval(t) })
+  let newBoards = $derived(app.ports.filter((p) => {
+    for (const d of app.devices) wasVault.add(d.port)
+    if (!p.likely || p.passkey || wasVault.has(p.name) || app.devices.some((d) => d.port === p.name)) return false
+    portSeen[p.name] ??= now
+    return now - portSeen[p.name] > 12000
+  }))
 
   async function selectDevice(e) {
     const id = e.currentTarget.value
@@ -113,15 +126,21 @@
     pinError = ''
     const deviceId = app.pinPrompt?.deviceId
     let ok = false
+    // The board answers within about 20 s (longer after wrong tries, it waits
+    // up to a minute); never leave the dialog on "Unlocking…" for good.
+    let timer
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('The espvault did not answer. Unplug it, plug it back in and try again.')), 130000) })
     try {
-      await (deviceId ? Go.UnlockVaultDevice(deviceId, pinInput) : Go.Login(pinInput))
+      await Promise.race([deviceId ? Go.UnlockVaultDevice(deviceId, pinInput) : Go.Login(pinInput), timeout])
       ok = true
     } catch (err) {
       pinError = String(err?.message ?? err).replace(/^Error: /, '').replace(/^VAULT_[A-Z_]+(\[[^\]]*\])?: /, '')
+    } finally {
+      clearTimeout(timer)
     }
     pinInput = ''
-    await refreshStatus()
     unlocking = false
+    refreshStatus()
     // The board said yes: close, even if a cached status is a moment behind.
     if (ok && app.pinPrompt) closePin(true)
   }
@@ -309,7 +328,7 @@
       <input id="pin" class="input h-10 text-[15px]" type="password" bind:value={pinInput} autocomplete="off" disabled={unlocking} oninput={() => (pinError = '')} />
       {#if pinError}<p class="mt-2 text-sm text-rose-300">{pinError}</p>{/if}
       {#if unlocking}<p class="hint mt-2">Checking the passphrase on the espvault; this takes a few seconds.</p>{/if}
-      {#if !app.pinPrompt.deviceId && st.pin?.retries >= 0}<p class="hint mt-2">{st.pin.retries} attempts left.</p>{/if}
+      {#if !app.pinPrompt.deviceId && st.pin?.text && st.pin?.retries >= 0}<p class="hint mt-2">{st.pin.retries} attempts left.</p>{/if}
       <div class="mt-5 flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick={cancelPin}>Cancel</button>
         <button type="submit" class="btn btn-primary" disabled={!pinInput || unlocking || !pinTargetHere}>{unlocking ? 'Unlocking…' : 'Unlock'}</button>
