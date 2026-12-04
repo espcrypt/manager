@@ -221,7 +221,7 @@
             <p class="mb-3 text-sm text-neutral-400">Several other espvaults are connected. Which one becomes the backup of {short(mainDev)}? Its current data is overwritten.</p>
             <select class="input mb-4 max-w-sm" bind:value={backupId} aria-label="Backup espvault">
               <option value="">Choose the backup espvault</option>
-              {#each others as d (d.id)}<option value={d.id}>{short(d)}</option>{/each}
+              {#each others as d (d.id)}<option value={d.id}>{short(d)}{d.mirrorRole ? ` · mirror: ${d.mirrorRole}` : ''}</option>{/each}
             </select>
           {/if}
 
@@ -249,7 +249,7 @@
   <div class="flex flex-wrap gap-2">
     <select class="input max-w-sm" bind:value={backupTargetId} disabled={!!busy} aria-label="Backup device">
       <option value="">Choose a connected espvault</option>
-      {#each app.devices as d (d.id)}<option value={d.id}>{short(d)} · {transportLabel(d.transport)}</option>{/each}
+      {#each app.devices as d (d.id)}<option value={d.id}>{short(d)}{d.mirrorRole ? ` · mirror: ${d.mirrorRole}` : ''} · {transportLabel(d.transport)}</option>{/each}
     </select>
     <button class="btn" disabled={!backupTarget || !!busy} onclick={backupFile}><Icon name="download" /> {busy === 'file' ? 'Saving…' : 'Back up to file…'}</button>
     <button class="btn" disabled={!backupTarget || !!busy} onclick={restoreFile}><Icon name="upload" /> {busy === 'restore' ? 'Restoring…' : 'Restore from file…'}</button>
