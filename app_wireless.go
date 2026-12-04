@@ -18,6 +18,9 @@ type WirelessPairing struct {
 	LastIP string `json:"lastIp,omitempty"`
 
 	WiFi bool `json:"wifi"`
+	// BLE: the espvault has Bluetooth on; the app looks for it there when it
+	// is not on USB or Wi-Fi.
+	BLE bool `json:"ble"`
 }
 
 type WirelessInfo struct {
@@ -44,19 +47,26 @@ const (
 
 	remoteLostAfter  = 30 * time.Second
 	remotePrefixWiFi = "wifi://"
+	remotePrefixBLE  = "ble://"
+	// A Bluetooth search takes seconds and the radio; not every round.
+	bleRetryInterval = 20 * time.Second
 )
 
 func isRemotePort(port string) bool {
-	return strings.HasPrefix(port, remotePrefixWiFi)
+	return strings.HasPrefix(port, remotePrefixWiFi) || strings.HasPrefix(port, remotePrefixBLE)
 }
 
 func transportOf(port string) string {
 	switch {
 	case strings.HasPrefix(port, remotePrefixWiFi):
 		return "wifi"
+	case strings.HasPrefix(port, remotePrefixBLE):
+		return "ble"
 	}
 	return "usb"
 }
+
+var bleTried = map[string]time.Time{}
 
 func (a *App) entryByDeviceID(deviceID string) *vaultDeviceConnection {
 	a.mu.Lock()
@@ -139,7 +149,7 @@ func (a *App) GetWireless(id string) (WirelessInfo, error) {
 			a.forgetPairing(e.Info.Serial)
 			info.Paired, info.PairedAs = false, ""
 		} else if p, ok := a.pairing(e.Info.Serial); ok {
-			p.Name, p.WiFi = r.Name, r.Features["wifiMirror"]
+			p.Name, p.WiFi, p.BLE = r.Name, r.Features["wifiMirror"], r.Features["ble"]
 			if r.IP != "" {
 				p.LastIP = r.IP
 			}
@@ -357,6 +367,10 @@ func (a *App) remoteOnce(failures map[string]int) {
 				dev = &espcrypt.Device{Port: remotePrefixWiFi + b.IP, Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: b.IP}}
 			}
 		}
+		if dev == nil && p.BLE && time.Since(bleTried[p.DeviceID]) > bleRetryInterval {
+			bleTried[p.DeviceID] = time.Now()
+			dev = &espcrypt.Device{Port: remotePrefixBLE + strings.ToUpper(p.DeviceID), Link: &espcrypt.BLEDialer{Pairing: p.Pairing}}
+		}
 		if dev == nil {
 			continue
 		}
@@ -379,7 +393,21 @@ func (a *App) remoteOnce(failures map[string]int) {
 		if err != nil {
 			a.logf("warn", "[Wireless] %s: %v", p.Name, err)
 		} else {
-			a.logf("info", "[Wireless] Connected to %s over Wi-Fi (mirror only)", p.Name)
+			if transportOf(dev.Port) == "ble" {
+				a.logf("info", "[Wireless] Connected to %s over Bluetooth (vaults only)", p.Name)
+			} else {
+				a.logf("info", "[Wireless] Connected to %s over Wi-Fi (mirror only)", p.Name)
+			}
 		}
 	}
+}
+
+func transportLabel(t string) string {
+	switch t {
+	case "wifi":
+		return "Wi-Fi"
+	case "ble":
+		return "Bluetooth"
+	}
+	return "USB"
 }
