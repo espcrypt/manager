@@ -9,7 +9,7 @@
   let loading = $state(false)
   let busy = $state('')
   let confirming = $state(false)
-  let form = $state({ mirror: false, ssid: '', password: '' })
+  let form = $state({ mirror: false, ble: false, ssid: '', password: '' })
   let dirtyPassword = $state(false)
   let loadedFor = ''
 
@@ -23,14 +23,14 @@
     info = r
     loadedFor = id
     loading = false
-    form = { mirror: !!r?.radio?.features?.wifiMirror, ssid: r?.radio?.ssid ?? '', password: '' }
+    form = { mirror: !!r?.radio?.features?.wifiMirror, ble: !!r?.radio?.features?.ble, ssid: r?.radio?.ssid ?? '', password: '' }
     dirtyPassword = false
   }
   $effect(() => { if (dev?.id !== loadedFor) load(true) })
   onMount(() => EventsOn('wireless:confirm', (v) => { confirming = v }))
 
   let radio = $derived(info?.radio)
-  let changed = $derived(!!radio && (form.mirror !== !!radio.features?.wifiMirror || form.ssid.trim() !== (radio.ssid ?? '') || dirtyPassword))
+  let changed = $derived(!!radio && (form.mirror !== !!radio.features?.wifiMirror || form.ble !== !!radio.features?.ble || form.ssid.trim() !== (radio.ssid ?? '') || dirtyPassword))
   let needsNetwork = $derived(form.mirror && !form.ssid.trim())
 
   function reloadSoon() {
@@ -40,7 +40,7 @@
   }
 
   async function save() {
-    const cfg = { features: { wifiMirror: form.mirror }, ssid: form.ssid, password: dirtyPassword ? form.password : null }
+    const cfg = { features: { wifiMirror: form.mirror, ble: form.ble }, ssid: form.ssid, password: dirtyPassword ? form.password : null }
     busy = 'save'
     const ok = await run(() => Go.SetWireless(dev.id, cfg), 'Saved; the espvault restarts')
     busy = ''
@@ -65,7 +65,7 @@
   async function unpair(c) {
     const self = c.kid === info.pairedAs
     if (!(await ask({ title: self ? 'Unpair this computer?' : `Remove ${c.label}?`, danger: true, confirmText: 'Remove',
-      message: self ? 'This computer then reaches the espvault only over USB, until you pair it again.' : `${c.label} can no longer reach this espvault over Wi-Fi. The espvault restarts.` }))) return
+      message: self ? 'This computer then reaches the espvault only over USB, until you pair it again.' : `${c.label} can no longer reach this espvault over Wi-Fi or Bluetooth. The espvault restarts.` }))) return
     busy = 'unpair'
     const ok = await run(() => Go.UnpairWireless(dev.id, c.kid), 'Pairing removed')
     busy = ''
@@ -88,7 +88,7 @@
       <div class="icon-tile icon-tile-accent h-11 w-11"><Icon name="wifi" class="h-5 w-5" /></div>
       <div class="min-w-48 flex-1">
         <div class="font-mono font-medium text-neutral-50">{radio.name}</div>
-        <div class="text-xs text-neutral-400">{dev.label}{radio.wifiConnected ? ` · on ${radio.ssid} (${radio.ip})` : radio.features?.wifiMirror ? ' · not on the network yet' : ' · Wi-Fi off'}</div>
+        <div class="text-xs text-neutral-400">{dev.label}{radio.wifiConnected ? ` · on ${radio.ssid} (${radio.ip})` : radio.features?.wifiMirror ? ' · not on the network yet' : ' · Wi-Fi off'}{radio.bleConnected ? ' · Bluetooth connected' : radio.bleActive ? ' · Bluetooth on' : ''}</div>
       </div>
       {#if info.paired}<span class="badge badge-ok">this computer is paired</span>{:else}<span class="badge badge-muted">not paired</span>{/if}
       <button class="btn btn-sm btn-ghost" disabled={!!busy} onclick={newName} title="Give this espvault a new random name"><Icon name="refresh" /> New name</button>
@@ -120,6 +120,19 @@
     </ul>
   </section>
 
+  <section class="card mb-6">
+    <div class="card-title mb-4"><Icon name="lock" /> Vaults over Bluetooth</div>
+    <label class="check items-start {radio.bleSupported ? '' : 'opacity-50'}"><input type="checkbox" class="mt-0.5 shrink-0" disabled={!!busy || !radio.bleSupported} bind:checked={form.ble} />
+      <span><span class="font-medium">Open vaults with this espvault over Bluetooth</span><span class="hint block">A paired computer nearby can then unlock vaults with this espvault without a USB cable. Over Bluetooth only Vaults can be used; everything else needs USB.</span></span></label>
+    {#if !radio.bleSupported}<p class="mt-2 text-xs text-amber-300">Update the firmware of this espvault to use Bluetooth (ESP32-C3, C6 or S3).</p>{/if}
+    {#if form.ble && form.mirror}<p class="mt-2 text-xs text-amber-300">The radio does one thing at a time: while Sync over Wi-Fi is on, Bluetooth stays off.</p>{/if}
+    <ul class="hint mt-4 list-disc space-y-1 pl-5">
+      <li>Only computers paired below can connect. Pairing happens over USB, never over the air.</li>
+      <li>Everything over Bluetooth is end-to-end encrypted with the pairing key (X25519 + AES-256-GCM): someone listening in or pretending to be the espvault or your computer gets nothing. The vault still needs your passphrase.</li>
+      <li>Turning Bluetooth on needs a press of BOOT.</li>
+    </ul>
+  </section>
+
   <section class="card">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <div class="card-title"><Icon name="key" /> Paired computers</div>
@@ -136,7 +149,7 @@
         {/each}
       </div>
     {:else}
-      <p class="text-sm text-neutral-400">No computer is paired yet. Pair this one so it can sync the mirror over Wi-Fi.</p>
+      <p class="text-sm text-neutral-400">No computer is paired yet. Pair this one so it can reach the espvault over Wi-Fi or Bluetooth.</p>
     {/if}
   </section>
 
