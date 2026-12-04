@@ -92,13 +92,14 @@ export namespace espcrypt {
 	    }
 	}
 	export class RadioStatus {
+	    supported: boolean;
 	    name: string;
 	    features: Record<string, boolean>;
 	    ssid: string;
 	    wifiConnected: boolean;
 	    ip: string;
 	    port: number;
-	    bleConnected: boolean;
+	    wifiActive: boolean;
 	    passkeySupported: boolean;
 	    safeMode: boolean;
 	    clients?: RadioClient[];
@@ -109,13 +110,14 @@ export namespace espcrypt {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
 	        this.name = source["name"];
 	        this.features = source["features"];
 	        this.ssid = source["ssid"];
 	        this.wifiConnected = source["wifiConnected"];
 	        this.ip = source["ip"];
 	        this.port = source["port"];
-	        this.bleConnected = source["bleConnected"];
+	        this.wifiActive = source["wifiActive"];
 	        this.passkeySupported = source["passkeySupported"];
 	        this.safeMode = source["safeMode"];
 	        this.clients = this.convertValues(source["clients"], RadioClient);
@@ -169,66 +171,28 @@ export namespace espcrypt {
 	        this.objects = source["objects"];
 	    }
 	}
+	export class TriggerStatus {
+	    seq: number;
+	    presses: number;
+	    holdMs: number;
+	    result: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TriggerStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.seq = source["seq"];
+	        this.presses = source["presses"];
+	        this.holdMs = source["holdMs"];
+	        this.result = source["result"];
+	    }
+	}
 
 }
 
 export namespace main {
-	export class TOTPImportItem {
-	    label: string;
-	    secret: string;
-	    algorithm: string;
-	    digits: number;
-	    period: number;
-
-	    static createFrom(source: any = {}) {
-	        return new TOTPImportItem(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.label = source["label"];
-	        this.secret = source["secret"];
-	        this.algorithm = source["algorithm"];
-	        this.digits = source["digits"];
-	        this.period = source["period"];
-	    }
-	}
-
-	export class TOTPSlot {
-	    id: number;
-	    label: string;
-	    kind: string;
-	    code: string;
-	    remaining: number;
-	    algorithm: string;
-	    digits: number;
-	    period: number;
-	    length: number;
-	    enter: boolean;
-	    bootPresses: number;
-	    bootHoldMs: number;
-
-	    static createFrom(source: any = {}) {
-	        return new TOTPSlot(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.label = source["label"];
-	        this.kind = source["kind"];
-	        this.code = source["code"];
-	        this.remaining = source["remaining"];
-	        this.algorithm = source["algorithm"];
-	        this.digits = source["digits"];
-	        this.period = source["period"];
-	        this.length = source["length"];
-	        this.enter = source["enter"];
-	        this.bootPresses = source["bootPresses"];
-	        this.bootHoldMs = source["bootHoldMs"];
-	    }
-	}
-
 	
 	export class AgentStatus {
 	    running: boolean;
@@ -248,28 +212,52 @@ export namespace main {
 	        this.configInstalled = source["configInstalled"];
 	    }
 	}
-	export class FirmwareRelease {
-	    firmware: string;
-	    chip: string;
-	    version: string;
-	    built: string;
-	    size: number;
-	    release: string;
-	    ota: boolean;
+	export class BackupEntry {
+	    index: number;
+	    kind: string;
+	    label: string;
+	    bytes: number;
 	
 	    static createFrom(source: any = {}) {
-	        return new FirmwareRelease(source);
+	        return new BackupEntry(source);
 	    }
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.firmware = source["firmware"];
+	        this.index = source["index"];
+	        this.kind = source["kind"];
+	        this.label = source["label"];
+	        this.bytes = source["bytes"];
+	    }
+	}
+	export class BackupOutline {
+	    created: string;
+	    chip: string;
+	    deviceId: string;
+	    bytes: number;
+	    passkeys: boolean;
+	    slots: number;
+	    fileName: string;
+	    decrypted: boolean;
+	    entryCount: number;
+	    contentSize: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupOutline(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.created = source["created"];
 	        this.chip = source["chip"];
-	        this.version = source["version"];
-	        this.built = source["built"];
-	        this.size = source["size"];
-	        this.release = source["release"];
-	        this.ota = source["ota"];
+	        this.deviceId = source["deviceId"];
+	        this.bytes = source["bytes"];
+	        this.passkeys = source["passkeys"];
+	        this.slots = source["slots"];
+	        this.fileName = source["fileName"];
+	        this.decrypted = source["decrypted"];
+	        this.entryCount = source["entryCount"];
+	        this.contentSize = source["contentSize"];
 	    }
 	}
 	export class ChipInfo {
@@ -312,6 +300,32 @@ export namespace main {
 	        this.port = source["port"];
 	        this.reset = source["reset"];
 	        this.baud = source["baud"];
+	    }
+	}
+	export class FirmwareRelease {
+	    firmware: string;
+	    chip: string;
+	    version: string;
+	    built: string;
+	    size: number;
+	    release: string;
+	    ota: boolean;
+	    bootable: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FirmwareRelease(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.firmware = source["firmware"];
+	        this.chip = source["chip"];
+	        this.version = source["version"];
+	        this.built = source["built"];
+	        this.size = source["size"];
+	        this.release = source["release"];
+	        this.ota = source["ota"];
+	        this.bootable = source["bootable"];
 	    }
 	}
 	export class FlashRequest {
@@ -484,6 +498,48 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class RestoreBudget {
+	    bytes: number;
+	    maxEntries: number;
+	    passkeys: boolean;
+	    slots: boolean;
+	    chip: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreBudget(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.bytes = source["bytes"];
+	        this.maxEntries = source["maxEntries"];
+	        this.passkeys = source["passkeys"];
+	        this.slots = source["slots"];
+	        this.chip = source["chip"];
+	        this.reason = source["reason"];
+	    }
+	}
+	export class RestoreChoice {
+	    deviceId: string;
+	    entries: number[];
+	    passkeys: boolean;
+	    slots: boolean;
+	    pass: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreChoice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.deviceId = source["deviceId"];
+	        this.entries = source["entries"];
+	        this.passkeys = source["passkeys"];
+	        this.slots = source["slots"];
+	        this.pass = source["pass"];
+	    }
+	}
 	export class SSHKeyView {
 	    id: number;
 	    label: string;
@@ -549,6 +605,7 @@ export namespace main {
 	    openAfterUnlock: boolean;
 	    notifyOnConnect: boolean;
 	    runInBackground: boolean;
+	    noStartAtLogin: boolean;
 	    noAutoUpdate: boolean;
 	    mirror: MirrorConfig;
 	    sshKeys?: Record<string, Array<cachedSSHKey>>;
@@ -574,6 +631,7 @@ export namespace main {
 	        this.openAfterUnlock = source["openAfterUnlock"];
 	        this.notifyOnConnect = source["notifyOnConnect"];
 	        this.runInBackground = source["runInBackground"];
+	        this.noStartAtLogin = source["noStartAtLogin"];
 	        this.noAutoUpdate = source["noAutoUpdate"];
 	        this.mirror = this.convertValues(source["mirror"], MirrorConfig);
 	        this.sshKeys = this.convertValues(source["sshKeys"], Array<cachedSSHKey>, true);
@@ -611,10 +669,12 @@ export namespace main {
 	    pinCached: boolean;
 	    agent: AgentStatus;
 	    passkey: boolean;
+	    ssh: boolean;
 	    storage: espcrypt.Storage;
 	    firmwareVersion: string;
 	    firmwareBuilt: string;
 	    transport: string;
+	    trigger?: espcrypt.TriggerStatus;
 	
 	    static createFrom(source: any = {}) {
 	        return new Status(source);
@@ -634,10 +694,12 @@ export namespace main {
 	        this.pinCached = source["pinCached"];
 	        this.agent = this.convertValues(source["agent"], AgentStatus);
 	        this.passkey = source["passkey"];
+	        this.ssh = source["ssh"];
 	        this.storage = this.convertValues(source["storage"], espcrypt.Storage);
 	        this.firmwareVersion = source["firmwareVersion"];
 	        this.firmwareBuilt = source["firmwareBuilt"];
 	        this.transport = source["transport"];
+	        this.trigger = this.convertValues(source["trigger"], espcrypt.TriggerStatus);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -657,6 +719,60 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class TOTPImportItem {
+	    label: string;
+	    secret: string;
+	    algorithm: string;
+	    digits: number;
+	    period: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TOTPImportItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.secret = source["secret"];
+	        this.algorithm = source["algorithm"];
+	        this.digits = source["digits"];
+	        this.period = source["period"];
+	    }
+	}
+	export class TOTPSlot {
+	    id: number;
+	    label: string;
+	    kind: string;
+	    code: string;
+	    remaining: number;
+	    algorithm: string;
+	    digits: number;
+	    period: number;
+	    length: number;
+	    enter: boolean;
+	    bootPresses: number;
+	    bootHoldMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TOTPSlot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.kind = source["kind"];
+	        this.code = source["code"];
+	        this.remaining = source["remaining"];
+	        this.algorithm = source["algorithm"];
+	        this.digits = source["digits"];
+	        this.period = source["period"];
+	        this.length = source["length"];
+	        this.enter = source["enter"];
+	        this.bootPresses = source["bootPresses"];
+	        this.bootHoldMs = source["bootHoldMs"];
+	    }
 	}
 	export class UpdateInfo {
 	    current: string;
@@ -739,6 +855,7 @@ export namespace main {
 	    paired: boolean;
 	    pairedAs: string;
 	    name: string;
+	    lastCrash: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new WirelessInfo(source);
@@ -754,6 +871,7 @@ export namespace main {
 	        this.paired = source["paired"];
 	        this.pairedAs = source["pairedAs"];
 	        this.name = source["name"];
+	        this.lastCrash = source["lastCrash"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -962,6 +1080,7 @@ export namespace vault {
 	    mounted: boolean;
 	    mountPoint: string;
 	    keyfileOnDevice: boolean;
+	    keyfileChecked: boolean;
 	    size: number;
 	    twoKey: boolean;
 	    missing: string[];
@@ -990,6 +1109,7 @@ export namespace vault {
 	        this.mounted = source["mounted"];
 	        this.mountPoint = source["mountPoint"];
 	        this.keyfileOnDevice = source["keyfileOnDevice"];
+	        this.keyfileChecked = source["keyfileChecked"];
 	        this.size = source["size"];
 	        this.twoKey = source["twoKey"];
 	        this.missing = source["missing"];
