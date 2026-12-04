@@ -39,7 +39,7 @@
     { id: 'esp32', label: 'Firmware', icon: 'chip', comp: ESP32, intro: 'Install espcrypt on an ESP32 board, or update the firmware of your espvault.' },
     { id: 'security', label: 'Passphrase', icon: 'shield', comp: Security, intro: 'The passphrase that encrypts everything stored on your espvault, and how much room is left.' },
     { id: 'mirror', label: 'Backup & sync', icon: 'sync', comp: Mirror, intro: 'Keep a second espvault as an exact copy, or save an encrypted backup file.' },
-    { id: 'wireless', label: 'Wi-Fi', icon: 'wifi', comp: Wireless, intro: 'Reach paired espvaults over Wi-Fi when they are not plugged in.' },
+    { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Reach paired espvaults over Wi-Fi or Bluetooth when they are not plugged in.' },
     { group: 'App' },
     { id: 'settings', label: 'Settings', icon: 'cog', comp: Settings, intro: 'Vault locking and app updates.' },
     { id: 'log', label: 'Activity', icon: 'list', comp: Log, intro: 'Everything the app did, with timestamps.' },
@@ -64,6 +64,14 @@
   let Current = $derived(page.comp)
   $effect(() => {
     if (hidden.includes(app.page)) app.page = 'dashboard'
+  })
+  // Over Bluetooth or Wi-Fi the espvault is only for vaults; the rest needs it
+  // on USB. App pages (settings, activity) stay open.
+  const wirelessPages = ['vaults', 'settings', 'log']
+  let wirelessOnly = $derived(!!active && !!active.transport && active.transport !== 'usb')
+  let blockedPage = (id) => wirelessOnly && !wirelessPages.includes(id)
+  $effect(() => {
+    if (blockedPage(app.page)) app.page = 'vaults'
   })
 
   let pinInput = $state('')
@@ -203,8 +211,10 @@
           <div class="px-3 pt-6 pb-1.5 text-[12px] font-medium text-neutral-500">{n.group}</div>
         {:else}
           <button
-            class="group flex h-9 w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] transition-colors {app.page === n.id ? 'bg-white/[0.07] font-medium text-white' : 'text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'}"
+            class="group flex h-9 w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] transition-colors {app.page === n.id ? 'bg-white/[0.07] font-medium text-white' : 'text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'} disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
             aria-current={app.page === n.id ? 'page' : undefined}
+            disabled={blockedPage(n.id)}
+            title={blockedPage(n.id) ? `Connect the espvault by USB for this; over ${transportLabel(active.transport)} only Vaults work` : undefined}
             onclick={() => (app.page = n.id)}>
             <Icon name={n.icon} class="h-[17px] w-[17px] {app.page === n.id ? 'text-violet-400' : 'text-neutral-500 group-hover:text-neutral-300'}" />
             {n.label}
@@ -234,11 +244,11 @@
           <select class="input input-sm mt-2.5 w-full" value={active?.id ?? ''} onchange={selectDevice} aria-label="Active espvault">
             <option value="">Choose an espvault</option>
             {#each app.devices as device (device.id)}
-              <option value={device.id}>{device.chip} · {device.serial ? device.serial.slice(-6) : shortPort(device.port)}{device.transport && device.transport !== 'usb' ? ` · ${transportLabel(device.transport)}` : ''}</option>
+              <option value={device.id}>{device.chip} · {device.serial ? device.serial.slice(-6) : shortPort(device.port)}{device.mirrorRole ? ` · mirror: ${device.mirrorRole}` : ''}{device.transport && device.transport !== 'usb' ? ` · ${transportLabel(device.transport)}` : ''}</option>
             {/each}
           </select>
         {:else if active}
-          <div class="mt-1.5 truncate text-[12px] text-neutral-500" title={active.label}>{active.chip} · <span class="font-mono">{active.serial ? active.serial.slice(-6) : shortPort(active.port)}</span> · {firmwareName(active.firmware)}</div>
+          <div class="mt-1.5 truncate text-[12px] text-neutral-500" title={active.label}>{active.chip} · <span class="font-mono">{active.serial ? active.serial.slice(-6) : shortPort(active.port)}</span> · {firmwareName(active.firmware)}{active.mirrorRole ? ` · mirror: ${active.mirrorRole}` : ''}{active.transport && active.transport !== 'usb' ? ` · ${transportLabel(active.transport)}` : ''}</div>
         {:else}
           <div class="mt-1.5 text-[12px] text-neutral-500">Plug in your espvault by USB.</div>
         {/if}
