@@ -507,6 +507,7 @@ export namespace main {
 	    slots: boolean;
 	    chip: string;
 	    reason: string;
+	    hasPass: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RestoreBudget(source);
@@ -520,6 +521,7 @@ export namespace main {
 	        this.slots = source["slots"];
 	        this.chip = source["chip"];
 	        this.reason = source["reason"];
+	        this.hasPass = source["hasPass"];
 	    }
 	}
 	export class RestoreChoice {
@@ -527,7 +529,7 @@ export namespace main {
 	    entries: number[];
 	    passkeys: boolean;
 	    slots: boolean;
-	    pass: string;
+	    targetPass: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RestoreChoice(source);
@@ -539,7 +541,7 @@ export namespace main {
 	        this.entries = source["entries"];
 	        this.passkeys = source["passkeys"];
 	        this.slots = source["slots"];
-	        this.pass = source["pass"];
+	        this.targetPass = source["targetPass"];
 	    }
 	}
 	export class SSHKeyView {
