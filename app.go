@@ -322,6 +322,7 @@ func (a *App) GetStatus() Status {
 		}
 		if err != nil {
 			st.Connected, st.Port, st.Transport = true, port, transportOf(port)
+			st.PIN = espcrypt.PinStatusFrom(espcrypt.DeviceStatus{}, err)
 			return st
 		}
 		st.Connected = true
