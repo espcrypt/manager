@@ -93,6 +93,8 @@ type VaultDeviceInfo struct {
 	Key string `json:"key"`
 
 	Transport string `json:"transport"`
+	// MirrorRole: "main" or "backup" when this espvault is part of the mirror.
+	MirrorRole string `json:"mirrorRole,omitempty"`
 }
 
 func (i VaultDeviceInfo) serialKey() string {
