@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, ask, promptText, withVaultPIN, refreshStatus, fmtBytes, toast } from '../lib/store.svelte.js'
+  import { app, Go, run, ask, promptText, withVaultPIN, refreshStatus, fmtBytes, toast, isUnlocking } from '../lib/store.svelte.js'
   import Icon from '../lib/Icon.svelte'
   import Keyfiles from './Keyfiles.svelte'
 
@@ -207,7 +207,6 @@
       <div class="empty-icon"><Icon name="lock" class="h-6 w-6" /></div>
       <div class="empty-title">Create your first vault</div>
       <p class="empty-text">A vault is an encrypted drive. Its keyfile lives on your espvault, so the vault only opens while the espvault is connected and unlocked.</p>
-      <button class="btn btn-primary mt-5" disabled={!canCreate} onclick={openCreate}><Icon name="plus" /> New vault</button>
     </div>
   {:else}
     <section class="card p-0">
@@ -230,7 +229,7 @@
                 <button class="btn btn-sm" disabled={busyId === v.id} onclick={() => lock(v)}><Icon name="lock" /> {busyId === v.id ? 'Locking…' : 'Lock'}</button>
                 {#if info.canChangePassword}<button class="btn btn-sm btn-ghost btn-icon" title={v.hasPassword ? 'Change password' : 'Add a password'} disabled={busyId === v.id} onclick={() => changePassword(v)}><Icon name="key" /></button>{/if}
               {:else}
-                <button class="btn btn-sm btn-primary" disabled={busyId === v.id || !v.exists || !st.connected || !info.installed} onclick={() => unlock(v)}><Icon name="unlock" /> {busyId === v.id ? 'Unlocking…' : 'Unlock'}</button>
+                <button class="btn btn-sm btn-primary" disabled={busyId === v.id || isUnlocking() || !v.exists || !st.connected || !info.installed} onclick={() => unlock(v)}><Icon name="unlock" /> {busyId === v.id || isUnlocking() ? 'Unlocking…' : 'Unlock'}</button>
               {/if}
               <button class="btn btn-sm btn-ghost btn-icon" title="Show file in {info.os === 'windows' ? 'Explorer' : 'Finder'}" onclick={() => Go.RevealVault(v.id)}><Icon name="file" /></button>
               <button class="btn btn-sm btn-ghost btn-icon" title="Rename" onclick={() => rename(v)}><Icon name="edit" /></button>
