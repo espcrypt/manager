@@ -346,7 +346,7 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 	a.logf("info", "[Backup] Backup from %s (%s), %d of %d entries, restored to %s", f.Created, f.Chip, len(c.Entries), len(entries), e.Info.Label)
 
 	msg := fmt.Sprintf("Restored %d of %d entries.", len(c.Entries), len(entries))
-	if err := e.Device.Unlock(c.Pass); err != nil {
+	if err := a.unlockDevice(e, c.Pass); err != nil {
 		msg += " Unlock the espvault with the backup's passphrase to use them."
 	} else {
 		a.rememberPIN(e.Info.Serial, c.Pass)
