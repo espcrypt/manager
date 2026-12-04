@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, ask, refreshStatus, transportLabel, firmwareName } from '../lib/store.svelte.js'
+  import { app, Go, run, ask, refreshStatus, transportLabel, firmwareName, isUnlocking } from '../lib/store.svelte.js'
   import Icon from '../lib/Icon.svelte'
 
   let ms = $state({ configured: false })
@@ -141,7 +141,9 @@
   const badge = (s) => s === 'sync' ? (ms.message === 'In sync' ? 'badge-ok' : 'badge-warn') : s === 'conflict' || s === 'error' ? 'badge-err' : 'badge-warn'
 </script>
 
-{#if ms.configured}
+{#if ms.configured && !ms.main?.connected && !ms.backup?.connected}
+  <!-- A mirror pair, but neither espvault is connected: nothing to show. -->
+{:else if ms.configured}
   <section class="card mb-6">
     <div class="mb-4 flex flex-wrap items-center gap-3">
       <div class="card-title"><Icon name="sync" /> Synced copy</div>
@@ -161,7 +163,7 @@
           </div>
           {#if b.connected}<div class="mt-2 text-xs text-neutral-500">Revision {b.rev}{b.passkey ? ` · passkeys ${b.passkeyRev}` : ''}</div>{/if}
           {#if b.connected && !b.unlocked && ms.state === 'unlock'}
-            <button class="btn btn-sm mt-3" onclick={() => (app.pinPrompt = { reason: 'Unlock to sync the passkeys between both espvaults.', deviceId: b.id, label: b.label })}><Icon name="unlock" /> Unlock</button>
+            <button class="btn btn-sm mt-3" disabled={isUnlocking(b.id)} onclick={() => (app.pinPrompt = { reason: 'Unlock to sync the passkeys between both espvaults.', deviceId: b.id, label: b.label })}><Icon name="unlock" /> {isUnlocking(b.id) ? 'Unlocking…' : 'Unlock'}</button>
           {/if}
         </div>
       {/each}
