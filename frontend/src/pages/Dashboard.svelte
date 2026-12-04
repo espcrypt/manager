@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte'
-  import { app, Go, run, refreshStatus, firmwareName, shortPort } from '../lib/store.svelte.js'
+  import { app, Go, run, refreshStatus, firmwareName, shortPort, isUnlocking } from '../lib/store.svelte.js'
   import Icon from '../lib/Icon.svelte'
 
   let ports = $state([])
@@ -70,7 +70,7 @@
             <div class="text-[14px] font-medium {s.done ? 'text-neutral-500 line-through decoration-neutral-600' : 'text-neutral-50'}">{s.title}</div>
             {#if !s.done}<div class="mt-0.5 text-[12.5px] text-neutral-400">{s.text}</div>{/if}
           </div>
-          {#if i === next}<button class="btn btn-sm btn-primary self-center" onclick={() => go(s)}>{s.action}</button>{/if}
+          {#if i === next}<button class="btn btn-sm btn-primary self-center" disabled={s.unlock && isUnlocking()} onclick={() => go(s)}>{s.unlock && isUnlocking() ? 'Unlocking…' : s.action}</button>{/if}
         </li>
       {/each}
     </ol>
