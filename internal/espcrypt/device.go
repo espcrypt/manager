@@ -40,12 +40,33 @@ type Device struct {
 	gone atomic.Bool
 }
 
+// Retire never waits: the command that may be running stops on its own once
+// it sees the board is gone, and the port is closed after it.
 func (d *Device) Retire() {
 	d.gone.Store(true)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.retired = true
-	d.closeLocked()
+	finish := func() {
+		d.retired = true
+		d.closeLocked()
+		d.mu.Unlock()
+	}
+	if d.mu.TryLock() {
+		finish()
+		return
+	}
+	go func() { d.mu.Lock(); finish() }()
+}
+
+// lockWithin takes the device lock, but gives up after max: one stuck
+// command must not hang every later one (status, unlock) for ever.
+func (d *Device) lockWithin(max time.Duration) bool {
+	for deadline := time.Now().Add(max); ; time.Sleep(10 * time.Millisecond) {
+		if d.mu.TryLock() {
+			return true
+		}
+		if d.gone.Load() || time.Now().After(deadline) {
+			return false
+		}
+	}
 }
 
 type Dialer interface {
@@ -62,14 +83,27 @@ func (d *Device) Close() {
 	d.closeLocked()
 }
 
+// Closing a port of a board that hangs can block in the driver; it is not
+// waited for longer than two seconds, so the device lock is always released.
 func (d *Device) closeLocked() {
-	if d.p != nil {
-		_ = d.p.Close()
-		d.p = nil
+	p, sess := d.p, d.sess
+	d.p, d.sess = nil, nil
+	if p == nil && sess == nil {
+		return
 	}
-	if d.sess != nil {
-		_ = d.sess.Close()
-		d.sess = nil
+	done := make(chan struct{})
+	go func() {
+		if p != nil {
+			_ = p.Close()
+		}
+		if sess != nil {
+			_ = sess.Close()
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
 	}
 }
 
@@ -122,6 +156,7 @@ type DeviceStatus struct {
 	ClockSet  bool   `json:"clockSet"`
 	LastCrash string `json:"lastCrash"`
 	TOTP      bool   `json:"totp"`
+	HeapFree  int    `json:"heapFree"`
 	// SSH is reported by firmware that has SSH keys built in (espcrypt lite
 	// from 0.1.14 on); the full espcrypt firmware always has them.
 	SSH bool `json:"ssh"`
@@ -220,7 +255,12 @@ type response struct {
 }
 
 func (d *Device) call(q request, dst any) (err error) {
-	d.mu.Lock()
+	if !d.lockWithin(replyTimeout(q.Command) + 15*time.Second) {
+		if d.gone.Load() {
+			return errors.New("the espvault was unplugged")
+		}
+		return errors.New("the espvault is still busy with an earlier command and does not answer; unplug it and plug it back in")
+	}
 	defer d.mu.Unlock()
 	defer func() {
 		if err != nil && strings.HasPrefix(err.Error(), "VAULT_LOCKED") {
@@ -230,7 +270,7 @@ func (d *Device) call(q request, dst any) (err error) {
 		}
 	}()
 	q.ID = requestID.Add(1)
-	if d.retired {
+	if d.retired || d.gone.Load() {
 		return errors.New("this ESP32 connection was closed")
 	}
 	if d.Link != nil {
@@ -757,6 +797,24 @@ func (d *Device) ExportPasskeys() (string, uint32, error) {
 		return "", 0, err
 	}
 	return out.Data, out.Rev, nil
+}
+
+// The slots (one-time codes and passwords), sealed by the espvault with the
+// key of its passphrase container: only a board holding that container opens
+// them. Needs espcrypt on an ESP32-S3 and an unlocked board.
+func (d *Device) ExportSlots() (string, int, error) {
+	var out struct {
+		Data  string `json:"data"`
+		Count int    `json:"count"`
+	}
+	if err := d.call(request{Command: "slot_export"}, &out); err != nil {
+		return "", 0, err
+	}
+	return out.Data, out.Count, nil
+}
+
+func (d *Device) ImportSlots(data string) error {
+	return d.call(request{Command: "slot_import", Data: data}, nil)
 }
 
 func (d *Device) ImportPasskeys(data string) error {
