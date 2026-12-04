@@ -316,7 +316,7 @@ func (a *App) GetStatus() Status {
 		if err != nil {
 			// One missed status (the board busy with a long command) is no
 			// reason to show it as locked for a moment: keep what it last said.
-			if last, ok := entry.Device.LastStatus(30 * time.Second); ok {
+			if last, ok := entry.Device.LastStatus(10 * time.Minute); ok {
 				cs, err = last, nil
 			}
 		}
@@ -377,7 +377,9 @@ func (a *App) Login(pin string) error {
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
 	if entry != nil {
-		status, err := entry.Device.Status()
+		// What the board last said is enough here; a fresh status would wait
+		// behind a command that is still running.
+		status, err := entry.Device.CachedStatus(10 * time.Second)
 		if err != nil {
 			return err
 		}
