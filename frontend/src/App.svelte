@@ -1,6 +1,7 @@
 <script>
+  import { kb, storageRows, fullest as fullestRow } from './lib/storage.js'
   import { onMount } from 'svelte'
-  import { app, Go, startEvents, refreshStatus, run, shortPort, transportLabel, firmwareName } from './lib/store.svelte.js'
+  import { app, Go, startEvents, refreshStatus, run, shortPort, transportLabel, firmwareName, isUnlocking } from './lib/store.svelte.js'
   import Icon from './lib/Icon.svelte'
   import Logo from './lib/Logo.svelte'
   import { EventsOn } from '../wailsjs/runtime/runtime.js'
@@ -80,7 +81,7 @@
   onMount(() => { const t = setInterval(() => (now = Date.now()), 2000); return () => clearInterval(t) })
   let newBoards = $derived(app.ports.filter((p) => {
     for (const d of app.devices) wasVault.add(d.port)
-    if (!p.likely || p.passkey || wasVault.has(p.name) || app.devices.some((d) => d.port === p.name)) return false
+    if (!p.likely || p.passkey || p.known || wasVault.has(p.name) || app.devices.some((d) => d.port === p.name)) return false
     portSeen[p.name] ??= now
     return now - portSeen[p.name] > 12000
   }))
@@ -104,6 +105,9 @@
   let pinTargetHere = $derived(app.pinPrompt?.deviceId ? !!pinDevice : st.connected)
   let pinTargetUnlocked = $derived(app.pinPrompt?.deviceId ? !!pinDevice?.unlocked : !!st.pin?.verified)
   let pinError = $state('')
+  // Busy while this dialog unlocks, or while the app is already unlocking the board.
+  let pinBusy = $derived(unlocking || isUnlocking(app.pinPrompt?.deviceId))
+  let activeUnlocking = $derived(isUnlocking())
 
   function closePin(result) {
     const p = app.pinPrompt
@@ -121,7 +125,7 @@
 
   async function unlock(e) {
     e?.preventDefault()
-    if (unlocking || !pinInput || !pinTargetHere) return
+    if (pinBusy || !pinInput || !pinTargetHere) return
     unlocking = true
     pinError = ''
     const deviceId = app.pinPrompt?.deviceId
@@ -169,7 +173,6 @@
 
   // Room left on the espvault: the passphrase-encrypted container (keyfiles,
   // SSH keys, slots) and the flash storage it shares with passkeys.
-  const kb = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`)
   const lastStorage = {}
   let storage = $derived.by(() => {
     const key = active?.id ?? st.serial ?? ''
@@ -177,20 +180,8 @@
     if (s && (s.totalEntries || s.maxContainerBytes)) { lastStorage[key] = s; return s }
     return st.connected ? lastStorage[key] ?? null : null
   })
-  let storageRows = $derived.by(() => {
-    const s = storage
-    if (!s) return []
-    const rows = []
-    if (s.maxContainerBytes) rows.push({ label: 'Vault data', used: s.containerBytes ?? 0, max: s.maxContainerBytes })
-    const entry = s.entryBytes || 32
-    const used = (s.usedEntries ?? 0) * entry
-    const max = used + (s.freeEntries ?? 0) * entry
-    if (max) rows.push({ label: 'Flash', used, max })
-    return rows.map((r) => ({ ...r, pct: Math.min(1, r.used / r.max) }))
-  })
-
-  // The bar shows whichever storage has the least room left.
-  let fullest = $derived(storageRows.length ? storageRows.reduce((a, b) => (b.max - b.used < a.max - a.used ? b : a)) : null)
+  let storageRowsNow = $derived(storageRows(storage))
+  let fullest = $derived(fullestRow(storageRowsNow))
 
   let lockState = $derived(!st.connected ? 'offline' : st.pin?.notInitialized ? 'setup' : st.pin?.verified ? 'unlocked' : 'locked')
   const lockText = { offline: 'Not connected', setup: 'Needs setup', unlocked: 'Unlocked', locked: 'Locked' }
@@ -223,7 +214,7 @@
     </nav>
 
     {#if st.connected}
-    <button class="shrink-0 border-t border-line px-5 pt-4 pb-1 text-left outline-none" onclick={() => (app.page = 'security')} title={storageRows.map((r) => `${r.label}: ${kb(r.used)} of ${kb(r.max)}`).join(' · ')}>
+    <button class="shrink-0 border-t border-line px-5 pt-4 pb-1 text-left outline-none" onclick={() => (app.page = 'security')} title={storageRowsNow.map((r) => `${r.label}: ${kb(r.used)} of ${kb(r.max)}`).join(' · ')}>
       <div class="flex items-baseline justify-between gap-2 text-[12px]">
         <span class="font-medium text-neutral-400">Storage</span>
         <span class="text-neutral-300 tabular-nums">{fullest ? `${kb(fullest.used)} of ${kb(fullest.max)}` : '–'}</span>
@@ -237,7 +228,7 @@
         <div class="flex items-center gap-2 text-[13px]">
           <span class="dot {lockDot[lockState]}"></span>
           <span class="font-medium text-neutral-100">espvault</span>
-          <span class="ml-auto text-[12px] text-neutral-400">{lockText[lockState]}</span>
+          <span class="ml-auto text-[12px] text-neutral-400">{lockState === 'locked' && activeUnlocking ? 'Unlocking…' : lockText[lockState]}</span>
         </div>
         {#if app.devices.length > 1}
           <select class="input input-sm mt-2.5 w-full" value={active?.id ?? ''} onchange={selectDevice} aria-label="Active espvault">
@@ -268,7 +259,7 @@
         </div>
         <div class="flex shrink-0 items-center gap-2" style="--wails-draggable:no-drag">
           {#if lockState === 'locked'}
-            <button class="btn btn-primary" onclick={() => (app.pinPrompt = { reason: '' })}><Icon name="unlock" /> Unlock</button>
+            <button class="btn btn-primary" disabled={activeUnlocking} onclick={() => (app.pinPrompt = { reason: '' })}><Icon name="unlock" /> {activeUnlocking ? 'Unlocking…' : 'Unlock'}</button>
           {:else if lockState === 'unlocked'}
             <button class="btn" onclick={() => run(async () => { await Go.Logout(); await refreshStatus() }, 'espvault locked')}><Icon name="lock" /> Lock</button>
           {/if}
@@ -325,13 +316,13 @@
       <p class="hint mb-4">{app.pinPrompt.reason || 'Enter the passphrase of your espvault.'}</p>
       {#if !pinTargetHere}<p class="mb-3 text-sm text-amber-200">Connect {app.pinPrompt.label ?? 'your espvault'} first. This closes by itself once it is unlocked.</p>{/if}
       <label class="label" for="pin">Passphrase</label>
-      <input id="pin" class="input h-10 text-[15px]" type="password" bind:value={pinInput} autocomplete="off" disabled={unlocking} oninput={() => (pinError = '')} />
+      <input id="pin" class="input h-10 text-[15px]" type="password" bind:value={pinInput} autocomplete="off" disabled={pinBusy} oninput={() => (pinError = '')} />
       {#if pinError}<p class="mt-2 text-sm text-rose-300">{pinError}</p>{/if}
-      {#if unlocking}<p class="hint mt-2">Checking the passphrase on the espvault; this takes a few seconds.</p>{/if}
+      {#if unlocking}<p class="hint mt-2">Checking the passphrase on the espvault; this takes a few seconds.</p>{:else if pinBusy}<p class="hint mt-2">The app is already unlocking this espvault with the remembered passphrase. This closes by itself once it is unlocked.</p>{/if}
       {#if !app.pinPrompt.deviceId && st.pin?.text && st.pin?.retries >= 0}<p class="hint mt-2">{st.pin.retries} attempts left.</p>{/if}
       <div class="mt-5 flex justify-end gap-2">
         <button type="button" class="btn btn-ghost" onclick={cancelPin}>Cancel</button>
-        <button type="submit" class="btn btn-primary" disabled={!pinInput || unlocking || !pinTargetHere}>{unlocking ? 'Unlocking…' : 'Unlock'}</button>
+        <button type="submit" class="btn btn-primary" disabled={!pinInput || pinBusy || !pinTargetHere}>{pinBusy ? 'Unlocking…' : 'Unlock'}</button>
       </div>
     </form>
   </div>
