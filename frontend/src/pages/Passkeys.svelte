@@ -90,7 +90,6 @@
     <div class="empty-icon"><Icon name="key" class="h-6 w-6" /></div>
     <div class="empty-title">No espvault with passkeys connected</div>
     <p class="empty-text">Passkeys need an espvault running espcrypt on an ESP32-S3 (for example an ESP32-S3-Zero or XIAO ESP32-S3).</p>
-    <button class="btn btn-primary mt-5" onclick={() => { app.flashFirmware = 'espcrypt'; app.page = 'esp32' }}><Icon name="bolt" /> Install espcrypt</button>
   </section>
 {:else}
   <section class="card mb-6">
