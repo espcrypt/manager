@@ -82,7 +82,7 @@
       return
     }
     const budget = await Go.GetRestoreBudget(target.id).catch(() => null)
-    rs = { step: 'pass', target, outline, budget, pass: '', err: '', busy: false, entries: [], sel: [], passkeys: outline.passkeys, slots: outline.slots > 0, confirm: '' }
+    rs = { step: 'pass', target, outline, budget, pass: '', err: '', busy: false, entries: [], sel: [], passkeys: outline.passkeys, slots: outline.slots > 0, confirm: '', tpass: '', tpass2: '' }
   }
 
   function closeRestore() {
@@ -102,6 +102,7 @@
       for (const en of rs.entries) if (fits(sel, en)) sel.push(en.index)
       rs.sel = sel
       rs.step = 'pick'
+      rs.pass = '' // the app holds the opened backup; the passphrase is not needed again
     } catch (err) {
       rs.err = String(err?.message ?? err).replace(/^Error: /, '')
     }
@@ -124,18 +125,26 @@
   let used = $derived(rs?.step === 'pick' ? sizeOf(rs.sel) : 0)
   let tooBig = $derived(rs?.budget && rs.outline.bytes > rs.budget.bytes)
 
+  // The espvault keeps its own passphrase; one without a passphrase gets a new one.
+  let tpassOk = $derived(rs && new TextEncoder().encode(rs.tpass).length >= 4 && new TextEncoder().encode(rs.tpass).length <= 64 && (rs.budget?.hasPass !== false || rs.tpass === rs.tpass2))
+  let canRestore = $derived(rs && !rs.busy && rs.sel.length > 0 && tpassOk && rs.confirm.trim().toUpperCase() === 'RESTORE')
+
   async function doRestore() {
-    if (rs.busy || !rs.sel.length || rs.confirm.trim().toUpperCase() !== 'RESTORE') return
+    if (!canRestore) return
     rs.busy = true
+    rs.err = ''
     busy = 'restore'
-    const r = await run(() => Go.RestoreBackup({ deviceId: rs.target.id, entries: $state.snapshot(rs.sel), passkeys: rs.passkeys, slots: rs.slots, pass: rs.pass }))
-    busy = ''
-    if (r && r !== true) {
-      run(() => Promise.resolve(), r)
+    try {
+      const r = await Go.RestoreBackup({ deviceId: rs.target.id, entries: $state.snapshot(rs.sel), passkeys: rs.passkeys, slots: rs.slots, targetPass: rs.tpass })
       rs = null
+      run(() => Promise.resolve(), r)
       await load()
       await refreshStatus()
-    } else if (rs) rs.busy = false
+    } catch (err) {
+      if (rs) rs.err = String(err?.message ?? err).replace(/^Error: /, '')
+    }
+    busy = ''
+    if (rs) rs.busy = false
   }
 
   const badge = (s) => s === 'sync' ? (ms.message === 'In sync' ? 'badge-ok' : 'badge-warn') : s === 'conflict' || s === 'error' ? 'badge-err' : 'badge-warn'
@@ -233,7 +242,7 @@
     <Icon name="lock" class="mt-0.5 h-4 w-4 shrink-0 text-violet-300" />
     <div>
       <div class="font-medium text-neutral-100">The backup is encrypted with your passphrase</div>
-      The espvault hands over its data exactly as it is stored: encrypted. That is why it does not need to be unlocked to make a backup, and why the file is useless without the passphrase. After a restore, the espvault opens with the passphrase that was in use when the backup was made.
+      The espvault hands over its data exactly as it is stored: encrypted. That is why it does not need to be unlocked to make a backup, and why the file is useless without the passphrase. To restore, you open the file with that passphrase; the espvault you restore to keeps its own passphrase.
       {#if backupTarget?.unlocked === false}<div class="mt-1 text-neutral-400">Passkeys and slots are only included while the espvault is unlocked.</div>{/if}
     </div>
   </div>
@@ -297,12 +306,23 @@
             {/if}
           </div>
         {/if}
-        <div class="callout callout-warn mt-4 text-[13px]">Everything now on {short(rs.target)} is replaced. Afterwards it opens with the backup's passphrase; the app unlocks it for you.</div>
+        {#if rs.budget?.hasPass !== false}
+          <label class="label mt-4" for="tpass">Passphrase of {short(rs.target)}</label>
+          <input id="tpass" class="input" type="password" bind:value={rs.tpass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />
+          <p class="hint mt-1">Its own passphrase, not the backup's. {short(rs.target)} keeps it; checked here first, so a wrong one changes nothing.</p>
+        {:else}
+          <label class="label mt-4" for="tpass">New passphrase for {short(rs.target)}</label>
+          <input id="tpass" class="input" type="password" bind:value={rs.tpass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />
+          <input class="input mt-2" type="password" placeholder="Repeat it" bind:value={rs.tpass2} autocomplete="off" disabled={rs.busy} />
+          <p class="hint mt-1">{short(rs.target)} has no passphrase yet. 4 to 64 characters; the backup's passphrase is not used for it.</p>
+        {/if}
+        <div class="callout callout-warn mt-4 text-[13px]">Everything now on {short(rs.target)} is replaced by what you chose. It keeps {rs.budget?.hasPass !== false ? 'its own' : 'the new'} passphrase; the app unlocks it for you.</div>
+        {#if rs.err}<p class="mt-3 text-sm text-rose-300">{rs.err}</p>{/if}
         <label class="label mt-3" for="rconfirm">Type RESTORE to confirm</label>
         <input id="rconfirm" class="input" bind:value={rs.confirm} autocomplete="off" disabled={rs.busy} />
         <div class="mt-5 flex justify-end gap-2">
           <button type="button" class="btn btn-ghost" onclick={closeRestore} disabled={rs.busy}>Cancel</button>
-          <button type="button" class="btn btn-primary bg-rose-500/90 hover:bg-rose-500" disabled={rs.busy || !rs.sel.length || rs.confirm.trim().toUpperCase() !== 'RESTORE'} onclick={doRestore}>{rs.busy ? 'Restoring…' : `Restore ${rs.sel.length} ${rs.sel.length === 1 ? 'entry' : 'entries'}`}</button>
+          <button type="button" class="btn btn-primary bg-rose-500/90 hover:bg-rose-500" disabled={!canRestore} onclick={doRestore}>{rs.busy ? 'Restoring…' : `Restore ${rs.sel.length} ${rs.sel.length === 1 ? 'entry' : 'entries'}`}</button>
         </div>
       {/if}
     </div>
