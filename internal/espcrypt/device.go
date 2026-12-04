@@ -487,7 +487,9 @@ func (d *Device) CachedStatus(maxAge time.Duration) (DeviceStatus, error) {
 	if !at.IsZero() && age < maxAge {
 		return st, nil
 	}
-	if !at.IsZero() && age < time.Minute {
+	// Busy with another command (an unlock takes a while on an ESP32-C3):
+	// what the board last said, rather than wait for it and give up.
+	if !at.IsZero() {
 		if !d.mu.TryLock() {
 			return st, nil
 		}
