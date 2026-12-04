@@ -43,7 +43,7 @@ func (a *App) keepUnlocked(e *vaultDeviceConnection) {
 	if err != nil || st.Busy || st.Unlocked || !st.Initialized {
 		return
 	}
-	if err := e.Device.Unlock(pin); err != nil {
+	if err := a.unlockDevice(e, pin); err != nil {
 
 		pins.Lock()
 		pins.failed[id] = true
