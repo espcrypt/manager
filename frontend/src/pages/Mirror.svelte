@@ -66,12 +66,76 @@
     if (r && r !== true) run(() => Promise.resolve(), `Encrypted backup saved: ${r.split(/[\\/]/).pop()}`)
   }
 
+  // Restore in steps: the file, its passphrase (the backup is opened here in
+  // the app), then what goes on the espvault. A board with less room or memory
+  // (an ESP32-C3) only takes what fits; the list does not let you pick more.
+  let rs = $state(null)
+  const kb = (n) => `${(n / 1024).toFixed(1)} KB`
+  const kindLabel = { keyfile: 'Keyfile', ssh: 'SSH key', slot: 'Slot (old)', other: 'Entry' }
+
   async function restoreFile() {
     const target = backupTarget
-    if (!(await ask({ title: `Restore a backup to ${short(target)}?`, danger: true, confirmText: 'Choose file and restore', typeToConfirm: 'RESTORE',
-      message: `Everything on ${short(target)} is replaced with the backup: keyfiles, SSH keys and slots, plus passkeys if the file has them.\n\nAfterwards ${short(target)} opens with the passphrase that was in use when the backup was made, not with its current one. You can restore to the same espvault or to another one.` }))) return
-    const r = await withBusy('restore', () => Go.RestoreFromFile(backupTargetId))
-    if (r && r !== true) run(() => Promise.resolve(), r)
+    if (!target) return
+    let outline
+    try { outline = await Go.OpenBackup() } catch (e) {
+      if (String(e?.message ?? e) !== 'cancelled') run(() => Promise.reject(e))
+      return
+    }
+    const budget = await Go.GetRestoreBudget(target.id).catch(() => null)
+    rs = { step: 'pass', target, outline, budget, pass: '', err: '', busy: false, entries: [], sel: [], passkeys: outline.passkeys, slots: outline.slots > 0, confirm: '' }
+  }
+
+  function closeRestore() {
+    Go.CloseBackup()
+    rs = null
+  }
+
+  async function decryptBackup(e) {
+    e?.preventDefault()
+    if (!rs.pass || rs.busy) return
+    rs.busy = true
+    rs.err = ''
+    try {
+      rs.entries = (await Go.DecryptBackup(rs.pass)) ?? []
+      // Everything that fits, in order.
+      const sel = []
+      for (const en of rs.entries) if (fits(sel, en)) sel.push(en.index)
+      rs.sel = sel
+      rs.step = 'pick'
+    } catch (err) {
+      rs.err = String(err?.message ?? err).replace(/^Error: /, '')
+    }
+    rs.busy = false
+  }
+
+  // Container bytes of a selection: header, tag, brackets and the entries.
+  function sizeOf(sel) {
+    if (rs.entries.length && sel.length === rs.entries.length) return rs.outline.bytes
+    return 32 + 16 + 1 + sel.reduce((n, i) => n + rs.entries[i].bytes, 0)
+  }
+  function fits(sel, en) {
+    if (!rs.budget) return true
+    return sel.length < rs.budget.maxEntries && sizeOf([...sel, en.index]) <= rs.budget.bytes
+  }
+  function toggle(en) {
+    if (rs.sel.includes(en.index)) rs.sel = rs.sel.filter((i) => i !== en.index)
+    else if (fits(rs.sel, en)) rs.sel = [...rs.sel, en.index].sort((a, b) => a - b)
+  }
+  let used = $derived(rs?.step === 'pick' ? sizeOf(rs.sel) : 0)
+  let tooBig = $derived(rs?.budget && rs.outline.bytes > rs.budget.bytes)
+
+  async function doRestore() {
+    if (rs.busy || !rs.sel.length || rs.confirm.trim().toUpperCase() !== 'RESTORE') return
+    rs.busy = true
+    busy = 'restore'
+    const r = await run(() => Go.RestoreBackup({ deviceId: rs.target.id, entries: $state.snapshot(rs.sel), passkeys: rs.passkeys, slots: rs.slots, pass: rs.pass }))
+    busy = ''
+    if (r && r !== true) {
+      run(() => Promise.resolve(), r)
+      rs = null
+      await load()
+      await refreshStatus()
+    } else if (rs) rs.busy = false
   }
 
   const badge = (s) => s === 'sync' ? (ms.message === 'In sync' ? 'badge-ok' : 'badge-warn') : s === 'conflict' || s === 'error' ? 'badge-err' : 'badge-warn'
@@ -168,7 +232,7 @@
     <div>
       <div class="font-medium text-neutral-100">The backup is encrypted with your passphrase</div>
       The espvault hands over its data exactly as it is stored: encrypted. That is why it does not need to be unlocked to make a backup, and why the file is useless without the passphrase. After a restore, the espvault opens with the passphrase that was in use when the backup was made.
-      {#if backupTarget?.unlocked === false}<div class="mt-1 text-neutral-400">Passkeys are only included while the espvault is unlocked.</div>{/if}
+      {#if backupTarget?.unlocked === false}<div class="mt-1 text-neutral-400">Passkeys and slots are only included while the espvault is unlocked.</div>{/if}
     </div>
   </div>
   <div class="flex flex-wrap gap-2">
@@ -180,3 +244,65 @@
     <button class="btn" disabled={!backupTarget || !!busy} onclick={restoreFile}><Icon name="upload" /> {busy === 'restore' ? 'Restoring…' : 'Restore from file…'}</button>
   </div>
 </section>
+
+{#if rs}
+  <div class="modal-backdrop z-50">
+    <div class="modal w-[34rem] max-w-[95vw]">
+      <div class="card-title mb-1"><Icon name="upload" /> Restore to {short(rs.target)}</div>
+      <p class="hint mb-4">{rs.outline.fileName} · made {rs.outline.created?.slice(0, 10)} on {rs.outline.chip} · {kb(rs.outline.bytes)}</p>
+
+      {#if rs.step === 'pass'}
+        <form onsubmit={decryptBackup}>
+          <p class="mb-3 text-[13px] leading-relaxed text-neutral-300">The backup is encrypted. Enter the passphrase that was in use when it was made; the app opens it here so you can choose what goes on the espvault.</p>
+          <label class="label" for="bpass">Passphrase of the backup</label>
+          <input id="bpass" class="input h-10 text-[15px]" type="password" bind:value={rs.pass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />
+          {#if rs.err}<p class="mt-2 text-sm text-rose-300">{rs.err}</p>{/if}
+          {#if rs.busy}<p class="hint mt-2">Opening the backup…</p>{/if}
+          {#if tooBig}<p class="mt-3 text-[13px] text-amber-200">This backup is larger than {short(rs.target)} can hold ({kb(rs.budget.bytes)}). After the passphrase you choose which parts to restore.</p>{/if}
+          <div class="mt-5 flex justify-end gap-2">
+            <button type="button" class="btn btn-ghost" onclick={closeRestore}>Cancel</button>
+            <button type="submit" class="btn btn-primary" disabled={!rs.pass || rs.busy}>Open backup</button>
+          </div>
+        </form>
+      {:else}
+        {#if rs.budget}
+          <div class="mb-1 flex justify-between text-xs text-neutral-400">
+            <span>{rs.sel.length} of {rs.entries.length} entries · {kb(used)}</span>
+            <span>room on {rs.budget.chip}: {kb(rs.budget.bytes)}{rs.budget.reason === 'memory' ? ' (its memory)' : ''}</span>
+          </div>
+          <div class="mb-4 h-1.5 overflow-hidden rounded-full bg-white/[0.06]"><div class="h-full rounded-full {used > rs.budget.bytes ? 'bg-rose-400' : 'bg-violet-400'}" style="width: {Math.min(100, (used / Math.max(1, rs.budget.bytes)) * 100)}%"></div></div>
+        {/if}
+        <div class="max-h-72 overflow-y-auto rounded-md border border-line">
+          {#each rs.entries as en (en.index)}
+            {@const on = rs.sel.includes(en.index)}
+            {@const can = on || fits(rs.sel, en)}
+            <label class="flex items-center gap-3 border-b border-line px-3 py-2 text-sm last:border-0 {can ? 'cursor-pointer hover:bg-white/[0.03]' : 'opacity-45'}" title={can ? '' : 'Does not fit next to what is chosen; untick something first'}>
+              <input type="checkbox" checked={on} disabled={!can || rs.busy} onchange={() => toggle(en)} />
+              <span class="badge badge-muted shrink-0">{kindLabel[en.kind] ?? 'Entry'}</span>
+              <span class="min-w-0 flex-1 truncate text-neutral-100">{en.label}</span>
+              <span class="shrink-0 text-xs text-neutral-500">{kb(en.bytes)}</span>
+            </label>
+          {/each}
+          {#if !rs.entries.length}<p class="px-3 py-6 text-center text-sm text-neutral-500">This backup has no entries.</p>{/if}
+        </div>
+        {#if rs.outline.passkeys || rs.outline.slots}
+          <div class="mt-3 space-y-1.5 text-sm">
+            {#if rs.outline.passkeys}
+              <label class="flex items-center gap-2 {rs.budget?.passkeys ? '' : 'opacity-45'}"><input type="checkbox" bind:checked={rs.passkeys} disabled={!rs.budget?.passkeys} /> Passkeys{rs.budget?.passkeys ? '' : ' (need an ESP32-S3)'}</label>
+            {/if}
+            {#if rs.outline.slots}
+              <label class="flex items-center gap-2 {rs.budget?.slots ? '' : 'opacity-45'}"><input type="checkbox" bind:checked={rs.slots} disabled={!rs.budget?.slots} /> {rs.outline.slots} slots{rs.budget?.slots ? '' : ' (need an ESP32-S3)'}</label>
+            {/if}
+          </div>
+        {/if}
+        <div class="callout callout-warn mt-4 text-[13px]">Everything now on {short(rs.target)} is replaced. Afterwards it opens with the backup's passphrase; the app unlocks it for you.</div>
+        <label class="label mt-3" for="rconfirm">Type RESTORE to confirm</label>
+        <input id="rconfirm" class="input" bind:value={rs.confirm} autocomplete="off" disabled={rs.busy} />
+        <div class="mt-5 flex justify-end gap-2">
+          <button type="button" class="btn btn-ghost" onclick={closeRestore} disabled={rs.busy}>Cancel</button>
+          <button type="button" class="btn btn-primary bg-rose-500/90 hover:bg-rose-500" disabled={rs.busy || !rs.sel.length || rs.confirm.trim().toUpperCase() !== 'RESTORE'} onclick={doRestore}>{rs.busy ? 'Restoring…' : `Restore ${rs.sel.length} ${rs.sel.length === 1 ? 'entry' : 'entries'}`}</button>
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
