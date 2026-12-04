@@ -17,6 +17,8 @@ export const app = $state({
   flashPort: '',
   flashFirmware: '',
   vaultsTab: 'vaults',
+  // IDs of the boards the app is unlocking right now (by itself or for you).
+  unlocking: [],
 })
 
 let toastId = 0
@@ -66,6 +68,8 @@ export async function refreshStatus() {
 export const shortPort = (p) => (p ?? '').replace(/^\/dev\/(cu\.|tty\.?)?/, '')
 
 export const activeDevice = () => app.devices.find((d) => d.active)
+// Whether a board (the active one when no ID is given) is being unlocked now.
+export const isUnlocking = (id) => { const d = id ?? activeDevice()?.id; return !!d && app.unlocking.includes(d) }
 export async function selectBoardByPort(port) {
   const dev = app.devices.find((d) => d.port === port)
   if (!dev || dev.active) return
@@ -100,6 +104,8 @@ export function startEvents() {
     if (app.logs.length > 1000) app.logs.splice(0, app.logs.length - 1000)
   })
   EventsOn('progress', (p) => { app.progress = p })
+  EventsOn('unlocking:changed', (ids) => { app.unlocking = ids ?? [] })
+  Go.GetUnlocking().then((ids) => { app.unlocking = ids ?? [] }).catch(() => {})
   EventsOn('device:changed', () => refreshStatus())
   EventsOn('devices:changed', () => refreshStatus())
   EventsOn('vault:open-file', (path) => { app.page = 'vaults'; app.openRequest = path })
