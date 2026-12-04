@@ -1,0 +1,235 @@
+package espcrypt
+
+// Bluetooth LE: the espvault's GATT service as a line connection.
+//
+// Bluetooth only carries bytes. Over it runs the same session as over Wi-Fi
+// (Handshake): only an espvault this computer was paired with over USB answers
+// it, both sides prove they hold the pairing key, and every message is
+// encrypted and authenticated with keys from a fresh key exchange. Anyone
+// listening, or pretending to be either side, learns and can do nothing.
+
+import (
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"tinygo.org/x/bluetooth"
+)
+
+var (
+	bleService = bluetooth.NewUUID([16]byte{0x6e, 0x5f, 0x00, 0x01, 0x8b, 0x2a, 0x4c, 0x3e, 0x9a, 0x51, 0x7a, 0x3c, 0x1d, 0x2e, 0x4f, 0x60})
+	bleRX      = bluetooth.NewUUID([16]byte{0x6e, 0x5f, 0x00, 0x02, 0x8b, 0x2a, 0x4c, 0x3e, 0x9a, 0x51, 0x7a, 0x3c, 0x1d, 0x2e, 0x4f, 0x60})
+	bleTX      = bluetooth.NewUUID([16]byte{0x6e, 0x5f, 0x00, 0x03, 0x8b, 0x2a, 0x4c, 0x3e, 0x9a, 0x51, 0x7a, 0x3c, 0x1d, 0x2e, 0x4f, 0x60})
+)
+
+// The computer has one Bluetooth adapter; scans and connects take turns.
+var bleMu sync.Mutex
+var bleEnabled bool
+
+func bleAdapter() (*bluetooth.Adapter, error) {
+	a := bluetooth.DefaultAdapter
+	if !bleEnabled {
+		if err := a.Enable(); err != nil {
+			return nil, fmt.Errorf("Bluetooth is not available: %w", err)
+		}
+		bleEnabled = true
+	}
+	return a, nil
+}
+
+type BLEBoard struct {
+	Name    string `json:"name"`
+	ID      string `json:"id"`
+	Address string `json:"address"`
+	addr    bluetooth.Address
+}
+
+// DiscoverBLE lists espvaults advertising the espcrypt service nearby.
+func DiscoverBLE(timeout time.Duration) ([]BLEBoard, error) {
+	bleMu.Lock()
+	defer bleMu.Unlock()
+	return discoverBLELocked(timeout, "")
+}
+
+func discoverBLELocked(timeout time.Duration, want string) ([]BLEBoard, error) {
+	a, err := bleAdapter()
+	if err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	seen := map[string]BLEBoard{}
+	stop := time.AfterFunc(timeout, func() { _ = a.StopScan() })
+	defer stop.Stop()
+	err = a.Scan(func(a *bluetooth.Adapter, r bluetooth.ScanResult) {
+		if !r.HasServiceUUID(bleService) {
+			return
+		}
+		id := ""
+		for _, m := range r.ManufacturerData() {
+			if m.CompanyID == 0xffff && len(m.Data) == 6 {
+				id = strings.ToUpper(hex.EncodeToString(m.Data))
+			}
+		}
+		if id == "" {
+			return
+		}
+		mu.Lock()
+		seen[id] = BLEBoard{Name: r.LocalName(), ID: id, Address: r.Address.String(), addr: r.Address}
+		mu.Unlock()
+		if want != "" && strings.EqualFold(id, want) {
+			_ = a.StopScan()
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	out := make([]BLEBoard, 0, len(seen))
+	for _, b := range seen {
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+type bleConn struct {
+	dev   bluetooth.Device
+	rx    bluetooth.DeviceCharacteristic
+	chunk int
+
+	mu     sync.Mutex
+	buf    []byte
+	lines  chan []byte
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *bleConn) onNotify(b []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.buf = append(c.buf, b...)
+	for {
+		i := strings.IndexByte(string(c.buf), '\n')
+		if i < 0 {
+			break
+		}
+		line := append([]byte(nil), c.buf[:i]...)
+		c.buf = c.buf[i+1:]
+		select {
+		case c.lines <- line:
+		default:
+		}
+	}
+	if len(c.buf) > maxResponse {
+		c.buf = nil
+	}
+}
+
+func (c *bleConn) WriteLine(line []byte) error {
+	data := append(append([]byte(nil), line...), '\n')
+	for len(data) > 0 {
+		n := min(c.chunk, len(data))
+		// With response: the espvault takes every piece in order.
+		if _, err := c.rx.Write(data[:n]); err != nil {
+			return fmt.Errorf("sending over Bluetooth failed: %w", err)
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
+func (c *bleConn) ReadLine(timeout time.Duration) ([]byte, error) {
+	select {
+	case l := <-c.lines:
+		return l, nil
+	case <-c.closed:
+		return nil, errors.New("the Bluetooth connection was closed")
+	case <-time.After(timeout):
+		return nil, errors.New("ESP32 did not respond over Bluetooth")
+	}
+}
+
+func (c *bleConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.dev.Disconnect()
+}
+
+// BLEDialer opens a session with a paired espvault over Bluetooth.
+type BLEDialer struct {
+	Pairing Pairing
+	mu      sync.Mutex
+	addr    string
+}
+
+func (d *BLEDialer) Transport() string { return "ble" }
+
+func (d *BLEDialer) Address() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.addr
+}
+
+func (d *BLEDialer) Dial() (*Session, error) {
+	bleMu.Lock()
+	defer bleMu.Unlock()
+	boards, err := discoverBLELocked(6*time.Second, d.Pairing.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	var board *BLEBoard
+	for i := range boards {
+		if strings.EqualFold(boards[i].ID, d.Pairing.DeviceID) {
+			board = &boards[i]
+		}
+	}
+	if board == nil {
+		return nil, fmt.Errorf("%s is not nearby over Bluetooth", d.Pairing.Name)
+	}
+	a, err := bleAdapter()
+	if err != nil {
+		return nil, err
+	}
+	dev, err := a.Connect(board.addr, bluetooth.ConnectionParams{})
+	if err != nil {
+		return nil, fmt.Errorf("connecting over Bluetooth failed: %w", err)
+	}
+	fail := func(err error) (*Session, error) {
+		_ = dev.Disconnect()
+		return nil, err
+	}
+	svcs, err := dev.DiscoverServices([]bluetooth.UUID{bleService})
+	if err != nil || len(svcs) == 0 {
+		return fail(errors.New("the espvault's Bluetooth service was not found"))
+	}
+	chars, err := svcs[0].DiscoverCharacteristics([]bluetooth.UUID{bleRX, bleTX})
+	if err != nil || len(chars) < 2 {
+		return fail(errors.New("the espvault's Bluetooth service is incomplete"))
+	}
+	c := &bleConn{dev: dev, chunk: 20, lines: make(chan []byte, 16), closed: make(chan struct{})}
+	var tx bluetooth.DeviceCharacteristic
+	for _, ch := range chars {
+		switch ch.UUID() {
+		case bleRX:
+			c.rx = ch
+		case bleTX:
+			tx = ch
+		}
+	}
+	if mtu, err := c.rx.GetMTU(); err == nil && mtu > 23 {
+		c.chunk = min(int(mtu)-3, 244)
+	}
+	if err := tx.EnableNotifications(c.onNotify); err != nil {
+		return fail(fmt.Errorf("Bluetooth notifications failed: %w", err))
+	}
+	s, err := Handshake(c, d.Pairing, 15*time.Second)
+	if err != nil {
+		return fail(err)
+	}
+	d.mu.Lock()
+	d.addr = board.Address
+	d.mu.Unlock()
+	return s, nil
+}
