@@ -87,7 +87,6 @@
         <div class="empty-icon"><Icon name="shield" class="h-6 w-6" /></div>
         <div class="empty-title">Choose a passphrase first</div>
         <p class="empty-text">SSH keys are stored encrypted with the passphrase of your espvault.</p>
-        <button class="btn btn-primary mt-5" onclick={() => (app.page = 'security')}>Set passphrase</button>
       </div>
     {:else}
       <section class="card p-0">
