@@ -121,7 +121,7 @@ func (a *App) UnlockVaultDevice(id, pin string) error {
 	if entry == nil {
 		return errors.New("that espvault is no longer connected")
 	}
-	if err := entry.Device.Unlock(pin); err != nil {
+	if err := a.unlockDevice(entry, pin); err != nil {
 		a.logf("error", "Unlock of %s failed: %v", entry.Info.Label, err)
 		return err
 	}
