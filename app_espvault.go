@@ -131,6 +131,12 @@ func (a *App) ListVaultDevices() []VaultDeviceInfo {
 		info.Active = id == a.activeVaultID
 		info.Second = id == secondID
 		info.Key = info.serialKey()
+		switch {
+		case a.settings.Mirror.Main != "" && strings.EqualFold(id, a.settings.Mirror.Main):
+			info.MirrorRole = "main"
+		case a.settings.Mirror.Backup != "" && strings.EqualFold(id, a.settings.Mirror.Backup):
+			info.MirrorRole = "backup"
+		}
 		devices = append(devices, info)
 		entries = append(entries, entry)
 	}
