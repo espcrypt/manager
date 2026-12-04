@@ -170,5 +170,5 @@ export function firmwareName(fw) {
 export const deviceLabel = (d) => (d ? `${d.chip} · ${d.serial ? d.serial.slice(-6) : shortPort(d.port)}` : '')
 
 export function transportLabel(transport) {
-  return transport === 'wifi' ? 'Wi-Fi' : 'USB'
+  return transport === 'wifi' ? 'Wi-Fi' : transport === 'ble' ? 'Bluetooth' : 'USB'
 }
