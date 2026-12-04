@@ -154,14 +154,12 @@
     <div class="empty-icon"><Icon name="shield" class="h-6 w-6" /></div>
     <div class="empty-title">Choose a passphrase first</div>
     <p class="empty-text">Slots are stored encrypted with the passphrase of your espvault.</p>
-    <button class="btn btn-primary mt-5" onclick={() => (app.page = 'security')}>Set passphrase</button>
   </div>
 {:else if !st.pin?.verified}
   <div class="card empty">
     <div class="empty-icon"><Icon name="lock" class="h-6 w-6" /></div>
     <div class="empty-title">Your espvault is locked</div>
     <p class="empty-text">Unlock it to see your codes and passwords.</p>
-    <button class="btn btn-primary mt-5" onclick={() => (app.pinPrompt = { reason: '' })}><Icon name="unlock" /> Unlock</button>
   </div>
 {:else}
   <section class="card p-0">
