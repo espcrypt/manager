@@ -97,6 +97,7 @@ func (a *App) registerVaultDevice(dev *espcrypt.Device, status espcrypt.DeviceSt
 	if selected {
 		_ = a.persistSettings()
 	}
+	a.rememberBoard(port, serial)
 	a.logf("info", "Registered %s on %s", label, port)
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	runtime.EventsEmit(a.ctx, "device:changed", selected)
