@@ -363,22 +363,56 @@ func runRaw(ctx context.Context, bin string, stdin []byte, args ...string) (stri
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
+	// Output goes to files, not pipes. The child VeraCrypt leaves running to
+	// serve a mount (FUSE-T on macOS) inherits them; a pipe we stop reading
+	// would kill it with SIGPIPE the next time it writes, and the vault would
+	// vanish some time after it was opened.
+	outF, errF, closeFiles, ferr := outputFiles()
+	if ferr != nil {
+		return "", ferr
+	}
+	defer closeFiles()
+	cmd.Stdout, cmd.Stderr = outF, errF
 	err := cmd.Run()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil // VeraCrypt itself finished fine; only a child still held the pipes
 	}
-	text := strings.TrimSpace(out.String())
+	text := strings.TrimSpace(readAll(outF))
 	if err != nil {
-		msg := strings.TrimSpace(filterNoise(errb.String()) + "\n" + text)
+		msg := strings.TrimSpace(filterNoise(readAll(errF)) + "\n" + text)
 		if msg == "" {
 			msg = err.Error()
 		}
 		return text, errors.New(msg)
 	}
 	return text, nil
+}
+
+func outputFiles() (out, errf *os.File, closeFiles func(), err error) {
+	if out, err = os.CreateTemp("", "phm-out-"); err != nil {
+		return nil, nil, nil, err
+	}
+	if errf, err = os.CreateTemp("", "phm-err-"); err != nil {
+		out.Close()
+		os.Remove(out.Name())
+		return nil, nil, nil, err
+	}
+	return out, errf, func() {
+		for _, f := range []*os.File{out, errf} {
+			f.Close()
+			os.Remove(f.Name())
+		}
+	}, nil
+}
+
+// readAll reads what was written so far; the child that may still hold the
+// file keeps writing at its own offset, which does not affect ours.
+func readAll(f *os.File) string {
+	b, err := os.ReadFile(f.Name())
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 func filterNoise(s string) string {
