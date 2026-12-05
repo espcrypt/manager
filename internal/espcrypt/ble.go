@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -220,6 +221,12 @@ func (d *BLEDialer) Dial() (*Session, error) {
 	}
 	if mtu, err := c.rx.GetMTU(); err == nil && mtu > 23 {
 		c.chunk = min(int(mtu)-3, 244)
+	}
+	// On macOS GetMTU gives the longest write with response (512), not the
+	// packet size (usually 185). A longer piece becomes a slow "long write"
+	// of several round trips; 182 bytes fit in one packet.
+	if runtime.GOOS == "darwin" {
+		c.chunk = min(c.chunk, 182)
 	}
 	if err := tx.EnableNotifications(c.onNotify); err != nil {
 		return fail(fmt.Errorf("Bluetooth notifications failed: %w", err))
