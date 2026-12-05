@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,8 +16,8 @@ import (
 	"espcrypt/internal/vault"
 )
 
-// wifiHost is set by --host: the address (IPv4, or a name the system resolves
-// such as espcrypt.local) of the board to use over Wi-Fi.
+// wifiHost is set by --host: the board to use over Wi-Fi, as an IPv4 address,
+// its mDNS name (espcrypt-<id>.local) or its ID (or the end of it).
 var wifiHost string
 
 // usbBusy is set when boards were on USB but the app holds their ports.
@@ -118,7 +119,7 @@ func matches(id, sel string) bool {
 	return sel == "" || strings.HasSuffix(strings.ToUpper(id), strings.ToUpper(sel))
 }
 
-func dialWiFi(p pairing, host string) (*board, error) {
+func dialWiFi(p pairing, host string, names ...string) (*board, error) {
 	d := &espcrypt.Device{Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: host}}
 	st, err := d.Status()
 	if err != nil {
@@ -130,7 +131,11 @@ func dialWiFi(p pairing, host string) (*board, error) {
 	}
 	addr := d.Link.Address()
 	rememberHost(p.DeviceID, addr)
-	b := &board{port: "Wi-Fi " + addr, dev: d, st: st}
+	label := "Wi-Fi " + addr
+	if len(names) > 0 && names[0] != "" {
+		label += " (" + names[0] + ")"
+	}
+	b := &board{port: label, dev: d, st: st}
 	extra = append(extra, b)
 	return b, nil
 }
@@ -141,7 +146,7 @@ func dialWiFi(p pairing, host string) (*board, error) {
 func wirelessBoards(usb []*board, sel string) ([]*board, error) {
 	pairs := knownPairings()
 	if wifiHost != "" {
-		wb, err := espcrypt.ProbeWiFi(wifiHost, 2*time.Second)
+		wb, err := findHost(wifiHost)
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +154,7 @@ func wirelessBoards(usb []*board, sel string) ([]*board, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s at %s is not paired with this computer: run `espcrypt pair` with it on USB", wb.ID, wb.IP)
 		}
-		b, err := dialWiFi(p.pairing, wb.IP)
+		b, err := dialWiFi(p.pairing, wb.IP, wb.Host)
 		if err != nil {
 			return nil, err
 		}
@@ -164,23 +169,24 @@ func wirelessBoards(usb []*board, sel string) ([]*board, error) {
 	if len(want) == 0 {
 		return nil, nil
 	}
-	found := map[string]string{}
+	found := map[string]espcrypt.WiFiBoard{}
 	if list, err := espcrypt.DiscoverWiFi(1500 * time.Millisecond); err == nil {
 		for _, wb := range list {
-			found[strings.ToUpper(wb.ID)] = wb.IP
+			found[strings.ToUpper(wb.ID)] = wb
 		}
 	}
 	var out []*board
 	var lastErr error
 	for _, p := range want {
-		host, ok := found[strings.ToUpper(p.DeviceID)]
+		wb, ok := found[strings.ToUpper(p.DeviceID)]
+		host := wb.IP
 		if !ok {
 			if p.LastIP == "" {
 				continue
 			}
 			host = p.LastIP
 		}
-		b, err := dialWiFi(p.pairing, host)
+		b, err := dialWiFi(p.pairing, host, wb.Host)
 		if err != nil {
 			lastErr = err
 			continue
@@ -192,6 +198,65 @@ func wirelessBoards(usb []*board, sel string) ([]*board, error) {
 		return nil, lastErr
 	}
 	return out, nil
+}
+
+// findHost turns --host into one board on the network: an IPv4 address or a
+// name (espcrypt-<id>.local; the .local may be left off) is asked directly,
+// anything else is matched against the IDs the boards announce.
+func findHost(h string) (espcrypt.WiFiBoard, error) {
+	lower := strings.ToLower(h)
+	if strings.HasPrefix(lower, "espcrypt-") && !strings.Contains(lower, ".") {
+		h += ".local"
+	}
+	if net.ParseIP(h) != nil || strings.Contains(h, ".") {
+		return espcrypt.ProbeWiFi(h, 2*time.Second)
+	}
+	list, _ := espcrypt.DiscoverWiFi(1500 * time.Millisecond)
+	var hits []espcrypt.WiFiBoard
+	for _, wb := range list {
+		if matches(wb.ID, h) {
+			hits = append(hits, wb)
+		}
+	}
+	switch len(hits) {
+	case 1:
+		return hits[0], nil
+	case 0:
+		return espcrypt.WiFiBoard{}, fmt.Errorf("no board %q answers on this network (espcrypt scan lists them)", h)
+	}
+	ids := make([]string, len(hits))
+	for i, wb := range hits {
+		ids[i] = wb.ID
+	}
+	return espcrypt.WiFiBoard{}, fmt.Errorf("%q matches %d boards: give more of the ID (%s)", h, len(hits), strings.Join(ids, ", "))
+}
+
+// scanCmd lists every board on the network, paired or not.
+func scanCmd() error {
+	list, err := espcrypt.DiscoverWiFi(2 * time.Second)
+	if err != nil && len(list) == 0 {
+		return err
+	}
+	if len(list) == 0 {
+		fmt.Println("No board answers on this network. Is Wi-Fi on for the board, and is this computer on the same network?")
+		return nil
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	pairs := knownPairings()
+	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(w, "BOARD\tNAME\tCHIP\tADDRESS\tHOST NAME\tPAIRED")
+	for _, wb := range list {
+		host := wb.Host
+		if host == "" {
+			host = "- (update the firmware)"
+		}
+		paired := "no"
+		if _, ok := pairs[strings.ToUpper(wb.ID)]; ok {
+			paired = "yes"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", wb.ID, wb.Name, wb.Chip, wb.IP, host, paired)
+	}
+	return w.Flush()
 }
 
 // pick finds the board for a command: on USB first, then over Wi-Fi with a

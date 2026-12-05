@@ -38,6 +38,7 @@ Usage:
   espcrypt pair [board]           pair this computer with a board on USB (press BOOT),
                                   so the commands above also reach it over Wi-Fi
   espcrypt paired                 the boards this computer is paired with
+  espcrypt scan                   every board on this Wi-Fi network: ID, address, name
   espcrypt unpair [board]         remove a pairing made by the command line
   espcrypt version
 
@@ -45,8 +46,9 @@ Usage:
 the only connected board is used. A paired board that is not on USB is found
 on the local network by itself, or at its last address.
 
-  --host <address>                use the board at this address over Wi-Fi: an IPv4
-                                  address or a name such as espcrypt.local
+  --host <board>                  use this board over Wi-Fi, even when it is on USB:
+                                  an IPv4 address, its name espcrypt-<id>.local, or
+                                  its ID or the end of it, e.g. --host 6A34
                                   (also ESPCRYPT_HOST)
 
 The passphrase can also come from the ESPCRYPT_PASSPHRASE environment variable.`
@@ -187,6 +189,8 @@ func run(cmd string, a []string) error {
 		return listVaults()
 	case "paired":
 		return pairedCmd()
+	case "scan":
+		return scanCmd()
 	}
 	bs, err := boards()
 	if err != nil {
