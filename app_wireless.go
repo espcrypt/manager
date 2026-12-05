@@ -286,7 +286,7 @@ func (a *App) statusLoop() {
 				// Fresh every round, so a board that locked itself (restart,
 				// sleep, unlocked elsewhere) shows as locked within 1.5 s.
 				before, _ := e.Device.CachedStatus(time.Minute)
-				if now, err := e.Device.CachedStatus(time.Second); err == nil && now.Unlocked != before.Unlocked {
+				if now, err := e.Device.CachedStatus(statusFreshness(e, time.Second)); err == nil && now.Unlocked != before.Unlocked {
 					runtime.EventsEmit(a.ctx, "devices:changed", nil)
 					runtime.EventsEmit(a.ctx, "device:changed", true)
 				}
@@ -295,6 +295,16 @@ func (a *App) statusLoop() {
 		}
 		time.Sleep(1500 * time.Millisecond)
 	}
+}
+
+// How old a board's status may be before it is asked again. Over Bluetooth a
+// status takes most of a second, and asking every 1.5 s kept the link busy so
+// every other command (keyfiles, vaults) waited behind it.
+func statusFreshness(e *vaultDeviceConnection, usb time.Duration) time.Duration {
+	if isRemotePort(e.Info.Port) {
+		return 15 * time.Second
+	}
+	return usb
 }
 
 func (a *App) remoteLoop() {
@@ -335,11 +345,16 @@ func (a *App) remoteOnce(failures map[string]int) {
 	}
 	a.mu.Unlock()
 	for _, r := range remote {
-		if _, err := r.e.Device.CachedStatus(4 * time.Second); err == nil {
+		// A board that has not answered for a long time is gone, even if a
+		// command is still waiting on it (CachedStatus then returns the old
+		// status instead of an error).
+		last := r.e.Device.LastStatusAt()
+		stale := !last.IsZero() && time.Since(last) > 2*remoteLostAfter
+		if _, err := r.e.Device.CachedStatus(20 * time.Second); err == nil && !stale {
 			delete(failures, r.id)
 			continue
 		}
-		if last := r.e.Device.LastStatusAt(); !last.IsZero() && time.Since(last) < remoteLostAfter {
+		if !last.IsZero() && time.Since(last) < remoteLostAfter {
 			continue
 		}
 		failures[r.id]++

@@ -55,6 +55,23 @@ func (a *App) registerVaultDevice(dev *espcrypt.Device, status espcrypt.DeviceSt
 	if a.vaultdevs == nil {
 		a.vaultdevs = make(map[string]*vaultDeviceConnection)
 	}
+	// The same board must not be listed twice over the air (say, once under
+	// an older ID): the newest connection replaces any other remote entry
+	// with the same serial or port.
+	if isRemotePort(port) {
+		for otherID, other := range a.vaultdevs {
+			if otherID == id || !isRemotePort(other.Info.Port) {
+				continue
+			}
+			if strings.EqualFold(other.Info.Port, port) || (serial != "" && strings.EqualFold(other.Info.Serial, serial)) {
+				delete(a.vaultdevs, otherID)
+				if a.activeVaultID == otherID {
+					a.activeVaultID = ""
+				}
+				go other.Device.Retire()
+			}
+		}
+	}
 	if existing := a.vaultdevs[id]; existing != nil {
 
 		if isRemotePort(existing.Info.Port) && !isRemotePort(port) {

@@ -39,7 +39,7 @@ func (a *App) keepUnlocked(e *vaultDeviceConnection) {
 	if !ok || failed {
 		return
 	}
-	st, err := e.Device.CachedStatus(2 * time.Second)
+	st, err := e.Device.CachedStatus(statusFreshness(e, 2*time.Second))
 	if err != nil || st.Busy || st.Unlocked || !st.Initialized {
 		return
 	}
