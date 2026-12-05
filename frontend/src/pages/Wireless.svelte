@@ -9,7 +9,8 @@
   let loading = $state(false)
   let busy = $state('')
   let confirming = $state(false)
-  let form = $state({ mirror: false, ble: false, ssid: '', password: '' })
+  // One radio link at a time: off, Bluetooth or Wi-Fi (the radio cannot do both).
+  let form = $state({ mode: 'off', ssid: '', password: '' })
   let dirtyPassword = $state(false)
   let loadedFor = ''
 
@@ -23,15 +24,26 @@
     info = r
     loadedFor = id
     loading = false
-    form = { mirror: !!r?.radio?.features?.wifiMirror, ble: !!r?.radio?.features?.ble, ssid: r?.radio?.ssid ?? '', password: '' }
+    form = { mode: modeOf(r?.radio?.features), ssid: r?.radio?.ssid ?? '', password: '' }
     dirtyPassword = false
   }
   $effect(() => { if (dev?.id !== loadedFor) load(true) })
   onMount(() => EventsOn('wireless:confirm', (v) => { confirming = v }))
 
+  function modeOf(features) {
+    if (features?.wifiMirror) return 'wifi'
+    if (features?.ble) return 'ble'
+    return 'off'
+  }
+  const modes = [
+    { id: 'off', label: 'Off', icon: 'x' },
+    { id: 'ble', label: 'Bluetooth', icon: 'bluetooth' },
+    { id: 'wifi', label: 'Wi-Fi', icon: 'wifi' },
+  ]
+
   let radio = $derived(info?.radio)
-  let changed = $derived(!!radio && (form.mirror !== !!radio.features?.wifiMirror || form.ble !== !!radio.features?.ble || form.ssid.trim() !== (radio.ssid ?? '') || dirtyPassword))
-  let needsNetwork = $derived(form.mirror && !form.ssid.trim())
+  let changed = $derived(!!radio && (form.mode !== modeOf(radio.features) || (form.mode === 'wifi' && (form.ssid.trim() !== (radio.ssid ?? '') || dirtyPassword))))
+  let needsNetwork = $derived(form.mode === 'wifi' && !form.ssid.trim())
 
   function reloadSoon() {
     info = null
@@ -40,7 +52,7 @@
   }
 
   async function save() {
-    const cfg = { features: { wifiMirror: form.mirror, ble: form.ble }, ssid: form.ssid, password: dirtyPassword ? form.password : null }
+    const cfg = { features: { wifiMirror: form.mode === 'wifi', ble: form.mode === 'ble' }, ssid: form.ssid, password: dirtyPassword ? form.password : null }
     busy = 'save'
     const ok = await run(() => Go.SetWireless(dev.id, cfg), 'Saved; the espvault restarts')
     busy = ''
@@ -114,34 +126,38 @@
   </section>
 
   <section class="card mb-6">
-    <div class="card-title mb-4"><Icon name="sync" /> Sync over Wi-Fi</div>
-    <label class="check items-start"><input type="checkbox" class="mt-0.5 shrink-0" disabled={!!busy} bind:checked={form.mirror} />
-      <span><span class="font-medium">Keep the synced copy up to date over Wi-Fi</span><span class="hint block">A mirrored espvault that is not plugged in, for example the backup elsewhere in the house, stays in sync while it is on the same network. A paired computer can also open vaults, keyfiles and SSH keys over Wi-Fi once you unlock with the passphrase. A board on USB is always preferred.</span></span></label>
-    <div class="mt-4 grid gap-3 sm:grid-cols-2">
-      <div><label class="label" for="ssid">Network name</label>
-        <input id="ssid" class="input" disabled={!!busy} bind:value={form.ssid} placeholder="Wi-Fi name (2.4 GHz)" autocomplete="off" spellcheck="false" /></div>
-      <div><label class="label" for="wpass">Password</label>
-        <input id="wpass" class="input" type="password" disabled={!!busy} bind:value={form.password} oninput={() => (dirtyPassword = true)}
-          placeholder={radio.ssid ? 'unchanged' : 'Wi-Fi password'} autocomplete="off" /></div>
+    <div class="card-title mb-1"><Icon name="lock" /> Vaults and SSH without a cable</div>
+    <p class="hint mb-4">How a paired computer reaches this espvault when it is not on USB. A board on USB is always used first.</p>
+    <div class="inline-flex rounded-lg border border-line bg-white/[0.03] p-1" role="radiogroup" aria-label="Wireless link">
+      {#each modes as m (m.id)}
+        {@const off = m.id === 'ble' && !radio.bleSupported}
+        <button type="button" role="radio" aria-checked={form.mode === m.id} disabled={!!busy || off}
+          class="flex h-9 items-center gap-2 rounded-md px-4 text-[13.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 {form.mode === m.id ? 'bg-violet-500 font-medium text-white' : 'text-neutral-400 hover:text-neutral-100'}"
+          onclick={() => (form.mode = m.id)}><Icon name={m.icon} class="h-4 w-4" /> {m.label}</button>
+      {/each}
     </div>
-    {#if needsNetwork}<p class="mt-2 text-xs text-amber-300">Enter the Wi-Fi network the espvault should join.</p>{/if}
-    <ul class="hint mt-4 list-disc space-y-1 pl-5">
-      <li>Turn this on for both espvaults of the mirror, and pair this computer with both.</li>
-      <li>The mirrored data stays encrypted with your passphrase. Only paired apps can connect (encrypted, X25519 + AES-256-GCM), and turning Wi-Fi on or pairing needs a press of BOOT.</li>
-      <li>The Wi-Fi password is stored on the espvault unencrypted, like on any Wi-Fi device.</li>
-    </ul>
-  </section>
 
-  <section class="card mb-6">
-    <div class="card-title mb-4"><Icon name="lock" /> Vaults over Bluetooth</div>
-    <label class="check items-start {radio.bleSupported ? '' : 'opacity-50'}"><input type="checkbox" class="mt-0.5 shrink-0" disabled={!!busy || !radio.bleSupported} bind:checked={form.ble} />
-      <span><span class="font-medium">Open vaults with this espvault over Bluetooth</span><span class="hint block">A paired computer nearby can then unlock vaults with this espvault without a USB cable. Over Bluetooth only Vaults can be used; everything else needs USB.</span></span></label>
-    {#if !radio.bleSupported}<p class="mt-2 text-xs text-amber-300">Update the firmware of this espvault to use Bluetooth (ESP32-C3, C6 or S3).</p>{/if}
-    {#if form.ble && form.mirror}<p class="mt-2 text-xs text-amber-300">The radio does one thing at a time: while Sync over Wi-Fi is on, Bluetooth stays off.</p>{/if}
+    {#if form.mode === 'ble'}
+      <p class="mt-4 text-sm text-neutral-300">A paired computer nearby (about 10 m) opens vaults, keyfiles and SSH keys with this espvault over Bluetooth. Slower than Wi-Fi, but it needs no network.</p>
+    {:else if form.mode === 'wifi'}
+      <p class="mt-4 text-sm text-neutral-300">A paired computer on the same network opens vaults, keyfiles and SSH keys with this espvault over Wi-Fi, and a mirrored backup board stays in sync. Much faster than Bluetooth.</p>
+      <div class="mt-4 grid gap-3 sm:grid-cols-2">
+        <div><label class="label" for="ssid">Network name</label>
+          <input id="ssid" class="input" disabled={!!busy} bind:value={form.ssid} placeholder="Wi-Fi name (2.4 GHz)" autocomplete="off" spellcheck="false" /></div>
+        <div><label class="label" for="wpass">Password</label>
+          <input id="wpass" class="input" type="password" disabled={!!busy} bind:value={form.password} oninput={() => (dirtyPassword = true)}
+            placeholder={radio.ssid ? 'unchanged' : 'Wi-Fi password'} autocomplete="off" /></div>
+      </div>
+      {#if needsNetwork}<p class="mt-2 text-xs text-amber-300">Enter the Wi-Fi network the espvault should join.</p>{/if}
+    {:else}
+      <p class="mt-4 text-sm text-neutral-300">The radio stays off: this espvault works only on USB.</p>
+    {/if}
+    {#if !radio.bleSupported}<p class="mt-2 text-xs text-amber-300">Bluetooth needs newer firmware on this espvault (ESP32-C3, C6 or S3).</p>{/if}
+
     <ul class="hint mt-4 list-disc space-y-1 pl-5">
-      <li>Only computers paired below can connect. Pairing happens over USB, never over the air.</li>
-      <li>Everything over Bluetooth is end-to-end encrypted with the pairing key (X25519 + AES-256-GCM): someone listening in or pretending to be the espvault or your computer gets nothing. The vault still needs your passphrase.</li>
-      <li>Turning Bluetooth on needs a press of BOOT.</li>
+      <li>One link at a time: the radio does either Bluetooth or Wi-Fi.</li>
+      <li>Only computers paired below can connect, and pairing happens over USB. Everything is end-to-end encrypted with the pairing key (X25519 + AES-256-GCM); vaults and keys still need your passphrase.</li>
+      <li>Changing the link needs a press of BOOT. The Wi-Fi password is stored on the espvault unencrypted, like on any Wi-Fi device.</li>
     </ul>
   </section>
 

@@ -65,9 +65,10 @@
   $effect(() => {
     if (hidden.includes(app.page)) app.page = 'dashboard'
   })
-  // Over Bluetooth or Wi-Fi the espvault is only for vaults; the rest needs it
-  // on USB. App pages (settings, activity) stay open.
-  const wirelessPages = ['vaults', 'settings', 'log']
+  // Over Bluetooth or Wi-Fi the espvault is for vaults (and their keyfiles)
+  // and SSH keys; the rest needs it on USB. App pages (settings, activity)
+  // stay open.
+  const wirelessPages = ['vaults', 'ssh', 'settings', 'log']
   let wirelessOnly = $derived(!!active && !!active.transport && active.transport !== 'usb')
   let blockedPage = (id) => wirelessOnly && !wirelessPages.includes(id)
   $effect(() => {
@@ -214,7 +215,7 @@
             class="group flex h-9 w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] transition-colors {app.page === n.id ? 'bg-white/[0.07] font-medium text-white' : 'text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'} disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
             aria-current={app.page === n.id ? 'page' : undefined}
             disabled={blockedPage(n.id)}
-            title={blockedPage(n.id) ? `Connect the espvault by USB for this; over ${transportLabel(active.transport)} only Vaults work` : undefined}
+            title={blockedPage(n.id) ? `Connect the espvault by USB for this; over ${transportLabel(active.transport)} only Vaults and SSH keys work` : undefined}
             onclick={() => (app.page = n.id)}>
             <Icon name={n.icon} class="h-[17px] w-[17px] {app.page === n.id ? 'text-violet-400' : 'text-neutral-500 group-hover:text-neutral-300'}" />
             {n.label}
