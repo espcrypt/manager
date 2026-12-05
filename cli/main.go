@@ -23,6 +23,7 @@ var version = "dev"
 const usage = `espcrypt - espcrypt from the command line
 
 Usage:
+  espcrypt                        open the interactive terminal UI
   espcrypt status                 boards on USB: chip, lock state, storage, firmware
   espcrypt unlock [board]         unlock a board (asks for the passphrase)
   espcrypt lock [board]           lock a board
@@ -147,7 +148,14 @@ func ensureUnlocked(b *board) error {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println(usage)
+		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+			fmt.Println(usage)
+			return
+		}
+		if err := runTUI(); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if err := run(os.Args[1], os.Args[2:]); err != nil {

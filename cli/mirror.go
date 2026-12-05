@@ -94,77 +94,139 @@ func reach(name, id string, bs []*board, pairs map[string]pairing) (*mirrorSide,
 	return &mirrorSide{name: name, dev: d, via: "Wi-Fi " + d.Link.Address(), st: st}, nil
 }
 
-func mirrorCmd(sync bool, bs []*board) error {
-	raw, c, pairs, err := loadSettings()
-	if err != nil {
-		return err
+// mirrorState is both boards of the mirror, reached over USB or Wi-Fi, and
+// which side has newer data ("" in sync, "main", "backup" or "both").
+type mirrorState struct {
+	raw          map[string]json.RawMessage
+	cfg          mirrorCfg
+	main, backup *mirrorSide
+	side         string
+}
+
+func (s *mirrorState) close() {
+	for _, x := range []*mirrorSide{s.main, s.backup} {
+		if x != nil && x.via != "USB" {
+			x.dev.Close()
+		}
 	}
-	m, err := reach("main", c.Main, bs, pairs)
-	if err != nil {
-		return err
-	}
-	b, err := reach("backup", c.Backup, bs, pairs)
-	if err != nil {
-		return err
-	}
-	if m.via != "USB" {
-		defer m.dev.Close()
-	}
-	if b.via != "USB" {
-		defer b.dev.Close()
-	}
-	for _, s := range []*mirrorSide{m, b} {
+}
+
+func (s *mirrorState) lines() []string {
+	var out []string
+	for _, x := range []*mirrorSide{s.main, s.backup} {
 		state := "locked"
-		if s.st.Unlocked {
+		if x.st.Unlocked {
 			state = "unlocked"
 		}
-		fmt.Printf("%-6s %s  %s  over %s  rev %d  %s\n", s.name, s.st.DeviceID, state, s.via, s.st.Rev, s.st.ContainerHash)
+		out = append(out, fmt.Sprintf("%-6s %s  %s  over %s  rev %d  %s", x.name, x.st.DeviceID, state, x.via, x.st.Rev, x.st.ContainerHash))
 	}
-	side := ""
+	return out
+}
+
+func (s *mirrorState) summary() string {
+	switch s.side {
+	case "":
+		return "In sync."
+	case "both":
+		return "Both boards changed since the last sync: choose which one to keep in the app."
+	}
+	src, dst := s.direction()
+	return fmt.Sprintf("Out of sync: %s has newer data than %s.", src.name, dst.name)
+}
+
+func (s *mirrorState) direction() (src, dst *mirrorSide) {
+	if s.side == "backup" {
+		return s.backup, s.main
+	}
+	return s.main, s.backup
+}
+
+func mirrorCheck(bs []*board) (*mirrorState, error) {
+	raw, c, pairs, err := loadSettings()
+	if err != nil {
+		return nil, err
+	}
+	s := &mirrorState{raw: raw, cfg: c}
+	if s.main, err = reach("main", c.Main, bs, pairs); err != nil {
+		return nil, err
+	}
+	if s.backup, err = reach("backup", c.Backup, bs, pairs); err != nil {
+		s.close()
+		return nil, err
+	}
+	m, b := s.main, s.backup
 	switch {
 	case m.st.ContainerHash == b.st.ContainerHash:
 	case m.st.ContainerHash != c.Hash && b.st.ContainerHash == c.Hash:
-		side = "main"
+		s.side = "main"
 	case b.st.ContainerHash != c.Hash && m.st.ContainerHash == c.Hash:
-		side = "backup"
+		s.side = "backup"
 	default:
-		side = "both"
+		s.side = "both"
 	}
-	switch side {
+	return s, nil
+}
+
+// sync copies the newer side to the other and returns what it did.
+func (s *mirrorState) sync() (string, error) {
+	switch s.side {
 	case "":
-		fmt.Println("In sync.")
-		if c.Hash != m.st.ContainerHash && sync {
-			c.Hash = m.st.ContainerHash
-			_ = saveMirror(raw, c)
+		if s.cfg.Hash != s.main.st.ContainerHash {
+			s.cfg.Hash = s.main.st.ContainerHash
+			_ = saveMirror(s.raw, s.cfg)
 		}
-		return nil
+		return "In sync.", nil
 	case "both":
-		return errors.New("both boards changed since the last sync: choose which one to keep in the app (nothing was overwritten)")
+		return "", errors.New("both boards changed since the last sync: choose which one to keep in the app (nothing was overwritten)")
 	}
-	src, dst := m, b
-	if side == "backup" {
-		src, dst = b, m
-	}
-	if !sync {
-		fmt.Printf("Out of sync: %s has newer data. Run `espcrypt sync` to copy it to %s.\n", src.name, dst.name)
-		return nil
-	}
+	src, dst := s.direction()
 	start := time.Now()
 	data, rev, err := src.dev.ExportContainer()
 	if err != nil {
-		return fmt.Errorf("reading %s: %w", src.name, err)
+		return "", fmt.Errorf("reading %s: %w", src.name, err)
 	}
 	if err := dst.dev.ImportContainer(data, rev); err != nil {
-		return fmt.Errorf("writing %s: %w", dst.name, err)
+		return "", fmt.Errorf("writing %s: %w", dst.name, err)
 	}
-	st, err := dst.dev.Status()
-	if err == nil {
-		c.Hash = st.ContainerHash
+	if st, err := dst.dev.Status(); err == nil {
+		s.cfg.Hash = st.ContainerHash
 	}
-	c.Rev, c.LastSync = rev, time.Now().Format("2006-01-02 15:04:05")
-	if err := saveMirror(raw, c); err != nil {
+	s.cfg.Rev, s.cfg.LastSync = rev, time.Now().Format("2006-01-02 15:04:05")
+	if err := saveMirror(s.raw, s.cfg); err != nil {
+		return "", err
+	}
+	s.side = ""
+	return fmt.Sprintf("Copied %s -> %s over %s in %.1f s.", src.name, dst.name, dst.via, time.Since(start).Seconds()), nil
+}
+
+func mirrorCmd(sync bool, bs []*board) error {
+	s, err := mirrorCheck(bs)
+	if err != nil {
 		return err
 	}
-	fmt.Printf("Copied %s -> %s over %s in %.1f s.\n", src.name, dst.name, dst.via, time.Since(start).Seconds())
+	defer s.close()
+	for _, l := range s.lines() {
+		fmt.Println(l)
+	}
+	if !sync || s.side == "" {
+		if s.side == "" {
+			fmt.Println("In sync.")
+			if sync {
+				_, _ = s.sync()
+			}
+			return nil
+		}
+		if s.side == "both" {
+			return errors.New("both boards changed since the last sync: choose which one to keep in the app (nothing was overwritten)")
+		}
+		src, dst := s.direction()
+		fmt.Printf("Out of sync: %s has newer data. Run `espcrypt sync` to copy it to %s.\n", src.name, dst.name)
+		return nil
+	}
+	msg, err := s.sync()
+	if err != nil {
+		return err
+	}
+	fmt.Println(msg)
 	return nil
 }
