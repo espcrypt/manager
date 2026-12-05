@@ -276,9 +276,12 @@ func (a *App) keyStore() (vault.KeyStore, error) {
 	if entry == nil {
 		return nil, errors.New("select a connected espvault")
 	}
-	status, err := entry.Device.Status()
+	// A recent status is enough: asking afresh (3 s at most) often failed over
+	// Bluetooth while the board was busy, and the vault then said "connect
+	// your espvault" although it was connected.
+	status, err := entry.Device.CachedStatus(statusFreshness(entry, 5*time.Second))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s does not answer: %w", entry.Info.Label, err)
 	}
 	if !status.StorageReady {
 		return nil, errors.New("Vault storage is not initialized")

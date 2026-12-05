@@ -14,19 +14,39 @@ The app installs the firmware on the board for you and keeps itself up to date.
 
 ## Download
 
-Get the latest version for Windows or macOS from
-[Releases](https://github.com/espcrypt/manager/releases/latest).
+Copy one line into a terminal. It installs the app and the `espcrypt`
+command, and picks the right build for your computer by itself.
 
-Command line only (macOS or Linux):
+**Windows** (PowerShell, x64 or ARM):
+
+```powershell
+irm https://raw.githubusercontent.com/espcrypt/manager/main/scripts/install-windows.ps1 | iex
+```
+
+**macOS** (Terminal, Apple Silicon or Intel):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/espcrypt/manager/main/scripts/install-macos.sh | bash
 ```
 
+**Linux** (command line only; x64, arm64 or armv7):
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/espcrypt/manager/main/scripts/install-linux.sh | bash
 ```
 
+Run the same line again to update. For the command line only on Windows or
+macOS, set `ESPCRYPT_CLI_ONLY=1` first.
+
+Or download a file yourself:
+
+| | App | Command line |
+| --- | --- | --- |
+| Windows | [ESP-Crypt-Setup.exe](https://github.com/espcrypt/manager/releases/latest/download/ESP-Crypt-Setup.exe) | [x64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-windows-x64.zip) · [ARM](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-windows-arm64.zip) |
+| macOS | [Apple Silicon](https://github.com/espcrypt/manager/releases/latest/download/ESP-Crypt-mac-apple-silicon.zip) · [Intel](https://github.com/espcrypt/manager/releases/latest/download/ESP-Crypt-mac-intel.zip) | [Apple Silicon and Intel](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-macos.tar.gz) |
+| Linux | – | [x64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-x64.tar.gz) · [arm64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-arm64.tar.gz) · [armv7](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-armv7.tar.gz) |
+
+All versions are on [Releases](https://github.com/espcrypt/manager/releases).
 For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 
 ## What it does
