@@ -86,7 +86,11 @@ func (a *App) registerVaultDevice(dev *espcrypt.Device, status espcrypt.DeviceSt
 
 	selected := false
 
-	if a.activeVaultID == "" && !isRemotePort(port) {
+	// A board over Bluetooth or Wi-Fi becomes the active one too when no other
+	// is: otherwise the app showed "Not connected" while the only espvault was
+	// connected (and unlocked) over Bluetooth. Plugged in by USB later, the
+	// same board takes over this entry (above).
+	if a.activeVaultID == "" {
 		a.activeVaultID = id
 		if a.settings.ActiveVaultID == "" || a.settings.ActiveVaultID == id {
 			a.settings.ActiveVaultID = id
