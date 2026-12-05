@@ -62,7 +62,9 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 - **Backup board:** keep a second board as a mirror, over USB or Wi-Fi, so
   losing one board loses nothing.
 - **Command line:** `espcrypt status`, `unlock`, `open`, `close`, `sync` and
-  more.
+  more, over USB or Wi-Fi. Run `espcrypt pair` once with the board on USB
+  (press BOOT); after that the commands find it on the network by themselves,
+  or use `--host 192.168.1.50`.
 
 ## Firmware and boards
 

@@ -49,12 +49,33 @@ func broadcastAddrs() []net.IP {
 }
 
 func DiscoverWiFi(timeout time.Duration) ([]WiFiBoard, error) {
+	return askWiFi(broadcastAddrs(), timeout)
+}
+
+// ProbeWiFi asks one address (an IPv4 address or a name the system resolves,
+// such as name.local) which espvault answers there.
+func ProbeWiFi(host string, timeout time.Duration) (WiFiBoard, error) {
+	addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(host, strconv.Itoa(wifiPort)))
+	if err != nil {
+		return WiFiBoard{}, fmt.Errorf("cannot find %s: %w", host, err)
+	}
+	boards, err := askWiFi([]net.IP{addr.IP}, timeout)
+	if err != nil {
+		return WiFiBoard{}, err
+	}
+	if len(boards) == 0 {
+		return WiFiBoard{}, fmt.Errorf("no espvault answers at %s (is Wi-Fi on for the board?)", host)
+	}
+	return boards[0], nil
+}
+
+func askWiFi(targets []net.IP, timeout time.Duration) ([]WiFiBoard, error) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	for _, b := range broadcastAddrs() {
+	for _, b := range targets {
 		for _, q := range []string{"ESPCRYPT?\n", "ESPVAULT?\n"} {
 			_, _ = conn.WriteToUDP([]byte(q), &net.UDPAddr{IP: b, Port: wifiPort})
 		}
