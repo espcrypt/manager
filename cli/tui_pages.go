@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -13,8 +12,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"espcrypt/internal/esp"
-	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
 )
@@ -31,12 +28,24 @@ func (m *model) rows() []row {
 		return m.boardRows()
 	case pageVaults:
 		return m.vaultRows()
+	case pageSlots:
+		return m.slotRows()
 	case pageSSH:
 		return m.sshRows()
 	case pageKeyfiles:
 		return m.keyfileRows()
+	case pagePasskeys:
+		return m.passkeyRows()
+	case pageWireless:
+		return m.wirelessRows()
 	case pageMirror:
 		return m.mirrorRows()
+	case pageBackup:
+		return m.backupRows()
+	case pageFirmware:
+		return m.firmwareRows()
+	case pageSettings:
+		return m.settingsRows()
 	}
 	return nil
 }
@@ -47,6 +56,10 @@ func (m *model) pageKeys() map[string]func(m *model) tea.Cmd {
 		return map[string]func(m *model) tea.Cmd{"n": (*model).newVault, "o": (*model).openVaultFile, "C": (*model).closeAll}
 	case pageSSH:
 		return map[string]func(m *model) tea.Cmd{"n": (*model).newKey}
+	case pageSlots:
+		return map[string]func(m *model) tea.Cmd{"a": (*model).addPassword, "t": (*model).addTOTP, "m": (*model).importTOTP}
+	case pageKeyfiles:
+		return map[string]func(m *model) tea.Cmd{"n": (*model).newKeyfile, "m": (*model).importKeyfile}
 	}
 	return nil
 }
@@ -60,11 +73,11 @@ func (m *model) dashRows() []row {
 		r = append(r, row{label: label, detail: detail, enter: fn})
 	}
 	if len(s.Boards) == 0 {
-		detail := "plug in an espvault over USB"
+		detail := "plug in an espvault over USB, or pair one for Wi-Fi (Wireless)"
 		if len(s.Busy) > 0 {
-			detail = "the espcrypt app holds the board: quit the app to use it here"
+			detail = "the espcrypt app holds the board on USB: quit the app, or reach it over Wi-Fi"
 		}
-		add("Connect a board", detail, nil)
+		add("Connect a board", detail, goPage(pageWireless))
 	}
 	for _, b := range s.Boards {
 		id := b.St.DeviceID
@@ -92,7 +105,10 @@ func (m *model) dashRows() []row {
 	}
 	add("Vaults", fmt.Sprintf("%d vault(s), %d open", len(s.Vaults), open), goPage(pageVaults))
 	add("Create a vault", "encrypted drive whose keyfile lives on your board", (*model).newVault)
+	add("Passwords & 2FA", fmt.Sprintf("%d slot(s)", len(s.Slots)), goPage(pageSlots))
 	add("SSH keys", fmt.Sprintf("%d key(s) on the unlocked boards", len(s.Keys)), goPage(pageSSH))
+	add("Passkeys", fmt.Sprintf("%d security key(s)", len(s.Passkeys)), goPage(pagePasskeys))
+	add("Wireless", fmt.Sprintf("%d paired board(s); Bluetooth search %s", len(s.Pairings), map[bool]string{true: "on", false: "off"}[s.BLE]), goPage(pageWireless))
 	add("Mirror", "compare and sync the two mirrored boards", goPage(pageMirror))
 	return r
 }
@@ -114,7 +130,7 @@ func (m *model) boardRows() []row {
 		if len(m.snap.Busy) > 0 {
 			detail = "in use by the espcrypt app (" + strings.Join(m.snap.Busy, ", ") + "): quit the app to use it here"
 		}
-		return []row{{label: "No board", detail: detail, style: sWarn}}
+		return []row{{label: "No board", detail: detail, style: sWarn}, {label: "Wireless…", detail: "pair a board, or turn on the Bluetooth search", style: sAccent, enter: goPage(pageWireless)}}
 	}
 	for _, b := range m.snap.Boards {
 		b := b
@@ -134,7 +150,7 @@ func (m *model) boardRows() []row {
 			fw = "espcrypt lite"
 		}
 		detail := fmt.Sprintf("%s · %d/%d entries · %s %s · %s", state, b.St.Storage.UsedEntries, b.St.Storage.TotalEntries, fw, b.St.Version, b.Port)
-		r = append(r, row{label: b.label(), detail: detail,
+		r = append(r, row{label: b.label() + via(b), detail: detail,
 			enter: func(m *model) tea.Cmd {
 				switch {
 				case !b.St.Initialized:
@@ -147,7 +163,13 @@ func (m *model) boardRows() []row {
 			keys: map[string]func(m *model) tea.Cmd{
 				"i": func(m *model) tea.Cmd { m.info = &infoBox{title: b.label(), body: boardDetails(b)}; return nil },
 				"p": func(m *model) tea.Cmd { return m.changePassphrase(id) },
-				"u": func(m *model) tea.Cmd { return m.updateFirmware(id) },
+				"u": func(m *model) tea.Cmd {
+					if b.Remote {
+						m.notify("Firmware updates go over USB: plug the board in", false)
+						return nil
+					}
+					return m.updateBoard(id)
+				},
 				"l": func(m *model) tea.Cmd { return m.lockBoard(id) },
 			}})
 	}
@@ -160,7 +182,7 @@ func boardDetails(b boardView) string {
 	lines := []string{
 		"Serial        " + st.DeviceID,
 		"Chip          " + st.Chip,
-		"Port          " + b.Port,
+		"Connection    " + b.Port,
 		"Firmware      " + strings.TrimSpace(st.Firmware+" "+st.Version+" "+st.Built),
 		"Unlocked      " + yes[st.Unlocked],
 		"Secure boot   " + yes[st.SecureBoot],
@@ -194,7 +216,11 @@ func (m *model) unlockBoard(id string, next func(m *model) tea.Cmd) tea.Cmd {
 					return doneMsg{Err: err, Refresh: true}
 				}
 				b.st.Unlocked = true
-				return doneMsg{OK: fmt.Sprintf("%s unlocked in %.1f s", b.label(), time.Since(start).Seconds()), Refresh: true,
+				ok := fmt.Sprintf("%s unlocked in %.1f s", b.label(), time.Since(start).Seconds())
+				if n := m.s.applyPending(id); n != "" {
+					ok += "; " + n
+				}
+				return doneMsg{OK: ok, Refresh: true,
 					After: func(m *model) tea.Cmd {
 						for i := range m.snap.Boards {
 							if m.snap.Boards[i].St.DeviceID == id {
@@ -284,33 +310,6 @@ func (m *model) changePassphrase(id string) tea.Cmd {
 					return "", errors.New("the board is gone")
 				}
 				return "Passphrase changed", b.dev.ChangePIN(v[0], v[1])
-			}))
-		}})
-}
-
-func (m *model) updateFirmware(id string) tea.Cmd {
-	return m.openForm(&form{title: "Update firmware of " + short(id),
-		note:   "A signed OTA image, for example out/esp32s3-espcrypt-ota.bin. Drag it into the terminal.",
-		fields: []field{{label: "Image", input: newInput("path to the .bin", false)}},
-		submit: func(m *model, v []string) tea.Cmd {
-			path := cleanPath(v[0])
-			return m.start("Updating firmware…", task(func(context.Context) (string, error) {
-				b := m.s.board(id)
-				if b == nil {
-					return "", errors.New("the board is gone")
-				}
-				image, err := os.ReadFile(path)
-				if err != nil {
-					return "", err
-				}
-				if err := esp.ValidateImageForChip(image, b.st.Chip); err != nil {
-					return "", err
-				}
-				err = b.dev.UpdateFirmware(image, func(done, total int) { report("Uploading firmware…", done, total) })
-				if err != nil {
-					return "", err
-				}
-				return b.label() + " updated; it restarts into the new firmware", nil
 			}))
 		}})
 }
@@ -603,143 +602,3 @@ func (m *model) changeVaultPassword(v vault.View) tea.Cmd {
 			}})
 	})
 }
-
-// ---- SSH keys ----
-
-func (m *model) sshRows() []row {
-	var r []row
-	for _, k := range m.snap.Keys {
-		k := k
-		r = append(r, row{label: k.Key.Label, detail: fmt.Sprintf("ECDSA P-256 · board %s · slot %d", short(k.Board), k.Key.ID),
-			enter: func(m *model) tea.Cmd {
-				m.info = &infoBox{title: "Public key: " + k.Key.Label + "   (c = copy)", body: k.Line}
-				return nil
-			},
-			keys: map[string]func(m *model) tea.Cmd{
-				"c": func(m *model) tea.Cmd {
-					if err := copyToClipboard(k.Line); err != nil {
-						m.notify("Could not copy: "+err.Error(), false)
-					} else {
-						m.notify("Public key copied", true)
-					}
-					return nil
-				},
-			}})
-	}
-	if len(r) == 0 {
-		detail := "unlock a board to see its keys"
-		for _, b := range m.snap.Boards {
-			if b.St.Unlocked {
-				detail = "no SSH keys yet"
-			}
-		}
-		r = append(r, row{label: "No keys", detail: detail, style: sDim})
-	}
-	r = append(r, row{label: "+ New SSH key", detail: "ECDSA P-256, generated on the board", style: sAccent, enter: (*model).newKey})
-	return r
-}
-
-func (m *model) newKey() tea.Cmd {
-	return m.needUnlocked(func(m *model) tea.Cmd {
-		var boards []string
-		for _, b := range m.snap.Boards {
-			if b.St.Unlocked {
-				boards = append(boards, short(b.St.DeviceID))
-			}
-		}
-		fields := []field{{label: "Name", input: newInput("e.g. github", false)}}
-		if len(boards) > 1 {
-			fields = append(fields, field{label: "Board", options: boards})
-		}
-		return m.openForm(&form{title: "New SSH key", fields: fields,
-			submit: func(m *model, v []string) tea.Cmd {
-				label := strings.TrimSpace(v[0])
-				if label == "" {
-					m.notify("Give the key a name", false)
-					return nil
-				}
-				pick := boards[0]
-				if len(v) > 1 {
-					pick = v[1]
-				}
-				return m.start("Generating the key on the board…", task(func(context.Context) (string, error) {
-					for _, b := range m.s.list() {
-						if short(b.st.DeviceID) == pick {
-							k, err := b.dev.GenerateSSHKey(label)
-							if err != nil {
-								return "", err
-							}
-							line, _ := espcrypt.AuthorizedKey(k)
-							_ = copyToClipboard(line)
-							return "Key " + k.Label + " created; public key copied", nil
-						}
-					}
-					return "", errors.New("the board is gone")
-				}))
-			}})
-	})
-}
-
-// ---- keyfiles ----
-
-func (m *model) keyfileRows() []row {
-	var r []row
-	for _, kf := range m.snap.Keyfiles {
-		kf := kf
-		var used []string
-		for _, v := range m.snap.Vaults {
-			for _, p := range []struct {
-				serial string
-				id     int
-			}{{v.DeviceSerial, v.KeyfileID}, {v.SecondDeviceSerial, v.SecondKeyfileID}} {
-				if b := m.snap.boardFor(p.serial); b != nil && b.St.DeviceID == kf.Board && p.id == kf.Obj.ID {
-					used = append(used, v.Name)
-				}
-			}
-		}
-		usedBy := sDim.Render("not used by a known vault")
-		if len(used) > 0 {
-			usedBy = "used by " + strings.Join(used, ", ")
-		}
-		r = append(r, row{label: kf.Obj.Label, detail: fmt.Sprintf("id %d · %d bytes · board %s · %s", kf.Obj.ID, kf.Obj.Size, short(kf.Board), usedBy)})
-	}
-	if len(r) == 0 {
-		r = append(r, row{label: "No keyfiles", detail: "unlock a board to list its keyfiles", style: sDim})
-	}
-	return r
-}
-
-// ---- mirror ----
-
-func (m *model) mirrorRows() []row {
-	return []row{
-		{label: "Check", detail: "compare the two boards (USB or Wi-Fi)", style: sAccent, enter: (*model).mirrorCheck},
-		{label: "Sync now", detail: "copy the newer board to the other", style: sAccent, enter: func(m *model) tea.Cmd {
-			return m.ask(&confirm{title: "Sync the mirror?",
-				message: "The board with newer data is copied to the other. If both changed, nothing is overwritten.",
-				yes:     (*model).mirrorSync})
-		}},
-	}
-}
-
-func (m *model) mirrorRun(label string, sync bool) tea.Cmd {
-	return m.start(label, func() tea.Msg {
-		st, err := mirrorCheck(m.s.list())
-		mv := mirrorView{at: time.Now()}
-		ok := ""
-		if err == nil {
-			defer st.close()
-			if sync {
-				ok, err = st.sync()
-			}
-			mv.lines, mv.summary = st.lines(), st.summary()
-		}
-		if err != nil {
-			mv.err = codePrefix.ReplaceAllString(err.Error(), "")
-		}
-		return doneMsg{OK: ok, Err: err, Refresh: sync, After: func(m *model) tea.Cmd { m.mirror = mv; return nil }}
-	})
-}
-
-func (m *model) mirrorCheck() tea.Cmd { return m.mirrorRun("Checking the mirror…", false) }
-func (m *model) mirrorSync() tea.Cmd  { return m.mirrorRun("Syncing the mirror…", true) }

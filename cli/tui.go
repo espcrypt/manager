@@ -11,6 +11,8 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"espcrypt/internal/espcrypt"
 )
 
 // runTUI is what `espcrypt` without arguments opens.
@@ -26,15 +28,21 @@ const (
 	pageDash = iota
 	pageBoards
 	pageVaults
+	pageSlots
 	pageSSH
 	pageKeyfiles
+	pagePasskeys
+	pageWireless
 	pageMirror
+	pageBackup
+	pageFirmware
+	pageSettings
 	pageLog
 )
 
 var pageNames = []struct{ icon, name string }{
-	{"◆", "Dashboard"}, {"●", "Boards"}, {"■", "Vaults"}, {"▲", "SSH keys"},
-	{"◇", "Keyfiles"}, {"⇄", "Mirror"}, {"≡", "Activity"},
+	{"◆", "Dashboard"}, {"●", "Boards"}, {"■", "Vaults"}, {"#", "Passwords & 2FA"}, {"▲", "SSH keys"},
+	{"◇", "Keyfiles"}, {"✦", "Passkeys"}, {"≈", "Wireless"}, {"⇄", "Mirror"}, {"↺", "Backup"}, {"⚡", "Firmware"}, {"⚙", "Settings"}, {"≡", "Activity"},
 }
 
 type row struct {
@@ -73,6 +81,7 @@ type confirm struct {
 	danger               bool
 	input                textinput.Model
 	yes                  func(m *model) tea.Cmd
+	no                   func()
 }
 
 type infoBox struct{ title, body string }
@@ -107,12 +116,20 @@ type model struct {
 	toastAt time.Time
 	phase   int
 	mirror  mirrorView
+	radio   map[string]radioView
+	nearby  []string
+}
+
+type radioView struct {
+	r   espcrypt.RadioStatus
+	err string
+	at  time.Time
 }
 
 func newModel(s *session) *model {
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(lipgloss.NewStyle().Foreground(cAccent)))
 	bar := progress.New(progress.WithGradient("#10b981", "#a3e635"), progress.WithoutPercentage())
-	return &model{s: s, cursor: map[int]int{}, spin: sp, bar: bar}
+	return &model{s: s, cursor: map[int]int{}, spin: sp, bar: bar, radio: map[string]radioView{}}
 }
 
 func tick() tea.Cmd {
@@ -190,8 +207,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case refreshTick:
 		var cmds []tea.Cmd
-		if m.busy == "" {
-			cmds = append(cmds, refreshCmd(m.s, false))
+		if m.busy == "" && m.form == nil && m.confirm == nil {
+			// The slots page shows TOTP codes: read them again once one ran out.
+			cmds = append(cmds, refreshCmd(m.s, m.page == pageSlots && m.codeExpired()))
 		}
 		return m, tea.Batch(append(cmds, refreshLater())...)
 	case snapMsg:
@@ -219,10 +237,29 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, refreshCmd(m.s, true))
 		}
 		return m, tea.Batch(cmds...)
+	case agentAsk:
+		return m, m.ask(&confirm{title: msg.title, message: msg.message,
+			yes: func(m *model) tea.Cmd { msg.answer <- true; return nil }, no: func() { msg.answer <- false }})
+	case agentWait:
+		m.notify("SSH wants "+msg.comment+": unlock "+short(msg.board), false)
+		if m.form == nil && m.confirm == nil && m.busy == "" {
+			return m, m.unlockBoard(msg.board, nil)
+		}
+		return m, nil
 	case tea.KeyMsg:
 		return m, m.key(msg)
 	}
 	return m, nil
+}
+
+func (m *model) codeExpired() bool {
+	age := int(time.Since(m.snap.At).Seconds())
+	for _, sr := range m.snap.Slots {
+		if sr.Slot.Code != "" && sr.Slot.Remaining-age <= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 var codePrefix = regexp.MustCompile(`^[A-Z][A-Z0-9_]+(\[[^\]]*\])?: `)
@@ -264,8 +301,16 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	switch k.String() {
 	case "q":
 		return tea.Quit
+	case "R":
+		if !m.focus {
+			m.s.mu.Lock()
+			m.s.forceRemote = true
+			m.s.mu.Unlock()
+			m.notify("Looking for boards over the air…", true)
+			return refreshCmd(m.s, true)
+		}
 	case "r":
-		if !m.focus || m.page != pageVaults {
+		if !m.focus {
 			return refreshCmd(m.s, true)
 		}
 	case "tab":
@@ -304,8 +349,12 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	if k.Type == tea.KeyRunes && len(k.Runes) == 1 {
-		if n := int(k.Runes[0] - '1'); n >= 0 && n < len(pageNames) && !m.focus {
+		if n := int(k.Runes[0] - '1'); n >= 0 && n < 9 && n < len(pageNames) && !m.focus {
 			m.page = n
+			return nil
+		}
+		if k.Runes[0] == '0' && !m.focus {
+			m.page = len(pageNames) - 1
 			return nil
 		}
 	}
@@ -383,6 +432,9 @@ func (m *model) keyConfirm(k tea.KeyMsg) tea.Cmd {
 	case "esc", "n":
 		if c.word == "" || k.String() == "esc" {
 			m.confirm = nil
+			if c.no != nil {
+				c.no()
+			}
 			return nil
 		}
 	case "enter", "y":
@@ -445,13 +497,14 @@ func (m *model) headerView() string {
 			pills = append(pills, pill(false, "", "no board"))
 		}
 		for _, b := range s.Boards {
+			name := short(b.St.DeviceID) + via(b)
 			switch {
 			case !b.St.Initialized:
-				pills = append(pills, warnPill(short(b.St.DeviceID)+" no passphrase"))
+				pills = append(pills, warnPill(name+" no passphrase"))
 			case b.St.Unlocked:
-				pills = append(pills, pill(true, short(b.St.DeviceID)+" unlocked", ""))
+				pills = append(pills, pill(true, name+" unlocked", ""))
 			default:
-				pills = append(pills, warnPill(short(b.St.DeviceID)+" locked"))
+				pills = append(pills, warnPill(name+" locked"))
 			}
 		}
 		open := 0
@@ -465,7 +518,7 @@ func (m *model) headerView() string {
 	right := strings.Join(pills, " ")
 	gap := max(1, m.w-lipgloss.Width(title)-lipgloss.Width(right)-2)
 	line := " " + title + strings.Repeat(" ", gap) + right
-	sub := " " + sDim.Render("vaults, keyfiles and SSH keys on your espvault · "+version)
+	sub := " " + sDim.Render("vaults, passwords, 2FA, passkeys and SSH keys on your espvault · "+version)
 	return line + "\n" + sub + "\n"
 }
 
@@ -475,11 +528,11 @@ func (m *model) menuView(h int) string {
 		label := fmt.Sprintf("%s  %s", p.icon, p.name)
 		switch {
 		case i == m.page && !m.focus:
-			b.WriteString(sSelected.Width(18).Render(label))
+			b.WriteString(sSelected.Width(21).Render(label))
 		case i == m.page:
-			b.WriteString(sAccent.Padding(0, 1).Width(18).Render(label))
+			b.WriteString(sAccent.Padding(0, 1).Width(21).Render(label))
 		default:
-			b.WriteString(sItem.Width(18).Foreground(cMuted).Render(label))
+			b.WriteString(sItem.Width(21).Foreground(cMuted).Render(label))
 		}
 		b.WriteString("\n")
 	}
@@ -502,6 +555,13 @@ func (m *model) contentView(w, h int) string {
 
 	if m.page == pageDash {
 		b.WriteString(m.dashSummary(inner) + "\n")
+	}
+	if m.page == pageWireless && len(m.nearby) > 0 {
+		b.WriteString(sMuted.Render("On this network:") + "\n")
+		for _, l := range m.nearby {
+			b.WriteString(sMuted.Render("  "+truncate(l, inner-2)) + "\n")
+		}
+		b.WriteString("\n")
 	}
 	if m.page == pageMirror && (len(m.mirror.lines) > 0 || m.mirror.err != "") {
 		for _, l := range m.mirror.lines {
@@ -584,7 +644,7 @@ func (m *model) busyView() string {
 
 func (m *model) dashSummary(w int) string {
 	s := m.snap
-	boards := sErr.Render("none on USB")
+	boards := sErr.Render("none on USB or in the air")
 	if len(s.Boards) > 0 {
 		n := 0
 		for _, b := range s.Boards {
@@ -609,8 +669,13 @@ func (m *model) dashSummary(w int) string {
 		}
 	}
 	left := strings.Join([]string{kv("Boards", boards), kv("VeraCrypt", vc)}, "\n")
+	creds := 0
+	for _, p := range s.Passkeys {
+		creds += len(p.Creds)
+	}
+	left += "\n" + kv("Paired (air)", fmt.Sprint(len(s.Pairings)))
 	right := strings.Join([]string{kv("Vaults", fmt.Sprintf("%d, %d open", len(s.Vaults), open)),
-		kv("SSH keys", fmt.Sprint(len(s.Keys)))}, "\n")
+		kv("Slots", fmt.Sprint(len(s.Slots))), kv("SSH keys", fmt.Sprint(len(s.Keys))), kv("Passkeys", fmt.Sprint(creds))}, "\n")
 	colW := max(30, w/2-2)
 	return lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(colW).Render(left), lipgloss.NewStyle().Width(colW).Render(right)) + "\n"
 }
@@ -620,19 +685,41 @@ func (m *model) pageIntro() string {
 	case pageDash:
 		return "Status at a glance and the next steps."
 	case pageBoards:
-		return "espvaults on USB. enter unlock/lock · i details · p change passphrase · u update firmware"
+		return "espvaults on USB, and paired boards over Wi-Fi or Bluetooth. enter unlock/lock · i details · p change passphrase · u update firmware (USB) · R search the air again"
 	case pageVaults:
-		return "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · d remove from list · n new · o open file"
+		return "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · d remove from list · i details · n new · o open file"
+	case pageSlots:
+		return "Passwords and 2FA codes the board types when you press BOOT in a pattern. enter copy · e edit · x delete · a add password · t add 2FA · m import 2FA file"
 	case pageSSH:
-		return "Keys that never leave the board. enter show · c copy · n new"
+		return "Keys that never leave the board. enter show · c copy · r rename · x delete · n new. The agent lets ssh use them."
 	case pageKeyfiles:
-		return "The VeraCrypt keyfiles stored on the unlocked boards."
+		return "VeraCrypt keyfiles on the unlocked boards. r rename · e export · x delete · n new · m import file"
+	case pagePasskeys:
+		return "Passkeys (FIDO2) on your security keys. p PIN · t BOOT press on/off · w blink · R erase all · x delete passkey"
+	case pageWireless:
+		return "Vaults and SSH without a cable. enter read settings · m mode (off, Bluetooth, Wi-Fi) · p pair (USB, press BOOT) · x unpair · N new name"
+	case pageBackup:
+		return "Save a board to a file, or put a backup back: all of it, or the entries you choose."
+	case pageFirmware:
+		return "Install the signed espcrypt firmware over USB (new board, or reinstall keeping the data). i reads the chip. Updates for a running board: Boards, u."
+	case pageSettings:
+		return "Updates, and the espcrypt app's settings (quit the app first: it writes its own back)."
 	case pageMirror:
-		return "Two boards that hold the same data (USB or Wi-Fi). Set up the mirror in the app."
+		return "Two boards that hold the same data. Changes here go into the app's settings: quit the app first, or it writes its own back."
 	case pageLog:
 		return "What happened in this session."
 	}
 	return ""
+}
+
+func via(b boardView) string {
+	switch {
+	case !b.Remote:
+		return ""
+	case b.Port == "Bluetooth":
+		return " (BT)"
+	}
+	return " (Wi-Fi)"
 }
 
 func (m *model) footerView() string {
@@ -643,7 +730,7 @@ func (m *model) footerView() string {
 		}
 		return "\n " + st.Render(icon+truncate(m.toast, m.w-6))
 	}
-	pairs := []string{"↑↓", "move", "→/enter", "open", "←/esc", "back", "q", "quit", "tab", "switch panel", "1-7", "jump", "r", "refresh"}
+	pairs := []string{"↑↓", "move", "→/enter", "open", "←/esc", "back", "q", "quit", "tab", "switch panel", "1-9 0", "jump", "r", "refresh", "R", "search air"}
 	for n := len(pairs); n >= 2; n -= 2 {
 		if h := helpLine(pairs[:n]...); lipgloss.Width(h) <= m.w-2 {
 			return "\n " + h

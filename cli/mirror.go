@@ -234,3 +234,84 @@ func mirrorCmd(sync bool, bs []*board) error {
 	fmt.Println(msg)
 	return nil
 }
+
+// keep copies one side over the other whatever changed: "main" or "backup".
+// Used when both boards changed since the last sync.
+func (s *mirrorState) keep(side string) (string, error) {
+	switch side {
+	case "main":
+		s.side = "main"
+	case "backup":
+		s.side = "backup"
+	default:
+		return "", errors.New("choose main or backup")
+	}
+	return s.sync()
+}
+
+func loadRawSettings() map[string]json.RawMessage {
+	raw := map[string]json.RawMessage{}
+	if b, err := os.ReadFile(settingsPath()); err == nil {
+		_ = json.Unmarshal(b, &raw)
+	}
+	return raw
+}
+
+func currentMirror() mirrorCfg {
+	var c mirrorCfg
+	_ = json.Unmarshal(loadRawSettings()["mirror"], &c)
+	return c
+}
+
+func setMirror(c mirrorCfg) error {
+	if err := os.MkdirAll(filepath.Dir(settingsPath()), 0o700); err != nil {
+		return err
+	}
+	return saveMirror(loadRawSettings(), c)
+}
+
+// boardKey is how the app names a board in its settings.
+func boardKey(st espcrypt.DeviceStatus) string {
+	return strings.ToUpper(strings.TrimSpace(st.Chip)) + ":" + strings.ToUpper(strings.TrimSpace(st.DeviceID))
+}
+
+// startMirror makes backup a copy of main and saves the pair, like the app's
+// Backup & mirror page.
+func startMirror(main, backup *board) (string, error) {
+	if main.st.DeviceID == backup.st.DeviceID {
+		return "", errors.New("choose two different boards")
+	}
+	ms, err := main.dev.Status()
+	if err != nil {
+		return "", err
+	}
+	if !ms.Initialized {
+		return "", errors.New("set a passphrase on the main board first")
+	}
+	bs, err := backup.dev.Status()
+	if err != nil {
+		return "", err
+	}
+	if !bs.StorageReady {
+		if err := backup.dev.InitializeStorage(); err != nil {
+			return "", fmt.Errorf("preparing %s: %w", backup.label(), err)
+		}
+	}
+	data, rev, err := main.dev.ExportContainer()
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w", main.label(), err)
+	}
+	if err := backup.dev.ImportContainer(data, rev); err != nil {
+		return "", fmt.Errorf("writing %s: %w", backup.label(), err)
+	}
+	hash := ""
+	if st, err := backup.dev.Status(); err == nil {
+		hash = st.ContainerHash
+	}
+	c := mirrorCfg{Main: boardKey(ms), Backup: boardKey(bs), Rev: rev, Hash: hash, PasskeysPending: ms.Passkey && bs.Passkey,
+		PasskeyFrom: "main", LastSync: time.Now().Format("2006-01-02 15:04:05")}
+	if err := setMirror(c); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s now mirrors %s", backup.label(), main.label()), nil
+}

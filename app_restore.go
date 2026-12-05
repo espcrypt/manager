@@ -20,12 +20,8 @@ package main
 // cancelled, and wiped then.
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,21 +29,27 @@ import (
 	"sync"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
-	"golang.org/x/crypto/pbkdf2"
 
+	"espcrypt/internal/backup"
 	"espcrypt/internal/espcrypt"
 )
 
+// The file format and its cryptography live in internal/backup, shared with
+// the command line.
 const (
-	containerSalt   = 16
-	containerNonce  = 12
-	containerHeader = containerSalt + containerNonce + 4
-	containerTag    = 16
-	containerRounds = 200_000
-	// The firmware refuses a backup that does not fit three times in its free
-	// memory with 16 KB to spare; a little more is kept free here, as the free
-	// memory moves (Wi-Fi).
-	heapMargin = 20 * 1024
+	containerSalt   = backup.SaltLen
+	containerNonce  = backup.NonceLen
+	containerHeader = backup.HeaderLen
+	containerTag    = backup.TagLen
+)
+
+var (
+	containerKey  = backup.Key
+	openSealed    = backup.Open
+	sealContainer = backup.Seal
+	describeEntry = backup.Describe
+	resealPayload = backup.Reseal
+	kib           = backup.KiB
 )
 
 type BackupOutline struct {
@@ -132,79 +134,6 @@ func (a *App) OpenBackup() (BackupOutline, error) {
 		Passkeys: f.Passkeys != "", Slots: f.SlotCount, FileName: openBackup.name}, nil
 }
 
-func containerKey(pass string, salt []byte) []byte {
-	return pbkdf2.Key([]byte(pass), salt, containerRounds, 32, sha256.New)
-}
-
-func openSealed(sealed, key []byte) ([]byte, error) {
-	n := int(binary.LittleEndian.Uint32(sealed[28:32]))
-	if n == 0 || containerHeader+n+containerTag != len(sealed) {
-		return nil, errors.New("the backup file is damaged")
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	plain, err := gcm.Open(nil, sealed[containerSalt:containerSalt+containerNonce], sealed[containerHeader:], nil)
-	if err != nil {
-		return nil, errors.New("wrong passphrase: use the one that was in use when the backup was made")
-	}
-	return plain, nil
-}
-
-func sealContainer(plain, salt, key []byte) ([]byte, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, containerNonce)
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
-	out := make([]byte, 0, containerHeader+len(plain)+containerTag)
-	out = append(out, salt[:containerSalt]...)
-	out = append(out, nonce...)
-	out = binary.LittleEndian.AppendUint32(out, uint32(len(plain)))
-	return gcm.Seal(out, nonce, plain, nil), nil
-}
-
-func describeEntry(raw json.RawMessage) (kind, label string) {
-	var e struct {
-		Kind    string `json:"kind"`
-		App     string `json:"app"`
-		Label   string `json:"label"`
-		Comment string `json:"comment"`
-		ID      int    `json:"id"`
-	}
-	_ = json.Unmarshal(raw, &e)
-	label = e.Label
-	if label == "" {
-		label = e.Comment
-	}
-	switch {
-	case e.Kind == "ssh":
-		kind = "ssh"
-	case strings.EqualFold(e.App, "TOTP"):
-		kind = "slot"
-	case e.Kind == "" && e.ID > 0:
-		kind = "keyfile"
-	default:
-		kind = "other"
-	}
-	if label == "" {
-		label = fmt.Sprintf("Entry %d", e.ID)
-	}
-	return kind, label
-}
-
 // DecryptBackup opens the backup with its passphrase and lists what is in it.
 func (a *App) DecryptBackup(pass string) ([]BackupEntry, error) {
 	openBackup.Lock()
@@ -249,27 +178,7 @@ func (a *App) GetRestoreBudget(deviceID string) (RestoreBudget, error) {
 	if err != nil {
 		return RestoreBudget{}, err
 	}
-	b := RestoreBudget{Bytes: st.Storage.MaxContainerBytes, MaxEntries: st.Storage.MaxObjects, Passkeys: st.Passkey, Slots: st.TOTP, Chip: st.Chip,
-		HasPass: st.Initialized}
-	if b.Bytes <= 0 {
-		b.Bytes = 96 * 1024
-	}
-	if b.MaxEntries <= 0 {
-		b.MaxEntries = 16
-	}
-	if st.HeapFree > 0 {
-		// The memory the board has free now also holds what is on it now
-		// while it is unlocked; that goes when the backup replaces it.
-		free := st.HeapFree
-		if st.Unlocked {
-			free += st.Storage.ContainerBytes
-		}
-		if mem := (free - heapMargin) / 3; mem < b.Bytes {
-			b.Bytes = max(mem, 0)
-			b.Reason = "memory"
-		}
-	}
-	return b, nil
+	return RestoreBudget(backup.BudgetFor(st)), nil
 }
 
 type RestoreChoice struct {
@@ -280,40 +189,6 @@ type RestoreChoice struct {
 	// TargetPass: the espvault's own passphrase, or the new one for an
 	// espvault that has none yet. The backup's passphrase stays with the backup.
 	TargetPass string `json:"targetPass"`
-}
-
-// Passkeys and slots in a backup: a nonce and AES-256-GCM with the container
-// key, and the AAD that says which it is.
-func resealPayload(wrapped string, aad string, from, to []byte) (string, error) {
-	raw, err := base64.StdEncoding.DecodeString(wrapped)
-	if err != nil || len(raw) < containerNonce+containerTag {
-		return "", errors.New("the backup file is damaged")
-	}
-	gcmOf := func(key []byte) (cipher.AEAD, error) {
-		block, err := aes.NewCipher(key)
-		if err != nil {
-			return nil, err
-		}
-		return cipher.NewGCM(block)
-	}
-	src, err := gcmOf(from)
-	if err != nil {
-		return "", err
-	}
-	plain, err := src.Open(nil, raw[:containerNonce], raw[containerNonce:], []byte(aad))
-	if err != nil {
-		return "", errors.New("the passkeys or slots in the backup do not open with its passphrase")
-	}
-	defer wipe(plain)
-	dst, err := gcmOf(to)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, containerNonce)
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(dst.Seal(nonce, nonce, plain, []byte(aad))), nil
 }
 
 // The key the espvault's own passphrase gives, and the salt to seal with. An
@@ -458,5 +333,3 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 	runtime.EventsEmit(a.ctx, "device:changed", true)
 	return msg, nil
 }
-
-func kib(n int) string { return fmt.Sprintf("%.1f KB", float64(n)/1024) }

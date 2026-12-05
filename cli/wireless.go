@@ -120,6 +120,15 @@ func matches(id, sel string) bool {
 }
 
 func dialWiFi(p pairing, host string, names ...string) (*board, error) {
+	b, err := connectWiFi(p, host, names...)
+	if err == nil {
+		extra = append(extra, b)
+	}
+	return b, err
+}
+
+// connectWiFi reaches a paired board over Wi-Fi; the caller closes it.
+func connectWiFi(p pairing, host string, names ...string) (*board, error) {
 	d := &espcrypt.Device{Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: host}}
 	st, err := d.Status()
 	if err != nil {
@@ -135,9 +144,7 @@ func dialWiFi(p pairing, host string, names ...string) (*board, error) {
 	if len(names) > 0 && names[0] != "" {
 		label += " (" + names[0] + ")"
 	}
-	b := &board{port: label, dev: d, st: st}
-	extra = append(extra, b)
-	return b, nil
+	return &board{port: label, dev: d, st: st}, nil
 }
 
 // wirelessBoards reaches the paired boards that are not on USB. With --host

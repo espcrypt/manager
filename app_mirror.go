@@ -1,16 +1,14 @@
 package main
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"espcrypt/internal/backup"
 	"espcrypt/internal/espcrypt"
 )
 
@@ -416,65 +414,18 @@ func (a *App) ResolveMirrorConflict(keep string) error {
 	return nil
 }
 
-type backupFile struct {
-	Format     string `json:"format"`
-	Version    int    `json:"version"`
-	Chip       string `json:"chip"`
-	DeviceID   string `json:"deviceId"`
-	Created    string `json:"created"`
-	Rev        uint32 `json:"rev"`
-	Container  string `json:"container"`
-	Passkeys   string `json:"passkeys,omitempty"`
-	PasskeyRev uint32 `json:"passkeyRev,omitempty"`
-	// Slots, sealed by the espvault with the container key (not readable here).
-	Slots     string `json:"slots,omitempty"`
-	SlotCount int    `json:"slotCount,omitempty"`
-}
+// The backup file lives in internal/backup, shared with the command line.
+type backupFile = backup.File
 
 func (a *App) BackupToFile(deviceID string) (string, error) {
 	e := a.vaultEntry(deviceID)
 	if e == nil {
 		return "", errors.New("connect the espvault you want to back up")
 	}
-	st, err := e.Device.Status()
+	b, name, note, err := backup.Make(e.Device)
 	if err != nil {
 		return "", err
 	}
-	data, rev, err := e.Device.ExportContainer()
-	if err != nil {
-		return "", err
-	}
-	f := backupFile{Format: "espcrypt-backup", Version: 1, Chip: st.Chip, DeviceID: st.DeviceID,
-		Created: time.Now().Format(time.RFC3339), Rev: rev, Container: base64.StdEncoding.EncodeToString(data)}
-	note := ""
-	if st.Passkey {
-		if st.Unlocked {
-			f.Passkeys, f.PasskeyRev, err = e.Device.ExportPasskeys()
-			if err != nil {
-				return "", err
-			}
-		} else {
-			note = " (without passkeys: unlock the ESP32 to include them)"
-		}
-	}
-	if st.TOTP {
-		switch {
-		case !st.Unlocked:
-			note += " (without slots: unlock the espvault to include them)"
-		default:
-			slots, n, err := e.Device.ExportSlots()
-			switch {
-			case err != nil && strings.Contains(err.Error(), "unknown command"):
-				note += " (without slots: update the firmware to include them)"
-			case err != nil:
-				return "", err
-			case n > 0:
-				f.Slots, f.SlotCount = slots, n
-			}
-		}
-	}
-	b, _ := json.MarshalIndent(f, "", "  ")
-	name := "espcrypt-backup-" + strings.ToLower(strings.ReplaceAll(st.Chip, "-", "")) + "-" + time.Now().Format("2006-01-02") + ".espcrypt"
 	path, err := a.saveFile("Save espvault backup", name, b, runtime.FileFilter{DisplayName: "espvault backup (*.espcrypt)", Pattern: "*.espcrypt"})
 	if err != nil {
 		return "", err
@@ -496,13 +447,9 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var f backupFile
-	if json.Unmarshal(raw, &f) != nil || f.Format != "espcrypt-backup" || f.Container == "" {
-		return "", errors.New("this is not an espvault backup file")
-	}
-	data, err := base64.StdEncoding.DecodeString(f.Container)
+	f, data, err := backup.Parse(raw)
 	if err != nil {
-		return "", errors.New("the backup file is damaged")
+		return "", err
 	}
 	st, err := e.Device.Status()
 	if err != nil {
