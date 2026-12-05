@@ -43,7 +43,9 @@ func loadSettings() (map[string]json.RawMessage, mirrorCfg, map[string]pairing, 
 		return nil, c, nil, err
 	}
 	_ = json.Unmarshal(raw["mirror"], &c)
-	_ = json.Unmarshal(raw["wireless"], &pairs)
+	for id, p := range knownPairings() {
+		pairs[id] = p.pairing
+	}
 	if c.Main == "" || c.Backup == "" {
 		return nil, c, nil, errors.New("no mirror set up: start one on the app's Backup & mirror page")
 	}
@@ -85,13 +87,15 @@ func reach(name, id string, bs []*board, pairs map[string]pairing) (*mirrorSide,
 	if !ok {
 		return nil, fmt.Errorf("the %s board (%s) is not on USB and this computer is not paired with it", name, serial)
 	}
-	d := &espcrypt.Device{Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: p.LastIP}}
-	st, err := d.Status()
+	host := p.LastIP
+	if wifiHost != "" {
+		host = wifiHost
+	}
+	wb, err := dialWiFi(p, host)
 	if err != nil {
-		d.Close()
 		return nil, fmt.Errorf("the %s board (%s) is not on USB or reachable over Wi-Fi: %w", name, serial, err)
 	}
-	return &mirrorSide{name: name, dev: d, via: "Wi-Fi " + d.Link.Address(), st: st}, nil
+	return &mirrorSide{name: name, dev: wb.dev, via: wb.port, st: wb.st}, nil
 }
 
 // mirrorState is both boards of the mirror, reached over USB or Wi-Fi, and

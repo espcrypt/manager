@@ -24,7 +24,7 @@ const usage = `espcrypt - espcrypt from the command line
 
 Usage:
   espcrypt                        open the interactive terminal UI
-  espcrypt status                 boards on USB: chip, lock state, storage, firmware
+  espcrypt status                 boards on USB and paired boards on Wi-Fi
   espcrypt unlock [board]         unlock a board (asks for the passphrase)
   espcrypt lock [board]           lock a board
   espcrypt keyfiles [board]       list the VeraCrypt keyfiles on a board
@@ -36,11 +36,23 @@ Usage:
   espcrypt mirror                 the two mirrored boards (USB or Wi-Fi) and whether they match
   espcrypt sync                   copy the newer side of the mirror to the other (USB or Wi-Fi)
   espcrypt update <image> [board] install a signed OTA firmware image over USB
+  espcrypt pair [board]           pair this computer with a board on USB (press BOOT),
+                                  so the commands above also reach it over Wi-Fi
+  espcrypt paired                 the boards this computer is paired with
+  espcrypt scan                   every board on this Wi-Fi network: ID, address, name
+  espcrypt unpair [board]         remove a pairing made by the command line
   espcrypt version
 
 [board] is a serial number suffix (for example 46D98C) or a port; without it
-the only connected board is used. The passphrase can also come from the
-ESPCRYPT_PASSPHRASE environment variable.`
+the only connected board is used. A paired board that is not on USB is found
+on the local network by itself, or at its last address.
+
+  --host <board>                  use this board over Wi-Fi, even when it is on USB:
+                                  an IPv4 address, its name espcrypt-<id>.local, or
+                                  its ID or the end of it, e.g. --host 6A34
+                                  (also ESPCRYPT_HOST)
+
+The passphrase can also come from the ESPCRYPT_PASSPHRASE environment variable.`
 
 type board struct {
 	port string
@@ -76,20 +88,18 @@ func boards() ([]*board, error) {
 			d.Close()
 		}
 	}
-	if len(out) == 0 && len(busy) > 0 && os.Getenv("ESPCRYPT_ALLOW_NO_USB") == "" {
-		return nil, errors.New("the boards are in use by espcrypt: close the app, or do this in the app")
-	}
+	usbBusy = len(out) == 0 && len(busy) > 0
 	sort.Slice(out, func(i, j int) bool { return out[i].st.DeviceID < out[j].st.DeviceID })
 	return out, nil
 }
 
 func closeAll(bs []*board) {
-	for _, b := range bs {
+	for _, b := range append(bs, extra...) {
 		b.dev.Close()
 	}
 }
 
-func pick(bs []*board, sel string) (*board, error) {
+func pickFrom(bs []*board, sel string) (*board, error) {
 	if len(bs) == 0 {
 		return nil, errors.New("no espvault on USB")
 	}
@@ -158,7 +168,11 @@ func main() {
 		}
 		return
 	}
-	if err := run(os.Args[1], os.Args[2:]); err != nil {
+	args := takeHostFlag(os.Args[1:])
+	if len(args) == 0 {
+		args = []string{"status"}
+	}
+	if err := run(args[0], args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
@@ -181,6 +195,10 @@ func run(cmd string, a []string) error {
 		return nil
 	case "vaults":
 		return listVaults()
+	case "paired":
+		return pairedCmd()
+	case "scan":
+		return scanCmd()
 	}
 	bs, err := boards()
 	if err != nil {
@@ -189,13 +207,31 @@ func run(cmd string, a []string) error {
 	defer closeAll(bs)
 	switch cmd {
 	case "status":
-		if len(bs) == 0 {
-			fmt.Println("No espvault on USB.")
+		all := bs
+		if wifiHost == "" {
+			ws, err := wirelessBoards(bs, "")
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Wi-Fi:", err)
+			}
+			all = append(append([]*board{}, bs...), ws...)
+		} else {
+			b, err := pick(bs, "")
+			if err != nil {
+				return err
+			}
+			all = []*board{b}
+		}
+		if len(all) == 0 {
+			if usbBusy {
+				fmt.Println("The boards on USB are in use by the app, and no paired board answers over Wi-Fi.")
+			} else {
+				fmt.Println("No espvault on USB or over Wi-Fi.")
+			}
 			return nil
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(w, "BOARD\tCHIP\tSTATE\tSTORAGE\tFIRMWARE\tPORT")
-		for _, b := range bs {
+		fmt.Fprintln(w, "BOARD\tCHIP\tSTATE\tSTORAGE\tFIRMWARE\tCONNECTION")
+		for _, b := range all {
 			state := "locked"
 			if !b.st.Initialized {
 				state = "no passphrase"
@@ -245,7 +281,7 @@ func run(cmd string, a []string) error {
 		if err != nil {
 			return err
 		}
-		b, err := pick(bs, arg(a, 1))
+		b, err := pickUSB(bs, arg(a, 1))
 		if err != nil {
 			return err
 		}
@@ -324,6 +360,10 @@ func run(cmd string, a []string) error {
 		return nil
 	case "open", "close":
 		return openClose(cmd, a, bs)
+	case "pair":
+		return pairCmd(bs, arg(a, 0))
+	case "unpair":
+		return unpairCmd(bs, arg(a, 0))
 	case "mirror":
 		return mirrorCmd(false, bs)
 	case "sync":
@@ -410,6 +450,12 @@ func openClose(cmd string, a []string, bs []*board) error {
 	if err != nil {
 		return err
 	}
+	if wifiHost != "" || !vaultBoardOnUSB(bs, v.DeviceSerial) {
+		if ws, _ := wirelessBoards(bs, serialOf(v.DeviceSerial)); len(ws) > 0 {
+			bs = append(append([]*board{}, bs...), ws...)
+			m = manager(bs)
+		}
+	}
 	for _, b := range bs {
 		if strings.HasSuffix(v.DeviceSerial, b.st.DeviceID) || strings.Contains(v.DeviceSerial, b.st.DeviceID) {
 			if err := ensureUnlocked(b); err != nil {
@@ -429,4 +475,13 @@ func openClose(cmd string, a []string, bs []*board) error {
 	}
 	fmt.Println(view.Name, "open at", view.MountPoint)
 	return nil
+}
+
+func vaultBoardOnUSB(bs []*board, serial string) bool {
+	for _, b := range bs {
+		if strings.Contains(serial, b.st.DeviceID) {
+			return true
+		}
+	}
+	return false
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,6 +20,7 @@ type WiFiBoard struct {
 	Chip string `json:"chip"`
 	Port int    `json:"port"`
 	IP   string `json:"ip"`
+	Host string `json:"host,omitempty"`
 }
 
 func broadcastAddrs() []net.IP {
@@ -48,13 +50,62 @@ func broadcastAddrs() []net.IP {
 	return out
 }
 
+// DiscoverWiFi finds the boards on the local network two ways at once: the
+// UDP broadcast every firmware answers, and mDNS (newer firmware), which
+// also gets through networks that drop broadcasts.
 func DiscoverWiFi(timeout time.Duration) ([]WiFiBoard, error) {
+	viaMDNS := make(chan []WiFiBoard, 1)
+	go func() { viaMDNS <- BrowseMDNS(timeout) }()
+	boards, err := askWiFi(broadcastAddrs(), timeout)
+	seen := map[string]int{}
+	for i, b := range boards {
+		seen[b.ID] = i
+	}
+	for _, b := range <-viaMDNS {
+		if i, ok := seen[b.ID]; ok {
+			if boards[i].Host == "" {
+				boards[i].Host = b.Host
+			}
+			continue
+		}
+		seen[b.ID] = len(boards)
+		boards = append(boards, b)
+	}
+	if len(boards) > 0 {
+		return boards, nil
+	}
+	return boards, err
+}
+
+// ProbeWiFi asks one address (an IPv4 address or a name the system resolves,
+// such as name.local) which espvault answers there.
+func ProbeWiFi(host string, timeout time.Duration) (WiFiBoard, error) {
+	if net.ParseIP(host) == nil && strings.HasSuffix(strings.ToLower(strings.TrimSuffix(host, ".")), ".local") {
+		if ip, err := ResolveMDNS(host, timeout); err == nil {
+			host = ip
+		}
+	}
+	addr, err := net.ResolveUDPAddr("udp4", net.JoinHostPort(host, strconv.Itoa(wifiPort)))
+	if err != nil {
+		return WiFiBoard{}, fmt.Errorf("cannot find %s: %w", host, err)
+	}
+	boards, err := askWiFi([]net.IP{addr.IP}, timeout)
+	if err != nil {
+		return WiFiBoard{}, err
+	}
+	if len(boards) == 0 {
+		return WiFiBoard{}, fmt.Errorf("no espvault answers at %s (is Wi-Fi on for the board?)", host)
+	}
+	return boards[0], nil
+}
+
+func askWiFi(targets []net.IP, timeout time.Duration) ([]WiFiBoard, error) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	for _, b := range broadcastAddrs() {
+	for _, b := range targets {
 		for _, q := range []string{"ESPCRYPT?\n", "ESPVAULT?\n"} {
 			_, _ = conn.WriteToUDP([]byte(q), &net.UDPAddr{IP: b, Port: wifiPort})
 		}
