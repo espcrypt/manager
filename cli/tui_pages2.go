@@ -810,10 +810,8 @@ func (m *model) wirelessRows() []row {
 		}},
 		row{label: "Scan the network", detail: "every board that answers on this Wi-Fi network, paired or not", style: sAccent, enter: (*model).scanNetwork},
 		row{label: "Search again", detail: "look for the paired boards over the air now", style: sAccent, enter: func(m *model) tea.Cmd {
-			m.s.mu.Lock()
-			m.s.forceRemote = true
-			m.s.mu.Unlock()
 			return m.start("Looking for boards…", func() tea.Msg {
+				m.s.reachNow()
 				snap := m.s.snapshot(true)
 				return doneMsg{OK: fmt.Sprintf("%d board(s) connected", len(snap.Boards)),
 					After: func(m *model) tea.Cmd { m.snap, m.loaded = snap, true; return nil }}
