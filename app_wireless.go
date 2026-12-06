@@ -367,6 +367,21 @@ func (a *App) remoteOnce(failures map[string]int) {
 
 	var wifiBoards []espcrypt.WiFiBoard
 	scanned := false
+	// Which boards advertise over Bluetooth, from one scan when it is needed.
+	// The "ble" flag of a pairing is only set while the board is on USB, and
+	// pairings made before it existed lack it, so a scan decides as well.
+	var nearby map[string]bool
+	bleNearby := func(id string) bool {
+		if nearby == nil {
+			nearby = map[string]bool{}
+			if list, err := espcrypt.DiscoverBLE(3 * time.Second); err == nil {
+				for _, b := range list {
+					nearby[strings.ToUpper(b.ID)] = true
+				}
+			}
+		}
+		return nearby[strings.ToUpper(id)]
+	}
 	for _, p := range pairings {
 
 		if a.entryByDeviceID(p.DeviceID) != nil {
@@ -382,7 +397,7 @@ func (a *App) remoteOnce(failures map[string]int) {
 				dev = &espcrypt.Device{Port: remotePrefixWiFi + b.IP, Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: b.IP}}
 			}
 		}
-		if dev == nil && p.BLE && time.Since(bleTried[p.DeviceID]) > bleRetryInterval {
+		if dev == nil && time.Since(bleTried[p.DeviceID]) > bleRetryInterval && (p.BLE || bleNearby(p.DeviceID)) {
 			bleTried[p.DeviceID] = time.Now()
 			dev = &espcrypt.Device{Port: remotePrefixBLE + strings.ToUpper(p.DeviceID), Link: &espcrypt.BLEDialer{Pairing: p.Pairing}}
 		}
