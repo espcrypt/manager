@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	espbackup "espcrypt/internal/backup"
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/vault"
 )
@@ -22,6 +23,9 @@ type mirrorCfg struct {
 	PasskeysPending bool   `json:"passkeysPending"`
 	PasskeyFrom     string `json:"passkeyFrom"`
 	LastSync        string `json:"lastSync"`
+	// Conflict: set by the app or here when a sync would remove data only
+	// one board holds; it waits for a choice in the app.
+	Conflict string `json:"conflict,omitempty"`
 }
 
 type pairing struct {
@@ -183,7 +187,20 @@ func (s *mirrorState) sync() (string, error) {
 	case "both":
 		return "", errors.New("both boards changed since the last sync: choose which one to keep in the app (nothing was overwritten)")
 	}
+	if s.cfg.Conflict != "" {
+		return "", errors.New(s.cfg.Conflict + " Choose which one to keep in the app (nothing was overwritten).")
+	}
 	src, dst := s.direction()
+	// Never remove on its own what only the other board holds, and keep a
+	// copy of what is replaced.
+	if only := espbackup.OnlyOn(dst.dev, src.dev); len(only) > 0 {
+		s.cfg.Conflict = fmt.Sprintf("%s holds %s that %s does not.", dst.name, strings.Join(only, ", "), src.name)
+		_ = saveMirror(s.raw, s.cfg)
+		return "", errors.New(s.cfg.Conflict + " Choose which one to keep in the app (nothing was overwritten).")
+	}
+	if _, err := espbackup.SaveBeforeSync(dst.dev, espbackup.SafetyDir(vault.ConfigDir())); err != nil {
+		return "", fmt.Errorf("could not keep a copy of %s before syncing, so nothing was changed: %w", dst.name, err)
+	}
 	start := time.Now()
 	data, rev, err := src.dev.ExportContainer()
 	if err != nil {
@@ -296,6 +313,9 @@ func startMirror(main, backup *board) (string, error) {
 		if err := backup.dev.InitializeStorage(); err != nil {
 			return "", fmt.Errorf("preparing %s: %w", backup.label(), err)
 		}
+	}
+	if _, err := espbackup.SaveBeforeSync(backup.dev, espbackup.SafetyDir(vault.ConfigDir())); err != nil {
+		return "", fmt.Errorf("could not keep a copy of %s first, so nothing was changed: %w", backup.label(), err)
 	}
 	data, rev, err := main.dev.ExportContainer()
 	if err != nil {

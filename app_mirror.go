@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +25,10 @@ type MirrorConfig struct {
 	PasskeysPending bool   `json:"passkeysPending"`
 	PasskeyFrom     string `json:"passkeyFrom"`
 	LastSync        string `json:"lastSync"`
+
+	// Conflict: an automatic sync would have removed data that only one
+	// board holds; it waits for the user to choose which board to keep.
+	Conflict string `json:"conflict,omitempty"`
 }
 
 type MirrorBoard struct {
@@ -164,6 +169,8 @@ func (a *App) GetMirrorStatus() MirrorStatus {
 			missing = "the main ESP32"
 		}
 		s.Message = "Connect " + missing + " by USB or Wi-Fi. Mirror sync runs while both boards are reachable."
+	case c.Conflict != "":
+		s.State, s.Message = "conflict", c.Conflict+" Choose which one to keep; the other is saved as a backup on this computer first."
 	case containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash) == "both":
 		s.State, s.Message = "conflict", "Both ESP32s changed since the last sync. Choose which one to keep."
 	case containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash) != "":
@@ -184,6 +191,13 @@ func (a *App) GetMirrorStatus() MirrorStatus {
 }
 
 func (a *App) copyContainer(src, dst *vaultDeviceConnection, closeVaults bool) (uint32, error) {
+	saved, err := backup.SaveBeforeSync(dst.Device, backup.SafetyDir(configDir()))
+	if err != nil {
+		return 0, fmt.Errorf("could not keep a copy of %s before syncing, so nothing was changed: %w", dst.Info.Label, err)
+	}
+	if saved != "" {
+		a.logf("info", "[Mirror] Saved %s's data before the sync: %s", dst.Info.Label, saved)
+	}
 	data, rev, err := src.Device.ExportContainer()
 	if err != nil {
 		return 0, fmt.Errorf("reading %s: %w", src.Info.Label, err)
@@ -254,6 +268,9 @@ func (a *App) mirrorTick() {
 	changed := false
 
 	side := containerSide(c, ms.Rev, bs.Rev, ms.ContainerHash, bs.ContainerHash)
+	if c.Conflict != "" {
+		side = ""
+	}
 	if side == "" && ms.ContainerHash != "" && c.Hash != ms.ContainerHash {
 		c.Hash, c.Rev = ms.ContainerHash, ms.Rev
 		changed = true
@@ -268,6 +285,15 @@ func (a *App) mirrorTick() {
 		}
 		if src == nil {
 			a.setMirrorError(nil)
+			return
+		}
+		// Never remove on its own what only the other board holds: a keyfile
+		// made there is the only copy, and a vault without it is lost.
+		if only := backup.OnlyOn(dst.Device, src.Device); len(only) > 0 {
+			c.Conflict = fmt.Sprintf("%s holds %s that %s does not.", dst.Info.Label, strings.Join(only, ", "), src.Info.Label)
+			a.logf("warn", "[Mirror] Not syncing: %s", c.Conflict)
+			a.setMirrorConfig(c)
+			runtime.EventsEmit(a.ctx, "devices:changed", nil)
 			return
 		}
 		rev, err := a.copyContainer(src, dst, false)
@@ -410,6 +436,7 @@ func (a *App) ResolveMirrorConflict(keep string) error {
 		c.PasskeysPending, c.PasskeyFrom = true, keep
 	}
 	c.LastSync = time.Now().Format("2006-01-02 15:04:05")
+	c.Conflict = ""
 	a.setMirrorConfig(c)
 	return nil
 }

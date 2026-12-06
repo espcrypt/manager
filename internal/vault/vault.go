@@ -382,18 +382,14 @@ func ChipLabel(serial string) string {
 	return chip + " · " + id
 }
 
-func (m *Manager) deviceBySerial(serial string) KeyStore {
+// ownDevice is the connected board with exactly this serial (not a partner).
+func (m *Manager) ownDevice(serial string) KeyStore {
 	if serial == "" {
 		return nil
 	}
 	if m.Devices != nil {
 		for _, d := range m.Devices() {
 			if d != nil && deviceHasSerial(d, serial) {
-				return d
-			}
-		}
-		for _, d := range m.Devices() {
-			if d != nil && m.matches(d, serial) {
 				return d
 			}
 		}
@@ -408,8 +404,17 @@ func (m *Manager) deviceBySerial(serial string) KeyStore {
 // board it was made on when that one is connected and unlocked, otherwise
 // the active one (a mirror holds the same keyfile).
 func (m *Manager) keyDevice(v Vault) (KeyStore, error) {
-	if d := m.deviceBySerial(v.DeviceSerial); d != nil && d.PinVerified() {
-		return d, nil
+	// The vault's own board, when it is connected: unlocked it is the one to
+	// read; locked, ask for its passphrase rather than trusting that a mirror
+	// partner holds the same keyfile under the same number (it need not).
+	if own := m.ownDevice(v.DeviceSerial); own != nil {
+		if own.PinVerified() {
+			return own, nil
+		}
+		if d, err := m.device(); err == nil && deviceHasSerial(d, v.DeviceSerial) {
+			return nil, errors.New(ErrVaultLocked + ": unlock your espvault with its passphrase")
+		}
+		return nil, fmt.Errorf("%s[%s]: %q uses the keyfile on %s; unlock that espvault", ErrDeviceLocked, v.DeviceSerial, v.Name, ChipLabel(v.DeviceSerial))
 	}
 	d, err := m.unlockedDevice()
 	if err != nil {
@@ -426,11 +431,56 @@ func (m *Manager) readKeyfiles(v Vault) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	kf, err := d.ReadDataObject(byte(v.KeyfileID))
+	id, err := m.keyfileIDOn(d, v)
+	if err != nil {
+		return nil, err
+	}
+	kf, err := d.ReadDataObject(byte(id))
 	if err != nil {
 		return nil, fmt.Errorf("the keyfile for this vault is not on this espvault: %w", err)
 	}
+	m.log("info", "[Vault] %q: keyfile %d read from %s", v.Name, id, ChipLabel(d.Serial()))
 	return [][]byte{kf}, nil
+}
+
+// keyfileIDOn finds the vault's keyfile on d. On the vault's own board that
+// is its id. On another board (a mirror partner) the same id can hold another
+// keyfile when the two were not in sync, and VeraCrypt then only says "wrong
+// keyfile": check the label the keyfile was made with ("Vault: <name>") and
+// look it up by that when the id holds another vault's keyfile.
+func (m *Manager) keyfileIDOn(d KeyStore, v Vault) (int, error) {
+	// On its own board too: a mirror sync can have put another keyfile under
+	// this number.
+	objs, err := d.ListDataObjects()
+	if err != nil {
+		return v.KeyfileID, nil
+	}
+	want := "Vault: " + v.Name
+	var atID *espcrypt.DataObject
+	for _, o := range objs {
+		if o != nil && o.ID == v.KeyfileID {
+			atID = o
+		}
+	}
+	if atID != nil && (atID.Label == want || !strings.HasPrefix(atID.Label, "Vault: ")) {
+		return v.KeyfileID, nil
+	}
+	for _, o := range objs {
+		if o != nil && o.Label == want {
+			m.log("info", "[Vault] %q: keyfile %d on %s (it is keyfile %d on %s)", v.Name, o.ID, ChipLabel(d.Serial()), v.KeyfileID, ChipLabel(v.DeviceSerial))
+			return o.ID, nil
+		}
+	}
+	held := "nothing"
+	if atID != nil {
+		held = fmt.Sprintf("%q", atID.Label)
+	}
+	if v.DeviceSerial == "" || deviceHasSerial(d, v.DeviceSerial) {
+		return 0, fmt.Errorf("the keyfile of %q is no longer on %s: keyfile %d there is %s, and no keyfile is named %q (a mirror sync may have replaced it; check Backup & sync for a copy from before)",
+			v.Name, ChipLabel(d.Serial()), v.KeyfileID, held, want)
+	}
+	return 0, fmt.Errorf("%s: the keyfile of %q is not on %s (keyfile %d there is %s; the two boards are not in sync); connect %s",
+		ErrDeviceMismatch, v.Name, ChipLabel(d.Serial()), v.KeyfileID, held, ChipLabel(v.DeviceSerial))
 }
 
 func (m *Manager) LockForDevice(ctx context.Context, serial string) (int, error) {

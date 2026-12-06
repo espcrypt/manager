@@ -413,6 +413,7 @@ export namespace main {
 	    passkeysPending: boolean;
 	    passkeyFrom: string;
 	    lastSync: string;
+	    conflict?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new MirrorConfig(source);
@@ -428,6 +429,7 @@ export namespace main {
 	        this.passkeysPending = source["passkeysPending"];
 	        this.passkeyFrom = source["passkeyFrom"];
 	        this.lastSync = source["lastSync"];
+	        this.conflict = source["conflict"];
 	    }
 	}
 	export class MirrorStatus {
