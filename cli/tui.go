@@ -246,6 +246,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.unlockBoard(msg.board, nil)
 		}
 		return m, nil
+	case remoteFound:
+		return m, refreshCmd(m.s, true)
 	case tea.KeyMsg:
 		return m, m.key(msg)
 	}
