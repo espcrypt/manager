@@ -32,6 +32,9 @@ var extra []*board
 type cliStore struct {
 	Pairings map[string]pairing `json:"pairings"`
 	Hosts    map[string]string  `json:"hosts"`
+	// BLE: the TUI also looks for paired boards over Bluetooth (on unless
+	// turned off).
+	BLE *bool `json:"ble,omitempty"`
 }
 
 func cliStorePath() string { return filepath.Join(vault.ConfigDir(), "cli.json") }
