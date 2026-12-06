@@ -19,6 +19,7 @@ import (
 func runTUI() error {
 	s := newSession()
 	defer s.close()
+	s.startReach()
 	program = tea.NewProgram(newModel(s), tea.WithAltScreen())
 	_, err := program.Run()
 	return err
