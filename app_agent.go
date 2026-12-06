@@ -32,13 +32,11 @@ type SSHKeyView struct {
 
 	DeviceID    string `json:"deviceId"`
 	DeviceLabel string `json:"deviceLabel"`
-	Second      bool   `json:"second"`
 }
 
 type sshKeyOn struct {
-	entry  *vaultDeviceConnection
-	key    espcrypt.SSHKey
-	second bool
+	entry *vaultDeviceConnection
+	key   espcrypt.SSHKey
 }
 
 type cachedSSHKey struct {
@@ -101,15 +99,6 @@ func (a *App) sshKeys() ([]sshKeyOn, error) {
 	for _, k := range keys {
 		out = append(out, sshKeyOn{entry: entry, key: k})
 	}
-	if a.twoKeyMode() {
-		if second := a.secondVault(); second != nil {
-			if keys, err := a.deviceSSHKeys(second); err == nil {
-				for _, k := range keys {
-					out = append(out, sshKeyOn{entry: second, key: k, second: true})
-				}
-			}
-		}
-	}
 	return out, nil
 }
 
@@ -139,12 +128,7 @@ func (a *App) deviceSSHKeys(entry *vaultDeviceConnection) ([]espcrypt.SSHKey, er
 	return keys, nil
 }
 
-func keyComment(k sshKeyOn) string {
-	if k.second {
-		return strings.TrimSuffix(sshComment(k.key.Label), "@espcrypt") + "@espcrypt-2"
-	}
-	return sshComment(k.key.Label)
-}
+func keyComment(k sshKeyOn) string { return sshComment(k.key.Label) }
 
 type agentBackend struct{ a *App }
 
@@ -196,16 +180,6 @@ func (b agentBackend) Approve(comment string, pub ssh.PublicKey) error {
 	}
 	if err := a.waitUnlocked(entry, comment, true); err != nil {
 		return err
-	}
-	if a.twoKeyMode() {
-		second := a.secondVault()
-		if second == nil {
-			a.logf("warn", "SSH signature with %s refused: 2-ESP mode needs a second espvault connected", comment)
-			return errors.New("2-ESP mode: connect the second espvault")
-		}
-		if err := a.waitUnlocked(second, comment, false); err != nil {
-			return err
-		}
 	}
 	if a.GetSettings().ConfirmSign {
 		a.ShowWindow("")
@@ -268,7 +242,7 @@ func (a *App) SetSSHConfig(enable bool) error {
 }
 
 func sshView(k sshKeyOn) SSHKeyView {
-	v := SSHKeyView{ID: k.key.ID, Label: k.key.Label, Type: "ECDSA P-256", DeviceID: k.entry.Info.ID, DeviceLabel: k.entry.Info.Label, Second: k.second}
+	v := SSHKeyView{ID: k.key.ID, Label: k.key.Label, Type: "ECDSA P-256", DeviceID: k.entry.Info.ID, DeviceLabel: k.entry.Info.Label}
 	if line, fp, err := sshagent.AuthorizedKey(k.key.Public, keyComment(k)); err == nil {
 		v.Authorized, v.Fingerprint = line, fp
 	}
@@ -316,15 +290,6 @@ func (a *App) GenerateSSHKey(label string) (SSHKeyView, error) {
 		return SSHKeyView{}, err
 	}
 
-	var second *vaultDeviceConnection
-	if a.twoKeyMode() {
-		if st, err := entry.Device.Status(); err != nil || !st.Unlocked {
-			return SSHKeyView{}, errors.New("VAULT_LOCKED: unlock your espvault with its passphrase")
-		}
-		if second, err = a.requireSecondVault(); err != nil {
-			return SSHKeyView{}, err
-		}
-	}
 	k, err := entry.Device.GenerateSSHKey(label)
 	if err != nil {
 		a.logf("error", "SSH key generation failed: %v", err)
@@ -332,16 +297,6 @@ func (a *App) GenerateSSHKey(label string) (SSHKeyView, error) {
 	}
 	a.refreshSSHCache(entry)
 	a.logf("info", "SSH key %q generated on %s", label, entry.Info.Label)
-	if second != nil {
-		if _, err := second.Device.GenerateSSHKey(label); err != nil {
-			_ = entry.Device.DeleteDataObject(byte(k.ID))
-			a.refreshSSHCache(entry)
-			a.logf("error", "SSH key generation on %s failed: %v", second.Info.Label, err)
-			return SSHKeyView{}, fmt.Errorf("generating the second key on %s failed: %w", second.Info.Label, err)
-		}
-		a.refreshSSHCache(second)
-		a.logf("info", "SSH key %q generated on %s (2-ESP pair)", label, second.Info.Label)
-	}
 	return sshView(sshKeyOn{entry: entry, key: k}), nil
 }
 

@@ -435,7 +435,7 @@ func (m *model) keyfileRows() []row {
 		kf := kf
 		var used []string
 		for _, v := range m.snap.Vaults {
-			if (v.KeyfileFID != "" && v.KeyfileFID == kf.Obj.FID) || (v.SecondKeyfileFID != "" && v.SecondKeyfileFID == kf.Obj.FID) {
+			if v.KeyfileFID != "" && v.KeyfileFID == kf.Obj.FID {
 				used = append(used, v.Name)
 			}
 		}

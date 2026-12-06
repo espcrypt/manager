@@ -77,6 +77,8 @@ export function GetUnlocking():Promise<Array<string>>;
 
 export function GetWireless(arg1:string):Promise<main.WirelessInfo>;
 
+export function GetWirelessSearch():Promise<main.WirelessSearch>;
+
 export function ImportKeyfile(arg1:string):Promise<number>;
 
 export function InitializeVaultStorage():Promise<void>;
@@ -151,15 +153,11 @@ export function SelectTOTPImportFile():Promise<Array<main.TOTPImportItem>>;
 
 export function SetActiveVaultDevice(arg1:string):Promise<void>;
 
-export function SetKeyMode(arg1:number):Promise<void>;
-
 export function SetPasskeyPIN(arg1:string,arg2:string):Promise<void>;
 
 export function SetPasskeyTouch(arg1:string,arg2:string):Promise<void>;
 
 export function SetSSHConfig(arg1:boolean):Promise<void>;
-
-export function SetSecondVaultDevice(arg1:string):Promise<void>;
 
 export function SetWireless(arg1:string,arg2:main.WirelessConfig):Promise<void>;
 

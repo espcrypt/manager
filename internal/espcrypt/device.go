@@ -438,7 +438,9 @@ func (d *Device) callRemoteLocked(q request, dst any) error {
 			}
 			return fmt.Errorf("sending command over %s failed: %w", d.Link.Transport(), err)
 		}
-		deadline := time.Now().Add(replyTimeout(q.Command))
+		sentAt := time.Now()
+		deadline := sentAt.Add(replyTimeout(q.Command))
+		retry := false
 		for {
 			left := time.Until(deadline)
 			if left <= 0 {
@@ -448,7 +450,14 @@ func (d *Device) callRemoteLocked(q request, dst any) error {
 			line, err := d.sess.ReadLine(left)
 			if err != nil {
 				d.closeLocked()
-
+				// The espvault ends a Wi-Fi session that was quiet for long; the
+				// write into it still "succeeds" and the close shows right after.
+				// Nothing was read on its side, so send the command once more on
+				// a new session.
+				if attempt == 0 && !fresh && time.Since(sentAt) < 2*time.Second {
+					retry = true
+					break
+				}
 				return fmt.Errorf("reading ESP32 response over %s failed: %w", d.Link.Transport(), err)
 			}
 			if len(line) > maxResponse {
@@ -457,6 +466,9 @@ func (d *Device) callRemoteLocked(q request, dst any) error {
 			if done, err := matchResponse(line, q, dst); done {
 				return err
 			}
+		}
+		if !retry {
+			return nil
 		}
 	}
 }

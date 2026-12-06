@@ -46,9 +46,6 @@ func (a *App) reveal(v vault.View) {
 func (a *App) ListVaults() []vault.View { return a.vm.List() }
 
 func (a *App) CreateVault(r vault.CreateRequest) (vault.View, error) {
-	if err := a.resolveSecondDevice(&r); err != nil {
-		return vault.View{}, err
-	}
 	v, err := a.vm.Create(a.ctxOrBg(), r)
 	if err == nil {
 		a.reveal(v)

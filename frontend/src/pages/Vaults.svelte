@@ -74,8 +74,7 @@
     e.preventDefault()
     if (usePassword && form.password !== form.password2) return run(() => Promise.reject('The passwords do not match'))
     const req = { name: form.name, path: form.path, sizeMb: sizeMB, password: usePassword ? form.password : '',
-      encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat,
-      keyCount: 1, secondDevice: '' }
+      encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat }
     busyId = 'create'
     creating = form.name
     const r = await withVaultPIN(() => Go.CreateVault(req), `Vault "${form.name}" is created and unlocked`, 'Unlock your espvault to create the vault keyfile.').catch(() => {})
@@ -146,7 +145,7 @@
   }
 
   let openCount = $derived(vaults.filter((v) => v.mounted).length)
-  const protection = (v) => (v.twoKey ? 'Two espvaults' : 'espvault keyfile') + (v.hasPassword ? ' + password' : '')
+  const protection = (v) => 'espvault keyfile' + (v.hasPassword ? ' + password' : '')
 
   $effect(() => {
     const p = app.openRequest
@@ -220,7 +219,7 @@
                 {#if v.mounted}<span class="badge badge-ok">Open</span>{/if}
               </div>
               <div class="mt-0.5 truncate text-[12.5px] text-neutral-500" title={v.path}>
-                {#if !v.exists}<span class="text-amber-300">File missing · </span>{:else if v.twoKey && !v.mounted && v.missing?.length}<span class="text-amber-300">Needs {v.missing.join(' + ')} · </span>{:else if !v.twoKey && st.connected && v.keyfileChecked && !v.keyfileOnDevice && st.pin?.verified}<span class="text-amber-300">Keyfile not on this espvault · </span>{/if}{protection(v)}{v.exists ? ` · ${fmtBytes(v.size)}` : ''} · <span class="font-mono">{v.mounted ? v.mountPoint : v.path}</span>
+                {#if !v.exists}<span class="text-amber-300">File missing · </span>{:else if st.connected && v.keyfileChecked && !v.keyfileOnDevice && st.pin?.verified}<span class="text-amber-300">Keyfile not on this espvault · </span>{/if}{protection(v)}{v.exists ? ` · ${fmtBytes(v.size)}` : ''} · <span class="font-mono">{v.mounted ? v.mountPoint : v.path}</span>
               </div>
             </div>
             <div class="flex shrink-0 items-center gap-1">

@@ -1,4 +1,5 @@
 <script>
+  import WirelessSearch from './lib/WirelessSearch.svelte'
   import { kb, storageRows, fullest as fullestRow } from './lib/storage.js'
   import { onMount } from 'svelte'
   import { app, Go, startEvents, refreshStatus, run, shortPort, transportLabel, firmwareName, isUnlocking } from './lib/store.svelte.js'
@@ -65,15 +66,9 @@
   $effect(() => {
     if (hidden.includes(app.page)) app.page = 'dashboard'
   })
-  // Over Bluetooth or Wi-Fi the espvault is for vaults (and their keyfiles)
-  // and SSH keys; the rest needs it on USB. App pages (settings, activity)
-  // stay open.
-  const wirelessPages = ['vaults', 'ssh', 'settings', 'log']
-  let wirelessOnly = $derived(!!active && !!active.transport && active.transport !== 'usb')
-  let blockedPage = (id) => wirelessOnly && !wirelessPages.includes(id)
-  $effect(() => {
-    if (blockedPage(app.page)) app.page = 'vaults'
-  })
+  // Over Bluetooth or Wi-Fi every page works: the espvault answers the same
+  // commands as on USB. Only what needs a press of BOOT or a cable (firmware
+  // updates, wireless settings, pairing) says so on its own page.
 
   let pinInput = $state('')
   let confirmInput = $state('')
@@ -212,10 +207,8 @@
           <div class="px-3 pt-6 pb-1.5 text-[12px] font-medium text-neutral-500">{n.group}</div>
         {:else}
           <button
-            class="group flex h-9 w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] transition-colors {app.page === n.id ? 'bg-white/[0.07] font-medium text-white' : 'text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'} disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+            class="group flex h-9 w-full items-center gap-3 rounded-md px-3 text-left text-[13.5px] transition-colors {app.page === n.id ? 'bg-white/[0.07] font-medium text-white' : 'text-neutral-400 hover:bg-white/[0.04] hover:text-neutral-100'}"
             aria-current={app.page === n.id ? 'page' : undefined}
-            disabled={blockedPage(n.id)}
-            title={blockedPage(n.id) ? `Connect the espvault by USB for this; over ${transportLabel(active.transport)} only Vaults and SSH keys work` : undefined}
             onclick={() => (app.page = n.id)}>
             <Icon name={n.icon} class="h-[17px] w-[17px] {app.page === n.id ? 'text-violet-400' : 'text-neutral-500 group-hover:text-neutral-300'}" />
             {n.label}
@@ -253,6 +246,7 @@
         {:else}
           <div class="mt-1.5 text-[12px] text-neutral-500">Plug in your espvault by USB.</div>
         {/if}
+        <div class="mt-2"><WirelessSearch compact /></div>
       </div>
       <div class="mt-2 flex items-center justify-between px-1 text-[12px]">
         <button class="text-neutral-500 transition-colors hover:text-neutral-200" onclick={() => (app.page = 'settings')} title="App updates">{appVersion === 'dev' ? 'Development build' : appVersion ? `espcrypt ${appVersion}` : ''}{#if update?.available}<span class="ml-1.5 text-violet-300">· update</span>{/if}</button>

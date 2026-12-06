@@ -27,8 +27,6 @@ type Settings struct {
 	LastReader     string `json:"lastReader"`
 	ActiveVaultID  string `json:"activeVaultDevice"`
 
-	KeyMode         int           `json:"keyMode"`
-	SecondVaultID   string        `json:"secondVaultDevice"`
 	MountBase       string        `json:"mountBase"`
 	Vaults          []vault.Vault `json:"vaults,omitempty"`
 	LockOnRemove    bool          `json:"lockOnRemove"`
@@ -38,7 +36,7 @@ type Settings struct {
 	// NoStartAtLogin turns off starting espcrypt hidden at sign-in (on by
 	// default, so espvault gets its clock and slots type without opening the app).
 	NoStartAtLogin bool `json:"noStartAtLogin"`
-	NoAutoUpdate    bool          `json:"noAutoUpdate"`
+	NoAutoUpdate   bool `json:"noAutoUpdate"`
 
 	Mirror MirrorConfig `json:"mirror"`
 
@@ -87,7 +85,6 @@ type VaultDeviceInfo struct {
 	Serial   string `json:"serial"`
 	Active   bool   `json:"active"`
 
-	Second   bool `json:"second"`
 	Unlocked bool `json:"unlocked"`
 
 	Key string `json:"key"`
@@ -119,6 +116,10 @@ type App struct {
 
 	userDisconnected map[string]bool
 	settings         Settings
+
+	bleBusy  atomic.Bool
+	searchMu sync.Mutex
+	search   WirelessSearch
 
 	logMu sync.Mutex
 	logs  []LogEntry

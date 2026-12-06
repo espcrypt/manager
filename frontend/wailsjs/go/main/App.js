@@ -142,6 +142,10 @@ export function GetWireless(arg1) {
   return window['go']['main']['App']['GetWireless'](arg1);
 }
 
+export function GetWirelessSearch() {
+  return window['go']['main']['App']['GetWirelessSearch']();
+}
+
 export function ImportKeyfile(arg1) {
   return window['go']['main']['App']['ImportKeyfile'](arg1);
 }
@@ -290,10 +294,6 @@ export function SetActiveVaultDevice(arg1) {
   return window['go']['main']['App']['SetActiveVaultDevice'](arg1);
 }
 
-export function SetKeyMode(arg1) {
-  return window['go']['main']['App']['SetKeyMode'](arg1);
-}
-
 export function SetPasskeyPIN(arg1, arg2) {
   return window['go']['main']['App']['SetPasskeyPIN'](arg1, arg2);
 }
@@ -304,10 +304,6 @@ export function SetPasskeyTouch(arg1, arg2) {
 
 export function SetSSHConfig(arg1) {
   return window['go']['main']['App']['SetSSHConfig'](arg1);
-}
-
-export function SetSecondVaultDevice(arg1) {
-  return window['go']['main']['App']['SetSecondVaultDevice'](arg1);
 }
 
 export function SetWireless(arg1, arg2) {

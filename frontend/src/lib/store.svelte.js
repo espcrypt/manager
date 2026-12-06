@@ -7,6 +7,8 @@ export const app = $state({
   page: 'vaults',
   status: { connected: false, pin: {}, soPin: {}, dkek: {}, agent: {} },
   devices: [],
+  // What the app is searching for over Wi-Fi and Bluetooth right now.
+  search: { wifi: false, ble: false, connecting: '', next: 0, waiting: [] },
   toasts: [],
   progress: null,
   logs: [],
@@ -104,6 +106,8 @@ export function startEvents() {
     if (app.logs.length > 1000) app.logs.splice(0, app.logs.length - 1000)
   })
   EventsOn('progress', (p) => { app.progress = p })
+  EventsOn('wireless:search', (v) => { app.search = { ...v, waiting: v.waiting ?? [] } })
+  Go.GetWirelessSearch?.().then((v) => { if (v) app.search = { ...v, waiting: v.waiting ?? [] } }).catch(() => {})
   EventsOn('unlocking:changed', (ids) => { app.unlocking = ids ?? [] })
   Go.GetUnlocking().then((ids) => { app.unlocking = ids ?? [] }).catch(() => {})
   EventsOn('device:changed', () => refreshStatus())

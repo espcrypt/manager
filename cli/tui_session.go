@@ -42,6 +42,11 @@ type session struct {
 	forceRemote bool
 	// reaching: a search over the air is running in the background.
 	reaching bool
+	// searchWiFi, searchBLE, connecting: what that search does right now,
+	// for the header; waiting: paired boards it looks for.
+	searchWiFi, searchBLE bool
+	connecting            string
+	waiting               int
 	// missing: paired boards already reported as not found over the air.
 	missing map[string]bool
 	// firstScan is closed once the first USB scan is done.
@@ -352,6 +357,33 @@ func (s *session) reachNow() {
 	}
 }
 
+// setSearch changes the search state under the lock and redraws the header.
+func (s *session) setSearch(f func()) {
+	s.mu.Lock()
+	f()
+	s.mu.Unlock()
+	if program != nil {
+		program.Send(searchChanged{})
+	}
+}
+
+// searchChanged redraws the header when the search over the air changes.
+type searchChanged struct{}
+
+// searchState: what the header shows about the search over the air.
+type searchState struct {
+	WiFi, BLE  bool
+	Connecting string
+	Waiting    int
+	Next       time.Time
+}
+
+func (s *session) search() searchState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return searchState{WiFi: s.searchWiFi, BLE: s.searchBLE, Connecting: s.connecting, Waiting: s.waiting, Next: s.lastRemote.Add(remoteEvery)}
+}
+
 // connectedIDs: the boards the TUI has open, by device ID.
 func (s *session) connectedIDs() map[string]bool {
 	have := map[string]bool{}
@@ -367,21 +399,26 @@ func (s *session) connectedIDs() map[string]bool {
 // which boards to connect, so a board on USB is not reached a second time.
 func (s *session) reachRemote(ble bool) []*board {
 	pairs := knownPairings()
-	missing := false
+	missing := 0
+	have0 := s.connectedIDs()
 	for id := range pairs {
-		if !s.connectedIDs()[id] {
-			missing = true
+		if !have0[id] {
+			missing++
 		}
 	}
-	if !missing {
+	s.setSearch(func() { s.waiting = missing })
+	if missing == 0 {
 		return nil
 	}
+	s.setSearch(func() { s.searchWiFi, s.searchBLE = true, ble })
+	defer s.setSearch(func() { s.searchWiFi, s.searchBLE, s.connecting = false, false, "" })
 	found := map[string]espcrypt.WiFiBoard{}
 	nearby := map[string]bool{}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer s.setSearch(func() { s.searchWiFi = false })
 		if list, err := espcrypt.DiscoverWiFi(1500 * time.Millisecond); err == nil {
 			for _, wb := range list {
 				found[strings.ToUpper(wb.ID)] = wb
@@ -394,6 +431,7 @@ func (s *session) reachRemote(ble bool) []*board {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer s.setSearch(func() { s.searchBLE = false })
 			list, err := espcrypt.DiscoverBLE(3 * time.Second)
 			if err != nil {
 				s.logf("warn", "Bluetooth: %v", err)
@@ -412,6 +450,7 @@ func (s *session) reachRemote(ble bool) []*board {
 		if have[id] {
 			continue
 		}
+		s.setSearch(func() { s.connecting = short(id) })
 		if wb, ok := found[id]; ok {
 			if b, err := connectWiFi(p.pairing, wb.IP, wb.Host); err == nil {
 				s.logf("info", "Connected to %s over Wi-Fi (%s)", b.label(), wb.IP)

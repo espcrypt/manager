@@ -40,18 +40,12 @@ type Vault struct {
 	DeviceSerial string `json:"deviceSerial"`
 	Hash         string `json:"hash,omitempty"`
 
-	SecondDeviceSerial string `json:"secondDeviceSerial,omitempty"`
-	SecondKeyfileID    int    `json:"secondKeyfileId,omitempty"`
-	SecondKeyfileFID   string `json:"secondKeyfileFid,omitempty"`
-
 	Letter   string `json:"letter,omitempty"`
 	MountDir string `json:"mountDir,omitempty"`
 }
 
-func (v Vault) TwoKey() bool { return v.SecondDeviceSerial != "" }
-
 func (v Vault) UsesDevice(serial string) bool {
-	return serial != "" && (v.DeviceSerial == serial || v.SecondDeviceSerial == serial)
+	return serial != "" && v.DeviceSerial == serial
 }
 
 type View struct {
@@ -62,9 +56,6 @@ type View struct {
 	KeyfileOnDevice bool   `json:"keyfileOnDevice"`
 	KeyfileChecked  bool   `json:"keyfileChecked"`
 	Size            int64  `json:"size"`
-	TwoKey          bool   `json:"twoKey"`
-
-	Missing []string `json:"missing"`
 }
 
 type CreateRequest struct {
@@ -77,10 +68,6 @@ type CreateRequest struct {
 	Filesystem string `json:"filesystem"`
 	PIM        int    `json:"pim"`
 	FullFormat bool   `json:"fullFormat"`
-
-	SecondDevice string `json:"secondDevice"`
-
-	KeyCount int `json:"keyCount"`
 }
 
 type KeyfileChoice struct {
@@ -167,7 +154,7 @@ type Manager struct {
 	Progress func(text string)
 	// Step reports progress with a known total (done of total); nil falls back to Progress.
 	Step func(done, total int, text string)
-	Log     func(level, format string, args ...any)
+	Log  func(level, format string, args ...any)
 
 	SameData func(a, b string) bool
 	OnChange func()
@@ -417,85 +404,33 @@ func (m *Manager) deviceBySerial(serial string) KeyStore {
 	return nil
 }
 
-type keyRef struct {
-	serial string
-	id     int
-}
-
-func (v Vault) keyRefs() []keyRef {
-	refs := []keyRef{{v.DeviceSerial, v.KeyfileID}}
-	if v.TwoKey() {
-		refs = append(refs, keyRef{v.SecondDeviceSerial, v.SecondKeyfileID})
+// keyDevice is the unlocked espvault that holds this vault's keyfile: the
+// board it was made on when that one is connected and unlocked, otherwise
+// the active one (a mirror holds the same keyfile).
+func (m *Manager) keyDevice(v Vault) (KeyStore, error) {
+	if d := m.deviceBySerial(v.DeviceSerial); d != nil && d.PinVerified() {
+		return d, nil
 	}
-	return refs
-}
-
-func (m *Manager) keyDevices(v Vault) ([]KeyStore, error) {
-	if !v.TwoKey() {
-		d, err := m.unlockedDevice()
-		if err != nil {
-			return nil, err
-		}
-		if v.DeviceSerial != "" && !m.matches(d, v.DeviceSerial) && !holdsKeyfile(d, v.KeyfileID, v.KeyfileFID) {
-			return nil, fmt.Errorf("%s: this vault belongs to %s; select that espvault", ErrDeviceMismatch, v.DeviceSerial)
-		}
-		return []KeyStore{d}, nil
-	}
-	activeSerial := ""
-	if d, err := m.device(); err == nil {
-		activeSerial = d.Serial()
-	}
-	devices := make([]KeyStore, 0, 2)
-	var missing []string
-	lockedActive, lockedOther := false, ""
-	for _, ref := range v.keyRefs() {
-		d := m.deviceBySerial(ref.serial)
-		switch {
-		case d == nil:
-			missing = append(missing, ChipLabel(ref.serial))
-		case !d.PinVerified():
-			if activeSerial != "" && deviceHasSerial(d, activeSerial) {
-				lockedActive = true
-			} else if lockedOther == "" {
-				lockedOther = ref.serial
-			}
-		}
-		devices = append(devices, d)
-	}
-	switch len(missing) {
-	case 2:
-		return nil, fmt.Errorf("%s: this vault needs two espvaults; connect and unlock %s and %s", ErrDeviceMissing, missing[0], missing[1])
-	case 1:
-		return nil, fmt.Errorf("%s: this vault needs two espvaults; connect and unlock %s too", ErrDeviceMissing, missing[0])
-	}
-	if lockedActive {
-		return nil, errors.New(ErrVaultLocked + ": unlock your espvault with its passphrase")
-	}
-	if lockedOther != "" {
-		return nil, fmt.Errorf("%s[%s]: this vault needs two espvaults; unlock %s too", ErrDeviceLocked, lockedOther, ChipLabel(lockedOther))
-	}
-	return devices, nil
-}
-
-func (m *Manager) readKeyfiles(v Vault) ([][]byte, error) {
-	devices, err := m.keyDevices(v)
+	d, err := m.unlockedDevice()
 	if err != nil {
 		return nil, err
 	}
-	var kfs [][]byte
-	for i, ref := range v.keyRefs() {
-		kf, err := devices[i].ReadDataObject(byte(ref.id))
-		if err != nil {
-			clearKeyBytes(kfs...)
-			where := "this espvault"
-			if v.TwoKey() {
-				where = ChipLabel(ref.serial)
-			}
-			return nil, fmt.Errorf("the keyfile for this vault is not on %s: %w", where, err)
-		}
-		kfs = append(kfs, kf)
+	if v.DeviceSerial != "" && !m.matches(d, v.DeviceSerial) && !holdsKeyfile(d, v.KeyfileID, v.KeyfileFID) {
+		return nil, fmt.Errorf("%s: this vault belongs to %s; select that espvault", ErrDeviceMismatch, v.DeviceSerial)
 	}
-	return kfs, nil
+	return d, nil
+}
+
+func (m *Manager) readKeyfiles(v Vault) ([][]byte, error) {
+	d, err := m.keyDevice(v)
+	if err != nil {
+		return nil, err
+	}
+	kf, err := d.ReadDataObject(byte(v.KeyfileID))
+	if err != nil {
+		return nil, fmt.Errorf("the keyfile for this vault is not on this espvault: %w", err)
+	}
+	return [][]byte{kf}, nil
 }
 
 func (m *Manager) LockForDevice(ctx context.Context, serial string) (int, error) {
@@ -513,33 +448,6 @@ func (m *Manager) LockForDevice(ctx context.Context, serial string) (int, error)
 		return locked, errors.New(strings.Join(errs, "; "))
 	}
 	return locked, nil
-}
-
-func (m *Manager) EnforceTwoKey(ctx context.Context) {
-	candidate := false
-	for _, v := range m.Registry() {
-		if v.TwoKey() && (v.Letter != "" || v.MountDir != "") {
-			candidate = true
-			break
-		}
-	}
-	if !candidate {
-		return
-	}
-	for _, vv := range m.List() {
-		if !vv.Mounted || !vv.TwoKey {
-			continue
-		}
-		for _, ref := range vv.keyRefs() {
-			if d := m.deviceBySerial(ref.serial); d == nil || !d.PinVerified() {
-				m.log("warn", "[Vault] %s is no longer connected and unlocked; locking %q", ChipLabel(ref.serial), vv.Name)
-				if err := m.Lock(ctx, vv.ID); err != nil {
-					m.log("error", "[Vault] Could not lock %q: %v", vv.Name, err)
-				}
-				break
-			}
-		}
-	}
 }
 
 func (m *Manager) List() []View {
@@ -572,40 +480,10 @@ func (m *Manager) List() []View {
 		}
 	}
 
-	fidsOf := map[string]map[string]bool{}
-	deviceFIDs := func(serial string) map[string]bool {
-		if fids, ok := fidsOf[serial]; ok {
-			return fids
-		}
-		var fids map[string]bool
-		if d := m.deviceBySerial(serial); d != nil && d.PinVerified() {
-			if objs, err := d.ListDataObjects(); err == nil {
-				fids = map[string]bool{}
-				for _, o := range objs {
-					fids[o.FID] = true
-				}
-			}
-		}
-		fidsOf[serial] = fids
-		return fids
-	}
 	out := make([]View, 0, len(registered))
 	for _, v := range registered {
 		matchesActive := v.DeviceSerial == "" || (activeDevice != nil && (v.DeviceSerial == activeSerial || v.DeviceSerial == legacySerial || m.matches(activeDevice, v.DeviceSerial) || (listed && onDevice[v.KeyfileFID])))
-		vv := View{Vault: v, KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], KeyfileChecked: matchesActive && listed, Missing: []string{}}
-		if v.TwoKey() {
-			vv.TwoKey, vv.KeyfileOnDevice, vv.KeyfileChecked = true, true, true
-			for _, ref := range [][2]string{{v.DeviceSerial, v.KeyfileFID}, {v.SecondDeviceSerial, v.SecondKeyfileFID}} {
-				fids := deviceFIDs(ref[0])
-				if fids == nil {
-					vv.Missing = append(vv.Missing, ChipLabel(ref[0]))
-					vv.KeyfileChecked = false
-				}
-				if !fids[ref[1]] {
-					vv.KeyfileOnDevice = false
-				}
-			}
-		}
+		vv := View{Vault: v, KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], KeyfileChecked: matchesActive && listed}
 		if st, err := os.Stat(v.Path); err == nil {
 			vv.Exists, vv.Size = true, st.Size()
 		}
@@ -691,51 +569,18 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 	if err := veracrypt.CanFormat(r.Filesystem); err != nil {
 		return View{}, err
 	}
-	devices := []KeyStore{d}
-	if r.SecondDevice != "" {
-		d2 := m.deviceBySerial(r.SecondDevice)
-		switch {
-		case d2 == nil:
-			return View{}, fmt.Errorf("%s: 2-ESP mode needs a second espvault; connect and unlock %s too", ErrDeviceMissing, ChipLabel(r.SecondDevice))
-		case deviceHasSerial(d2, d.Serial()):
-			return View{}, errors.New("2-ESP mode needs two different espvaults; choose another second chip")
-		case !d2.PinVerified():
-			return View{}, fmt.Errorf("%s[%s]: 2-ESP mode needs both chips; unlock %s too", ErrDeviceLocked, r.SecondDevice, ChipLabel(r.SecondDevice))
-		}
-		devices = append(devices, d2)
+	m.progress("Generating a keyfile on your espvault…")
+	kf, err := d.NewKeyfileBytes(64)
+	if err != nil {
+		return View{}, err
 	}
-
-	var kfs [][]byte
-	var ids []int
+	kfs := [][]byte{kf}
 	defer func() { clearKeyBytes(kfs...) }()
-	removeKeyfiles := func() {
-		for i, id := range ids {
-			_ = devices[i].DeleteDataObject(byte(id))
-		}
+	kfID, err := d.CreateDataObject("Vault: "+r.Name, "VeraCrypt", true, kf)
+	if err != nil {
+		return View{}, fmt.Errorf("storing the keyfile on your espvault failed: %w", err)
 	}
-	for i, dev := range devices {
-		where := "your espvault"
-		if len(devices) > 1 {
-			where = ChipLabel(dev.Serial())
-		}
-		m.progress(fmt.Sprintf("Generating a keyfile on %s…", where))
-		kf, err := dev.NewKeyfileBytes(64)
-		if err != nil {
-			removeKeyfiles()
-			return View{}, err
-		}
-		kfs = append(kfs, kf)
-		label := "Vault: " + r.Name
-		if len(devices) > 1 {
-			label = fmt.Sprintf("Vault: %s (key %d of 2)", r.Name, i+1)
-		}
-		kfID, err := dev.CreateDataObject(label, "VeraCrypt", true, kf)
-		if err != nil {
-			removeKeyfiles()
-			return View{}, fmt.Errorf("storing the keyfile on %s failed: %w", where, err)
-		}
-		ids = append(ids, kfID)
-	}
+	removeKeyfiles := func() { _ = d.DeleteDataObject(byte(kfID)) }
 	paths, cleanup, err := veracrypt.TempKeyfiles(kfs)
 	if err != nil {
 		removeKeyfiles()
@@ -756,20 +601,12 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		m.log("error", "[Vault] Create failed: %v", err)
 		return View{}, err
 	}
-	v := Vault{ID: idFor(r.Path), Name: r.Name, Path: r.Path, KeyfileID: ids[0], KeyfileFID: fidOf(d, ids[0]), Hash: r.Hash,
+	v := Vault{ID: idFor(r.Path), Name: r.Name, Path: r.Path, KeyfileID: kfID, KeyfileFID: fidOf(d, kfID), Hash: r.Hash,
 		HasPassword: r.Password != "", Created: time.Now().Format("2006-01-02 15:04"), DeviceSerial: d.Serial()}
-	if len(devices) > 1 {
-		v.SecondDeviceSerial, v.SecondKeyfileID, v.SecondKeyfileFID = devices[1].Serial(), ids[1], fidOf(devices[1], ids[1])
-	}
 	if err := m.save(append(m.Registry(), v)); err != nil {
 		return View{}, err
 	}
-	if v.TwoKey() {
-		m.log("info", "[Vault] %q created at %s (2-key: keyfile %s on %s, keyfile %s on %s)", r.Name, r.Path,
-			v.KeyfileFID, ChipLabel(v.DeviceSerial), v.SecondKeyfileFID, ChipLabel(v.SecondDeviceSerial))
-	} else {
-		m.log("info", "[Vault] %q created at %s (keyfile %s on the espvault)", r.Name, r.Path, v.KeyfileFID)
-	}
+	m.log("info", "[Vault] %q created at %s (keyfile %s on the espvault)", r.Name, r.Path, v.KeyfileFID)
 	return m.Unlock(ctx, v.ID, r.Password)
 }
 
@@ -789,7 +626,7 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 	if err != nil {
 		return View{}, err
 	}
-	if _, err := m.keyDevices(v); err != nil {
+	if _, err := m.keyDevice(v); err != nil {
 		return View{}, err
 	}
 	if v.HasPassword && password == "" {
@@ -940,7 +777,7 @@ func (m *Manager) ChangePassword(ctx context.Context, id, oldPassword, newPasswo
 	if err != nil {
 		return err
 	}
-	if _, err := m.keyDevices(v); err != nil {
+	if _, err := m.keyDevice(v); err != nil {
 		return err
 	}
 	vv, _ := m.Get(id)

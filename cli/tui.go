@@ -202,6 +202,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toast = ""
 		}
 		return m, tick()
+	case searchChanged:
+		return m, nil
 	case spinner.TickMsg:
 		var cmd tea.Cmd
 		m.spin, cmd = m.spin.Update(msg)
@@ -518,11 +520,39 @@ func (m *model) headerView() string {
 		}
 		pills = append(pills, pill(open > 0, fmt.Sprintf("%d vault(s) open", open), fmt.Sprintf("%d vault(s)", len(s.Vaults))))
 	}
+	if r := m.searchView(); r != "" {
+		pills = append([]string{r}, pills...)
+	}
 	right := strings.Join(pills, " ")
 	gap := max(1, m.w-lipgloss.Width(title)-lipgloss.Width(right)-2)
 	line := " " + title + strings.Repeat(" ", gap) + right
 	sub := " " + sDim.Render("vaults, passwords, 2FA, passkeys and SSH keys on your espvault · "+version)
 	return line + "\n" + sub + "\n"
+}
+
+// searchView: what the TUI looks for over Wi-Fi and Bluetooth, with a
+// spinner while it searches and a countdown to the next search.
+func (m *model) searchView() string {
+	st := m.s.search()
+	var what string
+	switch {
+	case st.Connecting != "":
+		what = "connecting " + st.Connecting + "…"
+	case st.WiFi && st.BLE:
+		what = "searching Wi-Fi + Bluetooth…"
+	case st.WiFi:
+		what = "searching Wi-Fi…"
+	case st.BLE:
+		what = "searching Bluetooth…"
+	}
+	if what != "" {
+		return m.spin.View() + " " + sAccent.Render(what)
+	}
+	if st.Waiting == 0 {
+		return ""
+	}
+	left := max(0, int(time.Until(st.Next).Seconds()+0.99))
+	return sDim.Render(fmt.Sprintf("◌ %d paired not found · next search %ds", st.Waiting, left))
 }
 
 func (m *model) menuView(h int) string {

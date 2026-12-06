@@ -40,7 +40,7 @@ func (a *App) loadKnownBoardsLocked() {
 		_ = json.Unmarshal(b, &list)
 	}
 	s := a.GetSettings()
-	list = append(list, s.ActiveVaultID, s.SecondVaultID, s.Mirror.Main, s.Mirror.Backup)
+	list = append(list, s.ActiveVaultID, s.Mirror.Main, s.Mirror.Backup)
 	for _, v := range list {
 		if k := boardKey(v); len(k) >= 6 && !strings.HasPrefix(strings.ToUpper(v), "PORT:") {
 			knownBoards.m[k] = true

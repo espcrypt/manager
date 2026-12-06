@@ -141,16 +141,9 @@ func (a *App) ListVaultDevices() []VaultDeviceInfo {
 	a.mu.Lock()
 	devices := make([]VaultDeviceInfo, 0, len(a.vaultdevs))
 	entries := make([]*vaultDeviceConnection, 0, len(a.vaultdevs))
-	secondID := ""
-	if a.settings.KeyMode == 2 {
-		if s := a.secondVaultLocked(); s != nil {
-			secondID = s.Info.ID
-		}
-	}
 	for id, entry := range a.vaultdevs {
 		info := entry.Info
 		info.Active = id == a.activeVaultID
-		info.Second = id == secondID
 		info.Key = info.serialKey()
 		switch {
 		case a.settings.Mirror.Main != "" && strings.EqualFold(id, a.settings.Mirror.Main):

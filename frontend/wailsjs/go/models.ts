@@ -558,7 +558,6 @@ export namespace main {
 	    authorized: string;
 	    deviceId: string;
 	    deviceLabel: string;
-	    second: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new SSHKeyView(source);
@@ -573,7 +572,6 @@ export namespace main {
 	        this.authorized = source["authorized"];
 	        this.deviceId = source["deviceId"];
 	        this.deviceLabel = source["deviceLabel"];
-	        this.second = source["second"];
 	    }
 	}
 	export class WirelessPairing {
@@ -609,8 +607,6 @@ export namespace main {
 	    autoConnect: boolean;
 	    lastReader: string;
 	    activeVaultDevice: string;
-	    keyMode: number;
-	    secondVaultDevice: string;
 	    mountBase: string;
 	    vaults?: vault.Vault[];
 	    lockOnRemove: boolean;
@@ -635,8 +631,6 @@ export namespace main {
 	        this.autoConnect = source["autoConnect"];
 	        this.lastReader = source["lastReader"];
 	        this.activeVaultDevice = source["activeVaultDevice"];
-	        this.keyMode = source["keyMode"];
-	        this.secondVaultDevice = source["secondVaultDevice"];
 	        this.mountBase = source["mountBase"];
 	        this.vaults = this.convertValues(source["vaults"], vault.Vault);
 	        this.lockOnRemove = source["lockOnRemove"];
@@ -816,7 +810,6 @@ export namespace main {
 	    firmware: string;
 	    serial: string;
 	    active: boolean;
-	    second: boolean;
 	    unlocked: boolean;
 	    key: string;
 	    transport: string;
@@ -835,7 +828,6 @@ export namespace main {
 	        this.firmware = source["firmware"];
 	        this.serial = source["serial"];
 	        this.active = source["active"];
-	        this.second = source["second"];
 	        this.unlocked = source["unlocked"];
 	        this.key = source["key"];
 	        this.transport = source["transport"];
@@ -907,6 +899,26 @@ export namespace main {
 		}
 	}
 	
+	export class WirelessSearch {
+	    wifi: boolean;
+	    ble: boolean;
+	    connecting: string;
+	    next: number;
+	    waiting: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new WirelessSearch(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.wifi = source["wifi"];
+	        this.ble = source["ble"];
+	        this.connecting = source["connecting"];
+	        this.next = source["next"];
+	        this.waiting = source["waiting"];
+	    }
+	}
 	export class cachedSSHKey {
 	    id: number;
 	    label: string;
@@ -1039,8 +1051,6 @@ export namespace vault {
 	    filesystem: string;
 	    pim: number;
 	    fullFormat: boolean;
-	    secondDevice: string;
-	    keyCount: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new CreateRequest(source);
@@ -1057,8 +1067,6 @@ export namespace vault {
 	        this.filesystem = source["filesystem"];
 	        this.pim = source["pim"];
 	        this.fullFormat = source["fullFormat"];
-	        this.secondDevice = source["secondDevice"];
-	        this.keyCount = source["keyCount"];
 	    }
 	}
 	export class KeyfileChoice {
@@ -1085,9 +1093,6 @@ export namespace vault {
 	    created: string;
 	    deviceSerial: string;
 	    hash?: string;
-	    secondDeviceSerial?: string;
-	    secondKeyfileId?: number;
-	    secondKeyfileFid?: string;
 	    letter?: string;
 	    mountDir?: string;
 	    exists: boolean;
@@ -1096,8 +1101,6 @@ export namespace vault {
 	    keyfileOnDevice: boolean;
 	    keyfileChecked: boolean;
 	    size: number;
-	    twoKey: boolean;
-	    missing: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new View(source);
@@ -1114,9 +1117,6 @@ export namespace vault {
 	        this.created = source["created"];
 	        this.deviceSerial = source["deviceSerial"];
 	        this.hash = source["hash"];
-	        this.secondDeviceSerial = source["secondDeviceSerial"];
-	        this.secondKeyfileId = source["secondKeyfileId"];
-	        this.secondKeyfileFid = source["secondKeyfileFid"];
 	        this.letter = source["letter"];
 	        this.mountDir = source["mountDir"];
 	        this.exists = source["exists"];
@@ -1125,8 +1125,6 @@ export namespace vault {
 	        this.keyfileOnDevice = source["keyfileOnDevice"];
 	        this.keyfileChecked = source["keyfileChecked"];
 	        this.size = source["size"];
-	        this.twoKey = source["twoKey"];
-	        this.missing = source["missing"];
 	    }
 	}
 	export class OpenResult {
@@ -1171,9 +1169,6 @@ export namespace vault {
 	    created: string;
 	    deviceSerial: string;
 	    hash?: string;
-	    secondDeviceSerial?: string;
-	    secondKeyfileId?: number;
-	    secondKeyfileFid?: string;
 	    letter?: string;
 	    mountDir?: string;
 	
@@ -1192,9 +1187,6 @@ export namespace vault {
 	        this.created = source["created"];
 	        this.deviceSerial = source["deviceSerial"];
 	        this.hash = source["hash"];
-	        this.secondDeviceSerial = source["secondDeviceSerial"];
-	        this.secondKeyfileId = source["secondKeyfileId"];
-	        this.secondKeyfileFid = source["secondKeyfileFid"];
 	        this.letter = source["letter"];
 	        this.mountDir = source["mountDir"];
 	    }

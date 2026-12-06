@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"espcrypt/internal/esp"
 	"espcrypt/internal/passkey"
@@ -31,6 +32,28 @@ func (a *App) ListPasskeyDevices() []PasskeyDeviceInfo {
 		}
 		info := PasskeyDeviceInfo{Port: p.Name}
 		st, err := a.passkeyOn(p.Name).Status()
+		if err != nil {
+			info.Error = err.Error()
+		}
+		info.Status = st
+		out = append(out, info)
+	}
+	// An espvault with passkeys reached over Bluetooth or Wi-Fi: its passkeys
+	// are managed through the same encrypted link as everything else.
+	a.mu.Lock()
+	var remote []*vaultDeviceConnection
+	for _, e := range a.vaultdevs {
+		if isRemotePort(e.Info.Port) {
+			remote = append(remote, e)
+		}
+	}
+	a.mu.Unlock()
+	for _, e := range remote {
+		if st, err := e.Device.CachedStatus(15 * time.Second); err != nil || !st.Passkey {
+			continue
+		}
+		info := PasskeyDeviceInfo{Port: e.Info.Port}
+		st, err := a.passkeyOn(e.Info.Port).Status()
 		if err != nil {
 			info.Error = err.Error()
 		}

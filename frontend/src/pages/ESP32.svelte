@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte'
-  import { app, Go, run, ask, refreshStatus, selectBoardByPort, shortPort, firmwareName } from '../lib/store.svelte.js'
+  import { app, Go, run, ask, refreshStatus, selectBoardByPort, shortPort, firmwareName, transportLabel } from '../lib/store.svelte.js'
   import Icon from '../lib/Icon.svelte'
 
   let ports = $state([])
@@ -22,6 +22,9 @@
   let factoryBlocked = $derived(!!chip && (!chip.securityInfoAvailable || chip.secureBoot || chip.flashEncrypted))
   let registered = $derived(app.devices.find((device) => device.port === opt.port))
   let activeDevice = $derived(app.devices.find((d) => d.active))
+  // Firmware goes over USB: over the air an update is slow and, if the link
+  // drops, has to start again (the TUI does the same).
+  let overAir = $derived(!!activeDevice?.transport && activeDevice.transport !== 'usb')
   let activeFirmware = $derived(firmwareName(st.firmware))
   let activeBundle = $derived(releases.find((b) => b.firmware === activeFirmware && b.chip === activeDevice?.chip))
   let fwBundles = $derived(releases.filter((b) => b.firmware === firmware))
@@ -199,7 +202,7 @@
           {:else if !activeBundle} · <span class="text-amber-300">no release found for {activeDevice.chip}</span>{/if}
         </div>
       </div>
-      <button class="btn {newer || customOta ? 'btn-primary' : ''}" disabled={!st.connected || !!busy || !updatable} onclick={updateFirmware}>
+      <button class="btn {newer || customOta ? 'btn-primary' : ''}" disabled={!st.connected || !!busy || !updatable || overAir} title={overAir ? `Connected over ${transportLabel(activeDevice.transport)}: plug the espvault in by USB to update it` : undefined} onclick={updateFirmware}>
         <Icon name="upload" /> {busy === 'ota' ? 'Updating…' : customOta ? 'Install update' : newer ? `Update to ${activeBundle.version}` : 'Reinstall latest'}
       </button>
     </div>

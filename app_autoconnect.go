@@ -33,7 +33,6 @@ func (a *App) autoConnectLoop() {
 			}
 		}
 		if a.romBusy.Load() == 0 {
-			a.vm.EnforceTwoKey(a.ctxOrBg())
 			a.restorePendingPasskeys()
 			a.mirrorTick()
 		}

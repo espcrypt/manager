@@ -27,7 +27,7 @@
   })
   $effect(() => {
     if (backupId && !others.some((d) => d.id === backupId)) backupId = ''
-    if (!backupId) backupId = (others.find((d) => d.second) ?? (others.length === 1 ? others[0] : null))?.id ?? ''
+    if (!backupId) backupId = (others.length === 1 ? others[0] : null)?.id ?? ''
     if (backupTargetId && !app.devices.some((d) => d.id === backupTargetId)) backupTargetId = ''
     if (!backupTargetId) backupTargetId = mainDev?.id ?? app.devices[0]?.id ?? ''
   })

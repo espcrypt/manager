@@ -325,9 +325,6 @@ func (m *model) vaultRows() []row {
 			state = sOK.Render("open") + sMuted.Render(" → "+v.MountPoint)
 		}
 		prot := "keyfile"
-		if v.TwoKey {
-			prot = "two boards"
-		}
 		if v.HasPassword {
 			prot += " + password"
 		}
@@ -365,9 +362,6 @@ func (m *model) vaultRows() []row {
 				},
 				"i": func(m *model) tea.Cmd {
 					body := fmt.Sprintf("File      %s\nSize      %s\nCreated   %s\nBoard     %s\nKeyfile   %d", v.Path, humanSize(v.Size), v.Created, v.DeviceSerial, v.KeyfileID)
-					if v.SecondDeviceSerial != "" {
-						body += fmt.Sprintf("\nSecond    %s (keyfile %d)", v.SecondDeviceSerial, v.SecondKeyfileID)
-					}
 					if v.Mounted {
 						body += "\nOpen at   " + v.MountPoint
 					}
@@ -392,10 +386,8 @@ func (m *model) openVault(v vault.View, password string) tea.Cmd {
 		m.notify("Opened "+v.MountPoint, true)
 		return nil
 	}
-	for _, serial := range []string{v.DeviceSerial, v.SecondDeviceSerial} {
-		if b := m.snap.boardFor(serial); b != nil && !b.St.Unlocked {
-			return m.unlockBoard(b.St.DeviceID, func(m *model) tea.Cmd { return m.openVault(v, password) })
-		}
+	if b := m.snap.boardFor(v.DeviceSerial); b != nil && !b.St.Unlocked {
+		return m.unlockBoard(b.St.DeviceID, func(m *model) tea.Cmd { return m.openVault(v, password) })
 	}
 	if v.HasPassword && password == "" {
 		return m.openForm(&form{title: "Open " + v.Name, note: "This vault also has a password.",
@@ -488,17 +480,6 @@ func (m *model) newVault() tea.Cmd {
 			{label: "Password (optional)", input: newInput("leave empty for keyfile only", true)},
 			{label: "Encryption", options: []string{"AES", "Serpent", "Twofish", "AES(Twofish)", "AES(Twofish(Serpent))"}},
 		}
-		second := map[string]string{}
-		if len(m.snap.Boards) > 1 {
-			opts := []string{"no"}
-			for _, b := range m.snap.Boards {
-				if bd := m.s.board(b.St.DeviceID); bd != nil {
-					opts = append(opts, short(b.St.DeviceID))
-					second[short(b.St.DeviceID)] = bd.dev.Serial()
-				}
-			}
-			fields = append(fields, field{label: "Also need a second board (2-ESP)", options: opts})
-		}
 		return m.openForm(&form{title: "New vault", note: "A keyfile is generated on your board. The password is optional.",
 			fields: fields,
 			submit: func(m *model, v []string) tea.Cmd {
@@ -512,9 +493,6 @@ func (m *model) newVault() tea.Cmd {
 					return nil
 				}
 				req := vault.CreateRequest{Name: v[0], SizeMB: mb, Password: v[3], Encryption: v[4]}
-				if len(v) > 5 && v[5] != "no" {
-					req.SecondDevice = second[v[5]]
-				}
 				return m.start("Creating vault…", func() tea.Msg {
 					m.s.vm.Progress = func(s string) { report(s, 0, 0) }
 					m.s.vm.Step = func(done, total int, s string) { report(s, done, total) }

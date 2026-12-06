@@ -229,7 +229,7 @@ func (d *BLEDialer) Dial() (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	dev, err := a.Connect(board.addr, bluetooth.ConnectionParams{})
+	dev, err := a.Connect(board.addr, bluetooth.ConnectionParams{ConnectionTimeout: bluetooth.NewDuration(8 * time.Second)})
 	if err != nil {
 		return nil, fmt.Errorf("connecting over Bluetooth failed: %w", err)
 	}
@@ -237,35 +237,60 @@ func (d *BLEDialer) Dial() (*Session, error) {
 		_ = dev.Disconnect()
 		return nil, err
 	}
-	svcs, err := dev.DiscoverServices([]bluetooth.UUID{bleService})
-	if err != nil || len(svcs) == 0 {
-		return fail(errors.New("the espvault's Bluetooth service was not found"))
+	// Service discovery on macOS waits without a time limit when the board
+	// goes quiet halfway; that would hold the adapter (and every later scan
+	// and connect) for good. Give it a deadline and drop the link instead.
+	type setup struct {
+		c   *bleConn
+		tx  bluetooth.DeviceCharacteristic
+		err error
 	}
-	chars, err := svcs[0].DiscoverCharacteristics([]bluetooth.UUID{bleRX, bleTX})
-	if err != nil || len(chars) < 2 {
-		return fail(errors.New("the espvault's Bluetooth service is incomplete"))
-	}
-	c := &bleConn{dev: dev, chunk: 20, ready: make(chan struct{}, 1), closed: make(chan struct{}), noResponse: true}
-	var tx bluetooth.DeviceCharacteristic
-	for _, ch := range chars {
-		switch ch.UUID() {
-		case bleRX:
-			c.rx = ch
-		case bleTX:
-			tx = ch
+	done := make(chan setup, 1)
+	go func() {
+		svcs, err := dev.DiscoverServices([]bluetooth.UUID{bleService})
+		if err != nil || len(svcs) == 0 {
+			done <- setup{err: errors.New("the espvault's Bluetooth service was not found")}
+			return
 		}
-	}
-	if mtu, err := c.rx.GetMTU(); err == nil && mtu > 23 {
-		c.chunk = min(int(mtu)-3, 244)
-	}
-	// On macOS GetMTU gives the longest write with response (512), not the
-	// packet size (usually 185). A longer piece becomes a slow "long write"
-	// of several round trips; 182 bytes fit in one packet.
-	if runtime.GOOS == "darwin" {
-		c.chunk = min(c.chunk, 182)
-	}
-	if err := tx.EnableNotifications(c.onNotify); err != nil {
-		return fail(fmt.Errorf("Bluetooth notifications failed: %w", err))
+		chars, err := svcs[0].DiscoverCharacteristics([]bluetooth.UUID{bleRX, bleTX})
+		if err != nil || len(chars) < 2 {
+			done <- setup{err: errors.New("the espvault's Bluetooth service is incomplete")}
+			return
+		}
+		c := &bleConn{dev: dev, chunk: 20, ready: make(chan struct{}, 1), closed: make(chan struct{}), noResponse: true}
+		var tx bluetooth.DeviceCharacteristic
+		for _, ch := range chars {
+			switch ch.UUID() {
+			case bleRX:
+				c.rx = ch
+			case bleTX:
+				tx = ch
+			}
+		}
+		if mtu, err := c.rx.GetMTU(); err == nil && mtu > 23 {
+			c.chunk = min(int(mtu)-3, 244)
+		}
+		// On macOS GetMTU gives the longest write with response (512), not the
+		// packet size (usually 185). A longer piece becomes a slow "long write"
+		// of several round trips; 182 bytes fit in one packet.
+		if runtime.GOOS == "darwin" {
+			c.chunk = min(c.chunk, 182)
+		}
+		if err := tx.EnableNotifications(c.onNotify); err != nil {
+			done <- setup{err: fmt.Errorf("Bluetooth notifications failed: %w", err)}
+			return
+		}
+		done <- setup{c: c, tx: tx}
+	}()
+	var c *bleConn
+	select {
+	case r := <-done:
+		if r.err != nil {
+			return fail(r.err)
+		}
+		c = r.c
+	case <-time.After(8 * time.Second):
+		return fail(errors.New("the espvault did not finish connecting over Bluetooth"))
 	}
 	s, err := Handshake(c, d.Pairing, 15*time.Second)
 	if err != nil {

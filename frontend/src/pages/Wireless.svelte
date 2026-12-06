@@ -1,10 +1,14 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, ask, refreshStatus, activeDevice } from '../lib/store.svelte.js'
+  import { app, Go, run, ask, refreshStatus, activeDevice, transportLabel } from '../lib/store.svelte.js'
   import Icon from '../lib/Icon.svelte'
+  import WirelessSearch from '../lib/WirelessSearch.svelte'
 
   let dev = $derived(activeDevice())
+  // Over Bluetooth or Wi-Fi the settings can be read, but changing them,
+  // pairing and a new name need a press of BOOT, so the espvault on USB.
+  let wireless = $derived(!!dev?.transport && dev.transport !== 'usb')
   let info = $state(null)
   let loading = $state(false)
   let busy = $state('')
@@ -94,10 +98,18 @@
   }
 </script>
 
+{#if app.search.waiting.length || app.search.wifi || app.search.ble || app.search.connecting}
+  <div class="card mb-4 py-3"><WirelessSearch /></div>
+{/if}
 {#if !dev}
   <div class="card text-[13px] text-neutral-400">Connect your espvault first.</div>
 {:else if loading && !info}
   <div class="card text-sm text-neutral-400">Reading the settings of {dev.label}…</div>
+{:else if info && !info.supported && wireless}
+  <div class="callout callout-warn">
+    <div class="font-medium">Connected over {transportLabel(dev.transport)}</div>
+    <div class="mt-1 text-amber-100/80">This firmware does not report its wireless settings over the air. Plug the espvault in by USB to see or change them.</div>
+  </div>
 {:else if info && !info.supported}
   <div class="callout callout-warn">
     <div class="font-medium">Wi-Fi sync is unavailable in this firmware build</div>
@@ -112,12 +124,15 @@
         <div class="text-xs text-neutral-400">{dev.label}{radio.wifiConnected ? ` · on ${radio.ssid} (${radio.ip})` : radio.features?.wifiMirror ? ' · not on the network yet' : ' · Wi-Fi off'}{radio.bleConnected ? ' · Bluetooth connected' : radio.bleActive ? ' · Bluetooth on' : ''}</div>
       </div>
       {#if info.paired}<span class="badge badge-ok">this computer is paired</span>{:else}<span class="badge badge-muted">not paired</span>{/if}
-      <button class="btn btn-sm btn-ghost" disabled={!!busy} onclick={newName} title="Give this espvault a new random name"><Icon name="refresh" /> New name</button>
+      <button class="btn btn-sm btn-ghost" disabled={!!busy || wireless} onclick={newName} title="Give this espvault a new random name"><Icon name="refresh" /> New name</button>
     </div>
+    {#if wireless}
+      <div class="callout mt-4 text-[13px]">Connected over {transportLabel(dev.transport)}: you see its settings, and everything else in espcrypt works as on USB. Changing the link, pairing and a new name need a press of BOOT, so plug the espvault in by USB for those.</div>
+    {/if}
     {#if radio.safeMode}
       <div class="callout callout-warn mt-4 flex flex-wrap items-center gap-3">
         <div class="min-w-0 flex-1">The espvault crashed three times in a row right after starting its radio, so it now starts without Wi-Fi and Bluetooth.{info.lastCrash ? '' : ' Update the firmware: newer firmware only counts real crashes, not unplugging.'}</div>
-        <button class="btn btn-sm" disabled={!!busy} onclick={retryRadio}><Icon name="refresh" /> {busy === 'retry' ? 'Restarting…' : 'Turn the radio back on'}</button>
+        <button class="btn btn-sm" disabled={!!busy || wireless} onclick={retryRadio}><Icon name="refresh" /> {busy === 'retry' ? 'Restarting…' : 'Turn the radio back on'}</button>
       </div>
     {/if}
     {#if info.lastCrash}
@@ -131,7 +146,7 @@
     <div class="inline-flex rounded-lg border border-line bg-white/[0.03] p-1" role="radiogroup" aria-label="Wireless link">
       {#each modes as m (m.id)}
         {@const off = m.id === 'ble' && !radio.bleSupported}
-        <button type="button" role="radio" aria-checked={form.mode === m.id} disabled={!!busy || off}
+        <button type="button" role="radio" aria-checked={form.mode === m.id} disabled={!!busy || off || wireless}
           class="flex h-9 items-center gap-2 rounded-md px-4 text-[13.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 {form.mode === m.id ? 'bg-violet-500 font-medium text-white' : 'text-neutral-400 hover:text-neutral-100'}"
           onclick={() => (form.mode = m.id)}><Icon name={m.icon} class="h-4 w-4" /> {m.label}</button>
       {/each}
@@ -143,9 +158,9 @@
       <p class="mt-4 text-sm text-neutral-300">A paired computer on the same network opens vaults, keyfiles and SSH keys with this espvault over Wi-Fi, and a mirrored backup board stays in sync. Much faster than Bluetooth.</p>
       <div class="mt-4 grid gap-3 sm:grid-cols-2">
         <div><label class="label" for="ssid">Network name</label>
-          <input id="ssid" class="input" disabled={!!busy} bind:value={form.ssid} placeholder="Wi-Fi name (2.4 GHz)" autocomplete="off" spellcheck="false" /></div>
+          <input id="ssid" class="input" disabled={!!busy || wireless} bind:value={form.ssid} placeholder="Wi-Fi name (2.4 GHz)" autocomplete="off" spellcheck="false" /></div>
         <div><label class="label" for="wpass">Password</label>
-          <input id="wpass" class="input" type="password" disabled={!!busy} bind:value={form.password} oninput={() => (dirtyPassword = true)}
+          <input id="wpass" class="input" type="password" disabled={!!busy || wireless} bind:value={form.password} oninput={() => (dirtyPassword = true)}
             placeholder={radio.ssid ? 'unchanged' : 'Wi-Fi password'} autocomplete="off" /></div>
       </div>
       {#if needsNetwork}<p class="mt-2 text-xs text-amber-300">Enter the Wi-Fi network the espvault should join.</p>{/if}
@@ -164,7 +179,7 @@
   <section class="card">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <div class="card-title"><Icon name="key" /> Paired computers</div>
-      <button class="btn btn-sm {info.paired ? '' : 'btn-primary'}" disabled={!!busy} onclick={pair}><Icon name="plus" /> {busy === 'pair' ? 'Press BOOT…' : info.paired ? 'Pair this computer again' : 'Pair this computer'}</button>
+      <button class="btn btn-sm {info.paired ? '' : 'btn-primary'}" disabled={!!busy || wireless} onclick={pair}><Icon name="plus" /> {busy === 'pair' ? 'Press BOOT…' : info.paired ? 'Pair this computer again' : 'Pair this computer'}</button>
     </div>
     {#if radio.clients?.length}
       <div class="list">
@@ -172,7 +187,7 @@
           <div class="flex items-center gap-3 py-2.5">
             <div class="row-icon h-8 w-8 text-violet-300"><Icon name="key" /></div>
             <div class="min-w-0 flex-1"><div class="truncate text-sm">{c.label}{c.kid === info.pairedAs ? ' (this computer)' : ''}</div><div class="font-mono text-xs text-neutral-500">{c.kid}</div></div>
-            <button class="btn btn-sm btn-ghost-danger" disabled={!!busy} onclick={() => unpair(c)}>Remove</button>
+            <button class="btn btn-sm btn-ghost-danger" disabled={!!busy || wireless} onclick={() => unpair(c)}>Remove</button>
           </div>
         {/each}
       </div>
@@ -188,7 +203,7 @@
       {:else}<span class="text-neutral-500">No changes.</span>{/if}
     </div>
     {#if changed}<button class="btn btn-ghost" disabled={!!busy} onclick={() => load(true)}>Undo</button>{/if}
-    <button class="btn btn-primary" disabled={!changed || needsNetwork || !!busy} onclick={save}><Icon name="check" /> {busy === 'save' ? 'Saving…' : 'Save'}</button>
+    <button class="btn btn-primary" disabled={!changed || needsNetwork || !!busy || wireless} onclick={save}><Icon name="check" /> {busy === 'save' ? 'Saving…' : 'Save'}</button>
   </div>
 {/if}
 

@@ -68,6 +68,12 @@ func transportOf(port string) string {
 
 var bleTried = map[string]time.Time{}
 
+// A Bluetooth search for boards not on Wi-Fi, as often as the TUI does it;
+// lastBLEScan is only touched with bleBusy held.
+const bleScanEvery = 15 * time.Second
+
+var lastBLEScan time.Time
+
 func (a *App) entryByDeviceID(deviceID string) *vaultDeviceConnection {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -365,71 +371,152 @@ func (a *App) remoteOnce(failures map[string]int) {
 		}
 	}
 
-	var wifiBoards []espcrypt.WiFiBoard
-	scanned := false
-	// Which boards advertise over Bluetooth, from one scan when it is needed.
-	// The "ble" flag of a pairing is only set while the board is on USB, and
-	// pairings made before it existed lack it, so a scan decides as well.
-	var nearby map[string]bool
-	bleNearby := func(id string) bool {
-		if nearby == nil {
-			nearby = map[string]bool{}
-			if list, err := espcrypt.DiscoverBLE(3 * time.Second); err == nil {
-				for _, b := range list {
-					nearby[strings.ToUpper(b.ID)] = true
-				}
-			}
-		}
-		return nearby[strings.ToUpper(id)]
-	}
+	var missing []WirelessPairing
 	for _, p := range pairings {
+		if a.entryByDeviceID(p.DeviceID) == nil {
+			missing = append(missing, p)
+		}
+	}
+	names := make([]string, 0, len(missing))
+	for _, p := range missing {
+		names = append(names, p.Name)
+	}
+	a.searchMu.Lock()
+	a.search.Waiting = names
+	a.searchMu.Unlock()
+	if len(missing) == 0 {
+		a.setSearching("", false)
+		return
+	}
 
-		if a.entryByDeviceID(p.DeviceID) != nil {
-			continue
-		}
-		if !scanned {
-			wifiBoards, _ = espcrypt.DiscoverWiFi(1500 * time.Millisecond)
-			scanned = true
-		}
-		var dev *espcrypt.Device
-		for _, b := range wifiBoards {
-			if strings.EqualFold(b.ID, p.DeviceID) {
-				dev = &espcrypt.Device{Port: remotePrefixWiFi + b.IP, Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: b.IP}}
-			}
-		}
-		if dev == nil && time.Since(bleTried[p.DeviceID]) > bleRetryInterval && (p.BLE || bleNearby(p.DeviceID)) {
-			bleTried[p.DeviceID] = time.Now()
-			dev = &espcrypt.Device{Port: remotePrefixBLE + strings.ToUpper(p.DeviceID), Link: &espcrypt.BLEDialer{Pairing: p.Pairing}}
-		}
-		if dev == nil {
-			continue
-		}
-		st, err := dev.Status()
-		if err != nil || !espcrypt.SupportedChip(st.Chip) {
-			dev.Close()
-			if errors.Is(err, espcrypt.ErrUnknownClient) {
-				a.logf("warn", "[Wireless] %s no longer knows this computer; pair it again over USB", p.Name)
-				a.forgetPairing(p.DeviceID)
-			}
-			continue
-		}
-		if a.entryByDeviceID(p.DeviceID) != nil {
-			dev.Close()
-			continue
-		}
-		a.deviceSwitchMu.Lock()
-		err = a.registerVaultDevice(dev, st)
-		a.deviceSwitchMu.Unlock()
-		if err != nil {
-			a.logf("warn", "[Wireless] %s: %v", p.Name, err)
-		} else {
-			if transportOf(dev.Port) == "ble" {
-				a.logf("info", "[Wireless] Connected to %s over Bluetooth (vaults only)", p.Name)
-			} else {
-				a.logf("info", "[Wireless] Connected to %s over Wi-Fi (mirror only)", p.Name)
+	// Wi-Fi first, every round, and never behind Bluetooth: a broadcast, and
+	// for a board that does not answer it the address it had last time.
+	a.setSearching("wifi", true)
+	wifiBoards, _ := espcrypt.DiscoverWiFi(1500 * time.Millisecond)
+	found := map[string]string{}
+	for _, b := range wifiBoards {
+		found[strings.ToUpper(b.ID)] = b.IP
+	}
+	for _, p := range missing {
+		if found[strings.ToUpper(p.DeviceID)] == "" && p.LastIP != "" {
+			if b, err := espcrypt.ProbeWiFi(p.LastIP, 800*time.Millisecond); err == nil && strings.EqualFold(b.ID, p.DeviceID) {
+				found[strings.ToUpper(p.DeviceID)] = b.IP
 			}
 		}
 	}
+	a.setSearching("wifi", false)
+	var viaBLE []WirelessPairing
+	for _, p := range missing {
+		if ip := found[strings.ToUpper(p.DeviceID)]; ip != "" {
+			a.setSearching("connect:"+p.Name, true)
+			a.connectRemote(p, &espcrypt.Device{Port: remotePrefixWiFi + ip, Link: &espcrypt.WiFiDialer{Pairing: p.Pairing, Host: ip}})
+			a.setSearching("connect:"+p.Name, false)
+			continue
+		}
+		viaBLE = append(viaBLE, p)
+	}
+
+	// Bluetooth takes seconds and one adapter: in the background, one at a
+	// time, so Wi-Fi and the next round never wait on it.
+	if len(viaBLE) == 0 || !a.bleBusy.CompareAndSwap(false, true) {
+		return
+	}
+	if time.Since(lastBLEScan) < bleScanEvery {
+		a.bleBusy.Store(false)
+		return
+	}
+	lastBLEScan = time.Now()
+	go func() {
+		defer a.bleBusy.Store(false)
+		a.setSearching("ble", true)
+		nearby := map[string]bool{}
+		if list, err := espcrypt.DiscoverBLE(3 * time.Second); err == nil {
+			for _, b := range list {
+				nearby[strings.ToUpper(b.ID)] = true
+			}
+		}
+		a.setSearching("ble", false)
+		for _, p := range viaBLE {
+			// bleTried is only touched here, with bleBusy held.
+			if !nearby[strings.ToUpper(p.DeviceID)] || a.entryByDeviceID(p.DeviceID) != nil || time.Since(bleTried[p.DeviceID]) < bleRetryInterval {
+				continue
+			}
+			bleTried[p.DeviceID] = time.Now()
+			a.setSearching("connect:"+p.Name, true)
+			a.connectRemote(p, &espcrypt.Device{Port: remotePrefixBLE + strings.ToUpper(p.DeviceID), Link: &espcrypt.BLEDialer{Pairing: p.Pairing}})
+			a.setSearching("connect:"+p.Name, false)
+		}
+	}()
+}
+
+func (a *App) connectRemote(p WirelessPairing, dev *espcrypt.Device) {
+	st, err := dev.Status()
+	if err != nil || !espcrypt.SupportedChip(st.Chip) {
+		dev.Close()
+		if errors.Is(err, espcrypt.ErrUnknownClient) {
+			a.logf("warn", "[Wireless] %s no longer knows this computer; pair it again over USB", p.Name)
+			a.forgetPairing(p.DeviceID)
+		}
+		return
+	}
+	if a.entryByDeviceID(p.DeviceID) != nil {
+		dev.Close()
+		return
+	}
+	a.deviceSwitchMu.Lock()
+	err = a.registerVaultDevice(dev, st)
+	a.deviceSwitchMu.Unlock()
+	if err != nil {
+		a.logf("warn", "[Wireless] %s: %v", p.Name, err)
+		return
+	}
+	if ip, ok := strings.CutPrefix(dev.Port, remotePrefixWiFi); ok && ip != p.LastIP {
+		p.LastIP = ip
+		a.savePairing(p)
+	}
+	a.logf("info", "[Wireless] Connected to %s over %s", p.Name, transportLabel(transportOf(dev.Port)))
+}
+
+// Searching: what the app is looking for right now, for the spinner in the
+// window ("wifi", "ble", "connect:<name>").
+type WirelessSearch struct {
+	WiFi       bool   `json:"wifi"`
+	BLE        bool   `json:"ble"`
+	Connecting string `json:"connecting"`
+	Next       int64  `json:"next"` // unix ms of the next Wi-Fi search
+	// Waiting: paired espvaults that are not connected (what is searched for).
+	Waiting []string `json:"waiting"`
+}
+
+func (a *App) setSearching(what string, on bool) {
+	a.searchMu.Lock()
+	switch {
+	case what == "wifi":
+		a.search.WiFi = on
+		if !on {
+			a.search.Next = time.Now().Add(remoteScanInterval).UnixMilli()
+		}
+	case what == "ble":
+		a.search.BLE = on
+	case strings.HasPrefix(what, "connect:"):
+		if on {
+			a.search.Connecting = strings.TrimPrefix(what, "connect:")
+		} else {
+			a.search.Connecting = ""
+		}
+	}
+	v := a.search
+	a.searchMu.Unlock()
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "wireless:search", v)
+	}
+}
+
+// GetWirelessSearch: the current search, for a page that just opened.
+func (a *App) GetWirelessSearch() WirelessSearch {
+	a.searchMu.Lock()
+	defer a.searchMu.Unlock()
+	return a.search
 }
 
 func transportLabel(t string) string {
