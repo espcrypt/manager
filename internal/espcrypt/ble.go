@@ -9,6 +9,7 @@ package espcrypt
 // listening, or pretending to be either side, learns and can do nothing.
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -103,38 +104,62 @@ type bleConn struct {
 
 	mu     sync.Mutex
 	buf    []byte
-	lines  chan []byte
+	queue  [][]byte      // whole lines not read yet
+	ready  chan struct{} // signalled when a line is queued
 	closed chan struct{}
 	once   sync.Once
+
+	// noResponse: writes without response work; false after one failed.
+	noResponse bool
 }
 
 func (c *bleConn) onNotify(b []byte) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.buf = append(c.buf, b...)
+	queued := false
 	for {
-		i := strings.IndexByte(string(c.buf), '\n')
+		i := bytes.IndexByte(c.buf, '\n')
 		if i < 0 {
 			break
 		}
-		line := append([]byte(nil), c.buf[:i]...)
+		// Never drop a line: a lost reply only shows up as a time-out later.
+		c.queue = append(c.queue, append([]byte(nil), c.buf[:i]...))
 		c.buf = c.buf[i+1:]
-		select {
-		case c.lines <- line:
-		default:
-		}
+		queued = true
 	}
 	if len(c.buf) > maxResponse {
 		c.buf = nil
 	}
+	c.mu.Unlock()
+	if queued {
+		select {
+		case c.ready <- struct{}{}:
+		default:
+		}
+	}
 }
+
+// confirmEvery: one write in so many waits for the espvault's answer, so a
+// long request cannot run far ahead of what the espvault has taken in.
+const confirmEvery = 8
 
 func (c *bleConn) WriteLine(line []byte) error {
 	data := append(append([]byte(nil), line...), '\n')
-	for len(data) > 0 {
+	for i := 1; len(data) > 0; i++ {
 		n := min(c.chunk, len(data))
-		// With response: the espvault takes every piece in order.
-		if _, err := c.rx.Write(data[:n]); err != nil {
+		// A write without response goes out in the next connection event; one
+		// with response waits a round trip (two events, ~60 ms on macOS).
+		// The pieces arrive in order either way.
+		var err error
+		if c.noResponse && i%confirmEvery != 0 {
+			if _, err = c.rx.WriteWithoutResponse(data[:n]); err != nil {
+				c.noResponse = false
+			}
+		}
+		if !c.noResponse || i%confirmEvery == 0 {
+			_, err = c.rx.Write(data[:n])
+		}
+		if err != nil {
 			return fmt.Errorf("sending over Bluetooth failed: %w", err)
 		}
 		data = data[n:]
@@ -143,13 +168,24 @@ func (c *bleConn) WriteLine(line []byte) error {
 }
 
 func (c *bleConn) ReadLine(timeout time.Duration) ([]byte, error) {
-	select {
-	case l := <-c.lines:
-		return l, nil
-	case <-c.closed:
-		return nil, errors.New("the Bluetooth connection was closed")
-	case <-time.After(timeout):
-		return nil, errors.New("ESP32 did not respond over Bluetooth")
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		c.mu.Lock()
+		if len(c.queue) > 0 {
+			l := c.queue[0]
+			c.queue = c.queue[1:]
+			c.mu.Unlock()
+			return l, nil
+		}
+		c.mu.Unlock()
+		select {
+		case <-c.ready:
+		case <-c.closed:
+			return nil, errors.New("the Bluetooth connection was closed")
+		case <-deadline.C:
+			return nil, errors.New("ESP32 did not respond over Bluetooth")
+		}
 	}
 }
 
@@ -209,7 +245,7 @@ func (d *BLEDialer) Dial() (*Session, error) {
 	if err != nil || len(chars) < 2 {
 		return fail(errors.New("the espvault's Bluetooth service is incomplete"))
 	}
-	c := &bleConn{dev: dev, chunk: 20, lines: make(chan []byte, 16), closed: make(chan struct{})}
+	c := &bleConn{dev: dev, chunk: 20, ready: make(chan struct{}, 1), closed: make(chan struct{}), noResponse: true}
 	var tx bluetooth.DeviceCharacteristic
 	for _, ch := range chars {
 		switch ch.UUID() {
