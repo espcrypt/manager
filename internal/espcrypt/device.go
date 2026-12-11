@@ -188,11 +188,6 @@ type RadioStatus struct {
 
 	SafeMode bool          `json:"safeMode"`
 	Clients  []RadioClient `json:"clients,omitempty"`
-
-	// Bluetooth LE (vaults for paired computers); firmware from 0.1.20.
-	BLESupported bool `json:"bleSupported"`
-	BLEActive    bool `json:"bleActive"`
-	BLEConnected bool `json:"bleConnected"`
 }
 
 type RadioClient struct {
