@@ -7,8 +7,8 @@ export const app = $state({
   page: 'vaults',
   status: { connected: false, pin: {}, soPin: {}, dkek: {}, agent: {} },
   devices: [],
-  // What the app is searching for over Wi-Fi and Bluetooth right now.
-  search: { wifi: false, ble: false, connecting: '', next: 0, waiting: [] },
+  // What the app is searching for over Wi-Fi right now.
+  search: { wifi: false, connecting: '', next: 0, waiting: [] },
   toasts: [],
   progress: null,
   logs: [],
@@ -174,5 +174,5 @@ export function firmwareName(fw) {
 export const deviceLabel = (d) => (d ? `${d.chip} · ${d.serial ? d.serial.slice(-6) : shortPort(d.port)}` : '')
 
 export function transportLabel(transport) {
-  return transport === 'wifi' ? 'Wi-Fi' : transport === 'ble' ? 'Bluetooth' : 'USB'
+  return transport === 'wifi' ? 'Wi-Fi' : 'USB'
 }
