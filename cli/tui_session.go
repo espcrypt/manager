@@ -26,7 +26,7 @@ import (
 )
 
 // session holds the boards the TUI has open: on USB, and paired boards over
-// Wi-Fi or Bluetooth. Every refresh checks them; boards that are gone are
+// Wi-Fi. Every refresh checks them; boards that are gone are
 // closed and new ones opened.
 type session struct {
 	scanMu sync.Mutex
@@ -36,19 +36,15 @@ type session struct {
 	vm     *vault.Manager
 	logs   []string
 
-	// ble: look for paired boards over Bluetooth too (the user turns it on).
-	ble         bool
 	lastRemote  time.Time
 	forceRemote bool
 	// reaching: a search over the air is running in the background.
 	reaching bool
-	// searchWiFi, searchBLE, connecting: what that search does right now,
+	// searchWiFi, connecting: what that search does right now,
 	// for the header; waiting: paired boards it looks for.
-	searchWiFi, searchBLE bool
-	connecting            string
-	waiting               int
-	// missing: paired boards already reported as not found over the air.
-	missing map[string]bool
+	searchWiFi bool
+	connecting string
+	waiting    int
 	// firstScan is closed once the first USB scan is done.
 	firstScan chan struct{}
 	firstOnce sync.Once
@@ -100,9 +96,6 @@ func newSession() *session {
 		slots: map[string][]slots.Slot{}, slotErr: map[string]string{},
 		paused: map[string]bool{}, pendingPK: map[string]string{}, pendingSlots: map[string]string{}}
 	s.firstScan = make(chan struct{})
-	if st := loadCLIStore(); st.BLE == nil || *st.BLE {
-		s.ble = true
-	}
 	s.vm = vault.NewManager(s.pick)
 	s.vm.Devices = func() []vault.KeyStore {
 		var out []vault.KeyStore
@@ -169,21 +162,6 @@ func (s *session) logLines() []string {
 }
 
 func remote(b *board) bool { return b.dev.Link != nil }
-
-func (s *session) setBLE(on bool) {
-	s.mu.Lock()
-	s.ble, s.forceRemote = on, true
-	s.mu.Unlock()
-	st := loadCLIStore()
-	st.BLE = &on
-	_ = st.save()
-}
-
-func (s *session) bleOn() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.ble
-}
 
 func (s *session) scan() {
 	s.scanMu.Lock()
@@ -266,27 +244,25 @@ func (s *session) scan() {
 	if due {
 		s.lastRemote, s.forceRemote, s.reaching = time.Now(), false, true
 	}
-	ble := s.ble
 	s.boards, s.busy = keep, busy
 	s.mu.Unlock()
-	// Finding boards over the air takes seconds (a Bluetooth connection alone
-	// about two): never while the screen waits for this scan.
+	// Finding boards over the air takes seconds: never while the screen waits for this scan.
 	s.firstOnce.Do(func() { close(s.firstScan) })
 	if due {
-		go s.reach(ble)
+		go s.reach()
 	}
 }
 
 // remoteEvery: how often the TUI looks for paired boards that are not
-// connected, over Wi-Fi and Bluetooth. The first search starts with the TUI.
+// connected, over Wi-Fi. The first search starts with the TUI.
 const remoteEvery = 15 * time.Second
 
 // remoteFound tells the TUI that boards were reached over the air.
 type remoteFound struct{}
 
 // reach connects the paired boards that are not connected yet and adds them.
-func (s *session) reach(ble bool) {
-	found := s.reachRemote(ble)
+func (s *session) reach() {
+	found := s.reachRemote()
 	s.scanMu.Lock()
 	s.mu.Lock()
 	for _, b := range found {
@@ -311,20 +287,6 @@ func (s *session) reach(ble bool) {
 	}
 }
 
-// notNearby logs once that a paired board does not advertise over Bluetooth.
-func (s *session) notNearby(id string) {
-	s.mu.Lock()
-	first := !s.missing[id]
-	if s.missing == nil {
-		s.missing = map[string]bool{}
-	}
-	s.missing[id] = true
-	s.mu.Unlock()
-	if first {
-		s.logf("info", "%s is not on Wi-Fi and not advertising over Bluetooth (off, out of range, or connected to another app); looking again every %s", short(id), remoteEvery)
-	}
-}
-
 // startReach begins the first search over the air when the TUI opens,
 // alongside the first USB scan instead of after it.
 func (s *session) startReach() {
@@ -334,9 +296,8 @@ func (s *session) startReach() {
 		return
 	}
 	s.reaching, s.lastRemote = true, time.Now()
-	ble := s.ble
 	s.mu.Unlock()
-	go s.reach(ble)
+	go s.reach()
 }
 
 // reachNow searches over the air at once and waits for it.
@@ -347,10 +308,9 @@ func (s *session) reachNow() {
 		if !busy {
 			s.reaching, s.lastRemote = true, time.Now()
 		}
-		ble := s.ble
 		s.mu.Unlock()
 		if !busy {
-			s.reach(ble)
+			s.reach()
 			return
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -372,7 +332,7 @@ type searchChanged struct{}
 
 // searchState: what the header shows about the search over the air.
 type searchState struct {
-	WiFi, BLE  bool
+	WiFi       bool
 	Connecting string
 	Waiting    int
 	Next       time.Time
@@ -381,7 +341,7 @@ type searchState struct {
 func (s *session) search() searchState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return searchState{WiFi: s.searchWiFi, BLE: s.searchBLE, Connecting: s.connecting, Waiting: s.waiting, Next: s.lastRemote.Add(remoteEvery)}
+	return searchState{WiFi: s.searchWiFi, Connecting: s.connecting, Waiting: s.waiting, Next: s.lastRemote.Add(remoteEvery)}
 }
 
 // connectedIDs: the boards the TUI has open, by device ID.
@@ -394,10 +354,9 @@ func (s *session) connectedIDs() map[string]bool {
 }
 
 // reachRemote connects the paired boards that are not connected yet: over
-// Wi-Fi where they answer, and over Bluetooth where they advertise nearby.
-// It looks on both at once, and only then (after the first USB scan) decides
-// which boards to connect, so a board on USB is not reached a second time.
-func (s *session) reachRemote(ble bool) []*board {
+// Wi-Fi where they answer. It only decides which boards to connect after the
+// first USB scan, so a board on USB is not reached a second time.
+func (s *session) reachRemote() []*board {
 	pairs := knownPairings()
 	missing := 0
 	have0 := s.connectedIDs()
@@ -410,10 +369,9 @@ func (s *session) reachRemote(ble bool) []*board {
 	if missing == 0 {
 		return nil
 	}
-	s.setSearch(func() { s.searchWiFi, s.searchBLE = true, ble })
-	defer s.setSearch(func() { s.searchWiFi, s.searchBLE, s.connecting = false, false, "" })
+	s.setSearch(func() { s.searchWiFi = true })
+	defer s.setSearch(func() { s.searchWiFi, s.connecting = false, "" })
 	found := map[string]espcrypt.WiFiBoard{}
-	nearby := map[string]bool{}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -425,23 +383,6 @@ func (s *session) reachRemote(ble bool) []*board {
 			}
 		}
 	}()
-	if ble {
-		// One scan shows which boards have Bluetooth on: the app's "ble"
-		// flag is missing for pairings made before it existed.
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer s.setSearch(func() { s.searchBLE = false })
-			list, err := espcrypt.DiscoverBLE(6 * time.Second)
-			if err != nil {
-				s.logf("warn", "Bluetooth: %v", err)
-				return
-			}
-			for _, b := range list {
-				nearby[strings.ToUpper(b.ID)] = true
-			}
-		}()
-	}
 	wg.Wait()
 	<-s.firstScan
 	have := s.connectedIDs()
@@ -460,29 +401,6 @@ func (s *session) reachRemote(ble bool) []*board {
 				s.logf("warn", "%s answers on Wi-Fi but did not connect: %v", short(id), err)
 			}
 		}
-		if !ble {
-			continue
-		}
-		if !nearby[id] {
-			s.notNearby(id)
-			continue
-		}
-		s.mu.Lock()
-		delete(s.missing, id)
-		s.mu.Unlock()
-		start := time.Now()
-		d := &espcrypt.Device{Link: &espcrypt.BLEDialer{Pairing: p.Pairing}}
-		st, err := d.Status()
-		if err != nil || !espcrypt.SupportedChip(st.Chip) {
-			d.Close()
-			if err != nil {
-				s.logf("warn", "%s is nearby over Bluetooth but did not connect: %v", short(id), err)
-			}
-			continue
-		}
-		b := &board{port: "Bluetooth", dev: d, st: st}
-		s.logf("info", "Connected to %s over Bluetooth in %.1f s", b.label(), time.Since(start).Seconds())
-		out = append(out, b)
 	}
 	return out
 }
@@ -520,7 +438,6 @@ type snapshot struct {
 	SlotErr  map[string]string
 	Passkeys []pkView
 	Pairings map[string]knownPairing
-	BLE      bool
 	At       time.Time
 
 	// Read once per refresh, not on every redraw.
@@ -555,7 +472,7 @@ func (s snapshot) unlocked() []boardView {
 // keys, keyfiles, slots and passkeys; otherwise it reuses the last lists.
 func (s *session) snapshot(full bool) snapshot {
 	s.scan()
-	snap := snapshot{VC: veracrypt.Detect(), Pairings: knownPairings(), BLE: s.bleOn(), At: time.Now()}
+	snap := snapshot{VC: veracrypt.Detect(), Pairings: knownPairings(), At: time.Now()}
 	bs := s.list()
 	connected := map[string]bool{}
 	for _, b := range bs {
