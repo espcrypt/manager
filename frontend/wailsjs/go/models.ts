@@ -121,9 +121,6 @@ export namespace espcrypt {
 	    passkeySupported: boolean;
 	    safeMode: boolean;
 	    clients?: RadioClient[];
-	    bleSupported: boolean;
-	    bleActive: boolean;
-	    bleConnected: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RadioStatus(source);
@@ -142,9 +139,6 @@ export namespace espcrypt {
 	        this.passkeySupported = source["passkeySupported"];
 	        this.safeMode = source["safeMode"];
 	        this.clients = this.convertValues(source["clients"], RadioClient);
-	        this.bleSupported = source["bleSupported"];
-	        this.bleActive = source["bleActive"];
-	        this.bleConnected = source["bleConnected"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -600,7 +594,6 @@ export namespace main {
 	    chip: string;
 	    lastIp?: string;
 	    wifi: boolean;
-	    ble: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new WirelessPairing(source);
@@ -615,7 +608,6 @@ export namespace main {
 	        this.chip = source["chip"];
 	        this.lastIp = source["lastIp"];
 	        this.wifi = source["wifi"];
-	        this.ble = source["ble"];
 	    }
 	}
 	export class Settings {
@@ -919,7 +911,6 @@ export namespace main {
 	
 	export class WirelessSearch {
 	    wifi: boolean;
-	    ble: boolean;
 	    connecting: string;
 	    next: number;
 	    waiting: string[];
@@ -931,7 +922,6 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.wifi = source["wifi"];
-	        this.ble = source["ble"];
 	        this.connecting = source["connecting"];
 	        this.next = source["next"];
 	        this.waiting = source["waiting"];
