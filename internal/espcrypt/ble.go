@@ -212,7 +212,7 @@ func (d *BLEDialer) Address() string {
 func (d *BLEDialer) Dial() (*Session, error) {
 	bleMu.Lock()
 	defer bleMu.Unlock()
-	boards, err := discoverBLELocked(6*time.Second, d.Pairing.DeviceID)
+	boards, err := discoverBLELocked(12*time.Second, d.Pairing.DeviceID)
 	if err != nil {
 		return nil, err
 	}

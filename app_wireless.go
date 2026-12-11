@@ -430,7 +430,7 @@ func (a *App) remoteOnce(failures map[string]int) {
 		defer a.bleBusy.Store(false)
 		a.setSearching("ble", true)
 		nearby := map[string]bool{}
-		if list, err := espcrypt.DiscoverBLE(3 * time.Second); err == nil {
+		if list, err := espcrypt.DiscoverBLE(6 * time.Second); err == nil {
 			for _, b := range list {
 				nearby[strings.ToUpper(b.ID)] = true
 			}

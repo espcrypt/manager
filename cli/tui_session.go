@@ -432,7 +432,7 @@ func (s *session) reachRemote(ble bool) []*board {
 		go func() {
 			defer wg.Done()
 			defer s.setSearch(func() { s.searchBLE = false })
-			list, err := espcrypt.DiscoverBLE(3 * time.Second)
+			list, err := espcrypt.DiscoverBLE(6 * time.Second)
 			if err != nil {
 				s.logf("warn", "Bluetooth: %v", err)
 				return

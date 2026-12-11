@@ -63,6 +63,8 @@ export function ForgetVault(arg1:string):Promise<void>;
 
 export function GenerateSSHKey(arg1:string):Promise<main.SSHKeyView>;
 
+export function GetLEDSettings():Promise<espcrypt.LEDSettings>;
+
 export function GetLogs():Promise<Array<main.LogEntry>>;
 
 export function GetMirrorStatus():Promise<main.MirrorStatus>;
@@ -152,6 +154,8 @@ export function SaveSettings(arg1:main.Settings):Promise<void>;
 export function SelectTOTPImportFile():Promise<Array<main.TOTPImportItem>>;
 
 export function SetActiveVaultDevice(arg1:string):Promise<void>;
+
+export function SetLEDBrightness(arg1:Record<string, number>):Promise<espcrypt.LEDSettings>;
 
 export function SetPasskeyPIN(arg1:string,arg2:string):Promise<void>;
 

@@ -42,7 +42,7 @@
     { id: 'mirror', label: 'Backup & sync', icon: 'sync', comp: Mirror, intro: 'Keep a second espvault as an exact copy, or save an encrypted backup file.' },
     { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Reach paired espvaults over Wi-Fi or Bluetooth when they are not plugged in.' },
     { group: 'App' },
-    { id: 'settings', label: 'Settings', icon: 'cog', comp: Settings, intro: 'Vault locking and app updates.' },
+    { id: 'settings', label: 'Settings', icon: 'cog', comp: Settings, intro: 'The espvault LED, vault locking and app updates.' },
     { id: 'log', label: 'Activity', icon: 'list', comp: Log, intro: 'Everything the app did, with timestamps.' },
   ]
 

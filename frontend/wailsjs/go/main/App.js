@@ -114,6 +114,10 @@ export function GenerateSSHKey(arg1) {
   return window['go']['main']['App']['GenerateSSHKey'](arg1);
 }
 
+export function GetLEDSettings() {
+  return window['go']['main']['App']['GetLEDSettings']();
+}
+
 export function GetLogs() {
   return window['go']['main']['App']['GetLogs']();
 }
@@ -292,6 +296,10 @@ export function SelectTOTPImportFile() {
 
 export function SetActiveVaultDevice(arg1) {
   return window['go']['main']['App']['SetActiveVaultDevice'](arg1);
+}
+
+export function SetLEDBrightness(arg1) {
+  return window['go']['main']['App']['SetLEDBrightness'](arg1);
 }
 
 export function SetPasskeyPIN(arg1, arg2) {

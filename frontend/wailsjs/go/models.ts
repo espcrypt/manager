@@ -59,6 +59,22 @@ export namespace espcrypt {
 	        this.size = source["size"];
 	    }
 	}
+	export class LEDSettings {
+	    adjustable: boolean;
+	    default: number;
+	    brightness: Record<string, number>;
+	
+	    static createFrom(source: any = {}) {
+	        return new LEDSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.adjustable = source["adjustable"];
+	        this.default = source["default"];
+	        this.brightness = source["brightness"];
+	    }
+	}
 	export class PinStatus {
 	    verified: boolean;
 	    retries: number;

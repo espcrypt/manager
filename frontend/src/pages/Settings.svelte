@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { Go, run } from '../lib/store.svelte.js'
   import Icon from '../lib/Icon.svelte'
+  import LedBrightness from '../lib/LedBrightness.svelte'
 
   let settings = $state(null)
   let version = $state('')
@@ -28,6 +29,7 @@
 
 {#if settings}
   <div class="max-w-3xl space-y-6">
+    <LedBrightness />
     <section class="card">
       <div class="card-head"><div><div class="card-title"><Icon name="lock" /> Vault locking</div></div></div>
       <label class="check items-start"><input type="checkbox" class="mt-0.5 shrink-0" bind:checked={settings.lockOnRemove} onchange={save} />
