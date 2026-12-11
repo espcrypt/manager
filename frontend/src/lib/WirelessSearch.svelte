@@ -1,5 +1,5 @@
 <script>
-  // Shows what the app is looking for over Wi-Fi and Bluetooth: a spinner
+  // Shows what the app is looking for over Wi-Fi: a spinner
   // while it searches or connects, and when the next search is due.
   import { app } from './store.svelte.js'
   let { compact = false } = $props()
@@ -10,12 +10,10 @@
     return () => clearInterval(t)
   })
   let s = $derived(app.search)
-  let busy = $derived(s.wifi || s.ble || !!s.connecting)
+  let busy = $derived(s.wifi || !!s.connecting)
   let text = $derived(
     s.connecting ? `Connecting to ${s.connecting}…`
-    : s.wifi && s.ble ? 'Searching Wi-Fi and Bluetooth…'
     : s.wifi ? 'Searching Wi-Fi…'
-    : s.ble ? 'Searching Bluetooth…'
     : s.next ? `Next search in ${Math.max(0, Math.ceil((s.next - now) / 1000))}s`
     : 'Searching…')
   let who = $derived(s.waiting.length === 1 ? s.waiting[0] : `${s.waiting.length} paired espvaults`)
