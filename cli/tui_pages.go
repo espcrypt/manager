@@ -108,7 +108,7 @@ func (m *model) dashRows() []row {
 	add("Passwords & 2FA", fmt.Sprintf("%d slot(s)", len(s.Slots)), goPage(pageSlots))
 	add("SSH keys", fmt.Sprintf("%d key(s) on the unlocked boards", len(s.Keys)), goPage(pageSSH))
 	add("Passkeys", fmt.Sprintf("%d security key(s)", len(s.Passkeys)), goPage(pagePasskeys))
-	add("Wireless", fmt.Sprintf("%d paired board(s); Bluetooth search %s", len(s.Pairings), map[bool]string{true: "on", false: "off"}[s.BLE]), goPage(pageWireless))
+	add("Wireless", fmt.Sprintf("%d paired board(s)", len(s.Pairings)), goPage(pageWireless))
 	add("Mirror", "compare and sync the two mirrored boards", goPage(pageMirror))
 	return r
 }
@@ -130,7 +130,7 @@ func (m *model) boardRows() []row {
 		if len(m.snap.Busy) > 0 {
 			detail = "in use by the espcrypt app (" + strings.Join(m.snap.Busy, ", ") + "): quit the app to use it here"
 		}
-		return []row{{label: "No board", detail: detail, style: sWarn}, {label: "Wireless…", detail: "pair a board, or turn on the Bluetooth search", style: sAccent, enter: goPage(pageWireless)}}
+		return []row{{label: "No board", detail: detail, style: sWarn}, {label: "Wireless…", detail: "pair a board over Wi-Fi", style: sAccent, enter: goPage(pageWireless)}}
 	}
 	for _, b := range m.snap.Boards {
 		b := b
