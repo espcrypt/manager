@@ -530,7 +530,7 @@ func (m *model) headerView() string {
 	return line + "\n" + sub + "\n"
 }
 
-// searchView: what the TUI looks for over Wi-Fi and Bluetooth, with a
+// searchView: what the TUI looks for over Wi-Fi, with a
 // spinner while it searches and a countdown to the next search.
 func (m *model) searchView() string {
 	st := m.s.search()
@@ -538,12 +538,8 @@ func (m *model) searchView() string {
 	switch {
 	case st.Connecting != "":
 		what = "connecting " + st.Connecting + "…"
-	case st.WiFi && st.BLE:
-		what = "searching Wi-Fi + Bluetooth…"
 	case st.WiFi:
 		what = "searching Wi-Fi…"
-	case st.BLE:
-		what = "searching Bluetooth…"
 	}
 	if what != "" {
 		return m.spin.View() + " " + sAccent.Render(what)
@@ -718,7 +714,7 @@ func (m *model) pageIntro() string {
 	case pageDash:
 		return "Status at a glance and the next steps."
 	case pageBoards:
-		return "espvaults on USB, and paired boards over Wi-Fi or Bluetooth. enter unlock/lock · i details · p change passphrase · u update firmware (USB) · R search the air again"
+		return "espvaults on USB, and paired boards over Wi-Fi. enter unlock/lock · i details · p change passphrase · u update firmware (USB) · R search the air again"
 	case pageVaults:
 		return "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · d remove from list · i details · n new · o open file"
 	case pageSlots:
@@ -730,7 +726,7 @@ func (m *model) pageIntro() string {
 	case pagePasskeys:
 		return "Passkeys (FIDO2) on your security keys. p PIN · t BOOT press on/off · w blink · R erase all · x delete passkey"
 	case pageWireless:
-		return "Vaults and SSH without a cable. enter read settings · m mode (off, Bluetooth, Wi-Fi) · p pair (USB, press BOOT) · x unpair · N new name"
+		return "Vaults and SSH without a cable. enter read settings · m mode (off, Wi-Fi) · p pair (USB, press BOOT) · x unpair · N new name"
 	case pageBackup:
 		return "Save a board to a file, or put a backup back: all of it, or the entries you choose."
 	case pageFirmware:
@@ -749,8 +745,6 @@ func via(b boardView) string {
 	switch {
 	case !b.Remote:
 		return ""
-	case b.Port == "Bluetooth":
-		return " (BT)"
 	}
 	return " (Wi-Fi)"
 }
