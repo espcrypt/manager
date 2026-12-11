@@ -117,7 +117,6 @@ type App struct {
 	userDisconnected map[string]bool
 	settings         Settings
 
-	bleBusy  atomic.Bool
 	searchMu sync.Mutex
 	search   WirelessSearch
 
@@ -278,7 +277,7 @@ func (a *App) keyStore() (vault.KeyStore, error) {
 		return nil, errors.New("select a connected espvault")
 	}
 	// A recent status is enough: asking afresh (3 s at most) often failed over
-	// Bluetooth while the board was busy, and the vault then said "connect
+	// Wi-Fi while the board was busy, and the vault then said "connect
 	// your espvault" although it was connected.
 	status, err := entry.Device.CachedStatus(statusFreshness(entry, 5*time.Second))
 	if err != nil {
