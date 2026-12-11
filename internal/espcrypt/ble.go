@@ -71,8 +71,8 @@ func discoverBLELocked(timeout time.Duration, want string) ([]BLEBoard, error) {
 		}
 		id := ""
 		for _, m := range r.ManufacturerData() {
-			if m.CompanyID == 0xffff && len(m.Data) == 6 {
-				id = strings.ToUpper(hex.EncodeToString(m.Data))
+			if m.CompanyID == 0xffff && len(m.Data) >= 6 {
+				id = strings.ToUpper(hex.EncodeToString(m.Data[:6]))
 			}
 		}
 		if id == "" {
