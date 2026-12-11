@@ -79,7 +79,7 @@
     await withBusy('reset', () => Go.ResetPasskeyDevice(port), 'Security key erased')
   }
 
-  const portLabel = (p) => (p ?? '').replace(/^(wifi|ble):\/\//, '')
+  const portLabel = (p) => (p ?? '').replace(/^(wifi):\/\//, '')
   const fmtId = (d) => d.status?.deviceId ? d.status.deviceId.slice(-6) : d.port
 </script>
 
