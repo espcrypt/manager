@@ -6,14 +6,13 @@
   import WirelessSearch from '../lib/WirelessSearch.svelte'
 
   let dev = $derived(activeDevice())
-  // Over Bluetooth or Wi-Fi the settings can be read, but changing them,
+  // Over Wi-Fi the settings can be read, but changing them,
   // pairing and a new name need a press of BOOT, so the espvault on USB.
   let wireless = $derived(!!dev?.transport && dev.transport !== 'usb')
   let info = $state(null)
   let loading = $state(false)
   let busy = $state('')
   let confirming = $state(false)
-  // One radio link at a time: off, Bluetooth or Wi-Fi (the radio cannot do both).
   let form = $state({ mode: 'off', ssid: '', password: '' })
   let dirtyPassword = $state(false)
   let loadedFor = ''
@@ -36,12 +35,10 @@
 
   function modeOf(features) {
     if (features?.wifiMirror) return 'wifi'
-    if (features?.ble) return 'ble'
     return 'off'
   }
   const modes = [
     { id: 'off', label: 'Off', icon: 'x' },
-    { id: 'ble', label: 'Bluetooth', icon: 'bluetooth' },
     { id: 'wifi', label: 'Wi-Fi', icon: 'wifi' },
   ]
 
@@ -56,7 +53,7 @@
   }
 
   async function save() {
-    const cfg = { features: { wifiMirror: form.mode === 'wifi', ble: form.mode === 'ble' }, ssid: form.ssid, password: dirtyPassword ? form.password : null }
+    const cfg = { features: { wifiMirror: form.mode === 'wifi' }, ssid: form.ssid, password: dirtyPassword ? form.password : null }
     busy = 'save'
     const ok = await run(() => Go.SetWireless(dev.id, cfg), 'Saved; the espvault restarts')
     busy = ''
@@ -66,7 +63,7 @@
   // Safe mode: the same settings saved again clear it; no BOOT press needed.
   async function retryRadio() {
     busy = 'retry'
-    const cfg = { features: { wifiMirror: !!radio.features?.wifiMirror, ble: !!radio.features?.ble }, ssid: null, password: null }
+    const cfg = { features: { wifiMirror: !!radio.features?.wifiMirror }, ssid: null, password: null }
     const ok = await run(() => Go.SetWireless(dev.id, cfg), 'Radio turned back on; the espvault restarts')
     busy = ''
     if (ok) reloadSoon()
@@ -90,7 +87,7 @@
   async function unpair(c) {
     const self = c.kid === info.pairedAs
     if (!(await ask({ title: self ? 'Unpair this computer?' : `Remove ${c.label}?`, danger: true, confirmText: 'Remove',
-      message: self ? 'This computer then reaches the espvault only over USB, until you pair it again.' : `${c.label} can no longer reach this espvault over Wi-Fi or Bluetooth. The espvault restarts.` }))) return
+      message: self ? 'This computer then reaches the espvault only over USB, until you pair it again.' : `${c.label} can no longer reach this espvault over Wi-Fi. The espvault restarts.` }))) return
     busy = 'unpair'
     const ok = await run(() => Go.UnpairWireless(dev.id, c.kid), 'Pairing removed')
     busy = ''
@@ -98,7 +95,7 @@
   }
 </script>
 
-{#if app.search.waiting.length || app.search.wifi || app.search.ble || app.search.connecting}
+{#if app.search.waiting.length || app.search.wifi || app.search.connecting}
   <div class="card mb-4 py-3"><WirelessSearch /></div>
 {/if}
 {#if !dev}
@@ -121,7 +118,7 @@
       <div class="icon-tile icon-tile-accent h-11 w-11"><Icon name="wifi" class="h-5 w-5" /></div>
       <div class="min-w-48 flex-1">
         <div class="font-mono font-medium text-neutral-50">{radio.name}</div>
-        <div class="text-xs text-neutral-400">{dev.label}{radio.wifiConnected ? ` · on ${radio.ssid} (${radio.ip})` : radio.features?.wifiMirror ? ' · not on the network yet' : ' · Wi-Fi off'}{radio.bleConnected ? ' · Bluetooth connected' : radio.bleActive ? ' · Bluetooth on' : ''}</div>
+        <div class="text-xs text-neutral-400">{dev.label}{radio.wifiConnected ? ` · on ${radio.ssid} (${radio.ip})` : radio.features?.wifiMirror ? ' · not on the network yet' : ' · Wi-Fi off'}</div>
       </div>
       {#if info.paired}<span class="badge badge-ok">this computer is paired</span>{:else}<span class="badge badge-muted">not paired</span>{/if}
       <button class="btn btn-sm btn-ghost" disabled={!!busy || wireless} onclick={newName} title="Give this espvault a new random name"><Icon name="refresh" /> New name</button>
@@ -131,7 +128,7 @@
     {/if}
     {#if radio.safeMode}
       <div class="callout callout-warn mt-4 flex flex-wrap items-center gap-3">
-        <div class="min-w-0 flex-1">The espvault crashed three times in a row right after starting its radio, so it now starts without Wi-Fi and Bluetooth.{info.lastCrash ? '' : ' Update the firmware: newer firmware only counts real crashes, not unplugging.'}</div>
+        <div class="min-w-0 flex-1">The espvault crashed three times in a row right after starting its radio, so it now starts without Wi-Fi.{info.lastCrash ? '' : ' Update the firmware: newer firmware only counts real crashes, not unplugging.'}</div>
         <button class="btn btn-sm" disabled={!!busy || wireless} onclick={retryRadio}><Icon name="refresh" /> {busy === 'retry' ? 'Restarting…' : 'Turn the radio back on'}</button>
       </div>
     {/if}
@@ -145,17 +142,14 @@
     <p class="hint mb-4">How a paired computer reaches this espvault when it is not on USB. A board on USB is always used first.</p>
     <div class="inline-flex rounded-lg border border-line bg-white/[0.03] p-1" role="radiogroup" aria-label="Wireless link">
       {#each modes as m (m.id)}
-        {@const off = m.id === 'ble' && !radio.bleSupported}
-        <button type="button" role="radio" aria-checked={form.mode === m.id} disabled={!!busy || off || wireless}
+        <button type="button" role="radio" aria-checked={form.mode === m.id} disabled={!!busy || wireless}
           class="flex h-9 items-center gap-2 rounded-md px-4 text-[13.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 {form.mode === m.id ? 'bg-violet-500 font-medium text-white' : 'text-neutral-400 hover:text-neutral-100'}"
           onclick={() => (form.mode = m.id)}><Icon name={m.icon} class="h-4 w-4" /> {m.label}</button>
       {/each}
     </div>
 
-    {#if form.mode === 'ble'}
-      <p class="mt-4 text-sm text-neutral-300">A paired computer nearby (about 10 m) opens vaults, keyfiles and SSH keys with this espvault over Bluetooth. Slower than Wi-Fi, but it needs no network.</p>
-    {:else if form.mode === 'wifi'}
-      <p class="mt-4 text-sm text-neutral-300">A paired computer on the same network opens vaults, keyfiles and SSH keys with this espvault over Wi-Fi, and a mirrored backup board stays in sync. Much faster than Bluetooth.</p>
+    {#if form.mode === 'wifi'}
+      <p class="mt-4 text-sm text-neutral-300">A paired computer on the same network opens vaults, keyfiles and SSH keys with this espvault over Wi-Fi, and a mirrored backup board stays in sync.</p>
       <div class="mt-4 grid gap-3 sm:grid-cols-2">
         <div><label class="label" for="ssid">Network name</label>
           <input id="ssid" class="input" disabled={!!busy || wireless} bind:value={form.ssid} placeholder="Wi-Fi name (2.4 GHz)" autocomplete="off" spellcheck="false" /></div>
@@ -167,10 +161,8 @@
     {:else}
       <p class="mt-4 text-sm text-neutral-300">The radio stays off: this espvault works only on USB.</p>
     {/if}
-    {#if !radio.bleSupported}<p class="mt-2 text-xs text-amber-300">Bluetooth needs newer firmware on this espvault (ESP32-C3, C6 or S3).</p>{/if}
 
     <ul class="hint mt-4 list-disc space-y-1 pl-5">
-      <li>One link at a time: the radio does either Bluetooth or Wi-Fi.</li>
       <li>Only computers paired below can connect, and pairing happens over USB. Everything is end-to-end encrypted with the pairing key (X25519 + AES-256-GCM); vaults and keys still need your passphrase.</li>
       <li>Changing the link needs a press of BOOT. The Wi-Fi password is stored on the espvault unencrypted, like on any Wi-Fi device.</li>
     </ul>
@@ -192,7 +184,7 @@
         {/each}
       </div>
     {:else}
-      <p class="text-sm text-neutral-400">No computer is paired yet. Pair this one so it can reach the espvault over Wi-Fi or Bluetooth.</p>
+      <p class="text-sm text-neutral-400">No computer is paired yet. Pair this one so it can reach the espvault over Wi-Fi.</p>
     {/if}
   </section>
 
