@@ -38,7 +38,7 @@ func (a *App) ListPasskeyDevices() []PasskeyDeviceInfo {
 		info.Status = st
 		out = append(out, info)
 	}
-	// An espvault with passkeys reached over Bluetooth or Wi-Fi: its passkeys
+	// An espvault with passkeys reached over Wi-Fi: its passkeys
 	// are managed through the same encrypted link as everything else.
 	a.mu.Lock()
 	var remote []*vaultDeviceConnection
