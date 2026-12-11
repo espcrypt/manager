@@ -40,7 +40,7 @@
     { id: 'esp32', label: 'Firmware', icon: 'chip', comp: ESP32, intro: 'Install espcrypt on an ESP32 board, or update the firmware of your espvault.' },
     { id: 'security', label: 'Passphrase', icon: 'shield', comp: Security, intro: 'The passphrase that encrypts everything stored on your espvault, and how much room is left.' },
     { id: 'mirror', label: 'Backup & sync', icon: 'sync', comp: Mirror, intro: 'Keep a second espvault as an exact copy, or save an encrypted backup file.' },
-    { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Reach paired espvaults over Wi-Fi or Bluetooth when they are not plugged in.' },
+    { id: 'wireless', label: 'Wireless', icon: 'wifi', comp: Wireless, intro: 'Reach paired espvaults over Wi-Fi when they are not plugged in.' },
     { group: 'App' },
     { id: 'settings', label: 'Settings', icon: 'cog', comp: Settings, intro: 'The espvault LED, vault locking and app updates.' },
     { id: 'log', label: 'Activity', icon: 'list', comp: Log, intro: 'Everything the app did, with timestamps.' },
@@ -66,7 +66,7 @@
   $effect(() => {
     if (hidden.includes(app.page)) app.page = 'dashboard'
   })
-  // Over Bluetooth or Wi-Fi every page works: the espvault answers the same
+  // Over Wi-Fi every page works: the espvault answers the same
   // commands as on USB. Only what needs a press of BOOT or a cable (firmware
   // updates, wireless settings, pairing) says so on its own page.
 
