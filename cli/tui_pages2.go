@@ -722,11 +722,6 @@ func radioLine(r espcrypt.RadioStatus) string {
 		parts = append(parts, fmt.Sprintf("Wi-Fi on %s (%s)", r.SSID, r.IP))
 	case r.Features["wifiMirror"]:
 		parts = append(parts, "Wi-Fi on, not on the network")
-	case r.Features["ble"]:
-		parts = append(parts, "Bluetooth")
-		if r.BLEConnected {
-			parts = append(parts, "connected")
-		}
 	default:
 		parts = append(parts, "wireless off")
 	}
@@ -795,19 +790,7 @@ func (m *model) wirelessRows() []row {
 		r = append(r, row{label: short(id) + " (not reached)", detail: fmt.Sprintf("paired by the %s · %s · last at %s", p.from, p.Name, last), style: sDim,
 			keys: map[string]func(m *model) tea.Cmd{"x": func(m *model) tea.Cmd { return m.unpairBoard(id) }}})
 	}
-	ble := "off: only USB and Wi-Fi"
-	if m.snap.BLE {
-		ble = "on: paired boards with Bluetooth on are found too"
-	}
 	r = append(r,
-		row{label: "Bluetooth search", detail: ble, style: sAccent, enter: func(m *model) tea.Cmd {
-			m.s.setBLE(!m.snap.BLE)
-			m.snap.BLE = !m.snap.BLE
-			if m.snap.BLE {
-				m.notify("Looking for paired boards over Bluetooth too (macOS may ask to allow Bluetooth)", true)
-			}
-			return refreshCmd(m.s, true)
-		}},
 		row{label: "Scan the network", detail: "every board that answers on this Wi-Fi network, paired or not", style: sAccent, enter: (*model).scanNetwork},
 		row{label: "Search again", detail: "look for the paired boards over the air now", style: sAccent, enter: func(m *model) tea.Cmd {
 			return m.start("Looking for boards…", func() tea.Msg {
@@ -895,19 +878,17 @@ func (m *model) radioMode(b boardView) tea.Cmd {
 	if rv, ok := m.radio[b.St.DeviceID]; ok {
 		if rv.r.Features["wifiMirror"] {
 			cur = "Wi-Fi"
-		} else if rv.r.Features["ble"] {
-			cur = "Bluetooth"
 		}
 		ssid = rv.r.SSID
 	}
-	f := &form{title: "Wireless for " + b.label(), note: "Bluetooth: vaults and SSH nearby. Wi-Fi: mirror sync and vaults on your network.",
+	f := &form{title: "Wireless for " + b.label(), note: "Wi-Fi: mirror sync and vaults on your network.",
 		fields: []field{
-			{label: "Mode", options: []string{"Off", "Bluetooth", "Wi-Fi"}},
+			{label: "Mode", options: []string{"Off", "Wi-Fi"}},
 			{label: "Network (SSID)", input: newInput("your Wi-Fi name", false), showIf: func(f *form) bool { return f.value(0) == "Wi-Fi" }},
 			{label: "Wi-Fi password", input: newInput("empty = keep the saved one", true), showIf: func(f *form) bool { return f.value(0) == "Wi-Fi" }},
 		},
 		submit: func(m *model, v []string) tea.Cmd {
-			body := map[string]any{"features": map[string]bool{"wifiMirror": v[0] == "Wi-Fi", "ble": v[0] == "Bluetooth"}}
+			body := map[string]any{"features": map[string]bool{"wifiMirror": v[0] == "Wi-Fi"}}
 			if v[0] == "Wi-Fi" {
 				if strings.TrimSpace(v[1]) == "" {
 					m.notify("Enter the network name", false)
