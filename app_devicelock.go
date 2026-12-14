@@ -32,6 +32,7 @@ func (a *App) UnlockVaultDevice(id, pin string) error {
 		return err
 	}
 	a.rememberPIN(entry.Info.Serial, pin)
+	a.keepForQuickUnlock(entry, pin)
 	a.logf("info", "%s unlocked", entry.Info.Label)
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	runtime.EventsEmit(a.ctx, "device:changed", true)
@@ -52,6 +53,7 @@ func (a *App) LockVaultDevice(id string) error {
 	if _, err := a.vm.LockForDevice(a.ctxOrBg(), entry.Info.serialKey()); err != nil {
 		return fmt.Errorf("close the vaults that use %s first (files may be in use): %w", vault.ChipLabel(entry.Info.serialKey()), err)
 	}
+	holdLocked(entry.Info.Serial)
 	a.forgetPIN(entry.Info.Serial)
 	if err := entry.Device.Lock(); err != nil {
 		return err
