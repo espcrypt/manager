@@ -12,10 +12,30 @@ var pins = struct {
 	sync.Mutex
 	m      map[string]string
 	failed map[string]bool
-}{m: map[string]string{}, failed: map[string]bool{}}
+	held   map[string]bool
+}{m: map[string]string{}, failed: map[string]bool{}, held: map[string]bool{}}
+
+// holdLocked keeps a board the user locked from being unlocked by the app.
+func holdLocked(deviceID string) {
+	pins.Lock()
+	pins.held[strings.ToUpper(deviceID)] = true
+	pins.Unlock()
+}
+
+func releaseLock(deviceID string) {
+	pins.Lock()
+	delete(pins.held, strings.ToUpper(deviceID))
+	pins.Unlock()
+}
+
+func heldLocked(deviceID string) bool {
+	pins.Lock()
+	defer pins.Unlock()
+	return pins.held[strings.ToUpper(deviceID)]
+}
 
 func (a *App) rememberPIN(deviceID, pin string) {
-	if deviceID == "" || !a.GetSettings().RememberPIN {
+	if deviceID == "" || !a.GetSettings().StayUnlocked {
 		return
 	}
 	pins.Lock()
@@ -35,8 +55,9 @@ func (a *App) keepUnlocked(e *vaultDeviceConnection) {
 	pins.Lock()
 	pin, ok := pins.m[id]
 	failed := pins.failed[id]
+	held := pins.held[id]
 	pins.Unlock()
-	if !ok || failed {
+	if !ok || failed || held || !a.GetSettings().StayUnlocked {
 		return
 	}
 	st, err := e.Device.CachedStatus(statusFreshness(e, 2*time.Second))
