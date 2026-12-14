@@ -38,15 +38,15 @@ func main() {
 
 	err := wails.Run(&options.App{
 		Title:     "espcrypt",
-		Width:     1280,
-		Height:    820,
-		MinWidth:  980,
-		MinHeight: 640,
+		Width:     860,
+		Height:    680,
+		MinWidth:  720,
+		MinHeight: 560,
 		Menu:      appMenu,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
-		BackgroundColour: &options.RGBA{R: 13, G: 13, B: 16, A: 1},
+		BackgroundColour: &options.RGBA{R: 14, G: 14, B: 17, A: 1},
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
 
@@ -55,7 +55,7 @@ func main() {
 		// and slots work; opening espcrypt again shows the window.
 		StartHidden: startedInBackground(os.Args[1:]),
 
-		Mac: &mac.Options{OnFileOpen: app.openVaultFromOS},
+		Mac: &mac.Options{OnFileOpen: app.openVaultFromOS, TitleBar: mac.TitleBarHiddenInset(), Appearance: mac.NSAppearanceNameDarkAqua},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: instanceID,
 			OnSecondInstanceLaunch: func(d options.SecondInstanceData) {

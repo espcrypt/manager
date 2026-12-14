@@ -1,0 +1,17 @@
+<script>
+  import { app } from '../store.svelte.js'
+  import AddSheet from './AddSheet.svelte'
+  import SlotSheet from './SlotSheet.svelte'
+  import ImportSheet from './ImportSheet.svelte'
+  import VaultSheet from './VaultSheet.svelte'
+  import NameSheet from './NameSheet.svelte'
+  import ChooserSheet from './ChooserSheet.svelte'
+</script>
+
+{#if app.sheet?.type === 'add'}<AddSheet />
+{:else if app.sheet?.type === 'slot'}<SlotSheet />
+{:else if app.sheet?.type === 'import'}<ImportSheet />
+{:else if app.sheet?.type === 'vault'}<VaultSheet />
+{:else if ['key', 'ssh', 'keyfile'].includes(app.sheet?.type)}<NameSheet />
+{:else if app.sheet?.type === 'chooser'}<ChooserSheet />
+{/if}

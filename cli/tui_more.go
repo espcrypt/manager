@@ -728,7 +728,7 @@ var appSettings = []struct {
 	invert              bool
 }{
 	{"confirmSign", "Ask before every SSH signature", "on", "off", false},
-	{"rememberPin", "Stay unlocked (remember the passphrase in the app)", "on", "off", false},
+	{"stayUnlocked", "Stay unlocked (unlock again without asking)", "on", "off", false},
 	{"agentAutostart", "Start the SSH agent with the app", "on", "off", false},
 	{"autoConnect", "Connect boards automatically", "on", "off", false},
 	{"lockOnRemove", "Close vaults when their board is unplugged", "on", "off", false},

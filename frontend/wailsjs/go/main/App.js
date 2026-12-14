@@ -162,6 +162,10 @@ export function GetWirelessSearch() {
   return window['go']['main']['App']['GetWirelessSearch']();
 }
 
+export function HideWindow() {
+  return window['go']['main']['App']['HideWindow']();
+}
+
 export function ImportKeyfile(arg1) {
   return window['go']['main']['App']['ImportKeyfile'](arg1);
 }
@@ -262,6 +266,14 @@ export function PickVaultFile(arg1, arg2) {
   return window['go']['main']['App']['PickVaultFile'](arg1, arg2);
 }
 
+export function QuickUnlock(arg1) {
+  return window['go']['main']['App']['QuickUnlock'](arg1);
+}
+
+export function QuickUnlockStatus(arg1) {
+  return window['go']['main']['App']['QuickUnlockStatus'](arg1);
+}
+
 export function QuitApp() {
   return window['go']['main']['App']['QuitApp']();
 }
@@ -296,10 +308,6 @@ export function RestoreFromFile(arg1) {
 
 export function RevealPath(arg1) {
   return window['go']['main']['App']['RevealPath'](arg1);
-}
-
-export function RevealStaticKey(arg1) {
-  return window['go']['main']['App']['RevealStaticKey'](arg1);
 }
 
 export function RevealVault(arg1) {

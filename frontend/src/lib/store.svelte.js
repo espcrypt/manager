@@ -4,7 +4,11 @@ import { EventsOn } from '../../wailsjs/runtime/runtime.js'
 export { Go }
 
 export const app = $state({
-  page: 'vaults',
+  tab: 'home',
+  screen: '',
+  sheet: null,
+  busy: {},
+  askedFor: '',
   status: { connected: false, pin: {}, soPin: {}, dkek: {}, agent: {} },
   devices: [],
   // What the app is searching for over Wi-Fi right now.
@@ -18,16 +22,19 @@ export const app = $state({
   ports: [],
   flashPort: '',
   flashFirmware: '',
-  vaultsTab: 'vaults',
   // IDs of the boards the app is unlocking right now (by itself or for you).
   unlocking: [],
+  booted: false,
+  reload: 0,
 })
 
 let toastId = 0
+export const dismissToast = (id) => { app.toasts = app.toasts.filter((t) => t.id !== id) }
 export function toast(msg, kind = 'ok') {
   const id = ++toastId
-  app.toasts.push({ id, msg: String(msg).replace(/^Error: /, ''), kind })
-  setTimeout(() => { app.toasts = app.toasts.filter((t) => t.id !== id) }, kind === 'err' ? 7000 : 3500)
+  const text = String(msg).replace(/^Error: /, '')
+  app.toasts = [...app.toasts.filter((t) => t.msg !== text), { id, msg: text, kind }].slice(-4)
+  setTimeout(() => dismissToast(id), kind === 'err' ? 8000 : 3200)
 }
 
 export async function act(fn, ok) {
@@ -64,10 +71,13 @@ export async function refreshStatus() {
     app.status = await Go.GetStatus()
     app.devices = (await Go.ListVaultDevices()) ?? []
     app.ports = (await Go.ListSerialPorts().catch(() => [])) ?? []
+    const search = await Go.GetWirelessSearch().catch(() => null)
+    if (search) app.search = { ...search, waiting: search.waiting ?? [] }
   } catch {}
+  app.booted = true
 }
 
-export const shortPort = (p) => (p ?? '').replace(/^\/dev\/(cu\.|tty\.?)?/, '')
+export const shortPort = (p) => (p ?? '').replace(/^\/dev\/(cu\.|tty\.?)?/, '').replace(/^wifi:\/\//, '')
 
 export const activeDevice = () => app.devices.find((d) => d.active)
 // Whether a board (the active one when no ID is given) is being unlocked now.
@@ -94,7 +104,8 @@ export function fmtBytes(n) {
   if (!n && n !== 0) return ''
   if (n < 1024) return n + ' B'
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
-  return (n / 1024 / 1024).toFixed(1) + ' MB'
+  if (n < 1024 ** 3) return (n / 1024 ** 2).toFixed(1) + ' MB'
+  return (n / 1024 ** 3).toFixed(1) + ' GB'
 }
 
 let started = false
@@ -106,15 +117,18 @@ export function startEvents() {
     if (app.logs.length > 1000) app.logs.splice(0, app.logs.length - 1000)
   })
   EventsOn('progress', (p) => { app.progress = p })
-  EventsOn('wireless:search', (v) => { app.search = { ...v, waiting: v.waiting ?? [] } })
+  EventsOn('wireless:search', (v) => { app.search = { ...v, waiting: v.waiting ?? [], paired: v.paired || app.search.paired } })
   Go.GetWirelessSearch?.().then((v) => { if (v) app.search = { ...v, waiting: v.waiting ?? [] } }).catch(() => {})
   EventsOn('unlocking:changed', (ids) => { app.unlocking = ids ?? [] })
   Go.GetUnlocking().then((ids) => { app.unlocking = ids ?? [] }).catch(() => {})
   EventsOn('device:changed', () => refreshStatus())
   EventsOn('devices:changed', () => refreshStatus())
-  EventsOn('vault:open-file', (path) => { app.page = 'vaults'; app.openRequest = path })
-  EventsOn('app:navigate', (page) => { if (page) app.page = page })
-  Go.TakePendingVaultOpen().then((p) => { if (p) { app.page = 'vaults'; app.openRequest = p } })
+  EventsOn('quickunlock:saved', (text) => toast(text))
+  EventsOn('quickunlock:failed', (text) => toast(text, 'err'))
+  EventsOn('app:unlock', () => { if (!app.status.pin?.verified) app.pinPrompt = { reason: '' } })
+  EventsOn('vault:open-file', (path) => { go('vaults'); app.openRequest = path })
+  EventsOn('app:navigate', (page) => { if (page) go(page) })
+  Go.TakePendingVaultOpen().then((p) => { if (p) { go('vaults'); app.openRequest = p } })
   EventsOn('agent:needpin', (k) => {
     app.pinPrompt = { reason: `SSH wants to use key ${k}. Unlock your espvault.` }
   })
@@ -134,7 +148,7 @@ function requireDeviceUnlock(dev, reason = '') {
   return new Promise((resolve) => { app.pinPrompt = { reason: reason.charAt(0).toUpperCase() + reason.slice(1), deviceId: dev.id, label: dev.label, resolve } })
 }
 
-function cleanError(msg) {
+export function cleanError(msg) {
   return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '')
 }
 
@@ -175,4 +189,46 @@ export const deviceLabel = (d) => (d ? `${d.chip} · ${d.serial ? d.serial.slice
 
 export function transportLabel(transport) {
   return transport === 'wifi' ? 'Wi-Fi' : 'USB'
+}
+
+export function boardState() {
+  const st = app.status
+  if (!app.booted) return 'boot'
+  if (!st.connected) return app.search.connecting || app.search.wifi || app.search.waiting.length || app.search.paired ? 'searching' : 'none'
+  if (!st.serial && !st.firmwareVersion) return 'reading'
+  if (st.pin?.notInitialized) return 'setup'
+  if (!st.vaultStorageReady) return 'storage'
+  return st.pin?.verified ? 'unlocked' : 'locked'
+}
+
+export const overWifi = () => app.status.transport === 'wifi'
+
+export async function lockBoard() {
+  await run(async () => { await Go.Logout(); await refreshStatus() }, 'espvault locked')
+}
+
+export const askUnlock = (reason = '') => { app.pinPrompt = { reason } }
+
+export async function copyVia(fn, message) {
+  return (await run(fn, message)) !== undefined
+}
+
+const places = {
+  dashboard: ['home'], vaults: ['vaults'], keyfiles: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], passkeys: ['passkeys'],
+  esp32: ['device', 'firmware'], security: ['device', 'passphrase'], mirror: ['device', 'backup'], wireless: ['device', 'wireless'],
+  settings: ['settings'], log: ['settings', 'activity'],
+}
+export function go(page) {
+  const place = places[page]
+  if (!place) return
+  app.sheet = null
+  app.tab = place[0]
+  app.screen = place[1] ?? ''
+}
+
+export const changed = () => { app.reload++ }
+
+export const contentStamp = () => {
+  const st = app.status
+  return [st.containerHash, st.revision, st.storage?.usedEntries, st.storage?.containerBytes].join('.')
 }

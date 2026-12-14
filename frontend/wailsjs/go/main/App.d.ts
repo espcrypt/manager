@@ -87,6 +87,8 @@ export function GetWireless(arg1:string):Promise<main.WirelessInfo>;
 
 export function GetWirelessSearch():Promise<main.WirelessSearch>;
 
+export function HideWindow():Promise<void>;
+
 export function ImportKeyfile(arg1:string):Promise<number>;
 
 export function InitializeVaultStorage():Promise<void>;
@@ -137,6 +139,10 @@ export function PickFirmwareFile():Promise<string>;
 
 export function PickVaultFile(arg1:boolean,arg2:string):Promise<string>;
 
+export function QuickUnlock(arg1:string):Promise<void>;
+
+export function QuickUnlockStatus(arg1:string):Promise<main.QuickUnlockInfo>;
+
 export function QuitApp():Promise<void>;
 
 export function RenameDataObject(arg1:number,arg2:string):Promise<void>;
@@ -154,8 +160,6 @@ export function RestoreBackup(arg1:main.RestoreChoice):Promise<string>;
 export function RestoreFromFile(arg1:string):Promise<string>;
 
 export function RevealPath(arg1:string):Promise<void>;
-
-export function RevealStaticKey(arg1:number):Promise<string>;
 
 export function RevealVault(arg1:string):Promise<void>;
 

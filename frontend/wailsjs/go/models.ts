@@ -518,6 +518,26 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class QuickUnlockInfo {
+	    available: boolean;
+	    name: string;
+	    enabled: boolean;
+	    saved: boolean;
+	    held: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new QuickUnlockInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.available = source["available"];
+	        this.name = source["name"];
+	        this.enabled = source["enabled"];
+	        this.saved = source["saved"];
+	        this.held = source["held"];
+	    }
+	}
 	export class RestoreBudget {
 	    bytes: number;
 	    maxEntries: number;
@@ -611,7 +631,7 @@ export namespace main {
 	    }
 	}
 	export class Settings {
-	    rememberPin: boolean;
+	    stayUnlocked: boolean;
 	    confirmSign: boolean;
 	    agentAutostart: boolean;
 	    autoConnect: boolean;
@@ -624,6 +644,7 @@ export namespace main {
 	    notifyOnConnect: boolean;
 	    runInBackground: boolean;
 	    noStartAtLogin: boolean;
+	    noQuickUnlock: boolean;
 	    noAutoUpdate: boolean;
 	    mirror: MirrorConfig;
 	    sshKeys?: Record<string, Array<cachedSSHKey>>;
@@ -635,7 +656,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.rememberPin = source["rememberPin"];
+	        this.stayUnlocked = source["stayUnlocked"];
 	        this.confirmSign = source["confirmSign"];
 	        this.agentAutostart = source["agentAutostart"];
 	        this.autoConnect = source["autoConnect"];
@@ -648,6 +669,7 @@ export namespace main {
 	        this.notifyOnConnect = source["notifyOnConnect"];
 	        this.runInBackground = source["runInBackground"];
 	        this.noStartAtLogin = source["noStartAtLogin"];
+	        this.noQuickUnlock = source["noQuickUnlock"];
 	        this.noAutoUpdate = source["noAutoUpdate"];
 	        this.mirror = this.convertValues(source["mirror"], MirrorConfig);
 	        this.sshKeys = this.convertValues(source["sshKeys"], Array<cachedSSHKey>, true);
@@ -676,6 +698,7 @@ export namespace main {
 	    id: number;
 	    label: string;
 	    size: number;
+	    value: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new StaticKey(source);
@@ -686,6 +709,7 @@ export namespace main {
 	        this.id = source["id"];
 	        this.label = source["label"];
 	        this.size = source["size"];
+	        this.value = source["value"];
 	    }
 	}
 	export class Status {
@@ -700,6 +724,8 @@ export namespace main {
 	    pin: espcrypt.PinStatus;
 	    pinCached: boolean;
 	    agent: AgentStatus;
+	    revision: number;
+	    containerHash: string;
 	    passkey: boolean;
 	    ssh: boolean;
 	    storage: espcrypt.Storage;
@@ -725,6 +751,8 @@ export namespace main {
 	        this.pin = this.convertValues(source["pin"], espcrypt.PinStatus);
 	        this.pinCached = source["pinCached"];
 	        this.agent = this.convertValues(source["agent"], AgentStatus);
+	        this.revision = source["revision"];
+	        this.containerHash = source["containerHash"];
 	        this.passkey = source["passkey"];
 	        this.ssh = source["ssh"];
 	        this.storage = this.convertValues(source["storage"], espcrypt.Storage);
@@ -930,6 +958,8 @@ export namespace main {
 	    connecting: string;
 	    next: number;
 	    waiting: string[];
+	    paired: number;
+	    problem: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new WirelessSearch(source);
@@ -941,6 +971,8 @@ export namespace main {
 	        this.connecting = source["connecting"];
 	        this.next = source["next"];
 	        this.waiting = source["waiting"];
+	        this.paired = source["paired"];
+	        this.problem = source["problem"];
 	    }
 	}
 	export class cachedSSHKey {

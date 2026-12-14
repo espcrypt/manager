@@ -22,6 +22,7 @@ type Key struct {
 	ID    int    `json:"id"`
 	Label string `json:"label"`
 	Size  int    `json:"size"`
+	Value string `json:"value"`
 }
 
 // IsKeyfile tells keyfiles apart from the other data objects in the vault.
@@ -86,6 +87,23 @@ func Add(d vault.KeyStore, label, value string) (string, error) {
 	defer slots.Wipe(data)
 	_, err := d.CreateDataObject(label, App, true, data)
 	return label, err
+}
+
+// ListValues is List with the value of every key.
+func ListValues(d vault.KeyStore) ([]Key, error) {
+	keys, err := List(d)
+	if err != nil {
+		return nil, err
+	}
+	for i := range keys {
+		data, err := d.ReadDataObject(byte(keys[i].ID))
+		if err != nil {
+			return nil, err
+		}
+		keys[i].Value = string(data)
+		slots.Wipe(data)
+	}
+	return keys, nil
 }
 
 // Value reads one key. Other data objects, such as keyfiles, are not read.

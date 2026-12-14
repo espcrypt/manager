@@ -57,6 +57,10 @@ func TestStaticKeys(t *testing.T) {
 	if len(keys) != 2 {
 		t.Fatalf("keys: %v", keys)
 	}
+	all, err := ListValues(f)
+	if err != nil || len(all) != 2 || all[0].Value != "sk-123" || all[1].Value != "ghp_abc" {
+		t.Fatalf("list values: %v %v", all, err)
+	}
 	value, err := Value(f, keys[0].ID)
 	if err != nil || value != "sk-123" {
 		t.Fatalf("value: %q %v", value, err)

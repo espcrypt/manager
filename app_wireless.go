@@ -42,7 +42,7 @@ type WirelessConfig struct {
 const (
 	remoteScanInterval = 5 * time.Second
 
-	remoteLostAfter  = 30 * time.Second
+	remoteLostAfter  = 20 * time.Second
 	remotePrefixWiFi = "wifi://"
 )
 
@@ -248,9 +248,7 @@ func (a *App) dropEntry(id string, e *vaultDeviceConnection) {
 		a.activeVaultID = ""
 	}
 	a.mu.Unlock()
-	if !isRemotePort(e.Info.Port) {
-		a.lockVaultsOnRemoval(e.Info)
-	}
+	a.lockVaultsOnRemoval(e.Info)
 	e.Device.Retire()
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	runtime.EventsEmit(a.ctx, "device:changed", false)
@@ -307,7 +305,7 @@ func (a *App) remoteLoop() {
 			default:
 			}
 		}
-		if a.romBusy.Load() == 0 && a.GetSettings().AutoConnect {
+		if a.romBusy.Load() == 0 {
 			a.remoteOnce(failures)
 		}
 		time.Sleep(remoteScanInterval)
@@ -340,7 +338,7 @@ func (a *App) remoteOnce(failures map[string]int) {
 		// status instead of an error).
 		last := r.e.Device.LastStatusAt()
 		stale := !last.IsZero() && time.Since(last) > 2*remoteLostAfter
-		if _, err := r.e.Device.CachedStatus(20 * time.Second); err == nil && !stale {
+		if _, err := r.e.Device.CachedStatus(10 * time.Second); err == nil && !stale {
 			delete(failures, r.id)
 			continue
 		}
@@ -355,6 +353,10 @@ func (a *App) remoteOnce(failures map[string]int) {
 		}
 	}
 
+	if !a.GetSettings().AutoConnect {
+		a.setSearching("", false)
+		return
+	}
 	var missing []WirelessPairing
 	for _, p := range pairings {
 		if a.entryByDeviceID(p.DeviceID) == nil {
@@ -369,6 +371,7 @@ func (a *App) remoteOnce(failures map[string]int) {
 	a.search.Waiting = names
 	a.searchMu.Unlock()
 	if len(missing) == 0 {
+		a.setProblem("")
 		a.setSearching("", false)
 		return
 	}
@@ -387,6 +390,14 @@ func (a *App) remoteOnce(failures map[string]int) {
 			}
 		}
 	}
+	problem := ""
+	switch {
+	case len(found) == 0 && localNetworkBlocked():
+		problem = "blocked"
+	case len(missing) == len(pairings) && !anyFound(found, missing):
+		problem = "silent"
+	}
+	a.setProblem(problem)
 	a.setSearching("wifi", false)
 	for _, p := range missing {
 		if ip := found[strings.ToUpper(p.DeviceID)]; ip != "" {
@@ -401,6 +412,10 @@ func (a *App) connectRemote(p WirelessPairing, dev *espcrypt.Device) {
 	st, err := dev.Status()
 	if err != nil || !espcrypt.SupportedChip(st.Chip) {
 		dev.Close()
+		if err != nil {
+			a.logf("warn", "[Wireless] %s answered but did not connect: %v", p.Name, err)
+			a.setProblem(p.Name + " answered but did not connect: " + err.Error())
+		}
 		if errors.Is(err, espcrypt.ErrUnknownClient) {
 			a.logf("warn", "[Wireless] %s no longer knows this computer; pair it again over USB", p.Name)
 			a.forgetPairing(p.DeviceID)
@@ -416,12 +431,14 @@ func (a *App) connectRemote(p WirelessPairing, dev *espcrypt.Device) {
 	a.deviceSwitchMu.Unlock()
 	if err != nil {
 		a.logf("warn", "[Wireless] %s: %v", p.Name, err)
+		a.setProblem(p.Name + ": " + err.Error())
 		return
 	}
 	if ip, ok := strings.CutPrefix(dev.Port, remotePrefixWiFi); ok && ip != p.LastIP {
 		p.LastIP = ip
 		a.savePairing(p)
 	}
+	a.setProblem("")
 	a.logf("info", "[Wireless] Connected to %s over %s", p.Name, transportLabel(transportOf(dev.Port)))
 }
 
@@ -433,6 +450,10 @@ type WirelessSearch struct {
 	Next       int64  `json:"next"` // unix ms of the next Wi-Fi search
 	// Waiting: paired espvaults that are not connected (what is searched for).
 	Waiting []string `json:"waiting"`
+	// Paired: espvaults the app looks for on Wi-Fi by itself.
+	Paired int `json:"paired"`
+	// Problem: why the last search did not end with a connection.
+	Problem string `json:"problem"`
 }
 
 func (a *App) setSearching(what string, on bool) {
@@ -460,8 +481,33 @@ func (a *App) setSearching(what string, on bool) {
 // GetWirelessSearch: the current search, for a page that just opened.
 func (a *App) GetWirelessSearch() WirelessSearch {
 	a.searchMu.Lock()
-	defer a.searchMu.Unlock()
-	return a.search
+	v := a.search
+	a.searchMu.Unlock()
+	a.mu.Lock()
+	if a.settings.AutoConnect {
+		v.Paired = len(a.settings.Wireless)
+	}
+	a.mu.Unlock()
+	return v
+}
+
+func anyFound(found map[string]string, missing []WirelessPairing) bool {
+	for _, p := range missing {
+		if found[strings.ToUpper(p.DeviceID)] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) setProblem(problem string) {
+	a.searchMu.Lock()
+	changed := a.search.Problem != problem
+	a.search.Problem = problem
+	a.searchMu.Unlock()
+	if changed && problem == "blocked" {
+		a.logf("warn", "[Wireless] This computer blocks the app from the local network")
+	}
 }
 
 func transportLabel(t string) string {

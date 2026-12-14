@@ -1,0 +1,78 @@
+<script>
+  import { app, Go, run } from '../../lib/store.svelte.js'
+  import Screen from '../../lib/ui/Screen.svelte'
+  import Busy from '../../lib/ui/Busy.svelte'
+  import Icon from '../../lib/ui/Icon.svelte'
+  import { remember, remembered } from '../../lib/resource.svelte.js'
+  let { back } = $props()
+
+  const actions = [
+    ['locked', 'Locked', '#ff0000'],
+    ['unlocked', 'Unlocked', '#00ff00'],
+    ['noPassphrase', 'No passphrase yet', '#ff6000'],
+    ['unlocking', 'Unlocking', '#ff0000'],
+    ['backupSync', 'Backup and sync', '#ff0000'],
+    ['updating', 'Updating firmware', '#ff6000'],
+    ['bootConfirm', 'Waiting for BOOT', '#ffffff'],
+    ['wireless', 'Wireless only', '#0030ff'],
+  ]
+  const percent = (level) => Math.round((level * 100) / 255)
+  const level = (value) => Math.round((value * 255) / 100)
+
+  let led = $state(null)
+  let values = $state({})
+  let saving = $state(false)
+  let loading = $state(false)
+  let board = $derived(app.status.connected ? app.status.port : '')
+
+  function show(settings) {
+    led = settings
+    values = Object.fromEntries(actions.map(([id]) => [id, percent(settings.brightness?.[id] ?? settings.default ?? 0)]))
+  }
+
+  async function load(port) {
+    led = null
+    if (!port) return
+    const known = remembered('led:' + port)
+    if (known) return show(known)
+    loading = true
+    const settings = await Go.GetLEDSettings().catch(() => null)
+    loading = false
+    if (settings && port === board) show(remember('led:' + port, settings))
+  }
+
+  $effect(() => { load(board) })
+
+  async function save(levels, message) {
+    saving = true
+    const settings = await run(() => Go.SetLEDBrightness(levels), message)
+    if (settings) show(remember('led:' + board, settings))
+    saving = false
+  }
+  const reset = () => save(Object.fromEntries(actions.map(([id]) => [id, led.default])), 'LED brightness reset')
+</script>
+
+{#snippet action()}
+  <button type="button" class="btn h-8" disabled={saving || !led?.adjustable} onclick={reset}><Icon name="refresh" /> Reset</button>
+{/snippet}
+
+<Screen title="LED" {back} {action} busy={saving}>
+  {#if loading}
+    <Busy text="Reading the LED settings…" rows={3} />
+  {:else if led?.adjustable}
+    <h2 class="head !pt-1">Brightness per state</h2>
+    <div class="group">
+      {#each actions as [id, label, color] (id)}
+        <label class="item">
+          <span class="mark"><span class="h-3 w-3 rounded-full" style="background: {color}"></span></span>
+          <span class="title w-40 shrink-0">{label}</span>
+          <input type="range" min="0" max="100" class="min-w-0 flex-1" style="--fill: {values[id]}%" disabled={saving} bind:value={values[id]} onchange={() => save({ [id]: level(values[id]) })} />
+          <span class="secret w-12 shrink-0 text-right">{values[id]}%</span>
+        </label>
+      {/each}
+    </div>
+    <p class="hint px-4 pt-3">0% turns a light off; the BOOT prompt stays faintly visible.</p>
+  {:else}
+    <p class="hint px-6 py-8 text-center">This board has no adjustable LED.</p>
+  {/if}
+</Screen>

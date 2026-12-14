@@ -1,0 +1,256 @@
+<script>
+  import { onMount } from 'svelte'
+  import { EventsOn } from '../../wailsjs/runtime/runtime.js'
+  import { app, Go, run, boardState, fmtBytes, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
+  import { resource } from '../lib/resource.svelte.js'
+  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile } from '../lib/vaults.js'
+  import * as actions from '../lib/actions.js'
+  import Icon from '../lib/ui/Icon.svelte'
+  import Menu from '../lib/ui/Menu.svelte'
+  import Spinner from '../lib/ui/Spinner.svelte'
+  import Busy from '../lib/ui/Busy.svelte'
+  import PageHead from '../lib/ui/PageHead.svelte'
+  import UnlockFields from '../lib/shell/UnlockFields.svelte'
+  import Home from './Home.svelte'
+  import Offline from '../lib/ui/Offline.svelte'
+  import { recentIds, used } from '../lib/recent.js'
+
+  let phase = $derived(boardState())
+  let unlocked = $derived(phase === 'unlocked')
+  let reachable = $derived(phase === 'locked' || phase === 'unlocked')
+  let query = $state('')
+  let index = $state(-1)
+  let copied = $state('')
+  let now = $state(Date.now())
+  let fetched = $state(Date.now())
+  let recents = $state(recentIds())
+  let searchBox
+
+  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Codes', keys: 'Static keys', ssh: 'SSH keys', passkeys: 'Passkeys' }
+  const inTab = { home: ['vaults', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['codes'], keys: ['keys'], ssh: ['ssh'], passkeys: ['passkeys'] }
+  let tab = $derived(app.tab in inTab ? app.tab : 'home')
+  const wants = (id) => inTab[tab].includes(id)
+  let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}`).join(','))
+  const vaults = resource('vaults', () => Go.ListVaults(), { watch: () => '', stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => wants('vaults') })
+  const slots = resource('slots', () => Go.ListTOTPSlots(), { stamp: contentStamp, ready: () => unlocked && wants('codes') })
+  const keys = resource('keys', () => Go.ListStaticKeys(), { stamp: contentStamp, ready: () => unlocked && wants('keys') })
+  const ssh = resource('ssh', () => Go.ListSSHKeys(), { stamp: () => phase + contentStamp(), ready: () => reachable && actions.canSSH() && wants('ssh') })
+  const files = resource('keyfiles', () => Go.ListDataObjects(), { stamp: contentStamp, ready: () => unlocked && wants('keyfiles') })
+  const passkeys = resource('passkeys', async () => {
+    const devices = (await Go.ListPasskeyDevices()) ?? []
+    const device = devices.find((d) => d.port === app.devices.find((x) => x.active)?.port) ?? devices[0]
+    if (!device || device.error) return []
+    return ((await Go.ListPasskeys(device.port)) ?? []).map((c) => ({ ...c, port: device.port }))
+  }, { stamp: contentStamp, ready: () => reachable && wants('passkeys') })
+
+  $effect(() => { slots.data; fetched = Date.now() })
+  $effect(() => { query; tab; index = query ? 0 : -1 })
+  $effect(() => { tab; query = '' })
+  $effect(() => {
+    const path = app.openRequest
+    if (!path) return
+    app.openRequest = null
+    openVaultPath(path)
+  })
+
+  onMount(() => {
+    const off = EventsOn('vaults:changed', () => vaults.reload())
+    const timer = setInterval(() => {
+      now = Date.now()
+      if (!slots.loading && (slots.data ?? []).some((s) => s.kind === 'totp' && s.remaining - Math.floor((now - fetched) / 1000) <= 0)) slots.reload()
+    }, 1000)
+    return () => { off(); clearInterval(timer) }
+  })
+
+  async function copy(id, fn) {
+    if (!(await copyVia(fn))) return
+    recents = used(id)
+    copied = id
+    setTimeout(() => { if (copied === id) copied = '' }, 1500)
+  }
+
+  function vaultRow(v) {
+    const id = 'v' + v.id
+    return {
+      id, icon: v.mounted ? 'unlock' : 'disk', title: v.name, busy: app.busy[v.id],
+      sub: app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}`,
+      tone: !v.exists ? 'text-warn' : v.mounted ? 'text-ok' : '',
+      button: v.mounted ? { label: 'Lock', run: () => lockVault(v) } : { label: 'Unlock', run: () => unlockVault(v), primary: true, disabled: !v.exists || !app.status.connected || isUnlocking() },
+      press: v.mounted ? () => Go.OpenPath(v.mountPoint) : v.exists && app.status.connected ? () => unlockVault(v) : null,
+      menu: [
+        ...(v.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => Go.OpenPath(v.mountPoint) }, { icon: 'key', label: v.hasPassword ? 'Change password' : 'Add password', run: () => changeVaultPassword(v) }] : []),
+        { icon: 'file', label: 'Show file', run: () => Go.RevealVault(v.id) },
+        { icon: 'edit', label: 'Rename', run: () => renameVault(v) },
+        { icon: 'x', label: 'Remove from list', run: () => forgetVault(v) },
+      ],
+    }
+  }
+  function slotRow(s) {
+    const id = 's' + s.id
+    const totp = s.kind === 'totp'
+    const left = totp ? Math.max(0, s.remaining - Math.floor((now - fetched) / 1000)) : 0
+    const press = () => copy(id, () => Go.CopySlot(s.id))
+    return {
+      id, icon: totp ? 'clock' : 'password', title: s.label, press, copyable: true,
+      sub: totp ? (left > 0 ? `${left} s` : 'Updating…') : `Password · ${s.length} characters`,
+      code: totp ? s.code : null, stale: totp && left <= 0, progress: totp ? left / s.period : null,
+      menu: [{ icon: 'copy', label: 'Copy', run: press }, { icon: 'edit', label: 'Edit', run: () => (app.sheet = { type: 'slot', slot: s }) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSlot(s) }],
+    }
+  }
+  function keyRow(k) {
+    const id = 'k' + k.id
+    const press = () => copy(id, () => Go.CopyStaticKey(k.id))
+    return {
+      id, icon: 'code', title: k.label, sub: `${k.size} characters`, value: k.value, press, copyable: true,
+      menu: [{ icon: 'copy', label: 'Copy', run: press }, { icon: 'edit', label: 'Rename', run: () => actions.renameObject(k, 'Rename key') }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeKey(k) }],
+    }
+  }
+  function sshRow(k) {
+    const id = 'h' + k.deviceId + k.id
+    const press = () => copy(id, () => Go.CopyText(k.authorized))
+    return {
+      id, icon: 'terminal', title: k.label, sub: k.fingerprint, press, copyable: true,
+      menu: [{ icon: 'copy', label: 'Copy public key', run: press },
+        ...(unlocked ? [{ icon: 'edit', label: 'Rename', run: () => actions.renameSSH(k) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSSH(k) }] : [])],
+    }
+  }
+  const passkeyRow = (c) => ({
+    id: 'p' + c.id, icon: 'key', title: c.rpId, sub: c.userName || c.displayName || 'account', press: null,
+    menu: [{ icon: 'trash', label: 'Delete', danger: true, run: () => actions.removePasskey(c.port, c) }],
+  })
+  function fileRow(o) {
+    const usedBy = (vaults.data ?? []).filter((v) => v.keyfileFid === o.fid).map((v) => v.name)
+    return {
+      id: 'f' + o.fid, icon: 'file', title: o.label, sub: `${o.size} bytes${usedBy.length ? ` · opens ${usedBy.join(', ')}` : ''}`, press: null,
+      menu: [{ icon: 'edit', label: 'Rename', run: () => actions.renameObject(o, 'Rename keyfile') }, { icon: 'download', label: 'Export', run: () => actions.exportKeyfile(o) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeKeyfile(o, usedBy) }],
+    }
+  }
+
+  function add(sheet) {
+    if (unlocked) app.sheet = sheet
+    else if (phase === 'locked') askUnlock('Unlock first to add something.')
+    else go('security')
+  }
+  let sections = $derived.by(() => {
+    const q = query.trim().toLowerCase()
+    const match = (row) => !q || `${row.title} ${row.sub ?? ''}`.toLowerCase().includes(q)
+    const all = [
+      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => (vaults.data ?? []).map(vaultRow) },
+      { id: 'codes', label: 'Codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
+      { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
+      { id: 'ssh', label: 'SSH keys', source: ssh, open: reachable && actions.canSSH(), make: () => (ssh.data ?? []).map(sshRow) },
+      { id: 'passkeys', label: 'Passkeys', source: passkeys, open: reachable, make: () => (passkeys.data ?? []).map(passkeyRow) },
+      { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => o.app !== 'TOTP' && o.app !== 'APIKEY').map(fileRow) },
+    ]
+    return all
+      .filter((s) => s.open && wants(s.id))
+      .map((s) => ({ ...s, rows: s.make().filter(match) }))
+  })
+  let flat = $derived(sections.flatMap((s) => s.rows))
+  let overview = $derived(tab === 'home' && !query.trim())
+  let openVaults = $derived((vaults.data ?? []).some((v) => v.mounted))
+  let offline = $derived((phase === 'none' || phase === 'searching') && !(tab === 'vaults' && openVaults))
+  let loading = $derived(sections.some((s) => s.source.pending))
+  let failed = $derived(sections.find((s) => s.source.error))
+  let shown = $derived(sections.filter((s) => s.rows.length || (tab !== 'home' && !s.source.pending)))
+  let count = $derived(flat.length)
+  let nothing = $derived(!loading && !flat.length)
+
+  function key(e) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); index = Math.min(flat.length - 1, index + 1) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); index = Math.max(0, index - 1) }
+    else if (e.key === 'Enter') { e.preventDefault(); flat[index]?.press?.() }
+    else if (e.key === 'Escape') { if (query) query = ''; else run(() => Go.HideWindow()) }
+  }
+  $effect(() => { if (index >= 0) document.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' }) })
+
+  const empty = {
+    home: 'Nothing here yet. Add a code, key or vault.', codes: 'No codes or passwords yet.', keys: 'No static keys yet.', vaults: 'No vaults yet.',
+    ssh: 'No SSH keys yet.', passkeys: 'No passkeys yet. Create one on a website and choose security key.', keyfiles: 'No keyfiles yet.',
+  }
+</script>
+
+{#if offline}
+  <Offline searching={phase === 'searching'} />
+{:else}
+<PageHead title={titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : !unlocked && tab !== 'vaults' && tab !== 'ssh' ? (phase === 'locked' ? 'Locked' : 'No espvault') : `${count} item${count === 1 ? '' : 's'}`}>
+  {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => (app.sheet = { type: 'add' })}><Icon name="plus" /> Add</button>
+  {:else if tab === 'vaults'}
+    <button type="button" class="btn" disabled={!app.status.connected || app.busy.open} onclick={openVaultFile}><Icon name="folder" /> Open file</button>
+    <button type="button" class="btn btn-primary" onclick={() => add({ type: 'vault' })}><Icon name="plus" /> New vault</button>
+  {:else if tab === 'codes'}
+    <button type="button" class="btn" onclick={() => add({ type: 'import' })}><Icon name="download" /> Import</button>
+    <button type="button" class="btn" onclick={() => add({ type: 'slot', kind: 'password' })}>Password</button>
+    <button type="button" class="btn btn-primary" onclick={() => add({ type: 'slot', kind: 'totp' })}><Icon name="plus" /> Code</button>
+  {:else if tab === 'keys'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'key' })}><Icon name="plus" /> New key</button>
+  {:else if tab === 'ssh'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'ssh' })}><Icon name="plus" /> New SSH key</button>
+  {/if}
+</PageHead>
+<div class="relative shrink-0 px-4 pb-1.5">
+  <Icon name="search" class="pointer-events-none absolute top-[10px] left-7 h-3.5 w-3.5 text-faint" />
+  <input bind:this={searchBox} bind:value={query} onkeydown={key} data-search class="input pl-9" placeholder={tab === 'home' ? 'Search everything' : 'Search, then ↵ to copy or open'} autocomplete="off" spellcheck="false" />
+</div>
+
+<div class="min-h-0 flex-1 overflow-y-auto pb-4">
+  {#if overview}
+    <Home {sections} {recents} {copied} />
+  {:else if phase === 'locked'}
+    <div class="mx-4 mb-1 space-y-2 rounded-lg bg-surface p-4">
+      <p class="text-center text-[12.5px] text-mute">Your espvault is locked</p>
+      <UnlockFields />
+    </div>
+  {:else if phase === 'searching' || phase === 'boot' || phase === 'reading'}
+    <Busy text={phase === 'searching' ? (app.search.connecting ? `Connecting to ${app.search.connecting}…` : 'Looking on Wi-Fi…') : 'Reading your espvault…'} />
+  {:else if phase === 'setup' || phase === 'storage'}
+    <div class="mx-4 mb-1 rounded-lg bg-surface p-4 text-center">
+      <p class="text-[13.5px] text-ink">{phase === 'storage' ? 'Prepare the storage first' : 'Choose a passphrase first'}</p>
+      <button type="button" class="btn btn-primary mt-3" onclick={() => go('security')}>Continue</button>
+    </div>
+  {/if}
+
+  {#if failed}
+    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1 break-words">{failed.source.error}</span><button type="button" class="btn h-7" onclick={changed}>Retry</button></div>
+  {/if}
+
+  {#each overview ? [] : shown as section (section.id)}
+    <div class="flex items-center gap-2 pr-4 {section.id === 'keyfiles' ? 'pb-1.5' : ''}">
+      <h2 class="head">{section.label}</h2>
+      {#if section.id === 'keyfiles'}
+        <button type="button" class="btn mt-2 ml-auto" onclick={() => add({ type: 'keyfile' })}><Icon name="plus" /> Generate</button>
+        <button type="button" class="btn mt-2" onclick={actions.newKeyfileFromFile}><Icon name="upload" /> Import file</button>
+      {/if}
+      {#if section.id === 'vaults' && section.rows.filter((r) => r.button.label === 'Lock').length > 1}<button type="button" class="btn mt-2 ml-auto" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
+    </div>
+    {#if section.rows.length}
+      <div class="group">
+        {#each section.rows as row (row.id)}
+          {@const on = flat[index]?.id === row.id}
+          <div class="flex items-center gap-1 pr-1.5 {on ? 'item-on' : row.press ? 'item-press' : ''}" data-selected={on ? '' : undefined}>
+            <button type="button" class="item min-w-0 flex-1 pr-1 {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
+              <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
+              <span class="min-w-0 {row.value !== undefined ? 'w-40 shrink-0' : 'flex-1'}">
+                <span class="title block">{row.title}</span>
+                {#if copied === row.id}<span class="sub block text-ok">Copied, clears in 30 s</span>
+                {:else}<span class="sub block {row.tone ?? ''}">{row.sub}</span>{/if}
+              </span>
+              {#if row.value !== undefined}<span class="secret min-w-0 flex-1 text-right break-all">{row.value}</span>{/if}
+              {#if row.code !== undefined && row.code !== null}
+                <span class="secret shrink-0 {row.stale ? '!text-faint' : row.progress < 0.2 ? '!text-warn' : ''}">{row.code.length === 6 ? `${row.code.slice(0, 3)} ${row.code.slice(3)}` : row.code}</span>
+              {/if}
+            </button>
+            {#if row.button}<button type="button" class="btn {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
+            <Menu items={row.menu} />
+          </div>
+          {#if row.busy}<div class="meter !h-0.5"><div class="indeterminate w-1/3"></div></div>{/if}
+        {/each}
+      </div>
+    {:else}
+      <p class="hint px-6 py-4 text-center">{query ? `Nothing matches “${query}”.` : empty[section.id]}</p>
+    {/if}
+  {/each}
+
+  {#if !overview && loading && reachable}<Busy rows={3} text="Reading from your espvault…" />{/if}
+  {#if !overview && nothing && tab === 'home' && reachable}<p class="hint px-6 py-8 text-center">{query ? `Nothing matches “${query}”.` : empty.home}</p>{/if}
+  {#if phase === 'locked' && tab !== 'home' && tab !== 'vaults'}<p class="hint px-6 py-6 text-center">Unlock to see these.</p>{/if}
+</div>
+{/if}

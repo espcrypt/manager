@@ -1,0 +1,50 @@
+<script>
+  let { name, class: cls = 'h-4 w-4' } = $props()
+  const paths = {
+    more: 'M5 12h.01M12 12h.01M19 12h.01',
+    chevron: 'M9 6l6 6-6 6',
+    back: 'M15 6l-6 6 6 6',
+    sliders: 'M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6M7 14v6',
+    grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+    home: 'M4 11l8-7 8 7M6 9.5V20h4v-6h4v6h4V9.5',
+    lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z',
+    unlock: 'M7 11V8a5 5 0 0 1 9.5-2.2M5 11h14v9H5z',
+    clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-13v4l3 2',
+    code: 'M8 8l-4 4 4 4m8-8l4 4-4 4M14 5l-4 14',
+    terminal: 'M4 17l6-5-6-5m8 12h8',
+    key: 'M14 10a4 4 0 1 1-4-4 4 4 0 0 1 4 4zm-1 3l7 7m-3-3l2-2m-5-1l2-2',
+    chip: 'M7 7h10v10H7zM9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4',
+    shield: 'M12 3l8 3v6c0 4.5-3.5 7.8-8 9-4.5-1.2-8-4.5-8-9V6z',
+    sync: 'M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5',
+    wifi: 'M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01',
+    usb: 'M12 3v15m0 0a2 2 0 1 0 0 .01M9 6l3-3 3 3M7 10v3l5 3m5-8v5l-5 3',
+    cog: 'M4 7h10m4 0h2M4 17h2m4 0h10M14 4v6M6 14v6',
+    list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+    search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm5-2l4 4',
+    copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    check: 'M5 12l5 5L20 7',
+    x: 'M6 6l12 12M18 6L6 18',
+    plus: 'M12 5v14M5 12h14',
+    trash: 'M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3',
+    edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+    download: 'M12 4v11m0 0l-4-4m4 4l4-4M4 20h16',
+    upload: 'M12 15V4m0 0L8 8m4-4l4 4M4 20h16',
+    refresh: 'M4 4v6h6M20 20v-6h-6M5 14a8 8 0 0 0 14 3M19 10A8 8 0 0 0 5 7',
+    folder: 'M3 6h6l2 2h10v11H3z',
+    file: 'M14 3H6v18h12V7zm0 0v4h4',
+    eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    power: 'M12 3v9M7 6.5a8 8 0 1 0 10 0',
+    hide: 'M4 5h16v14H4zM12 13h5v3h-5z',
+    bolt: 'M13 3L5 13h6l-1 8 8-11h-6z',
+    play: 'M7 5v14l11-7z',
+    stop: 'M6 6h12v12H6z',
+    warning: 'M12 4L2 20h20zm0 6v4m0 3h.01',
+    info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-10v5m0-8h.01',
+    password: 'M3 7h18v10H3zM7 12h.01M11 12h.01M15 12h.01',
+    disk: 'M4 5h16v14H4zM4 14h16M8 17h.01',
+  }
+</script>
+
+<svg class="scale-[0.86] {cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+  <path d={paths[name] ?? ''} />
+</svg>

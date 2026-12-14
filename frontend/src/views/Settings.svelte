@@ -1,0 +1,84 @@
+<script>
+  import { onMount } from 'svelte'
+  import { app, Go, run } from '../lib/store.svelte.js'
+  import Toggle from '../lib/ui/Toggle.svelte'
+  import Row from '../lib/ui/Row.svelte'
+  import PageHead from '../lib/ui/PageHead.svelte'
+  import Busy from '../lib/ui/Busy.svelte'
+  import Spinner from '../lib/ui/Spinner.svelte'
+  import Activity from './Activity.svelte'
+  import { remember, remembered } from '../lib/resource.svelte.js'
+
+  let settings = $state(remembered('settings'))
+  let version = $state(remembered('version') ?? '')
+  let check = $state(null)
+  let checking = $state(false)
+  let installing = $state(false)
+  let quick = $state(remembered('quick'))
+  const system = /Mac/.test(navigator.userAgent) ? 'your Mac' : /Windows/.test(navigator.userAgent) ? 'Windows' : 'your computer'
+
+  onMount(async () => {
+    settings = remember('settings', await Go.GetSettings())
+    version = remember('version', await Go.AppVersion())
+    quick = remember('quick', await Go.QuickUnlockStatus('').catch(() => null))
+  })
+
+  async function set(key, value) {
+    settings[key] = value
+    remember('settings', $state.snapshot(settings))
+    await run(() => Go.SaveSettings($state.snapshot(settings)))
+  }
+  async function update() {
+    if (check?.available) {
+      installing = true
+      if (!(await run(() => Go.InstallUpdate(), 'Installing; espcrypt restarts'))) installing = false
+      return
+    }
+    checking = true
+    try { check = await Go.CheckForUpdate() } catch (e) { check = { error: String(e) } }
+    checking = false
+  }
+  let updateText = $derived(checking ? 'Checking…' : installing ? 'Installing…' : !check ? `Version ${version === 'dev' ? 'development' : version}` : check.error ? check.error : check.available ? `${check.latest} is available` : 'You have the latest version')
+</script>
+
+{#if app.screen === 'activity'}
+  <Activity back={() => (app.screen = '')} />
+{:else if !settings}
+  <Busy text="Reading settings…" />
+{:else}
+  <PageHead title="Settings" sub="How espcrypt behaves" />
+  <div class="min-h-0 flex-1 overflow-y-auto pb-4">
+    <h2 class="head !pt-1">Background</h2>
+    <div class="group">
+      <Toggle label="Keep running when closed" hint="Applies after a restart" checked={!!settings.runInBackground} onchange={(v) => set('runInBackground', v)} />
+      <Toggle label={`Start when you sign in to ${system}`} disabled={!settings.runInBackground} checked={!!settings.runInBackground && !settings.noStartAtLogin} onchange={(v) => set('noStartAtLogin', !v)} />
+      <Toggle label="Notify when an espvault connects" checked={!!settings.notifyOnConnect} onchange={(v) => set('notifyOnConnect', v)} />
+    </div>
+
+    <h2 class="head">Unlocking and vaults</h2>
+    <div class="group">
+      {#if quick?.available}<Toggle label={`Unlock with ${quick.name}`} hint={`Your passphrase is kept behind ${quick.name}; turning this off erases it`} checked={!settings.noQuickUnlock} onchange={(v) => set('noQuickUnlock', !v)} />{/if}
+      <Toggle label="Connect automatically" checked={!!settings.autoConnect} onchange={(v) => set('autoConnect', v)} />
+      <Toggle label="Stay unlocked" hint="Unlocks by itself after a restart or sleep, without asking" checked={!!settings.stayUnlocked} onchange={(v) => set('stayUnlocked', v)} />
+      <Toggle label="Open a vault after unlocking" checked={!!settings.openAfterUnlock} onchange={(v) => set('openAfterUnlock', v)} />
+      <Toggle label="Lock vaults when unplugged" checked={!!settings.lockOnRemove} onchange={(v) => set('lockOnRemove', v)} />
+    </div>
+
+    <h2 class="head">App</h2>
+    <div class="group">
+      <Row title="Updates" sub={updateText}>
+        {#snippet right()}
+          <button type="button" class="btn h-7 {check?.available ? 'btn-primary' : ''}" disabled={checking || installing} onclick={update}>{#if checking || installing}<Spinner class="h-3 w-3" />{/if}{check?.available ? 'Update' : 'Check'}</button>
+        {/snippet}
+      </Row>
+      <Toggle label="Check for updates automatically" checked={!settings.noAutoUpdate} onchange={(v) => set('noAutoUpdate', !v)} />
+      <Row title="Activity log" onclick={() => (app.screen = 'activity')} />
+    </div>
+
+    <div class="mx-3 mt-4 grid grid-cols-2 gap-1.5">
+      <button type="button" class="btn" onclick={() => run(() => Go.HideWindow())}>Hide window</button>
+      <button type="button" class="btn" onclick={() => Go.QuitApp()}>Quit espcrypt</button>
+    </div>
+    <p class="hint mt-3 px-4 text-center">⌘K search · ⌘L lock · ⌘R refresh · ⌘1–8 tabs · ⌘W hide</p>
+  </div>
+{/if}
