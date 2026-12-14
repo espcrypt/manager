@@ -14,13 +14,14 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/sshagent"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
 )
 
 type Settings struct {
-	RememberPIN    bool   `json:"rememberPin"`
+	StayUnlocked   bool   `json:"stayUnlocked"`
 	ConfirmSign    bool   `json:"confirmSign"`
 	AgentAutostart bool   `json:"agentAutostart"`
 	AutoConnect    bool   `json:"autoConnect"`
@@ -36,6 +37,7 @@ type Settings struct {
 	// NoStartAtLogin turns off starting espcrypt hidden at sign-in (on by
 	// default, so espvault gets its clock and slots type without opening the app).
 	NoStartAtLogin bool `json:"noStartAtLogin"`
+	NoQuickUnlock  bool `json:"noQuickUnlock"`
 	NoAutoUpdate   bool `json:"noAutoUpdate"`
 
 	Mirror MirrorConfig `json:"mirror"`
@@ -63,6 +65,9 @@ type Status struct {
 	PIN               espcrypt.PinStatus `json:"pin"`
 	PINCached         bool               `json:"pinCached"`
 	Agent             AgentStatus        `json:"agent"`
+
+	Revision      uint32 `json:"revision"`
+	ContainerHash string `json:"containerHash"`
 
 	Passkey bool             `json:"passkey"`
 	SSH     bool             `json:"ssh"`
@@ -135,7 +140,7 @@ func NewApp() *App {
 	a := &App{
 		vaultdevs:        make(map[string]*vaultDeviceConnection),
 		userDisconnected: make(map[string]bool),
-		settings: Settings{ConfirmSign: false, AutoConnect: true, RememberPIN: true, LockOnRemove: true, OpenAfterUnlock: true,
+		settings: Settings{ConfirmSign: false, AutoConnect: true, LockOnRemove: true, OpenAfterUnlock: true,
 			NotifyOnConnect: true, RunInBackground: true}}
 	a.vm = a.newVaultManager()
 	return a
@@ -246,6 +251,9 @@ func (a *App) SaveSettings(s Settings) error {
 	a.mu.Lock()
 	a.settings = s
 	a.mu.Unlock()
+	if s.NoQuickUnlock {
+		quickunlock.ForgetAll()
+	}
 	a.applyStartAtLogin()
 	return a.persistSettings()
 }
@@ -300,9 +308,22 @@ func (a *App) Disconnect() {
 	}
 }
 
+func (a *App) anotherDevice() string {
+	best := ""
+	for id, entry := range a.vaultdevs {
+		if best == "" || (isRemotePort(a.vaultdevs[best].Info.Port) && !isRemotePort(entry.Info.Port)) || id < best && isRemotePort(a.vaultdevs[best].Info.Port) == isRemotePort(entry.Info.Port) {
+			best = id
+		}
+	}
+	return best
+}
+
 func (a *App) GetStatus() Status {
 	st := Status{Agent: a.AgentStatus()}
 	a.mu.Lock()
+	if a.vaultdevs[a.activeVaultID] == nil {
+		a.activeVaultID = a.anotherDevice()
+	}
 	id := a.activeVaultID
 	entry := a.vaultdevs[id]
 	port := ""
@@ -360,6 +381,7 @@ func (a *App) GetStatus() Status {
 		st.Passkey = cs.Passkey
 		st.SSH = cs.SSH || st.Firmware == FirmwareVaultKey
 		st.Storage = cs.Storage
+		st.Revision, st.ContainerHash = cs.Rev, cs.ContainerHash
 		st.FirmwareVersion, st.FirmwareBuilt = cs.Version, cs.Built
 		st.Trigger = cs.Trigger
 		st.PIN = espcrypt.PinStatusFrom(cs, nil)
@@ -399,6 +421,7 @@ func (a *App) Login(pin string) error {
 			return err
 		}
 		a.rememberPIN(entry.Info.Serial, pin)
+		a.keepForQuickUnlock(entry, pin)
 		a.logf("info", "Custom Vault unlocked")
 		runtime.EventsEmit(a.ctx, "devices:changed", nil)
 		runtime.EventsEmit(a.ctx, "device:changed", true)
@@ -416,6 +439,7 @@ func (a *App) Logout() error {
 		if err := a.LockAllVaults(); err != nil {
 			return fmt.Errorf("close the open vaults first (files may be in use): %w", err)
 		}
+		holdLocked(entry.Info.Serial)
 		a.forgetPIN(entry.Info.Serial)
 		if err := entry.Device.Lock(); err != nil {
 			return err
@@ -439,6 +463,7 @@ func (a *App) ChangePIN(oldPIN, newPIN string) error {
 		if err := entry.Device.ChangePIN(oldPIN, newPIN); err != nil {
 			return err
 		}
+		a.forgetQuickUnlock(entry.Info.Serial)
 		a.logf("info", "Custom Vault passphrase changed")
 		return nil
 	}
