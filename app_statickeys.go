@@ -12,6 +12,7 @@ type StaticKey struct {
 	ID    int    `json:"id"`
 	Label string `json:"label"`
 	Size  int    `json:"size"`
+	Value string `json:"value"`
 }
 
 func (a *App) ListStaticKeys() ([]StaticKey, error) {
@@ -19,7 +20,7 @@ func (a *App) ListStaticKeys() ([]StaticKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	keys, err := statickeys.List(d)
+	keys, err := statickeys.ListValues(d)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +44,7 @@ func (a *App) AddStaticKey(label, value string) error {
 	return nil
 }
 
-func (a *App) RevealStaticKey(id int) (string, error) {
+func (a *App) staticKeyValue(id int) (string, error) {
 	d, err := a.keyStore()
 	if err != nil {
 		return "", err
@@ -54,7 +55,7 @@ func (a *App) RevealStaticKey(id int) (string, error) {
 // CopyStaticKey copies a key to the clipboard and clears the clipboard again
 // after 30 seconds if it still holds it.
 func (a *App) CopyStaticKey(id int) error {
-	value, err := a.RevealStaticKey(id)
+	value, err := a.staticKeyValue(id)
 	if err != nil {
 		return err
 	}
