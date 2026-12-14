@@ -6,6 +6,10 @@ export function AddPasswordSlot(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['AddPasswordSlot'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function AddStaticKey(arg1, arg2) {
+  return window['go']['main']['App']['AddStaticKey'](arg1, arg2);
+}
+
 export function AddTOTPSlot(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
   return window['go']['main']['App']['AddTOTPSlot'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
@@ -54,6 +58,10 @@ export function CopySlot(arg1) {
   return window['go']['main']['App']['CopySlot'](arg1);
 }
 
+export function CopyStaticKey(arg1) {
+  return window['go']['main']['App']['CopyStaticKey'](arg1);
+}
+
 export function CopyText(arg1) {
   return window['go']['main']['App']['CopyText'](arg1);
 }
@@ -80,6 +88,10 @@ export function DeletePasskey(arg1, arg2) {
 
 export function DeleteSSHKey(arg1, arg2) {
   return window['go']['main']['App']['DeleteSSHKey'](arg1, arg2);
+}
+
+export function DeleteStaticKey(arg1) {
+  return window['go']['main']['App']['DeleteStaticKey'](arg1);
 }
 
 export function DeleteTOTPSlot(arg1) {
@@ -186,6 +198,10 @@ export function ListSerialPorts() {
   return window['go']['main']['App']['ListSerialPorts']();
 }
 
+export function ListStaticKeys() {
+  return window['go']['main']['App']['ListStaticKeys']();
+}
+
 export function ListTOTPSlots() {
   return window['go']['main']['App']['ListTOTPSlots']();
 }
@@ -280,6 +296,10 @@ export function RestoreFromFile(arg1) {
 
 export function RevealPath(arg1) {
   return window['go']['main']['App']['RevealPath'](arg1);
+}
+
+export function RevealStaticKey(arg1) {
+  return window['go']['main']['App']['RevealStaticKey'](arg1);
 }
 
 export function RevealVault(arg1) {

@@ -9,6 +9,7 @@
   import Dashboard from './pages/Dashboard.svelte'
   import Vaults from './pages/Vaults.svelte'
   import Slots from './pages/Slots.svelte'
+  import StaticKeys from './pages/StaticKeys.svelte'
   import SSH from './pages/SSH.svelte'
   import Passkeys from './pages/Passkeys.svelte'
   import ESP32 from './pages/ESP32.svelte'
@@ -34,6 +35,7 @@
     { group: 'Secrets' },
     { id: 'vaults', label: 'Vaults', icon: 'lock', comp: Vaults, intro: 'Encrypted drives that open only while your espvault is connected and unlocked.' },
     { id: 'slots', label: 'Slots', icon: 'clock', comp: Slots, intro: 'One-time codes and static passwords, stored encrypted on your espvault.' },
+    { id: 'keys', label: 'Static keys', icon: 'code', comp: StaticKeys, intro: 'API keys and tokens, stored encrypted on your espvault.' },
     { id: 'ssh', label: 'SSH keys', icon: 'terminal', comp: SSH, intro: 'Keys made on your espvault. ssh and git sign in with them; the private keys never leave it.' },
     { id: 'passkeys', label: 'Passkeys', icon: 'key', comp: Passkeys, intro: 'Passkeys and the security-key PIN. Browsers, Windows and macOS use the espvault directly.' },
     { group: 'espvault' },

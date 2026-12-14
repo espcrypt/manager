@@ -44,7 +44,9 @@ func (a *App) keepUnlocked(e *vaultDeviceConnection) {
 		return
 	}
 	if err := a.unlockDevice(e, pin); err != nil {
-
+		if !strings.Contains(err.Error(), "incorrect passphrase") {
+			return
+		}
 		pins.Lock()
 		pins.failed[id] = true
 		pins.Unlock()

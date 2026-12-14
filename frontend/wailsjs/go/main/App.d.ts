@@ -9,6 +9,8 @@ import {veracrypt} from '../models';
 
 export function AddPasswordSlot(arg1:string,arg2:string,arg3:boolean,arg4:number,arg5:number):Promise<void>;
 
+export function AddStaticKey(arg1:string,arg2:string):Promise<void>;
+
 export function AddTOTPSlot(arg1:string,arg2:string,arg3:string,arg4:number,arg5:number,arg6:number,arg7:number):Promise<void>;
 
 export function AgentStatus():Promise<main.AgentStatus>;
@@ -33,6 +35,8 @@ export function ConnectVaultDevice(arg1:string):Promise<void>;
 
 export function CopySlot(arg1:number):Promise<void>;
 
+export function CopyStaticKey(arg1:number):Promise<void>;
+
 export function CopyText(arg1:string):Promise<void>;
 
 export function CreateKeyfile(arg1:string,arg2:number):Promise<number>;
@@ -46,6 +50,8 @@ export function DeleteDataObject(arg1:number):Promise<void>;
 export function DeletePasskey(arg1:string,arg2:string):Promise<void>;
 
 export function DeleteSSHKey(arg1:string,arg2:number):Promise<void>;
+
+export function DeleteStaticKey(arg1:number):Promise<void>;
 
 export function DeleteTOTPSlot(arg1:number):Promise<void>;
 
@@ -99,6 +105,8 @@ export function ListSSHKeys():Promise<Array<main.SSHKeyView>>;
 
 export function ListSerialPorts():Promise<Array<esp.PortInfo>>;
 
+export function ListStaticKeys():Promise<Array<main.StaticKey>>;
+
 export function ListTOTPSlots():Promise<Array<main.TOTPSlot>>;
 
 export function ListVaultDevices():Promise<Array<main.VaultDeviceInfo>>;
@@ -146,6 +154,8 @@ export function RestoreBackup(arg1:main.RestoreChoice):Promise<string>;
 export function RestoreFromFile(arg1:string):Promise<string>;
 
 export function RevealPath(arg1:string):Promise<void>;
+
+export function RevealStaticKey(arg1:number):Promise<string>;
 
 export function RevealVault(arg1:string):Promise<void>;
 

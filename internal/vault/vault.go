@@ -567,7 +567,7 @@ func mountPointOf(v Vault, mounted []veracrypt.MountedVolume) string {
 		real = r
 	}
 	for _, mv := range mounted {
-		if mv.Path == real || mv.Path == v.Path {
+		if (mv.Path == real || mv.Path == v.Path) && !veracrypt.IsGhost(mv) {
 			return mv.Target
 		}
 	}
@@ -708,7 +708,25 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 		target = freeMountDir(v.Name)
 	}
 	m.progress("Unlocking " + v.Name + "…")
-	if _, err := veracrypt.Mount(ctx, info, veracrypt.MountOptions{Path: v.Path, Target: target, Password: password, Keyfiles: paths, Hash: v.Hash}); err != nil {
+	if runtime.GOOS != "windows" {
+		if point, ok := veracrypt.MountedAt(ctx, info, v.Path); ok {
+			m.log("info", "[Vault] %q was already unlocked at %s", v.Name, point)
+			_ = m.update(v.ID, func(x *Vault) { x.MountDir = point })
+			return m.Get(v.ID)
+		}
+		if n, _ := veracrypt.ReapGhosts(ctx, info, v.Path); n > 0 {
+			m.log("info", "[Vault] Cleaned up %d leftover mount(s) of %q", n, v.Name)
+		}
+	}
+	options := veracrypt.MountOptions{Path: v.Path, Target: target, Password: password, Keyfiles: paths, Hash: v.Hash}
+	_, err = veracrypt.Mount(ctx, info, options)
+	if err != nil && runtime.GOOS != "windows" && strings.Contains(strings.ToLower(err.Error()), "already") {
+		if n, _ := veracrypt.ReapGhosts(ctx, info, v.Path); n > 0 {
+			m.log("info", "[Vault] Cleaned up %d leftover mount(s) of %q, trying again", n, v.Name)
+			_, err = veracrypt.Mount(ctx, info, options)
+		}
+	}
+	if err != nil {
 		m.log("error", "[Vault] Unlock of %q failed: %v", v.Name, err)
 		if veracrypt.IsNeedsPassword(err) {
 			return View{}, err
@@ -889,7 +907,7 @@ func (m *Manager) OpenFile(ctx context.Context, path, password string, keyfileID
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		var candidates []KeyfileChoice
 		for _, o := range objs {
-			if !o.Private || o.App == "TOTP" { // slots are not keyfiles
+			if !o.Private || o.App == "TOTP" || o.App == "APIKEY" { // slots and static keys are not keyfiles
 				continue
 			}
 			if strings.EqualFold(o.Label, "Vault: "+name) || strings.EqualFold(o.Label, name) || strings.EqualFold(o.Label, filepath.Base(path)) {

@@ -15,6 +15,7 @@ import (
 
 	"espcrypt/internal/esp"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/statickeys"
 	"espcrypt/internal/vault"
 )
 
@@ -313,6 +314,9 @@ func run(cmd string, a []string) error {
 		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 		fmt.Fprintln(w, "ID\tLABEL\tSIZE")
 		for _, o := range objs {
+			if !statickeys.IsKeyfile(o.App) {
+				continue
+			}
 			fmt.Fprintf(w, "%d\t%s\t%d\n", o.ID, o.Label, o.Size)
 		}
 		return w.Flush()

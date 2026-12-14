@@ -181,6 +181,8 @@ func Describe(raw json.RawMessage) (kind, label string) {
 		kind = "ssh"
 	case strings.EqualFold(e.App, "TOTP"):
 		kind = "slot"
+	case strings.EqualFold(e.App, "APIKEY"):
+		kind = "key"
 	case e.Kind == "" && e.ID > 0:
 		kind = "keyfile"
 	default:

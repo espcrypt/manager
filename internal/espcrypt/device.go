@@ -390,6 +390,13 @@ func replyTimeout(command string) time.Duration {
 	return 45 * time.Second
 }
 
+func remoteReplyTimeout(command string) time.Duration {
+	if command == "status" {
+		return 15 * time.Second
+	}
+	return replyTimeout(command)
+}
+
 func matchResponse(line []byte, q request, dst any) (bool, error) {
 	var r response
 	if json.Unmarshal(line, &r) != nil || r.ID != q.ID {
@@ -434,7 +441,7 @@ func (d *Device) callRemoteLocked(q request, dst any) error {
 			return fmt.Errorf("sending command over %s failed: %w", d.Link.Transport(), err)
 		}
 		sentAt := time.Now()
-		deadline := sentAt.Add(replyTimeout(q.Command))
+		deadline := sentAt.Add(remoteReplyTimeout(q.Command))
 		retry := false
 		for {
 			left := time.Until(deadline)

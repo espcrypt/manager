@@ -672,6 +672,22 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class StaticKey {
+	    id: number;
+	    label: string;
+	    size: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StaticKey(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.size = source["size"];
+	    }
+	}
 	export class Status {
 	    connected: boolean;
 	    deviceType: string;

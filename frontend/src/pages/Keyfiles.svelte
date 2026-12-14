@@ -18,8 +18,9 @@
   $effect(() => { app.status.connected; app.status.pin?.verified; load() })
   let locked = $derived(!app.status.pin?.verified)
   let initialized = $derived(app.status.vaultStorageReady && app.status.pin && !app.status.pin.notInitialized)
-  // Slots are data objects too (app "TOTP"); they have their own page.
-  let keyfiles = $derived(objs.filter((o) => o.app !== 'TOTP'))
+  // Slots (app "TOTP") and static keys (app "APIKEY") are data objects too;
+  // they have their own pages.
+  let keyfiles = $derived(objs.filter((o) => o.app !== 'TOTP' && o.app !== 'APIKEY'))
   const usedBy = (o) => vaults.filter((v) => v.keyfileFid === o.fid).map((v) => v.name)
 
   async function create(e) {

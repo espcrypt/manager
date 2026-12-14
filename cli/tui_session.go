@@ -21,6 +21,7 @@ import (
 	"espcrypt/internal/passkey"
 	"espcrypt/internal/slots"
 	"espcrypt/internal/sshagent"
+	"espcrypt/internal/statickeys"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
 )
@@ -527,7 +528,7 @@ func (s *session) snapshot(full bool) snapshot {
 		}
 		snap.Keys = append(snap.Keys, s.keys[id]...)
 		for _, o := range s.kfs[id] {
-			if o.App == slots.App {
+			if !statickeys.IsKeyfile(o.App) {
 				continue
 			}
 			snap.Keyfiles = append(snap.Keyfiles, kfEntry{Board: id, Obj: o})
