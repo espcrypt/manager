@@ -18,7 +18,11 @@ var unlockingDevs = struct {
 func (a *App) unlockDevice(e *vaultDeviceConnection, pin string) error {
 	a.markUnlocking(e.Info.ID, 1)
 	defer a.markUnlocking(e.Info.ID, -1)
-	return e.Device.Unlock(pin)
+	err := e.Device.Unlock(pin)
+	if err == nil {
+		releaseLock(e.Info.Serial)
+	}
+	return err
 }
 
 func (a *App) markUnlocking(id string, d int) {
