@@ -5,12 +5,17 @@
 # espcrypt
 
 espcrypt turns a cheap ESP32 board into a hardware key for your computer:
-encrypted VeraCrypt vaults, SSH keys and passkeys, protected by your passphrase.
-The app installs the firmware on the board for you and keeps itself up to date.
+encrypted VeraCrypt vaults, codes and passwords, SSH keys and passkeys,
+protected by your passphrase. The app installs the firmware on the board for
+you and keeps itself up to date.
 
-<p align="center">
-  <img src="docs/devices.jpg" alt="ESP32 boards in 3D-printed cases with the espcrypt logo" width="640">
-</p>
+| | |
+| --- | --- |
+| ![Home: the board, what is on it and what you used last](docs/app-home.webp) | ![Vaults: open and lock encrypted vaults](docs/app-vaults.webp) |
+| ![Codes: two-factor codes and passwords](docs/app-codes.webp) | ![Passkeys on the board](docs/app-passkeys.webp) |
+
+The data in these pictures is made up. The manual is on
+[espcrypt.org](https://espcrypt.org).
 
 ## Download
 
@@ -57,10 +62,12 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
   private key never leaves the board. Works with both firmwares.
 - **Passkeys:** an ESP32-S3 with the `espcrypt` firmware also works as a
   security key for passkeys and two-factor login.
-- **Slots:** up to eight TOTP codes and static passwords; on an ESP32-S3 a BOOT
-  press pattern types them. Imports otpauth links from authenticator exports.
-- **Backup board:** keep a second board as a mirror, over USB or Wi-Fi, so
-  losing one board loses nothing.
+- **Codes and passwords:** up to eight TOTP codes and passwords; on an ESP32-S3
+  a BOOT press pattern types them. Imports otpauth links from authenticator
+  exports.
+- **Static keys:** API keys and tokens, encrypted on the board.
+- **Backup and sync:** keep a second board with the same vault keys, static keys
+  and SSH keys, over USB or Wi-Fi, or make an encrypted backup file.
 - **Command line:** `espcrypt status`, `unlock`, `open`, `close`, `sync` and
   more, over USB or Wi-Fi. Run `espcrypt pair` once with the board on USB
   (press BOOT); after that the commands find it on the network by themselves.
@@ -68,12 +75,24 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
   and `--host 6A34` (the end of the ID), `--host espcrypt-<id>.local` or
   `--host 192.168.1.50` picks one.
 
+## espvault
+
+An espvault is a board with the firmware already on it, in a 3D-printed case
+with a key-ring hole. The Lite has a black case with a lid in colour, the Pro is
+one colour all over. Both come in blue, purple, red, black and white.
+
+<p align="center">
+  <img src="docs/espvault.png" alt="The espvault Lite and Pro in blue, purple, red, black and white" width="100%">
+</p>
+
+You can also use your own board; the firmware is the same.
+
 ## Firmware and boards
 
 | Board | Firmware | Vaults and SSH | Passkeys |
 | --- | --- | --- | --- |
-| espvault, ESP32-S3 (preassembled) | `espcrypt` | ✓ | ✓ |
-| espvault, ESP32-C3 (preassembled) | `espcrypt lite` | ✓ | – |
+| espvault Pro, ESP32-S3 (preassembled) | `espcrypt` | ✓ | ✓ |
+| espvault Lite, ESP32-C3 (preassembled) | `espcrypt lite` | ✓ | – |
 | Waveshare ESP32-S3-Zero | `espcrypt` | ✓ | ✓ |
 | Seeed XIAO ESP32-S3 | `espcrypt` | ✓ | ✓ |
 | ESP32-C3 SuperMini | `espcrypt lite` | ✓ | – |
@@ -87,13 +106,13 @@ images that the bootloader could not start.
 ## Getting started
 
 1. Install and open espcrypt.
-2. Plug in a board and open the **Firmware** page.
-3. Pick a firmware (`espcrypt` on an ESP32-S3, `espcrypt lite` on a C3 or C6)
-   and click **Install**. A preassembled espvault already has it.
+2. Plug in a board and open **Device → Firmware**.
+3. Pick a firmware (**Full** on an ESP32-S3, **Lite** on a C3 or C6) and click
+   **Install**. A preassembled espvault already has it.
 4. Follow the steps on the **Home** page and choose a long passphrase.
 
-There is no way to recover a forgotten passphrase. Set up a backup board or a
-backup file early.
+There is no way to recover a forgotten passphrase. Make a backup
+early, under **Device → Backup and sync**.
 
 ## License
 
