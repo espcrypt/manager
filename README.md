@@ -68,8 +68,11 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 - **Static keys:** API keys and tokens, encrypted on the board.
 - **Backup and sync:** keep a second board with the same vault keys, static keys
   and SSH keys, over USB or Wi-Fi, or make an encrypted backup file.
-- **Command line:** `espcrypt status`, `unlock`, `open`, `close`, `sync` and
-  more, over USB or Wi-Fi. Run `espcrypt pair` once with the board on USB
+- **Command line:** everything the app does with a board, also without a
+  window. `espcrypt` opens a full-screen version in the terminal; commands such
+  as `espcrypt unlock`, `open`, `codes`, `keys`, `passkeys`, `mirror`, `backup`
+  and `update` do one thing (`espcrypt help` lists them all). Most also work
+  over Wi-Fi: run `espcrypt pair` once with the board on USB
   (press BOOT); after that the commands find it on the network by themselves.
   Each board answers as `espcrypt-<id>.local`; `espcrypt scan` lists them all,
   and `--host 6A34` (the end of the ID), `--host espcrypt-<id>.local` or

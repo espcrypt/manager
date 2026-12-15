@@ -1,0 +1,815 @@
+package main
+
+// The commands for vaults, wireless, the mirror, backups, firmware, settings
+// and updates.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"espcrypt/internal/backup"
+	"espcrypt/internal/esp"
+	"espcrypt/internal/firmware"
+	"espcrypt/internal/vault"
+	"espcrypt/internal/veracrypt"
+)
+
+// ---- vaults ----
+
+func vaultCmd(a []string, bs []*board) error {
+	cmd, rest := sub(a, "new rename remove password show")
+	f, err := parseFlags(rest, "size path encryption hash filesystem pim", "password full")
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	switch cmd {
+	case "":
+		return errors.New("usage: espcrypt vault new|show|rename|remove|password <vault>")
+	case "new":
+		return newVaultCmd(ctx, f, bs)
+	}
+	m := manager(bs)
+	v, err := findVault(m, arg(f.args, 0))
+	if err != nil {
+		return err
+	}
+	switch cmd {
+	case "show":
+		revealPath(v.Path)
+		fmt.Println(v.Path)
+	case "rename":
+		name := strings.TrimSpace(arg(f.args, 1))
+		if name == "" {
+			return errors.New("give the old and the new name")
+		}
+		if err := m.Rename(v.ID, name); err != nil {
+			return err
+		}
+		fmt.Println("Renamed to", name)
+	case "remove":
+		if err := m.Forget(v.ID); err != nil {
+			return err
+		}
+		fmt.Println(v.Name, "removed from the list; the vault file and its keyfile are kept")
+	case "password":
+		if !veracrypt.Detect().CanChangePassword {
+			return errNoPasswordChange
+		}
+		if bs, err = unlockFor(v, bs); err != nil {
+			return err
+		}
+		old := ""
+		if v.HasPassword {
+			if old, err = secret("Current password: "); err != nil {
+				return err
+			}
+		}
+		pw, err := newSecret("New password (empty: keyfile only): ", "")
+		if err != nil {
+			return err
+		}
+		if err := manager(bs).ChangePassword(ctx, v.ID, old, pw); err != nil {
+			return err
+		}
+		fmt.Println("Password changed")
+	}
+	return nil
+}
+
+var errNoPasswordChange = errors.New("VeraCrypt's command line cannot change passwords here; use VeraCrypt itself")
+
+func newVaultCmd(ctx context.Context, f *flagSet, bs []*board) error {
+	name := strings.Join(f.args, " ")
+	if strings.TrimSpace(name) == "" {
+		return errors.New("usage: espcrypt vault new <name> [--size 1GB] [--password]")
+	}
+	mb, err := parseSize(f.get("size", "1 GB"))
+	if err != nil {
+		return err
+	}
+	pim, err := f.number("pim", 0)
+	if err != nil {
+		return err
+	}
+	if !veracrypt.Detect().Installed {
+		return errors.New("vaults need VeraCrypt: run `espcrypt veracrypt install`")
+	}
+	b, err := unlockedBoard(bs, "")
+	if err != nil {
+		return err
+	}
+	req := vault.CreateRequest{Name: name, SizeMB: mb, Encryption: f.val["encryption"], Hash: f.val["hash"],
+		Filesystem: f.val["filesystem"], PIM: pim, FullFormat: f.has("full")}
+	if f.has("path") {
+		req.Path = absPath(f.val["path"])
+	}
+	if f.has("password") {
+		if req.Password, err = newSecret("Password for the vault: ", "ESPCRYPT_VAULT_PASSWORD"); err != nil {
+			return err
+		}
+		if req.Password == "" {
+			return errors.New("the password is empty; leave --password out for a vault with only a keyfile")
+		}
+	}
+	v, err := manager([]*board{b}).Create(ctx, req)
+	endReport()
+	if err != nil {
+		return err
+	}
+	fmt.Println(v.Name, "made in", v.Path, "and open at", v.MountPoint)
+	return nil
+}
+
+func absPath(p string) string {
+	p = cleanPath(p)
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+// unlockFor reaches and unlocks the board that holds the keyfile of v, or else
+// the other board of the mirror, which holds the same one.
+func unlockFor(v vault.View, bs []*board) ([]*board, error) {
+	if wifiHost != "" || !vaultBoardOnUSB(bs, v.DeviceSerial) {
+		if ws, _ := wirelessBoards(bs, ""); len(ws) > 0 {
+			bs = append(append([]*board{}, bs...), ws...)
+		}
+	}
+	for _, b := range bs {
+		if b.st.DeviceID != "" && strings.Contains(v.DeviceSerial, b.st.DeviceID) {
+			return bs, ensureUnlocked(b)
+		}
+	}
+	for _, b := range bs {
+		if mirrorPartners(v.DeviceSerial, serialKey(b.st)) {
+			return bs, ensureUnlocked(b)
+		}
+	}
+	return bs, nil
+}
+
+// vaultPassword asks for the password of a vault. Scripts give it in
+// ESPCRYPT_VAULT_PASSWORD; ESPCRYPT_PASSPHRASE also works when there is no
+// terminal to ask on, as it always did.
+func vaultPassword(prompt string) (string, error) {
+	if p := os.Getenv("ESPCRYPT_VAULT_PASSWORD"); p != "" {
+		return p, nil
+	}
+	if p := os.Getenv("ESPCRYPT_PASSPHRASE"); p != "" && !interactive() {
+		return p, nil
+	}
+	return secret(prompt)
+}
+
+// openFile opens a vault file that may not be in the list yet.
+func openFile(path string, f *flagSet, bs []*board) error {
+	id, err := f.number("keyfile", -1)
+	if err != nil {
+		return err
+	}
+	b, err := unlockedBoard(bs, "")
+	if err != nil {
+		return err
+	}
+	pw := ""
+	if f.has("password") {
+		if pw, err = vaultPassword("Password of the vault: "); err != nil {
+			return err
+		}
+	}
+	r, err := manager([]*board{b}).OpenFile(context.Background(), absPath(path), pw, id, pw != "")
+	if err != nil {
+		if pw == "" {
+			return fmt.Errorf("%w\nIf this vault has a password, add --password", err)
+		}
+		return err
+	}
+	if r.Vault == nil {
+		fmt.Println("More than one keyfile can belong to this vault. Choose one with --keyfile:")
+		for _, c := range r.Choices {
+			fmt.Printf("  %d  %s\n", c.ID, c.Label)
+		}
+		return nil
+	}
+	fmt.Println(r.Vault.Name, "open at", r.Vault.MountPoint)
+	return nil
+}
+
+func veracryptCmd(a []string) error {
+	if cmd, _ := sub(a, "install"); cmd == "install" {
+		err := veracrypt.Install(context.Background(), report)
+		endReport()
+		if err != nil {
+			return err
+		}
+		veracrypt.InvalidateDetect()
+	}
+	vc := veracrypt.Detect()
+	switch {
+	case vc.Broken:
+		fmt.Println(vc.BrokenReason)
+	case vc.Installed:
+		fmt.Println(strings.Join(strings.Fields("VeraCrypt "+vc.Version+" "+vc.Fuse), " "))
+	default:
+		fmt.Println("VeraCrypt is not installed (espcrypt veracrypt install)")
+	}
+	return nil
+}
+
+// ---- wireless ----
+
+func wifiCmd(a []string, bs []*board) error {
+	cmd, rest := sub(a, "on off name retry remove")
+	f, err := parseFlags(rest, "", "keep-password")
+	if err != nil {
+		return err
+	}
+	if cmd == "" {
+		return wifiStatus(arg(f.args, 0), bs)
+	}
+	b, err := pickUSB(bs, "")
+	if err != nil {
+		return err
+	}
+	var body map[string]any
+	switch cmd {
+	case "remove":
+		return removeComputer(b, strings.Join(f.args, " "))
+	case "name":
+		body = map[string]any{"features": map[string]bool{}, "newName": true}
+	case "off":
+		body = map[string]any{"features": map[string]bool{"wifiMirror": false}}
+	case "retry":
+		r, err := readRadio(b)
+		if err != nil {
+			return err
+		}
+		body = map[string]any{"features": r.Features}
+	case "on":
+		body = map[string]any{"features": map[string]bool{"wifiMirror": true}}
+		if ssid := strings.Join(f.args, " "); ssid != "" {
+			body["ssid"] = ssid
+			if !f.has("keep-password") {
+				pw, err := secret("Password of " + ssid + " (empty keeps the saved one): ")
+				if err != nil {
+					return err
+				}
+				if pw != "" {
+					body["password"] = pw
+				}
+			}
+		} else if r, err := readRadio(b); err != nil {
+			return err
+		} else if r.SSID == "" {
+			return errors.New("name the network: espcrypt wifi on <network>")
+		}
+	}
+	fmt.Fprintf(os.Stderr, "Press BOOT on %s if it blinks white...\n", b.label())
+	if err := setRadio(b, body); err != nil {
+		return err
+	}
+	fmt.Println(b.label(), "saved its wireless settings and restarts")
+	return nil
+}
+
+func wifiStatus(sel string, bs []*board) error {
+	b, err := pick(bs, sel)
+	if err != nil {
+		return err
+	}
+	r, err := readRadio(b)
+	if err != nil {
+		return err
+	}
+	fmt.Println(b.label()+":", radioLine(r))
+	if r.SafeMode {
+		fmt.Println("Wireless is off after repeated crashes: `espcrypt wifi retry` turns it on again.")
+	}
+	if len(r.Clients) == 0 {
+		return nil
+	}
+	own := knownPairings()[strings.ToUpper(b.st.DeviceID)].KeyID
+	var rows []string
+	for _, c := range r.Clients {
+		id := c.KeyID
+		if c.KeyID == own {
+			id += "  (this computer)"
+		}
+		rows = append(rows, c.Label+"\t"+id)
+	}
+	return table("PAIRED COMPUTER\tID", rows)
+}
+
+func removeComputer(b *board, name string) error {
+	r, err := readRadio(b)
+	if err != nil {
+		return err
+	}
+	for _, c := range r.Clients {
+		if !strings.EqualFold(c.KeyID, name) && !strings.EqualFold(c.Label, name) {
+			continue
+		}
+		if err := sure(c.Label+" can no longer reach this board over Wi-Fi.", "REMOVE"); err != nil {
+			return err
+		}
+		if err := removeClient(b, c.KeyID); err != nil {
+			return err
+		}
+		fmt.Println(c.Label, "removed")
+		return nil
+	}
+	return fmt.Errorf("no paired computer %q (espcrypt wifi lists them)", name)
+}
+
+// ---- mirror ----
+
+func mirrorCmds(a []string, bs []*board) error {
+	cmd, rest := sub(a, "start swap stop keep")
+	ctx := context.Background()
+	switch cmd {
+	case "start":
+		if len(rest) < 2 {
+			return errors.New("usage: espcrypt mirror start <main board> <backup board>")
+		}
+		if appRunning() {
+			return errAppRunning
+		}
+		all := bs
+		if ws, _ := wirelessBoards(bs, ""); len(ws) > 0 {
+			all = append(append([]*board{}, bs...), ws...)
+		}
+		main, err := pickFrom(all, rest[0])
+		if err != nil {
+			return err
+		}
+		other, err := pickFrom(all, rest[1])
+		if err != nil {
+			return err
+		}
+		if main == other {
+			return errors.New("name two different boards")
+		}
+		if err := sure("Everything on "+other.label()+" is replaced by the data on "+main.label()+".", "MIRROR"); err != nil {
+			return err
+		}
+		msg, err := startMirror(ctx, manager(all), main, other)
+		if err != nil {
+			return err
+		}
+		fmt.Println(msg)
+	case "keep":
+		side := strings.ToLower(arg(rest, 0))
+		if side != "main" && side != "backup" {
+			return errors.New("usage: espcrypt mirror keep main|backup")
+		}
+		s, err := mirrorCheck(bs)
+		if err != nil {
+			return err
+		}
+		defer s.close()
+		if err := sure("The other board is overwritten with the data of "+side+".", strings.ToUpper(side)); err != nil {
+			return err
+		}
+		msg, err := s.keep(ctx, manager(bs), side)
+		if err != nil {
+			return err
+		}
+		fmt.Println(msg)
+	case "swap", "stop":
+		c := currentMirror()
+		if c.Main == "" {
+			return errors.New("no mirror set up")
+		}
+		if appRunning() {
+			return errAppRunning
+		}
+		msg := "Main and backup swapped"
+		c.Main, c.Backup = c.Backup, c.Main
+		if cmd == "stop" {
+			c, msg = mirrorCfg{}, "Mirror stopped; both boards keep their data"
+		}
+		if err := saveMirror(c); err != nil {
+			return err
+		}
+		fmt.Println(msg)
+	default:
+		return mirrorCmd(false, bs)
+	}
+	return nil
+}
+
+// ---- backup ----
+
+func backupCmd(a []string, bs []*board) error {
+	b, err := pick(bs, "")
+	if err != nil {
+		return err
+	}
+	// Only unlocked does the backup hold the passkeys and codes too.
+	if b.st.Passkey || b.st.TOTP {
+		if err := ensureUnlocked(b); err != nil {
+			return err
+		}
+	}
+	path, note, err := saveBackup(b, cleanPath(or(arg(a, 0), ".")))
+	if err != nil {
+		return err
+	}
+	fmt.Println("Saved " + path + note)
+	return nil
+}
+
+type openedBackup struct {
+	file    *backup.File
+	opened  *backup.Opened
+	entries []backup.Entry
+	sealed  []byte
+	pass    string
+}
+
+func openBackupFile(path string) (*openedBackup, error) {
+	if path == "" {
+		return nil, errors.New("name the backup file")
+	}
+	f, sealed, err := readBackup(path)
+	if err != nil {
+		return nil, err
+	}
+	pass := os.Getenv("ESPCRYPT_BACKUP_PASSPHRASE")
+	if pass == "" {
+		if pass, err = secret("Passphrase of the backup (in use on " + f.Created + "): "); err != nil {
+			return nil, err
+		}
+	}
+	o, entries, err := backup.Decrypt(f, sealed, pass)
+	if err != nil {
+		return nil, err
+	}
+	return &openedBackup{f, o, entries, sealed, pass}, nil
+}
+
+func backupShowCmd(a []string) error {
+	o, err := openBackupFile(arg(a, 0))
+	if err != nil {
+		return err
+	}
+	defer o.opened.Wipe()
+	fmt.Printf("%s %s, made %s\n", o.file.Chip, o.file.DeviceID, o.file.Created)
+	var rows []string
+	for _, e := range o.entries {
+		rows = append(rows, fmt.Sprintf("%d\t%s\t%s\t%d", e.Index+1, e.Label, e.Kind, e.Bytes))
+	}
+	if o.file.Passkeys != "" {
+		rows = append(rows, "-\tPasskeys\tpasskeys\t-")
+	}
+	if o.file.Slots != "" {
+		rows = append(rows, fmt.Sprintf("-\t%d codes and passwords\tcodes\t-", o.file.SlotCount))
+	}
+	return table("NR\tNAME\tKIND\tBYTES", rows)
+}
+
+func restoreCmd(a []string, bs []*board) error {
+	f, err := parseFlags(a, "only", "no-passkeys no-codes")
+	if err != nil {
+		return err
+	}
+	o, err := openBackupFile(arg(f.args, 0))
+	if err != nil {
+		return err
+	}
+	defer o.opened.Wipe()
+	b, err := pick(bs, "")
+	if err != nil {
+		return err
+	}
+	ctx, vm := context.Background(), manager([]*board{b})
+	warn := fmt.Sprintf("Everything on %s is replaced by the backup of %s %s from %s.", b.label(), o.file.Chip, short(o.file.DeviceID), o.file.Created)
+	if len(f.val) == 0 {
+		if err := sure(warn+" Afterwards it opens with the passphrase of the backup.", "RESTORE"); err != nil {
+			return err
+		}
+		msg, rest, err := restoreAll(ctx, vm, b, o.file, o.sealed)
+		if err != nil {
+			return err
+		}
+		fmt.Println(msg)
+		if rest.empty() {
+			return nil
+		}
+		if err := b.dev.Unlock(o.pass); err != nil {
+			return fmt.Errorf("the passkeys and codes are not restored yet: %w", err)
+		}
+		fmt.Println(rest.putBack(b))
+		return nil
+	}
+	var picked []int
+	if !f.has("only") {
+		for i := range o.entries {
+			picked = append(picked, i)
+		}
+	} else {
+		for _, n := range strings.Split(f.val["only"], ",") {
+			e, err := findNamed(o.entries, strings.TrimSpace(n), "entry", func(e backup.Entry) string { return e.Label }, func(e backup.Entry) int { return e.Index + 1 })
+			if err != nil {
+				return err
+			}
+			picked = append(picked, e.Index)
+		}
+	}
+	if err := sure(fmt.Sprintf("%s %d of %d entries are put back; the board keeps its own passphrase.", warn, len(picked), len(o.entries)), "RESTORE"); err != nil {
+		return err
+	}
+	var target string
+	if b.st.Initialized {
+		target, err = passphrase("Passphrase of " + b.label() + ": ")
+	} else {
+		target, err = askNewPassphrase()
+	}
+	if err != nil {
+		return err
+	}
+	msg, err := restoreSome(ctx, vm, b, o.opened, picked, !f.has("no-passkeys") && o.file.Passkeys != "", !f.has("no-codes") && o.file.Slots != "", target)
+	if err != nil {
+		return err
+	}
+	fmt.Println(msg)
+	return nil
+}
+
+// ---- firmware ----
+
+func portsCmd() error {
+	ports, err := esp.ListPorts()
+	if err != nil {
+		return err
+	}
+	var rows []string
+	for _, p := range boardPorts(ports) {
+		what := or(p.Product, p.Kind)
+		switch {
+		case p.Vault:
+			what = "espvault"
+		case p.Passkey:
+			what = "security key"
+		}
+		rows = append(rows, p.Name+"\t"+what+"\t"+p.Serial)
+	}
+	if len(rows) == 0 {
+		fmt.Println("No ESP32 on USB. Hold BOOT while plugging it in if it does not show.")
+		return nil
+	}
+	return table("PORT\tBOARD\tSERIAL", rows)
+}
+
+func flashPort(a []string) (string, error) {
+	if arg(a, 0) != "" {
+		return a[0], nil
+	}
+	ports, err := esp.ListPorts()
+	if err != nil {
+		return "", err
+	}
+	fit := boardPorts(ports)
+	if len(fit) != 1 {
+		return "", fmt.Errorf("%d ESP32 boards on USB: name the port (espcrypt ports)", len(fit))
+	}
+	return fit[0].Name, nil
+}
+
+func resetMode(s string) (esp.ResetMode, error) {
+	for _, m := range resetModes {
+		if strings.EqualFold(or(s, resetModes[0].flag), m.flag) {
+			return m.mode, nil
+		}
+	}
+	return "", errors.New("--reset is auto, usb, uart or manual")
+}
+
+func chipCmd(a []string) error {
+	f, err := parseFlags(a, "reset", "")
+	if err != nil {
+		return err
+	}
+	mode, err := resetMode(f.val["reset"])
+	if err != nil {
+		return err
+	}
+	port, err := flashPort(f.args)
+	if err != nil {
+		return err
+	}
+	info, err := chipInfo(port, mode)
+	if err != nil {
+		return err
+	}
+	fmt.Println(info)
+	return nil
+}
+
+func releasesCmd() error {
+	list, err := firmware.List()
+	if err != nil {
+		return err
+	}
+	var rows []string
+	for _, r := range list {
+		rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%s", firmware.DisplayName(r.Firmware), r.Chip, r.Version, r.Built))
+	}
+	if err := firmware.LastError(); err != nil {
+		fmt.Fprintln(os.Stderr, "Could not check for a newer release:", err)
+	}
+	return table("FIRMWARE\tCHIP\tVERSION\tBUILT", rows)
+}
+
+// updateCmd: espcrypt update [image|latest] [board]. Without an image it
+// installs the latest release when that is newer.
+func updateCmd(a []string, bs []*board) error {
+	file, sel := arg(a, 0), arg(a, 1)
+	b, err := pickUSB(bs, sel)
+	if err != nil {
+		return err
+	}
+	var data []byte
+	if file != "" && file != "latest" {
+		if data, err = os.ReadFile(cleanPath(file)); err != nil {
+			return err
+		}
+	} else {
+		list, err := firmware.List()
+		if err != nil {
+			return err
+		}
+		if r, ok := latestFor(list, b.st); ok && file == "" && !firmware.Newer(r.Version, b.st.Version) {
+			fmt.Printf("%s already runs %s %s (`espcrypt update latest` installs it again)\n", b.label(), firmware.DisplayName(r.Firmware), b.st.Version)
+			return nil
+		}
+	}
+	msg, err := updateFirmware(context.Background(), manager(bs), b, data)
+	endReport()
+	var again errNeedsFlash
+	if errors.As(err, &again) {
+		fmt.Fprintln(os.Stderr, "The board did not take the update ("+again.Error()+"); installing it over USB instead. Its data is kept.")
+		b.dev.Close()
+		msg, err = flashJob{port: b.port, mode: esp.ResetAuto, baud: 460800, fw: again.fw, keep: true}.flash(nil)
+		endReport()
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println(msg)
+	return nil
+}
+
+func installCmd(a []string) error {
+	f, err := parseFlags(a, "firmware file baud reset", "keep no-touch")
+	if err != nil {
+		return err
+	}
+	j := flashJob{keep: f.has("keep"), noTouch: f.has("no-touch")}
+	if j.mode, err = resetMode(f.val["reset"]); err != nil {
+		return err
+	}
+	if j.baud, err = f.number("baud", 460800); err != nil {
+		return err
+	}
+	switch strings.ToLower(f.val["firmware"]) {
+	case "":
+	case "full":
+		j.fw = firmware.VaultKey
+	case "lite":
+		j.fw = firmware.Vault
+	default:
+		return errors.New("--firmware is full or lite")
+	}
+	if f.has("file") {
+		if j.image, err = os.ReadFile(cleanPath(f.val["file"])); err != nil {
+			return err
+		}
+	}
+	if j.port, err = flashPort(f.args); err != nil {
+		return err
+	}
+	if !j.keep {
+		if err := sure("The board on "+j.port+" is erased: keyfiles, SSH keys, passkeys and codes on it are lost.", "ERASE"); err != nil {
+			return err
+		}
+	}
+	bs, err := boards()
+	if err != nil {
+		return err
+	}
+	defer closeAll(bs)
+	for _, b := range bs {
+		if !strings.EqualFold(b.port, j.port) {
+			continue
+		}
+		if err := closeVaultsOf(context.Background(), manager(bs), b); err != nil {
+			return err
+		}
+		b.dev.Close()
+	}
+	msg, err := j.flash(func(s string) { fmt.Fprintln(os.Stderr, s) })
+	endReport()
+	if err != nil {
+		return err
+	}
+	fmt.Println(msg)
+	return nil
+}
+
+// ---- settings and updates ----
+
+func settingsCmd(a []string) error {
+	if len(a) == 0 {
+		raw := loadRawSettings()
+		rows := []string{"folder\t" + mountFolder(raw) + "\tWhere vaults open"}
+		for _, s := range appSettings {
+			rows = append(rows, s.name+"\t"+onWord(s.on(raw))+"\t"+s.label)
+		}
+		return table("SETTING\tNOW\tWHAT", rows)
+	}
+	if len(a) > 1 && appRunning() {
+		return errAppRunning
+	}
+	if len(a) == 1 && strings.EqualFold(a[0], "folder") {
+		fmt.Println(mountFolder(loadRawSettings()))
+		return nil
+	}
+	if strings.EqualFold(a[0], "folder") {
+		p := ""
+		if arg(a, 1) != "" && arg(a, 1) != "default" {
+			p = absPath(a[1])
+		}
+		if err := setAppSetting("mountBase", p); err != nil {
+			return err
+		}
+		fmt.Println("Vaults open in", mountFolder(loadRawSettings()))
+		return nil
+	}
+	names := []string{"folder"}
+	for _, s := range appSettings {
+		if !strings.EqualFold(s.name, a[0]) {
+			names = append(names, s.name)
+			continue
+		}
+		if len(a) == 1 {
+			fmt.Println(s.label+":", onWord(s.on(loadRawSettings())))
+			return nil
+		}
+		on, err := onOff(a[1])
+		if err != nil {
+			return err
+		}
+		if err := s.set(on); err != nil {
+			return err
+		}
+		fmt.Println(s.label+":", onWord(on))
+		return nil
+	}
+	return fmt.Errorf("no setting %q (%s)", a[0], strings.Join(names, ", "))
+}
+
+func selfUpdateCmd(a []string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if cmd, _ := sub(a, "check"); cmd == "check" {
+		rel, err := latestRelease(ctx)
+		if err != nil {
+			return err
+		}
+		latest := strings.TrimPrefix(rel.Tag, "v")
+		if version != "dev" && !firmware.Newer(latest, version) {
+			fmt.Println("espcrypt", version, "is up to date")
+		} else {
+			fmt.Printf("espcrypt %s is available (this is %s); `espcrypt self-update` installs it\n", latest, version)
+		}
+		return nil
+	}
+	msg, err := updateSelf(ctx)
+	endReport()
+	if err != nil {
+		return err
+	}
+	fmt.Println(msg)
+	return nil
+}
+
+func appUpdateCmd() error {
+	if err := sure("The espcrypt app is closed and replaced by the latest release. Close your vaults first.", "UPDATE"); err != nil {
+		return err
+	}
+	msg, err := updateApp(context.Background())
+	endReport()
+	if err != nil {
+		return err
+	}
+	fmt.Println(msg)
+	return nil
+}

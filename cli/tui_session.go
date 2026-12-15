@@ -36,6 +36,8 @@ type session struct {
 	busy   []string
 	vm     *vault.Manager
 	logs   []string
+	// echo: `espcrypt agent` has no activity page, so it prints the log.
+	echo bool
 
 	lastRemote  time.Time
 	forceRemote bool
@@ -52,6 +54,7 @@ type session struct {
 
 	keys     map[string][]sshEntry
 	kfs      map[string][]*espcrypt.DataObject
+	led      map[string]espcrypt.LEDSettings
 	slots    map[string][]slots.Slot
 	slotErr  map[string]string
 	passkeys []pkView
@@ -62,6 +65,11 @@ type session struct {
 	// board is unlocked.
 	pendingPK    map[string]string
 	pendingSlots map[string]string
+
+	// pins: passphrases kept in memory while Stay unlocked is on; held: boards
+	// the user locked, which stay locked.
+	pins map[string]string
+	held map[string]bool
 
 	agent *sshagent.Server
 }
@@ -95,6 +103,7 @@ type pkView struct {
 func newSession() *session {
 	s := &session{keys: map[string][]sshEntry{}, kfs: map[string][]*espcrypt.DataObject{},
 		slots: map[string][]slots.Slot{}, slotErr: map[string]string{},
+		led: map[string]espcrypt.LEDSettings{}, pins: map[string]string{}, held: map[string]bool{},
 		paused: map[string]bool{}, pendingPK: map[string]string{}, pendingSlots: map[string]string{}}
 	s.firstScan = make(chan struct{})
 	s.vm = vault.NewManager(s.pick)
@@ -105,6 +114,7 @@ func newSession() *session {
 		}
 		return out
 	}
+	s.vm.SameData = mirrorPartners
 	s.vm.Log = func(level, f string, a ...any) { s.logf(level, f, a...) }
 	return s
 }
@@ -150,6 +160,9 @@ func (s *session) logf(level, format string, args ...any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	line := fmt.Sprintf("%s %-5s %s", time.Now().Format("15:04:05"), strings.ToUpper(level), fmt.Sprintf(format, args...))
+	if s.echo {
+		fmt.Fprintln(os.Stderr, line)
+	}
 	s.logs = append(s.logs, line)
 	if len(s.logs) > 500 {
 		s.logs = s.logs[len(s.logs)-500:]
@@ -174,7 +187,7 @@ func (s *session) scan() {
 			present[p.Name] = true
 		}
 	}
-	var keep []*board
+	var keep, lost []*board
 	havePort, haveID := map[string]bool{}, map[string]bool{}
 	for _, b := range s.list() {
 		if remote(b) {
@@ -183,12 +196,14 @@ func (s *session) scan() {
 		if !present[b.port] {
 			b.dev.Close()
 			s.logf("warn", "%s unplugged", b.label())
+			lost = append(lost, b)
 			continue
 		}
 		st, err := b.dev.CachedStatus(2 * time.Second)
 		if err != nil {
 			b.dev.Close()
 			s.logf("warn", "%s stopped answering: %v", b.label(), err)
+			lost = append(lost, b)
 			continue
 		}
 		b.st = st
@@ -240,13 +255,22 @@ func (s *session) scan() {
 		keep = append(keep, b)
 		haveID[strings.ToUpper(st.DeviceID)] = true
 	}
+	for _, b := range keep {
+		s.keepUnlocked(b)
+	}
 	s.mu.Lock()
 	due := !s.reaching && (s.forceRemote || time.Since(s.lastRemote) >= remoteEvery)
 	if due {
 		s.lastRemote, s.forceRemote, s.reaching = time.Now(), false, true
 	}
 	s.boards, s.busy = keep, busy
+	for _, b := range lost {
+		delete(s.led, b.st.DeviceID)
+	}
 	s.mu.Unlock()
+	for _, b := range lost {
+		s.gone(b, keep)
+	}
 	// Finding boards over the air takes seconds: never while the screen waits for this scan.
 	s.firstOnce.Do(func() { close(s.firstScan) })
 	if due {
@@ -435,11 +459,14 @@ type snapshot struct {
 	Vaults   []vault.View
 	Keys     []sshEntry
 	Keyfiles []kfEntry
-	Slots    []slotRow
-	SlotErr  map[string]string
-	Passkeys []pkView
-	Pairings map[string]knownPairing
-	At       time.Time
+	// StaticKeys without their values.
+	StaticKeys []kfEntry
+	LED        map[string]espcrypt.LEDSettings
+	Slots      []slotRow
+	SlotErr    map[string]string
+	Passkeys   []pkView
+	Pairings   map[string]knownPairing
+	At         time.Time
 
 	// Read once per refresh, not on every redraw.
 	Ports          []esp.PortInfo
@@ -491,11 +518,32 @@ func (s *session) snapshot(full bool) snapshot {
 			if b.st.Unlocked {
 				if keys, err := b.dev.ListSSHKeys(); err == nil {
 					for _, k := range keys {
-						line, _ := espcrypt.AuthorizedKey(k)
+						line, _, _ := publicKeyLine(k)
 						entries = append(entries, sshEntry{Board: id, Key: k, Line: line})
 					}
 				}
 				objs, _ = b.dev.ListDataObjects()
+			} else {
+				// The agent still offers the keys of a locked board: the ones seen
+				// here, or else the ones the app remembers.
+				s.mu.Lock()
+				entries = s.keys[id]
+				s.mu.Unlock()
+				if len(entries) == 0 {
+					for _, k := range rememberedSSHKeys(b.st, loadRawSettings()) {
+						entries = append(entries, sshEntry{Board: id, Key: k})
+					}
+				}
+			}
+			s.mu.Lock()
+			_, known := s.led[id]
+			s.mu.Unlock()
+			if !known {
+				// Firmware without this answers with an error: not adjustable.
+				led, _ := b.dev.LEDSettings()
+				s.mu.Lock()
+				s.led[id] = led
+				s.mu.Unlock()
 			}
 			var list []slots.Slot
 			slotErr := ""
@@ -514,7 +562,10 @@ func (s *session) snapshot(full bool) snapshot {
 		s.mu.Unlock()
 	}
 	s.mu.Lock()
-	snap.SlotErr = map[string]string{}
+	snap.SlotErr, snap.LED = map[string]string{}, map[string]espcrypt.LEDSettings{}
+	for id, l := range s.led {
+		snap.LED[id] = l
+	}
 	for _, b := range bs {
 		id := b.st.DeviceID
 		for _, sl := range s.slots[id] {
@@ -528,6 +579,9 @@ func (s *session) snapshot(full bool) snapshot {
 		}
 		snap.Keys = append(snap.Keys, s.keys[id]...)
 		for _, o := range s.kfs[id] {
+			if o.App == statickeys.App {
+				snap.StaticKeys = append(snap.StaticKeys, kfEntry{Board: id, Obj: o})
+			}
 			if !statickeys.IsKeyfile(o.App) {
 				continue
 			}
@@ -541,7 +595,7 @@ func (s *session) snapshot(full bool) snapshot {
 	snap.AppRunning = appRunning()
 	snap.Settings = loadRawSettings()
 	_ = json.Unmarshal(snap.Settings["mirror"], &snap.Mirror)
-	snap.AgentElsewhere = !s.agentRunning() && agentAnswers()
+	snap.AgentElsewhere = !s.agentRunning() && sshagent.Answers()
 	snap.SSHConfig = sshagent.ConfigInstalled()
 	return snap
 }
@@ -612,12 +666,6 @@ type snapMsg snapshot
 
 var program *tea.Program
 
-func report(text string, done, total int) {
-	if program != nil {
-		program.Send(progressMsg{Text: text, Done: done, Total: total})
-	}
-}
-
 func task(fn func(ctx context.Context) (string, error)) tea.Cmd {
 	return func() tea.Msg {
 		ok, err := fn(context.Background())
@@ -646,6 +694,18 @@ func openPath(p string) {
 			return
 		}
 		_ = exec.Command("xdg-open", p).Start()
+	}
+}
+
+// revealPath shows a file in the file manager.
+func revealPath(p string) {
+	switch runtime.GOOS {
+	case "darwin":
+		_ = exec.Command("open", "-R", p).Start()
+	case "windows":
+		_ = exec.Command("explorer.exe", "/select,"+p).Start()
+	default:
+		openPath(filepath.Dir(p))
 	}
 }
 

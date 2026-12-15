@@ -20,6 +20,12 @@ import (
 // its mDNS name (espcrypt-<id>.local) or its ID (or the end of it).
 var wifiHost string
 
+// boardSel is set by --board: which board a command is about.
+var boardSel string
+
+// assumeYes is set by --yes: erase or replace without typing the word.
+var assumeYes bool
+
 // usbBusy is set when boards were on USB but the app holds their ports.
 var usbBusy bool
 
@@ -269,6 +275,9 @@ func scanCmd() error {
 // pick finds the board for a command: on USB first, then over Wi-Fi with a
 // saved pairing.
 func pick(bs []*board, sel string) (*board, error) {
+	if sel == "" {
+		sel = boardSel
+	}
 	if wifiHost == "" {
 		b, err := pickFrom(bs, sel)
 		if err == nil || (len(bs) > 0 && sel == "") {
@@ -302,6 +311,9 @@ func pickUSB(bs []*board, sel string) (*board, error) {
 	if usbBusy && len(bs) == 0 {
 		return nil, errors.New("the boards are in use by espcrypt: close the app, or do this in the app")
 	}
+	if sel == "" {
+		sel = boardSel
+	}
 	return pickFrom(bs, sel)
 }
 
@@ -321,25 +333,12 @@ func pairCmd(bs []*board, sel string) error {
 	if err != nil {
 		return err
 	}
-	s := loadCLIStore()
-	id := strings.ToUpper(b.st.DeviceID)
-	if old, ok := s.Pairings[id]; ok {
-		_ = b.dev.Command("radio_unpair", old.KeyID, "", "", "", nil)
-	}
 	fmt.Fprintf(os.Stderr, "Press BOOT on %s to confirm (the LED blinks white, 30 s)...\n", b.label())
-	var p espcrypt.Pairing
-	if err := b.dev.Command("radio_pair", pairLabel(), "", "", "", &p); err != nil {
-		return err
-	}
-	if p.DeviceID == "" {
-		p.DeviceID = b.st.DeviceID
-	}
-	s.Pairings[strings.ToUpper(p.DeviceID)] = pairing{Pairing: p}
-	if err := s.save(); err != nil {
+	if err := pairWith(b); err != nil {
 		return err
 	}
 	fmt.Printf("Paired with %s as %q; saved in %s.\n", b.label(), pairLabel(), cliStorePath())
-	fmt.Println("Commands now reach it over Wi-Fi when it is not on USB. Turn Wi-Fi on for the board on the app's Wireless page if it is off.")
+	fmt.Println("Commands now reach it over Wi-Fi when it is not on USB. `espcrypt wifi on <network>` turns Wi-Fi on for the board if it is off.")
 	return nil
 }
 
@@ -372,7 +371,7 @@ func unpairCmd(bs []*board, sel string) error {
 	}
 	fmt.Println("Removed the pairing with", id)
 	if !onUSB(bs, id) {
-		fmt.Println("The board still lists it; plug it in and remove it on the app's Wireless page to free the slot.")
+		fmt.Println("The board still lists it; plug it in and run `espcrypt wifi remove <computer>` to free the place.")
 	}
 	return nil
 }
@@ -401,8 +400,9 @@ func pairedCmd() error {
 	return w.Flush()
 }
 
-// takeHostFlag removes --host/-H from the arguments; ESPCRYPT_HOST works too.
-func takeHostFlag(args []string) []string {
+// takeFlags removes the flags every command has from the arguments: --host/-H
+// (ESPCRYPT_HOST works too), --board/-b and --yes/-y.
+func takeFlags(args []string) []string {
 	wifiHost = os.Getenv("ESPCRYPT_HOST")
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -415,6 +415,15 @@ func takeHostFlag(args []string) []string {
 			}
 		case strings.HasPrefix(a, "--host="):
 			wifiHost = strings.TrimPrefix(a, "--host=")
+		case a == "--board" || a == "-b":
+			if i+1 < len(args) {
+				boardSel = args[i+1]
+				i++
+			}
+		case strings.HasPrefix(a, "--board="):
+			boardSel = strings.TrimPrefix(a, "--board=")
+		case a == "--yes" || a == "-y":
+			assumeYes = true
 		default:
 			out = append(out, a)
 		}

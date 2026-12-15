@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func SocketPath() string {
@@ -27,3 +28,14 @@ func listen(path string) (net.Listener, error) {
 }
 
 func cleanup(path string) { _ = os.Remove(path) }
+
+// Answers tells whether an espcrypt agent, of the app or of another command
+// line, is already listening.
+func Answers() bool {
+	c, err := net.DialTimeout("unix", SocketPath(), time.Second)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}

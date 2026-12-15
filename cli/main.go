@@ -7,15 +7,14 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"golang.org/x/term"
 
 	"espcrypt/internal/esp"
 	"espcrypt/internal/espcrypt"
-	"espcrypt/internal/statickeys"
+	"espcrypt/internal/firmware"
+	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/vault"
 )
 
@@ -23,37 +22,89 @@ var version = "dev"
 
 const usage = `espcrypt - espcrypt from the command line
 
-Usage:
   espcrypt                        open the interactive terminal UI
-  espcrypt status                 boards on USB and paired boards on Wi-Fi
-  espcrypt unlock [board]         unlock a board (asks for the passphrase)
-  espcrypt lock [board]           lock a board
-  espcrypt keyfiles [board]       list the VeraCrypt keyfiles on a board
-  espcrypt ssh [board]            list SSH keys (OpenSSH public key format)
-  espcrypt ssh-new <label> [board] generate an SSH key on the board
-  espcrypt vaults                 list the vaults known to the app
-  espcrypt open <vault>           unlock the board if needed and mount a vault
-  espcrypt close <vault>|--all    dismount
-  espcrypt mirror                 the two mirrored boards (USB or Wi-Fi) and whether they match
-  espcrypt sync                   copy the newer side of the mirror to the other (USB or Wi-Fi)
-  espcrypt update <image> [board] install a signed OTA firmware image over USB
-  espcrypt pair [board]           pair this computer with a board on USB (press BOOT),
+
+Board
+  status                          boards on USB and paired boards on Wi-Fi
+  info [board]                    chip, firmware, storage and security of a board
+  unlock [board]                  unlock a board (asks for the passphrase)
+         --remember, --forget     keep the passphrase behind Windows Hello or Touch ID
+  lock [board]                    close its vaults and lock the board
+  setup [board]                   set the passphrase of a new board
+  passphrase [board]              change the passphrase
+  led [state=percent ...|reset]   show or change how bright the LED is
+
+On the board
+  codes                           2FA codes and passwords; show|copy|delete <name>
+  codes add <name>                a 2FA account (asks for the secret key)
+         --password               a password instead; --enter on presses Enter after it
+         --presses 1-8 --hold ms  the BOOT pattern that types it
+         --digits --period --algorithm
+  codes edit <name>               --name --presses --hold --enter --new-password
+  codes import <file> [name|--all]  accounts from an export of another 2FA app
+  keys                            static keys; show|copy|add|delete <name>, rename <old> <new>
+  keyfiles                        VeraCrypt keyfiles; new <name> [--size 64], import <file>,
+                                  export <name> [file], rename <old> <new>, delete <name>
+  ssh                             public SSH keys; new <name>, rename <old> <new>, delete <name>
+  agent [status]                  run the SSH agent in this terminal until Ctrl+C
+  ssh-config [on|off]             let ssh use the espcrypt agent (~/.ssh/config)
+  passkeys                        passkeys; delete <site> [account], pin, touch on|off,
+                                  blink, erase
+
+Vaults
+  vaults                          list the vaults known to the app
+  open <vault|file.hc32>          unlock the board if needed and mount a vault
+                                  (a file: --password if it has one, --keyfile <id>)
+  close <vault>|--all             dismount
+  vault new <name>                --size 1GB --password --path --encryption --hash
+                                  --filesystem --pim --full
+  vault rename|remove|password|show <vault>
+  veracrypt [install]             the VeraCrypt on this computer
+
+Wi-Fi
+  wifi [board]                    wireless settings and paired computers
+  wifi on [network]|off           --keep-password keeps the saved one
+  wifi name|retry                 new radio name; on again after safe mode
+  wifi remove <computer>          take a paired computer off the board
+  pair [board]                    pair this computer with a board on USB (press BOOT),
                                   so the commands above also reach it over Wi-Fi
-  espcrypt paired                 the boards this computer is paired with
-  espcrypt scan                   every board on this Wi-Fi network: ID, address, name
-  espcrypt unpair [board]         remove a pairing made by the command line
-  espcrypt version
+  paired, unpair [board]          the pairings of this computer
+  scan                            every board on this network: ID, address, name
+
+Mirror and backup
+  mirror                          the two mirrored boards and whether they match
+  mirror start <main> <backup>    make the second board a copy of the first
+  mirror swap|stop                swap main and backup, or stop
+  mirror keep main|backup         choose a side when both changed
+  sync                            copy the newer side of the mirror to the other
+  backup [file|folder]            save a board to a file
+  backup show <file>              what is in a backup
+  restore <file>                  put a backup back; --only a,b --no-passkeys --no-codes
+
+Firmware and program
+  update [image|latest] [board]   install the latest firmware, or a signed OTA image (USB)
+  install [port]                  new board or reinstall; --keep --firmware full|lite
+                                  --file <image> --no-touch --reset auto|usb|uart|manual
+  ports, chip [port]              ESP32 boards on USB, and what chip one has
+  firmware                        the firmware releases
+  settings [name on|off]          the settings of the app
+  self-update [check]             update this command
+  app-update                      update the app
+  version
+
+Everywhere
+  -b, --board <board>             which board, when more than one is connected
+  -H, --host <board>              use a board over Wi-Fi, even when it is on USB: an IPv4
+                                  address, espcrypt-<id>.local, or its ID or the end of it
+                                  (also ESPCRYPT_HOST)
+  -y, --yes                       erase or replace without typing the word
 
 [board] is a serial number suffix (for example 46D98C) or a port; without it
 the only connected board is used. A paired board that is not on USB is found
 on the local network by itself, or at its last address.
 
-  --host <board>                  use this board over Wi-Fi, even when it is on USB:
-                                  an IPv4 address, its name espcrypt-<id>.local, or
-                                  its ID or the end of it, e.g. --host 6A34
-                                  (also ESPCRYPT_HOST)
-
-The passphrase can also come from the ESPCRYPT_PASSPHRASE environment variable.`
+For scripts: ESPCRYPT_PASSPHRASE, ESPCRYPT_NEW_PASSPHRASE, ESPCRYPT_VAULT_PASSWORD
+and ESPCRYPT_BACKUP_PASSPHRASE. Other secrets are read from the input, one line each.`
 
 type board struct {
 	port string
@@ -131,10 +182,7 @@ func passphrase(prompt string) (string, error) {
 	if p := os.Getenv("ESPCRYPT_PASSPHRASE"); p != "" {
 		return p, nil
 	}
-	fmt.Fprint(os.Stderr, prompt)
-	b, err := term.ReadPassword(int(syscall.Stdin))
-	fmt.Fprintln(os.Stderr)
-	return string(b), err
+	return secret(prompt)
 }
 
 func ensureUnlocked(b *board) error {
@@ -142,7 +190,17 @@ func ensureUnlocked(b *board) error {
 		return nil
 	}
 	if !b.st.Initialized {
-		return errors.New("this board has no passphrase yet: set one in espcrypt")
+		return errors.New("this board has no passphrase yet: run `espcrypt setup`")
+	}
+	if os.Getenv("ESPCRYPT_PASSPHRASE") == "" && interactive() && quickSaved(b.st.DeviceID) {
+		_, err := quickUnlock(b)
+		if err == nil {
+			fmt.Fprintln(os.Stderr, "Unlocked with", quickunlock.Name)
+			return nil
+		}
+		if !errors.Is(err, quickunlock.ErrCancelled) {
+			fmt.Fprintln(os.Stderr, quickunlock.Name+":", err)
+		}
 	}
 	pin, err := passphrase("Passphrase for " + b.label() + ": ")
 	if err != nil {
@@ -169,7 +227,7 @@ func main() {
 		}
 		return
 	}
-	args := takeHostFlag(os.Args[1:])
+	args := takeFlags(os.Args[1:])
 	if len(args) == 0 {
 		args = []string{"status"}
 	}
@@ -186,6 +244,8 @@ func arg(a []string, i int) string {
 	return ""
 }
 
+// run does one command. Those in the first switch find their own board, or
+// need none.
 func run(cmd string, a []string) error {
 	switch cmd {
 	case "version", "--version", "-v":
@@ -200,180 +260,100 @@ func run(cmd string, a []string) error {
 		return pairedCmd()
 	case "scan":
 		return scanCmd()
+	case "agent":
+		return agentCmd(a)
+	case "ssh-config":
+		return sshConfigCmd(a)
+	case "veracrypt":
+		return veracryptCmd(a)
+	case "ports":
+		return portsCmd()
+	case "chip":
+		return chipCmd(a)
+	case "firmware":
+		return releasesCmd()
+	case "install", "flash":
+		return installCmd(a)
+	case "settings":
+		return settingsCmd(a)
+	case "self-update":
+		return selfUpdateCmd(a)
+	case "app-update":
+		return appUpdateCmd()
+	case "backup":
+		if name, rest := sub(a, "show"); name == "show" {
+			return backupShowCmd(rest)
+		}
+	}
+	withBoards := map[string]func(a []string, bs []*board) error{
+		"status": statusCmd, "info": infoCmd, "unlock": unlockCmd, "lock": lockCmd, "setup": setupCmd,
+		"passphrase": passphraseCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
+		"ssh": sshCmd, "passkeys": passkeysCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
+		"wifi": wifiCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
+		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1)) },
+		"sync":    func(_ []string, bs []*board) error { return mirrorCmd(true, bs) },
+		"pair":    func(a []string, bs []*board) error { return pairCmd(bs, arg(a, 0)) },
+		"unpair":  func(a []string, bs []*board) error { return unpairCmd(bs, arg(a, 0)) },
+	}
+	do := withBoards[cmd]
+	if do == nil {
+		return fmt.Errorf("unknown command %q (espcrypt help)", cmd)
 	}
 	bs, err := boards()
 	if err != nil {
 		return err
 	}
 	defer closeAll(bs)
-	switch cmd {
-	case "status":
-		all := bs
-		if wifiHost == "" {
-			ws, err := wirelessBoards(bs, "")
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "Wi-Fi:", err)
-			}
-			all = append(append([]*board{}, bs...), ws...)
-		} else {
-			b, err := pick(bs, "")
-			if err != nil {
-				return err
-			}
-			all = []*board{b}
+	return do(a, bs)
+}
+
+func statusCmd(a []string, bs []*board) error {
+	all := bs
+	if wifiHost == "" && boardSel == "" && arg(a, 0) == "" {
+		ws, err := wirelessBoards(bs, "")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Wi-Fi:", err)
 		}
-		if len(all) == 0 {
-			if usbBusy {
-				fmt.Println("The boards on USB are in use by the app, and no paired board answers over Wi-Fi.")
-			} else {
-				fmt.Println("No espvault on USB or over Wi-Fi.")
-			}
-			return nil
-		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(w, "BOARD\tCHIP\tSTATE\tSTORAGE\tFIRMWARE\tCONNECTION")
-		for _, b := range all {
-			state := "locked"
-			if !b.st.Initialized {
-				state = "no passphrase"
-			} else if b.st.Unlocked {
-				state = "unlocked"
-			}
-			fw := b.st.Firmware
-			switch fw {
-			case "vaultkey", "espcrypt":
-				fw = "espcrypt"
-			case "vault", "", "espcrypt lite":
-				fw = "espcrypt lite"
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d/%d entries\t%s %s\t%s\n", b.st.DeviceID, b.st.Chip, state,
-				b.st.Storage.UsedEntries, b.st.Storage.TotalEntries, fw, b.st.Version, b.port)
-		}
-		return w.Flush()
-	case "unlock":
+		all = append(append([]*board{}, bs...), ws...)
+	} else {
 		b, err := pick(bs, arg(a, 0))
 		if err != nil {
 			return err
 		}
-		if b.st.Unlocked {
-			fmt.Println(b.label(), "is already unlocked")
-			return nil
-		}
-		if err := ensureUnlocked(b); err != nil {
-			return err
-		}
-		fmt.Println(b.label(), "unlocked")
-		return nil
-	case "lock":
-		b, err := pick(bs, arg(a, 0))
-		if err != nil {
-			return err
-		}
-		if err := b.dev.Lock(); err != nil {
-			return err
-		}
-		fmt.Println(b.label(), "locked")
-		return nil
-	case "update":
-		if arg(a, 0) == "" {
-			return errors.New("name the signed OTA image, for example out/esp32s3-espcrypt-ota.bin")
-		}
-		image, err := os.ReadFile(arg(a, 0))
-		if err != nil {
-			return err
-		}
-		b, err := pickUSB(bs, arg(a, 1))
-		if err != nil {
-			return err
-		}
-		last := -1
-		err = b.dev.UpdateFirmware(image, func(done, total int) {
-			if pct := done * 100 / total; pct/10 != last/10 {
-				last = pct
-				fmt.Fprintf(os.Stderr, "\r%s: %3d%%", b.label(), pct)
-			}
-		})
-		fmt.Fprintln(os.Stderr)
-		if err != nil {
-			return err
-		}
-		fmt.Println(b.label(), "updated; the board restarts into the new firmware")
-		return nil
-	case "keyfiles":
-		b, err := pick(bs, arg(a, 0))
-		if err != nil {
-			return err
-		}
-		if err := ensureUnlocked(b); err != nil {
-			return err
-		}
-		objs, err := b.dev.ListDataObjects()
-		if err != nil {
-			return err
-		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tLABEL\tSIZE")
-		for _, o := range objs {
-			if !statickeys.IsKeyfile(o.App) {
-				continue
-			}
-			fmt.Fprintf(w, "%d\t%s\t%d\n", o.ID, o.Label, o.Size)
-		}
-		return w.Flush()
-	case "ssh":
-		b, err := pick(bs, arg(a, 0))
-		if err != nil {
-			return err
-		}
-		if err := ensureUnlocked(b); err != nil {
-			return err
-		}
-		keys, err := b.dev.ListSSHKeys()
-		if err != nil {
-			return err
-		}
-		for _, k := range keys {
-			line, err := espcrypt.AuthorizedKey(k)
-			if err != nil {
-				return err
-			}
-			fmt.Println(line)
-		}
-		return nil
-	case "ssh-new":
-		label := arg(a, 0)
-		if label == "" {
-			return errors.New("usage: espcrypt ssh-new <label> [board]")
-		}
-		b, err := pick(bs, arg(a, 1))
-		if err != nil {
-			return err
-		}
-		if err := ensureUnlocked(b); err != nil {
-			return err
-		}
-		k, err := b.dev.GenerateSSHKey(label)
-		if err != nil {
-			return err
-		}
-		line, err := espcrypt.AuthorizedKey(k)
-		if err != nil {
-			return err
-		}
-		fmt.Println(line)
-		return nil
-	case "open", "close":
-		return openClose(cmd, a, bs)
-	case "pair":
-		return pairCmd(bs, arg(a, 0))
-	case "unpair":
-		return unpairCmd(bs, arg(a, 0))
-	case "mirror":
-		return mirrorCmd(false, bs)
-	case "sync":
-		return mirrorCmd(true, bs)
+		all = []*board{b}
 	}
-	return fmt.Errorf("unknown command %q (espcrypt help)", cmd)
+	if len(all) == 0 {
+		if usbBusy {
+			fmt.Println("The boards on USB are in use by the app, and no paired board answers over Wi-Fi.")
+		} else {
+			fmt.Println("No espvault on USB or over Wi-Fi.")
+		}
+		return nil
+	}
+	var rows []string
+	for _, b := range all {
+		state := "locked"
+		if !b.st.Initialized {
+			state = "no passphrase"
+		} else if b.st.Unlocked {
+			state = "unlocked"
+		}
+		rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%d/%d entries\t%s %s\t%s", b.st.DeviceID, b.st.Chip, state,
+			b.st.Storage.UsedEntries, b.st.Storage.TotalEntries, firmware.DisplayName(firmware.Of(b.st)), b.st.Version, b.port))
+	}
+	return table("BOARD\tCHIP\tSTATE\tSTORAGE\tFIRMWARE\tCONNECTION", rows)
+}
+
+func lockCmd(a []string, bs []*board) error {
+	b, err := pick(bs, arg(a, 0))
+	if err != nil {
+		return err
+	}
+	if err := lockBoard(context.Background(), manager(bs), b); err != nil {
+		return err
+	}
+	fmt.Println(b.label(), "locked")
+	return nil
 }
 
 func manager(bs []*board) *vault.Manager {
@@ -391,19 +371,23 @@ func manager(bs []*board) *vault.Manager {
 		}
 		return out
 	}
-	m.Progress = func(s string) { fmt.Fprintln(os.Stderr, s) }
+	m.SameData = mirrorPartners
+	m.Progress = func(s string) { report(s, 0, 0) }
+	m.Step = func(done, total int, s string) { report(s, done, total) }
 	return m
 }
 
+func knownVaults() []vault.View {
+	return vault.NewManager(func() (vault.KeyStore, error) { return nil, errors.New("no board") }).List()
+}
+
 func listVaults() error {
-	m := vault.NewManager(func() (vault.KeyStore, error) { return nil, errors.New("no board") })
-	views := m.List()
+	views := knownVaults()
 	if len(views) == 0 {
-		fmt.Println("No vaults yet: create one in espcrypt.")
+		fmt.Println("No vaults yet (espcrypt vault new <name>).")
 		return nil
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tBOARD\tPATH")
+	var rows []string
 	for _, v := range views {
 		state := "closed"
 		if v.Mounted {
@@ -411,9 +395,9 @@ func listVaults() error {
 		} else if !v.Exists {
 			state = "file missing"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", v.Name, state, v.DeviceSerial, v.Path)
+		rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%s", v.Name, state, v.DeviceSerial, v.Path))
 	}
-	return w.Flush()
+	return table("NAME\tSTATE\tBOARD\tPATH", rows)
 }
 
 func findVault(m *vault.Manager, name string) (vault.View, error) {
@@ -425,55 +409,61 @@ func findVault(m *vault.Manager, name string) (vault.View, error) {
 	return vault.View{}, fmt.Errorf("no vault %q (espcrypt vaults)", name)
 }
 
-func openClose(cmd string, a []string, bs []*board) error {
+func closeCmd(a []string, bs []*board) error {
 	name := arg(a, 0)
 	if name == "" {
-		return fmt.Errorf("usage: espcrypt %s <vault>", cmd)
+		return errors.New("usage: espcrypt close <vault>|--all")
 	}
-	m := manager(bs)
-	ctx := context.Background()
-	if cmd == "close" {
-		if name == "--all" {
-			n, err := m.LockAll(ctx)
-			if err == nil {
-				fmt.Println("closed", n, "vault(s)")
-			}
-			return err
+	m, ctx := manager(bs), context.Background()
+	if name == "--all" {
+		n, err := m.LockAll(ctx)
+		if err == nil {
+			fmt.Println("closed", n, "vault(s)")
 		}
-		v, err := findVault(m, name)
-		if err != nil {
-			return err
-		}
-		if err := m.Lock(ctx, v.ID); err != nil {
-			return err
-		}
-		fmt.Println(v.Name, "closed")
-		return nil
+		return err
 	}
 	v, err := findVault(m, name)
 	if err != nil {
 		return err
 	}
-	if wifiHost != "" || !vaultBoardOnUSB(bs, v.DeviceSerial) {
-		if ws, _ := wirelessBoards(bs, serialOf(v.DeviceSerial)); len(ws) > 0 {
-			bs = append(append([]*board{}, bs...), ws...)
-			m = manager(bs)
-		}
+	if err := m.Lock(ctx, v.ID); err != nil {
+		return err
 	}
-	for _, b := range bs {
-		if strings.HasSuffix(v.DeviceSerial, b.st.DeviceID) || strings.Contains(v.DeviceSerial, b.st.DeviceID) {
-			if err := ensureUnlocked(b); err != nil {
-				return err
-			}
+	fmt.Println(v.Name, "closed")
+	return nil
+}
+
+func openCmd(a []string, bs []*board) error {
+	f, err := parseFlags(a, "keyfile", "password")
+	if err != nil {
+		return err
+	}
+	name := arg(f.args, 0)
+	if name == "" {
+		return errors.New("usage: espcrypt open <vault|file.hc32>")
+	}
+	v, err := findVault(manager(bs), name)
+	if err != nil {
+		path := cleanPath(name)
+		if info, serr := os.Stat(path); serr == nil && !info.IsDir() {
+			return openFile(path, f, bs)
 		}
+		return err
+	}
+	if v.Mounted {
+		fmt.Println(v.Name, "is already open at", v.MountPoint)
+		return nil
+	}
+	if bs, err = unlockFor(v, bs); err != nil {
+		return err
 	}
 	password := ""
 	if v.HasPassword {
-		if password, err = passphrase("VeraCrypt password for " + v.Name + ": "); err != nil {
+		if password, err = vaultPassword("VeraCrypt password for " + v.Name + ": "); err != nil {
 			return err
 		}
 	}
-	view, err := m.Unlock(ctx, v.ID, password)
+	view, err := manager(bs).Unlock(context.Background(), v.ID, password)
 	if err != nil {
 		return err
 	}

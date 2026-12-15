@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"espcrypt/internal/firmware"
+	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
 )
@@ -30,6 +31,10 @@ func (m *model) rows() []row {
 		return m.vaultRows()
 	case pageSlots:
 		return m.slotRows()
+	case pageStatic:
+		return m.staticKeyRows()
+	case pageLED:
+		return m.ledRows()
 	case pageSSH:
 		return m.sshRows()
 	case pageKeyfiles:
@@ -54,6 +59,8 @@ func (m *model) pageKeys() map[string]func(m *model) tea.Cmd {
 	switch m.page {
 	case pageVaults:
 		return map[string]func(m *model) tea.Cmd{"n": (*model).newVault, "o": (*model).openVaultFile, "C": (*model).closeAll}
+	case pageStatic:
+		return map[string]func(m *model) tea.Cmd{"n": (*model).newStaticKey}
 	case pageSSH:
 		return map[string]func(m *model) tea.Cmd{"n": (*model).newKey}
 	case pageSlots:
@@ -88,6 +95,12 @@ func (m *model) dashRows() []row {
 			add("Unlock "+b.label(), "enter its passphrase", func(m *model) tea.Cmd { return m.unlockBoard(id, nil) })
 		}
 	}
+	for _, b := range s.Boards {
+		id := b.St.DeviceID
+		if v := m.newerFirmware(b.St); v != "" && !b.Remote {
+			add("Update "+b.label(), "firmware "+v+" is available (this is "+b.St.Version+")", func(m *model) tea.Cmd { return m.updateBoard(id) })
+		}
+	}
 	if !s.VC.Installed {
 		add("Install VeraCrypt", "the official signed installer; vaults need it", (*model).installVeraCrypt)
 	}
@@ -105,7 +118,8 @@ func (m *model) dashRows() []row {
 	}
 	add("Vaults", fmt.Sprintf("%d vault(s), %d open", len(s.Vaults), open), goPage(pageVaults))
 	add("Create a vault", "encrypted drive whose keyfile lives on your board", (*model).newVault)
-	add("Passwords & 2FA", fmt.Sprintf("%d slot(s)", len(s.Slots)), goPage(pageSlots))
+	add("Codes", fmt.Sprintf("%d code(s) and password(s)", len(s.Slots)), goPage(pageSlots))
+	add("Static keys", fmt.Sprintf("%d key(s) on the unlocked boards", len(s.StaticKeys)), goPage(pageStatic))
 	add("SSH keys", fmt.Sprintf("%d key(s) on the unlocked boards", len(s.Keys)), goPage(pageSSH))
 	add("Passkeys", fmt.Sprintf("%d security key(s)", len(s.Passkeys)), goPage(pagePasskeys))
 	add("Wireless", fmt.Sprintf("%d paired board(s)", len(s.Pairings)), goPage(pageWireless))
@@ -142,13 +156,10 @@ func (m *model) boardRows() []row {
 		case b.St.Unlocked:
 			state = sOK.Render("unlocked")
 		}
-		fw := b.St.Firmware
-		switch fw {
-		case "vaultkey", "espcrypt":
-			fw = "espcrypt"
-		case "vault", "", "espcrypt lite":
-			fw = "espcrypt lite"
+		if v := m.newerFirmware(b.St); v != "" {
+			state += " · " + sWarn.Render(v+" available")
 		}
+		fw := firmware.DisplayName(firmware.Of(b.St))
 		detail := fmt.Sprintf("%s · %d/%d entries · %s %s · %s", state, b.St.Storage.UsedEntries, b.St.Storage.TotalEntries, fw, b.St.Version, b.Port)
 		r = append(r, row{label: b.label() + via(b), detail: detail,
 			enter: func(m *model) tea.Cmd {
@@ -201,8 +212,32 @@ func boardDetails(b boardView) string {
 	return strings.Join(lines, "\n")
 }
 
-// unlockBoard asks for the passphrase and then runs next, if any.
+// unlockBoard unlocks a board and then runs next, if any: with Touch ID or
+// Windows Hello when its passphrase is kept there, else it asks.
 func (m *model) unlockBoard(id string, next func(m *model) tea.Cmd) tea.Cmd {
+	if !quickSaved(id) {
+		return m.askPassphrase(id, next)
+	}
+	return m.start("Unlock "+short(id)+" with "+quickunlock.Name+"…", func() tea.Msg {
+		b := m.s.board(id)
+		if b == nil {
+			return doneMsg{Err: errors.New("the board is gone"), Refresh: true}
+		}
+		start := time.Now()
+		pin, err := quickUnlock(b)
+		if err != nil {
+			return doneMsg{After: func(m *model) tea.Cmd {
+				if !errors.Is(err, quickunlock.ErrCancelled) {
+					m.notify(err.Error(), false)
+				}
+				return m.askPassphrase(id, next)
+			}}
+		}
+		return m.unlocked(b, pin, start, next)
+	})
+}
+
+func (m *model) askPassphrase(id string, next func(m *model) tea.Cmd) tea.Cmd {
 	return m.openForm(&form{title: "Unlock " + short(id), note: "Unlocking can take a while: the board stretches the passphrase.",
 		fields: []field{{label: "Passphrase", input: newInput("board passphrase", true)}},
 		submit: func(m *model, v []string) tea.Cmd {
@@ -215,38 +250,41 @@ func (m *model) unlockBoard(id string, next func(m *model) tea.Cmd) tea.Cmd {
 				if err := b.dev.Unlock(v[0]); err != nil {
 					return doneMsg{Err: err, Refresh: true}
 				}
-				b.st.Unlocked = true
-				ok := fmt.Sprintf("%s unlocked in %.1f s", b.label(), time.Since(start).Seconds())
-				if n := m.s.applyPending(id); n != "" {
-					ok += "; " + n
-				}
-				return doneMsg{OK: ok, Refresh: true,
-					After: func(m *model) tea.Cmd {
-						for i := range m.snap.Boards {
-							if m.snap.Boards[i].St.DeviceID == id {
-								m.snap.Boards[i].St.Unlocked = true
-							}
-						}
-						if next != nil {
-							return next(m)
-						}
-						return nil
-					}}
+				return m.unlocked(b, v[0], start, next)
 			})
 		}})
 }
 
+// unlocked is what follows once a board accepted its passphrase.
+func (m *model) unlocked(b *board, pin string, start time.Time, next func(m *model) tea.Cmd) tea.Msg {
+	id := b.st.DeviceID
+	b.st.Unlocked = true
+	m.s.remember(id, pin)
+	ok := fmt.Sprintf("%s unlocked in %.1f s", b.label(), time.Since(start).Seconds())
+	if n := m.s.applyPending(id); n != "" {
+		ok += "; " + n
+	}
+	return doneMsg{OK: ok, Refresh: true,
+		After: func(m *model) tea.Cmd {
+			for i := range m.snap.Boards {
+				if m.snap.Boards[i].St.DeviceID == id {
+					m.snap.Boards[i].St.Unlocked = true
+				}
+			}
+			if next != nil {
+				return next(m)
+			}
+			return nil
+		}}
+}
+
 func (m *model) lockBoard(id string) tea.Cmd {
-	return m.start("Locking "+short(id)+"…", task(func(context.Context) (string, error) {
+	return m.start("Locking "+short(id)+"…", task(func(ctx context.Context) (string, error) {
 		b := m.s.board(id)
 		if b == nil {
 			return "", errors.New("the board is gone")
 		}
-		if err := b.dev.Lock(); err != nil {
-			return "", err
-		}
-		b.st.Unlocked = false
-		return b.label() + " locked", nil
+		return b.label() + " locked", m.s.lock(ctx, b)
 	}))
 }
 
@@ -275,18 +313,7 @@ func (m *model) setupBoard(id string) tea.Cmd {
 				if b == nil {
 					return "", errors.New("the board is gone")
 				}
-				st, err := b.dev.Status()
-				if err != nil {
-					return "", err
-				}
-				if !st.StorageReady {
-					report("Preparing storage…", 0, 0)
-					if err := b.dev.InitializeStorage(); err != nil {
-						return "", err
-					}
-				}
-				report("Setting the passphrase…", 0, 0)
-				if err := b.dev.SetupPIN(v[0]); err != nil {
+				if err := setupPassphrase(b, v[0]); err != nil {
 					return "", err
 				}
 				return b.label() + " is ready", nil
@@ -309,7 +336,15 @@ func (m *model) changePassphrase(id string) tea.Cmd {
 				if b == nil {
 					return "", errors.New("the board is gone")
 				}
-				return "Passphrase changed", b.dev.ChangePIN(v[0], v[1])
+				if err := changeBoardPassphrase(b, v[0], v[1]); err != nil {
+					return "", err
+				}
+				m.s.mu.Lock()
+				if _, ok := m.s.pins[id]; ok {
+					m.s.pins[id] = v[1]
+				}
+				m.s.mu.Unlock()
+				return "Passphrase changed", nil
 			}))
 		}})
 }
@@ -351,6 +386,7 @@ func (m *model) vaultRows() []row {
 					return m.openForm(f)
 				},
 				"p": func(m *model) tea.Cmd { return m.changeVaultPassword(v) },
+				"s": func(m *model) tea.Cmd { revealPath(v.Path); return nil },
 				"d": func(m *model) tea.Cmd {
 					return m.ask(&confirm{title: "Remove " + v.Name + " from the list?",
 						message: "The vault file and its keyfile on the board are kept.",
@@ -386,7 +422,7 @@ func (m *model) openVault(v vault.View, password string) tea.Cmd {
 		m.notify("Opened "+v.MountPoint, true)
 		return nil
 	}
-	if b := m.snap.boardFor(v.DeviceSerial); b != nil && !b.St.Unlocked {
+	if b := m.vaultBoard(v); b != nil && !b.St.Unlocked {
 		return m.unlockBoard(b.St.DeviceID, func(m *model) tea.Cmd { return m.openVault(v, password) })
 	}
 	if v.HasPassword && password == "" {
@@ -405,9 +441,23 @@ func (m *model) openVault(v vault.View, password string) tea.Cmd {
 		if err != nil {
 			return doneMsg{Err: err, Refresh: true}
 		}
-		openPath(vv.MountPoint)
+		reveal(vv.MountPoint)
 		return doneMsg{OK: v.Name + " open at " + vv.MountPoint, Refresh: true}
 	})
+}
+
+// vaultBoard is the board with the keyfile of v, or else the other board of
+// the mirror, which holds the same one.
+func (m *model) vaultBoard(v vault.View) *boardView {
+	if b := m.snap.boardFor(v.DeviceSerial); b != nil {
+		return b
+	}
+	for i, b := range m.snap.Boards {
+		if mirrorPartners(v.DeviceSerial, serialKey(b.St)) {
+			return &m.snap.Boards[i]
+		}
+	}
+	return nil
 }
 
 func (m *model) closeVault(v vault.View) tea.Cmd {
@@ -472,13 +522,24 @@ func (m *model) newVault() tea.Cmd {
 		return nil
 	}
 	return m.needUnlocked(func(m *model) tea.Cmd {
+		vc := m.snap.VC
+		options := func(first string, list []string) []string { return append([]string{first}, list...) }
+		withPassword := func(f *form) bool { return f.value(3) != "" }
+		more := func(f *form) bool { return f.value(5) == "yes" }
 		fields := []field{
 			{label: "Name", input: newInput("e.g. Personal", false)},
 			{label: "Size", options: sizeChoices},
 			{label: "Custom size", input: newInput("e.g. 750 MB, 2.5 GB, 3G", false),
 				showIf: func(f *form) bool { return f.value(1) == "Custom" }},
 			{label: "Password (optional)", input: newInput("leave empty for keyfile only", true)},
-			{label: "Encryption", options: []string{"AES", "Serpent", "Twofish", "AES(Twofish)", "AES(Twofish(Serpent))"}},
+			{label: "Password again", input: newInput("repeat it", true), showIf: withPassword},
+			{label: "More options", options: []string{"no", "yes"}},
+			{label: "File", input: newInput("empty = "+vault.DefaultDir(), false), showIf: more},
+			{label: "Encryption", options: options("default", vc.Encryptions), showIf: more},
+			{label: "Hash", options: options("default", vc.Hashes), showIf: more},
+			{label: "Filesystem", options: options("default", vc.Filesystems), showIf: more},
+			{label: "PIM", input: newInput("empty = default", false), showIf: func(f *form) bool { return more(f) && vc.CanCreatePIM }},
+			{label: "Full format (slower, hides how much is used)", options: []string{"no", "yes"}, showIf: more},
 		}
 		return m.openForm(&form{title: "New vault", note: "A keyfile is generated on your board. The password is optional.",
 			fields: fields,
@@ -488,11 +549,22 @@ func (m *model) newVault() tea.Cmd {
 					size = v[2]
 				}
 				mb, err := parseSize(size)
+				if err == nil && v[3] != "" && v[3] != v[4] {
+					err = errors.New("the two passwords differ")
+				}
 				if err != nil {
 					m.notify(err.Error(), false)
 					return nil
 				}
-				req := vault.CreateRequest{Name: v[0], SizeMB: mb, Password: v[3], Encryption: v[4]}
+				req := vault.CreateRequest{Name: v[0], SizeMB: mb, Password: v[3]}
+				if v[5] == "yes" {
+					pick := func(s string) string { return strings.TrimPrefix(s, "default") }
+					req.Encryption, req.Hash, req.Filesystem = pick(v[7]), pick(v[8]), pick(v[9])
+					req.PIM, req.FullFormat = atoi(v[10]), v[11] == "yes"
+					if strings.TrimSpace(v[6]) != "" {
+						req.Path = absPath(v[6])
+					}
+				}
 				return m.start("Creating vault…", func() tea.Msg {
 					m.s.vm.Progress = func(s string) { report(s, 0, 0) }
 					m.s.vm.Step = func(done, total int, s string) { report(s, done, total) }
@@ -501,7 +573,7 @@ func (m *model) newVault() tea.Cmd {
 					if err != nil {
 						return doneMsg{Err: err, Refresh: true}
 					}
-					openPath(vv.MountPoint)
+					reveal(vv.MountPoint)
 					return doneMsg{OK: fmt.Sprintf("Vault %q created and open at %s", vv.Name, vv.MountPoint), Refresh: true,
 						After: func(m *model) tea.Cmd { m.page, m.focus = pageVaults, true; return nil }}
 				})
@@ -524,7 +596,7 @@ func (m *model) openVaultFile() tea.Cmd {
 					if len(r.Choices) > 0 {
 						return doneMsg{Refresh: true, After: func(m *model) tea.Cmd { return m.chooseKeyfile(path, v[1], r.Choices) }}
 					}
-					openPath(r.Vault.MountPoint)
+					reveal(r.Vault.MountPoint)
 					return doneMsg{OK: r.Vault.Name + " open at " + r.Vault.MountPoint, Refresh: true}
 				})
 			}}
@@ -551,15 +623,15 @@ func (m *model) chooseKeyfile(path, pw string, choices []vault.KeyfileChoice) te
 				if err != nil {
 					return doneMsg{Err: err, Refresh: true}
 				}
-				openPath(r.Vault.MountPoint)
+				reveal(r.Vault.MountPoint)
 				return doneMsg{OK: r.Vault.Name + " open at " + r.Vault.MountPoint, Refresh: true}
 			})
 		}})
 }
 
 func (m *model) changeVaultPassword(v vault.View) tea.Cmd {
-	if runtime.GOOS == "windows" {
-		m.notify("VeraCrypt's Windows command line cannot change passwords", false)
+	if !m.snap.VC.CanChangePassword {
+		m.notify(errNoPasswordChange.Error(), false)
 		return nil
 	}
 	var fields []field

@@ -4,6 +4,7 @@ package sshagent
 
 import (
 	"net"
+	"time"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -26,3 +27,15 @@ func listen(path string) (net.Listener, error) {
 }
 
 func cleanup(string) {}
+
+// Answers tells whether an espcrypt agent, of the app or of another command
+// line, is already listening.
+func Answers() bool {
+	wait := time.Second
+	c, err := winio.DialPipe(pipeName, &wait)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}

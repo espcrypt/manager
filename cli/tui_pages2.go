@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -81,7 +80,9 @@ func (m *model) slotRows() []row {
 			}
 			detail = sOK.Render(code) + sMuted.Render(fmt.Sprintf(" %2d s · %s %d digits", left, sl.Algorithm, sl.Digits))
 		}
-		detail += " · " + pattern(sl.BootPresses, sl.BootHoldMS)
+		if m.types(sr.Board) {
+			detail += " · " + pattern(sl.BootPresses, sl.BootHoldMS)
+		}
 		if len(m.snap.Boards) > 1 {
 			detail += " · " + short(sr.Board)
 		}
@@ -112,10 +113,10 @@ func (m *model) slotRows() []row {
 				"e": func(m *model) tea.Cmd { return m.editSlot(sr) },
 				"x": func(m *model) tea.Cmd {
 					return m.ask(&confirm{title: "Delete " + sl.Label + "?", danger: true,
-						message: "The slot is erased from the board. A 2FA secret cannot be read back: keep another way to sign in.",
+						message: "It is erased from the board. A 2FA secret cannot be read back: keep another way to sign in.",
 						yes: func(m *model) tea.Cmd {
 							return m.start("Deleting…", m.withSlots(sr.Board, func(store slots.Store) (string, error) {
-								return "Slot " + sl.Label + " deleted", store.Remove(sl.ID)
+								return sl.Label + " deleted", store.Remove(sl.ID)
 							}))
 						}})
 				},
@@ -125,11 +126,11 @@ func (m *model) slotRows() []row {
 		r = append(r, row{label: "Board " + short(id), detail: sWarn.Render(codePrefix.ReplaceAllString(e, "")), style: sWarn})
 	}
 	if len(m.snap.Slots) == 0 && len(m.snap.SlotErr) == 0 {
-		r = append(r, row{label: "No slots", detail: "add a password or a 2FA account", style: sDim})
+		r = append(r, row{label: "No codes", detail: "add a 2FA account or a password", style: sDim})
 	}
 	r = append(r,
-		row{label: "+ Password", detail: "the board types it when you press BOOT in a pattern", style: sAccent, enter: (*model).addPassword},
-		row{label: "+ 2FA account", detail: "a TOTP secret; the board types the current code", style: sAccent, enter: (*model).addTOTP},
+		row{label: "+ 2FA account", detail: "the secret key behind the QR code", style: sAccent, enter: (*model).addTOTP},
+		row{label: "+ Password", detail: "up to 64 characters", style: sAccent, enter: (*model).addPassword},
 		row{label: "↗ Import 2FA file…", detail: "otpauth links from an export (Aegis, 2FAS, 1Password, Bitwarden, iCloud …)", style: sAccent, enter: (*model).importTOTP})
 	return r
 }
@@ -149,24 +150,49 @@ func (m *model) withSlots(boardID string, fn func(slots.Store) (string, error)) 
 	})
 }
 
-// freePresses is the first BOOT press count no slot on the board uses.
-func (m *model) freePresses(boardID string) int {
-	used := map[int]bool{}
+// types: the board types codes itself when BOOT is pressed.
+func (m *model) types(boardID string) bool {
+	for _, b := range m.snap.Boards {
+		if b.St.DeviceID == boardID {
+			return canType(b.St)
+		}
+	}
+	return false
+}
+
+// bootFields ask for the BOOT pattern, on boards that type. They are always
+// the last two fields of a form.
+func (m *model) bootFields(boardID string, presses, hold int) []field {
+	show := func(*form) bool { return m.types(boardID) }
+	holds := []string{}
+	for _, h := range slotHolds {
+		holds = append(holds, strconv.Itoa(h))
+	}
+	now := strconv.Itoa(hold)
+	if holds[choiceIndex(holds, now)] != now {
+		holds = append(holds, now)
+	}
+	return []field{{label: "BOOT presses", options: pressChoices, choice: choiceIndex(pressChoices, strconv.Itoa(presses)), showIf: show},
+		{label: "Hold the last press (ms)", options: holds, choice: choiceIndex(holds, now), showIf: show}}
+}
+
+func (m *model) slotsOn(boardID string) []slots.Slot {
+	var out []slots.Slot
 	for _, sr := range m.snap.Slots {
-		if sr.Board == boardID && sr.Slot.BootHoldMS == 0 {
-			used[sr.Slot.BootPresses] = true
+		if sr.Board == boardID {
+			out = append(out, sr.Slot)
 		}
 	}
-	for n := 2; n <= 8; n++ {
-		if !used[n] {
-			return n
-		}
-	}
-	return 1
+	return out
+}
+
+// freeFields are the BOOT fields with the first pattern no code uses.
+func (m *model) freeFields(boardID string) []field {
+	presses, hold, _ := freePattern(m.slotsOn(boardID))
+	return m.bootFields(boardID, presses, hold)
 }
 
 var pressChoices = []string{"1", "2", "3", "4", "5", "6", "7", "8"}
-var holdChoices = []string{"0", "500", "1000", "1500", "2000", "3000", "5000"}
 
 func choiceIndex(opts []string, v string) int {
 	for i, o := range opts {
@@ -202,26 +228,24 @@ func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
 
 func (m *model) addPassword() tea.Cmd {
 	return m.slotBoard(func(m *model, boardID string) tea.Cmd {
-		f := &form{title: "New password slot", note: "US keyboard layout: letters, digits, spaces and US symbols only.",
+		f := &form{title: "New password", note: "US keyboard layout: letters, digits, spaces and US symbols only.",
 			fields: []field{
 				{label: "Name", input: newInput("e.g. Laptop login", false)},
 				{label: "Password", input: newInput("up to 64 characters", true)},
 				{label: "Press Enter after typing", options: []string{"no", "yes"}},
-				{label: "BOOT presses", options: pressChoices},
-				{label: "Hold the last press (ms)", options: holdChoices},
 			},
 			submit: func(m *model, v []string) tea.Cmd {
 				return m.start("Saving…", m.withSlots(boardID, func(store slots.Store) (string, error) {
 					label, err := slots.AddPassword(store, v[0], v[1], v[2] == "yes", atoi(v[3]), atoi(v[4]))
-					return "Password slot " + label + " saved", err
+					return "Password " + label + " saved", err
 				}))
 			}}
-		f.fields[3].choice = m.freePresses(boardID) - 1
+		f.fields = append(f.fields, m.freeFields(boardID)...)
 		return m.openForm(f)
 	})
 }
 
-func (m *model) totpForm(boardID string, item slots.ImportItem) tea.Cmd {
+func (m *model) totpForm(boardID string) tea.Cmd {
 	f := &form{title: "New 2FA account", note: "The secret is the Base32 text behind the QR code.",
 		fields: []field{
 			{label: "Name", input: newInput("e.g. GitHub", false)},
@@ -229,28 +253,19 @@ func (m *model) totpForm(boardID string, item slots.ImportItem) tea.Cmd {
 			{label: "Algorithm", options: []string{"SHA1", "SHA256", "SHA512"}},
 			{label: "Digits", options: []string{"6", "7", "8"}},
 			{label: "Period (s)", options: []string{"30", "60", "15", "90", "120"}},
-			{label: "BOOT presses", options: pressChoices},
-			{label: "Hold the last press (ms)", options: holdChoices},
 		},
 		submit: func(m *model, v []string) tea.Cmd {
 			return m.start("Saving…", m.withSlots(boardID, func(store slots.Store) (string, error) {
 				label, err := slots.AddTOTP(store, v[0], v[1], v[2], atoi(v[3]), atoi(v[4]), atoi(v[5]), atoi(v[6]))
-				return "2FA slot " + label + " saved", err
+				return "2FA account " + label + " saved", err
 			}))
 		}}
-	if item.Secret != "" {
-		f.fields[0].input.SetValue(item.Label)
-		f.fields[1].input.SetValue(item.Secret)
-		f.fields[2].choice = choiceIndex(f.fields[2].options, item.Algorithm)
-		f.fields[3].choice = choiceIndex(f.fields[3].options, strconv.Itoa(item.Digits))
-		f.fields[4].choice = choiceIndex(f.fields[4].options, strconv.Itoa(item.Period))
-	}
-	f.fields[5].choice = m.freePresses(boardID) - 1
+	f.fields = append(f.fields, m.freeFields(boardID)...)
 	return m.openForm(f)
 }
 
 func (m *model) addTOTP() tea.Cmd {
-	return m.slotBoard(func(m *model, boardID string) tea.Cmd { return m.totpForm(boardID, slots.ImportItem{}) })
+	return m.slotBoard(func(m *model, boardID string) tea.Cmd { return m.totpForm(boardID) })
 }
 
 func (m *model) importTOTP() tea.Cmd {
@@ -279,23 +294,42 @@ func (m *model) importTOTP() tea.Cmd {
 	})
 }
 
-// pickImport lets the user add the accounts of an import one by one: each
-// needs its own BOOT pattern, and only 8 fit.
+// pickImport lets the user choose which accounts of an import to add. Each gets
+// the next free BOOT pattern.
 func (m *model) pickImport(boardID string, items []slots.ImportItem) tea.Cmd {
-	labels := make([]string, len(items))
+	have := m.slotsOn(boardID)
+	added, free := alreadyAdded(have), slots.Max-len(have)
+	fields, left := make([]field, len(items)), free
 	for i, it := range items {
-		labels[i] = it.Label
+		fields[i] = field{label: it.Label, options: []string{"yes", "no"}}
+		switch {
+		case added(it):
+			fields[i].label += " (already added)"
+			fields[i].choice = 1
+		case left == 0:
+			fields[i].choice = 1
+		default:
+			left--
+		}
 	}
 	return m.openForm(&form{title: fmt.Sprintf("Found %d account(s)", len(items)),
-		note:   "Choose one to add (←→); open the import again for the next.",
-		fields: []field{{label: "Account", options: labels}},
+		note:   fmt.Sprintf("%d of %d places are free. Choose which to add (←→).", free, slots.Max),
+		fields: fields,
 		submit: func(m *model, v []string) tea.Cmd {
-			for _, it := range items {
-				if it.Label == v[0] {
-					return m.totpForm(boardID, it)
+			var chosen []slots.ImportItem
+			for i, it := range items {
+				if v[i] == "yes" {
+					chosen = append(chosen, it)
 				}
 			}
-			return nil
+			if len(chosen) == 0 || len(chosen) > free {
+				m.notify(fmt.Sprintf("%d chosen, %d places are free", len(chosen), free), false)
+				return nil
+			}
+			return m.start("Importing…", m.withSlots(boardID, func(store slots.Store) (string, error) {
+				n, err := addImported(store, chosen)
+				return fmt.Sprintf("Imported %d account(s)", n), err
+			}))
 		}})
 }
 
@@ -306,7 +340,7 @@ func (m *model) editSlot(sr slotRow) tea.Cmd {
 		fields = append(fields, field{label: "New password", input: newInput("empty = keep it", true)},
 			field{label: "Press Enter after typing", options: []string{"no", "yes"}})
 	}
-	fields = append(fields, field{label: "BOOT presses", options: pressChoices}, field{label: "Hold the last press (ms)", options: holdChoices})
+	fields = append(fields, m.bootFields(sr.Board, sl.BootPresses, sl.BootHoldMS)...)
 	f := &form{title: "Edit " + sl.Label, note: "A 2FA secret cannot be changed; add the account again for that.", fields: fields,
 		submit: func(m *model, v []string) tea.Cmd {
 			password, enter := "", false
@@ -316,16 +350,13 @@ func (m *model) editSlot(sr slotRow) tea.Cmd {
 			n := len(v)
 			return m.start("Saving…", m.withSlots(sr.Board, func(store slots.Store) (string, error) {
 				label, err := slots.Update(store, sl.ID, v[0], password, enter, atoi(v[n-2]), atoi(v[n-1]))
-				return "Slot " + label + " updated", err
+				return label + " saved", err
 			}))
 		}}
 	f.fields[0].input.SetValue(sl.Label)
 	if sl.Kind == slots.KindPassword && sl.Enter {
 		f.fields[2].choice = 1
 	}
-	n := len(f.fields)
-	f.fields[n-2].choice = choiceIndex(pressChoices, strconv.Itoa(sl.BootPresses))
-	f.fields[n-1].choice = choiceIndex(holdChoices, strconv.Itoa(sl.BootHoldMS))
 	return m.openForm(f)
 }
 
@@ -419,7 +450,7 @@ func (m *model) newKey() tea.Cmd {
 					if err != nil {
 						return "", err
 					}
-					line, _ := espcrypt.AuthorizedKey(k)
+					line, _, _ := publicKeyLine(k)
 					_ = copyToClipboard(line)
 					return "Key " + k.Label + " created; public key copied", nil
 				}))
@@ -433,36 +464,14 @@ func (m *model) keyfileRows() []row {
 	var r []row
 	for _, kf := range m.snap.Keyfiles {
 		kf := kf
-		var used []string
-		for _, v := range m.snap.Vaults {
-			if v.KeyfileFID != "" && v.KeyfileFID == kf.Obj.FID {
-				used = append(used, v.Name)
-			}
-		}
+		used := vaultsWith(m.snap.Vaults, kf.Obj.FID)
 		usedBy := "not used by a known vault"
 		if len(used) > 0 {
 			usedBy = "used by " + strings.Join(used, ", ")
 		}
 		r = append(r, row{label: kf.Obj.Label, detail: fmt.Sprintf("%d bytes · board %s · %s", kf.Obj.Size, short(kf.Board), usedBy),
 			keys: map[string]func(m *model) tea.Cmd{
-				"r": func(m *model) tea.Cmd {
-					f := &form{title: "Rename keyfile", fields: []field{{label: "Name", input: newInput(kf.Obj.Label, false)}},
-						submit: func(m *model, v []string) tea.Cmd {
-							if strings.TrimSpace(v[0]) == "" {
-								m.notify("Give the keyfile a name", false)
-								return nil
-							}
-							return m.start("Renaming…", task(func(context.Context) (string, error) {
-								b, err := m.liveBoard(kf.Board)
-								if err != nil {
-									return "", err
-								}
-								return "Renamed", b.dev.RenameDataObject(byte(kf.Obj.ID), strings.TrimSpace(v[0]))
-							}))
-						}}
-					f.fields[0].input.SetValue(kf.Obj.Label)
-					return m.openForm(f)
-				},
+				"r": func(m *model) tea.Cmd { return m.renameObject("keyfile", kf) },
 				"e": func(m *model) tea.Cmd {
 					home, _ := os.UserHomeDir()
 					f := &form{title: "Export " + kf.Obj.Label, note: "Anyone with this file and the vault can open it: keep it safe.",
@@ -474,15 +483,7 @@ func (m *model) keyfileRows() []row {
 								if err != nil {
 									return "", err
 								}
-								data, err := b.dev.ReadDataObject(byte(kf.Obj.ID))
-								if err != nil {
-									return "", err
-								}
-								defer slots.Wipe(data)
-								if _, err := os.Stat(path); err == nil {
-									return "", errors.New(path + " already exists")
-								}
-								return "Saved " + path, os.WriteFile(path, data, 0o600)
+								return "Saved " + path, exportKeyfile(b.dev, kf.Obj.ID, path)
 							}))
 						}}
 					f.fields[0].input.Width = 60
@@ -560,19 +561,7 @@ func (m *model) newKeyfile() tea.Cmd {
 	return m.keyfileForm("New keyfile", "", []field{{label: "Name", input: newInput("e.g. Photos", false)},
 		{label: "Size (bytes)", options: []string{"64", "128", "256", "512", "1024"}}},
 		func(b *board, v []string) (string, error) {
-			label := strings.TrimSpace(v[0])
-			if label == "" {
-				return "", errors.New("give the keyfile a name")
-			}
-			data, err := b.dev.NewKeyfileBytes(atoi(v[1]))
-			if err != nil {
-				return "", err
-			}
-			defer slots.Wipe(data)
-			if _, err := b.dev.CreateDataObject(label, "VeraCrypt", true, data); err != nil {
-				return "", err
-			}
-			return "Keyfile " + label + " created", nil
+			return "Keyfile " + v[0] + " created", newKeyfile(b.dev, v[0], atoi(v[1]))
 		})
 }
 
@@ -581,23 +570,8 @@ func (m *model) importKeyfile() tea.Cmd {
 	f[0].input.Width = 60
 	return m.keyfileForm("Import keyfile", fmt.Sprintf("1 to %d bytes. Drag the file into the terminal.", espcrypt.MaxKeyfileBytes), f,
 		func(b *board, v []string) (string, error) {
-			path := cleanPath(v[0])
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return "", err
-			}
-			defer slots.Wipe(data)
-			if len(data) == 0 || len(data) > espcrypt.MaxKeyfileBytes {
-				return "", fmt.Errorf("a keyfile has 1 to %d bytes", espcrypt.MaxKeyfileBytes)
-			}
-			label := strings.TrimSpace(v[1])
-			if label == "" {
-				label = filepath.Base(path)
-			}
-			if _, err := b.dev.CreateDataObject(label, "VeraCrypt", true, data); err != nil {
-				return "", err
-			}
-			return "Keyfile " + label + " imported", nil
+			label, err := importKeyfile(b.dev, cleanPath(v[0]), v[1])
+			return "Keyfile " + label + " imported", err
 		})
 }
 
@@ -777,6 +751,9 @@ func (m *model) wirelessRows() []row {
 						}})
 				},
 			}})
+		if rv, ok := m.radio[id]; ok && !b.Remote {
+			r = append(r, m.radioRows(b, rv.r)...)
+		}
 	}
 	for id, p := range m.snap.Pairings {
 		if m.snap.boardFor(id) != nil {
@@ -800,6 +777,41 @@ func (m *model) wirelessRows() []row {
 					After: func(m *model) tea.Cmd { m.snap, m.loaded = snap, true; return nil }}
 			})
 		}})
+	return r
+}
+
+// radioRows: what can be done with the wireless settings that were read.
+func (m *model) radioRows(b boardView, rs espcrypt.RadioStatus) []row {
+	var r []row
+	id := b.St.DeviceID
+	if rs.SafeMode {
+		r = append(r, row{label: "  Turn wireless back on", detail: "it is off after repeated crashes", style: sWarn,
+			enter: func(m *model) tea.Cmd { return m.radioSet(id, map[string]any{"features": rs.Features}) }})
+	}
+	own := m.snap.Pairings[strings.ToUpper(id)].KeyID
+	for _, c := range rs.Clients {
+		c := c
+		detail := "paired computer"
+		if c.KeyID == own {
+			detail = "this computer"
+		}
+		r = append(r, row{label: "  " + c.Label, detail: detail, keys: map[string]func(m *model) tea.Cmd{
+			"x": func(m *model) tea.Cmd {
+				return m.ask(&confirm{title: "Remove " + c.Label + "?", message: "That computer can then no longer reach " + b.label() + " over Wi-Fi.",
+					yes: func(m *model) tea.Cmd {
+						return m.start("Removing…", func() tea.Msg {
+							bd, err := m.liveBoard(id)
+							if err == nil {
+								err = removeClient(bd, c.KeyID)
+							}
+							if err != nil {
+								return doneMsg{Err: err}
+							}
+							return doneMsg{OK: c.Label + " removed", After: func(m *model) tea.Cmd { return m.readRadio(id) }}
+						})
+					}})
+			}}})
+	}
 	return r
 }
 
@@ -834,38 +846,25 @@ func (m *model) readRadio(id string) tea.Cmd {
 			return doneMsg{Err: err}
 		}
 		rv := radioView{at: time.Now()}
-		if remote(b) {
-			st, err := b.dev.CachedStatus(5 * time.Second)
-			if err != nil {
-				rv.err = err.Error()
-			} else if st.Radio != nil {
-				rv.r = *st.Radio
-			}
-		} else if err := b.dev.Command("radio_get", "", "", "", "", &rv.r); err != nil {
+		if rv.r, err = readRadio(b); err != nil {
 			rv.err = err.Error()
-			if strings.Contains(rv.err, "unknown command") {
-				rv.err = "this firmware has no wireless"
-			}
 		}
 		return doneMsg{After: func(m *model) tea.Cmd { m.radio[id] = rv; return nil }}
 	})
 }
 
 func (m *model) radioSet(id string, body map[string]any) tea.Cmd {
-	return m.start("Saving on the board: press BOOT when it blinks twice…", task(func(context.Context) (string, error) {
+	return m.start("Saving on the board: press BOOT when it blinks twice…", func() tea.Msg {
 		b, err := m.liveBoard(id)
+		if err == nil {
+			err = setRadio(b, body)
+		}
 		if err != nil {
-			return "", err
+			return doneMsg{Err: err, Refresh: true}
 		}
-		if remote(b) {
-			return "", errors.New("wireless settings change over USB only: plug the board in")
-		}
-		data, _ := json.Marshal(body)
-		if err := b.dev.Command("radio_set", "", string(data), "", "", nil); err != nil {
-			return "", err
-		}
-		return b.label() + " saved its wireless settings and restarts", nil
-	}))
+		return doneMsg{OK: b.label() + " saved its wireless settings and restarts", Refresh: true,
+			After: func(m *model) tea.Cmd { delete(m.radio, id); return nil }}
+	})
 }
 
 func (m *model) radioMode(b boardView) tea.Cmd {
@@ -917,20 +916,7 @@ func (m *model) pairBoard(b boardView) tea.Cmd {
 		if err != nil {
 			return "", err
 		}
-		s := loadCLIStore()
-		key := strings.ToUpper(id)
-		if old, ok := s.Pairings[key]; ok {
-			_ = bd.dev.Command("radio_unpair", old.KeyID, "", "", "", nil)
-		}
-		var p espcrypt.Pairing
-		if err := bd.dev.Command("radio_pair", pairLabel(), "", "", "", &p); err != nil {
-			return "", err
-		}
-		if p.DeviceID == "" {
-			p.DeviceID = id
-		}
-		s.Pairings[strings.ToUpper(p.DeviceID)] = pairing{Pairing: p}
-		if err := s.save(); err != nil {
+		if err := pairWith(bd); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Paired with %s as %q", bd.label(), pairLabel()), nil
@@ -984,36 +970,53 @@ func (m *model) mirrorRows() []row {
 				message: "The board with newer data is copied to the other. If both changed, nothing is overwritten.",
 				yes:     (*model).mirrorSync})
 		}})
-	if strings.HasPrefix(m.mirror.summary, "Both boards changed") {
+	if c.Conflict != "" || m.mirror.choose {
 		for _, side := range []string{"main", "backup"} {
 			side := side
 			r = append(r, row{label: "Keep " + side, detail: "copy " + side + " over the other board; the other's changes are lost", style: sWarn, enter: func(m *model) tea.Cmd {
 				return m.ask(&confirm{title: "Keep " + side + "?", danger: true, word: strings.ToUpper(side),
-					message: "The other board is overwritten with the data of " + side + ". Close the vaults that use it first.",
+					message: "The other board is overwritten with the data of " + side + ". Vaults that use it are closed first.",
 					yes:     func(m *model) tea.Cmd { return m.mirrorRun("Copying "+side+"…", side) }})
 			}})
 		}
 	}
 	r = append(r,
 		row{label: "Swap main and backup", detail: "the backup becomes the main board", enter: func(m *model) tea.Cmd {
+			if m.appBlocks() {
+				return nil
+			}
 			return m.start("Saving…", task(func(context.Context) (string, error) {
 				c := currentMirror()
 				c.Main, c.Backup = c.Backup, c.Main
-				return "Main and backup swapped", setMirror(c)
+				return "Main and backup swapped", saveMirror(c)
 			}))
 		}},
 		row{label: "Stop the mirror", detail: "both boards keep their data", enter: func(m *model) tea.Cmd {
+			if m.appBlocks() {
+				return nil
+			}
 			return m.ask(&confirm{title: "Stop the mirror?", message: "Both boards keep their data; they are no longer kept the same.",
 				yes: func(m *model) tea.Cmd {
 					return m.start("Saving…", task(func(context.Context) (string, error) {
-						return "Mirror stopped", setMirror(mirrorCfg{})
+						return "Mirror stopped", saveMirror(mirrorCfg{})
 					}))
 				}})
 		}})
 	return r
 }
 
+// appBlocks tells the user to quit the app before its settings change here.
+func (m *model) appBlocks() bool {
+	if m.snap.AppRunning {
+		m.notify(errAppRunning.Error(), false)
+	}
+	return m.snap.AppRunning
+}
+
 func (m *model) startMirror() tea.Cmd {
+	if m.appBlocks() {
+		return nil
+	}
 	opts := boardOptions(m.snap.Boards)
 	if len(opts) < 2 {
 		m.notify("Connect both boards first (USB or Wi-Fi)", false)
@@ -1038,10 +1041,7 @@ func (m *model) startMirror() tea.Cmd {
 						if err != nil {
 							return "", err
 						}
-						if _, err := m.s.vm.LockForDevice(ctx, backup.st.Chip+" "+backup.st.DeviceID); err != nil {
-							return "", fmt.Errorf("close the vaults that use %s first: %w", backup.label(), err)
-						}
-						return startMirror(main, backup)
+						return startMirror(ctx, m.s.vm, main, backup)
 					}))
 				}})
 		}}
@@ -1061,9 +1061,10 @@ func (m *model) mirrorRun(label, do string) tea.Cmd {
 			case "sync":
 				ok, err = st.sync()
 			case "main", "backup":
-				ok, err = st.keep(do)
+				ok, err = st.keep(context.Background(), m.s.vm, do)
 			}
 			mv.lines, mv.summary = st.lines(), st.summary()
+			mv.choose = st.conflict() || st.passkeySide() == "both"
 		}
 		if err != nil {
 			mv.err = codePrefix.ReplaceAllString(err.Error(), "")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,28 +36,23 @@ type pairing struct {
 
 func settingsPath() string { return filepath.Join(vault.ConfigDir(), "settings.json") }
 
-func loadSettings() (map[string]json.RawMessage, mirrorCfg, map[string]pairing, error) {
-	raw := map[string]json.RawMessage{}
-	var c mirrorCfg
+func mirrorSettings() (mirrorCfg, map[string]pairing, error) {
+	c := currentMirror()
+	if c.Main == "" || c.Backup == "" {
+		return c, nil, errors.New("no mirror set up: `espcrypt mirror start <main> <backup>` makes one")
+	}
 	pairs := map[string]pairing{}
-	b, err := os.ReadFile(settingsPath())
-	if err != nil {
-		return nil, c, nil, errors.New("no espcrypt settings yet: set up the mirror in the app first")
-	}
-	if err := json.Unmarshal(b, &raw); err != nil {
-		return nil, c, nil, err
-	}
-	_ = json.Unmarshal(raw["mirror"], &c)
 	for id, p := range knownPairings() {
 		pairs[id] = p.pairing
 	}
-	if c.Main == "" || c.Backup == "" {
-		return nil, c, nil, errors.New("no mirror set up: start one on the app's Backup & mirror page")
-	}
-	return raw, c, pairs, nil
+	return c, pairs, nil
 }
 
-func saveMirror(raw map[string]json.RawMessage, c mirrorCfg) error {
+func saveMirror(c mirrorCfg) error {
+	if err := os.MkdirAll(filepath.Dir(settingsPath()), 0o700); err != nil {
+		return err
+	}
+	raw := loadRawSettings()
 	b, _ := json.Marshal(c)
 	raw["mirror"] = b
 	out, err := json.MarshalIndent(raw, "", "  ")
@@ -78,13 +74,23 @@ type mirrorSide struct {
 	dev  *espcrypt.Device
 	via  string
 	st   espcrypt.DeviceStatus
+	// dialed: reached only for this, so closed with it.
+	dialed bool
 }
 
 func reach(name, id string, bs []*board, pairs map[string]pairing) (*mirrorSide, error) {
 	serial := serialOf(id)
 	for _, b := range bs {
 		if strings.EqualFold(b.st.DeviceID, serial) {
-			return &mirrorSide{name: name, dev: b.dev, via: "USB", st: b.st}, nil
+			st, err := b.dev.CachedStatus(2 * time.Second)
+			if err != nil {
+				return nil, fmt.Errorf("the %s board (%s) does not answer: %w", name, serial, err)
+			}
+			side := &mirrorSide{name: name, dev: b.dev, via: "USB", st: st}
+			if remote(b) {
+				side.via = b.port
+			}
+			return side, nil
 		}
 	}
 	p, ok := pairs[strings.ToUpper(serial)]
@@ -99,13 +105,12 @@ func reach(name, id string, bs []*board, pairs map[string]pairing) (*mirrorSide,
 	if err != nil {
 		return nil, fmt.Errorf("the %s board (%s) is not on USB or reachable over Wi-Fi: %w", name, serial, err)
 	}
-	return &mirrorSide{name: name, dev: wb.dev, via: wb.port, st: wb.st}, nil
+	return &mirrorSide{name: name, dev: wb.dev, via: wb.port, st: wb.st, dialed: true}, nil
 }
 
 // mirrorState is both boards of the mirror, reached over USB or Wi-Fi, and
 // which side has newer data ("" in sync, "main", "backup" or "both").
 type mirrorState struct {
-	raw          map[string]json.RawMessage
 	cfg          mirrorCfg
 	main, backup *mirrorSide
 	side         string
@@ -113,7 +118,7 @@ type mirrorState struct {
 
 func (s *mirrorState) close() {
 	for _, x := range []*mirrorSide{s.main, s.backup} {
-		if x != nil && x.via != "USB" {
+		if x != nil && x.dialed {
 			x.dev.Close()
 		}
 	}
@@ -132,14 +137,54 @@ func (s *mirrorState) lines() []string {
 }
 
 func (s *mirrorState) summary() string {
-	switch s.side {
+	if s.conflict() {
+		return s.conflictText()
+	}
+	if s.side != "" {
+		src, dst := s.direction()
+		return fmt.Sprintf("Out of sync: %s has newer data than %s.", src.name, dst.name)
+	}
+	switch s.passkeySide() {
 	case "":
 		return "In sync."
+	case "locked":
+		return "Unlock both boards (same passphrase) to sync the passkeys."
 	case "both":
-		return "Both boards changed since the last sync: choose which one to keep in the app."
+		return "The passkeys changed on both boards since the last sync: choose which one to keep."
 	}
-	src, dst := s.direction()
-	return fmt.Sprintf("Out of sync: %s has newer data than %s.", src.name, dst.name)
+	return "Out of sync: the passkeys changed."
+}
+
+// conflict: no side can be copied on its own without losing data.
+func (s *mirrorState) conflict() bool { return s.side == "both" || s.cfg.Conflict != "" }
+
+func (s *mirrorState) conflictText() string {
+	if s.cfg.Conflict != "" {
+		return s.cfg.Conflict + " Choose which one to keep."
+	}
+	return "Both boards changed since the last sync: choose which one to keep."
+}
+
+// passkeySide says which board has newer passkeys: "" in sync (or not both
+// have them), "main", "backup", "both", or "locked" while one is locked.
+func (s *mirrorState) passkeySide() string {
+	m, b, c := s.main.st, s.backup.st, s.cfg
+	if !m.Passkey || !b.Passkey || (!c.PasskeysPending && m.PasskeyRev == b.PasskeyRev) {
+		return ""
+	}
+	switch {
+	case !m.Unlocked || !b.Unlocked:
+		return "locked"
+	case c.PasskeysPending && c.PasskeyFrom == "backup":
+		return "backup"
+	case c.PasskeysPending:
+		return "main"
+	case m.PasskeyRev != c.PasskeyRev && b.PasskeyRev == c.PasskeyRev:
+		return "main"
+	case b.PasskeyRev != c.PasskeyRev && m.PasskeyRev == c.PasskeyRev:
+		return "backup"
+	}
+	return "both"
 }
 
 func (s *mirrorState) direction() (src, dst *mirrorSide) {
@@ -150,11 +195,11 @@ func (s *mirrorState) direction() (src, dst *mirrorSide) {
 }
 
 func mirrorCheck(bs []*board) (*mirrorState, error) {
-	raw, c, pairs, err := loadSettings()
+	c, pairs, err := mirrorSettings()
 	if err != nil {
 		return nil, err
 	}
-	s := &mirrorState{raw: raw, cfg: c}
+	s := &mirrorState{cfg: c}
 	if s.main, err = reach("main", c.Main, bs, pairs); err != nil {
 		return nil, err
 	}
@@ -162,42 +207,58 @@ func mirrorCheck(bs []*board) (*mirrorState, error) {
 		s.close()
 		return nil, err
 	}
-	m, b := s.main, s.backup
+	s.compare()
+	return s, nil
+}
+
+// compare finds which side changed since the last sync.
+func (s *mirrorState) compare() {
+	m, b, last := s.main.st.ContainerHash, s.backup.st.ContainerHash, s.cfg.Hash
 	switch {
-	case m.st.ContainerHash == b.st.ContainerHash:
-	case m.st.ContainerHash != c.Hash && b.st.ContainerHash == c.Hash:
+	case m == b:
+		s.side = ""
+	case m != last && b == last:
 		s.side = "main"
-	case b.st.ContainerHash != c.Hash && m.st.ContainerHash == c.Hash:
+	case b != last && m == last:
 		s.side = "backup"
 	default:
 		s.side = "both"
 	}
-	return s, nil
 }
 
-// sync copies the newer side to the other and returns what it did.
+var errKeep = errors.New("nothing was overwritten")
+
+// sync copies the newer side to the other, then the passkeys, and returns
+// what it did.
 func (s *mirrorState) sync() (string, error) {
-	switch s.side {
-	case "":
+	if s.conflict() {
+		return "", fmt.Errorf("%s (%w)", s.conflictText(), errKeep)
+	}
+	msg := "In sync."
+	if s.side == "" {
 		if s.cfg.Hash != s.main.st.ContainerHash {
-			s.cfg.Hash = s.main.st.ContainerHash
-			_ = saveMirror(s.raw, s.cfg)
+			s.cfg.Hash, s.cfg.Rev = s.main.st.ContainerHash, s.main.st.Rev
+			_ = saveMirror(s.cfg)
 		}
-		return "In sync.", nil
-	case "both":
-		return "", errors.New("both boards changed since the last sync: choose which one to keep in the app (nothing was overwritten)")
+	} else {
+		src, dst := s.direction()
+		// Never remove on its own what only the other board holds, and keep a
+		// copy of what is replaced.
+		if only := espbackup.OnlyOn(dst.dev, src.dev); len(only) > 0 {
+			s.cfg.Conflict = fmt.Sprintf("%s holds %s that %s does not.", dst.name, strings.Join(only, ", "), src.name)
+			_ = saveMirror(s.cfg)
+			return "", fmt.Errorf("%s (%w)", s.conflictText(), errKeep)
+		}
+		var err error
+		if msg, err = s.copy(src, dst); err != nil {
+			return "", err
+		}
 	}
-	if s.cfg.Conflict != "" {
-		return "", errors.New(s.cfg.Conflict + " Choose which one to keep in the app (nothing was overwritten).")
-	}
-	src, dst := s.direction()
-	// Never remove on its own what only the other board holds, and keep a
-	// copy of what is replaced.
-	if only := espbackup.OnlyOn(dst.dev, src.dev); len(only) > 0 {
-		s.cfg.Conflict = fmt.Sprintf("%s holds %s that %s does not.", dst.name, strings.Join(only, ", "), src.name)
-		_ = saveMirror(s.raw, s.cfg)
-		return "", errors.New(s.cfg.Conflict + " Choose which one to keep in the app (nothing was overwritten).")
-	}
+	return s.withPasskeys(msg)
+}
+
+// copy puts the data of src on dst.
+func (s *mirrorState) copy(src, dst *mirrorSide) (string, error) {
 	if _, err := espbackup.SaveBeforeSync(dst.dev, espbackup.SafetyDir(vault.ConfigDir())); err != nil {
 		return "", fmt.Errorf("could not keep a copy of %s before syncing, so nothing was changed: %w", dst.name, err)
 	}
@@ -210,14 +271,45 @@ func (s *mirrorState) sync() (string, error) {
 		return "", fmt.Errorf("writing %s: %w", dst.name, err)
 	}
 	if st, err := dst.dev.Status(); err == nil {
-		s.cfg.Hash = st.ContainerHash
+		dst.st, s.cfg.Hash = st, st.ContainerHash
 	}
 	s.cfg.Rev, s.cfg.LastSync = rev, time.Now().Format("2006-01-02 15:04:05")
-	if err := saveMirror(s.raw, s.cfg); err != nil {
+	if err := saveMirror(s.cfg); err != nil {
 		return "", err
 	}
 	s.side = ""
 	return fmt.Sprintf("Copied %s -> %s over %s in %.1f s.", src.name, dst.name, dst.via, time.Since(start).Seconds()), nil
+}
+
+// withPasskeys copies newer passkeys and adds to msg what came of it.
+func (s *mirrorState) withPasskeys(msg string) (string, error) {
+	src, dst := s.main, s.backup
+	switch s.passkeySide() {
+	case "":
+		return msg, nil
+	case "both":
+		return "", fmt.Errorf("%s (%w)", s.summary(), errKeep)
+	case "locked":
+		return strings.TrimPrefix(msg+" ", "In sync. ") + s.summary(), nil
+	case "backup":
+		src, dst = dst, src
+	}
+	data, rev, err := src.dev.ExportPasskeys()
+	if err != nil {
+		return "", fmt.Errorf("reading passkeys from %s: %w", src.name, err)
+	}
+	if err := dst.dev.ImportPasskeys(data); err != nil {
+		return "", fmt.Errorf("writing passkeys to %s: %w", dst.name, err)
+	}
+	s.cfg.PasskeyRev, s.cfg.PasskeysPending = rev, false
+	s.cfg.LastSync = time.Now().Format("2006-01-02 15:04:05")
+	if st, err := dst.dev.Status(); err == nil {
+		dst.st = st
+	}
+	if err := saveMirror(s.cfg); err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(msg+" ", "In sync. ") + fmt.Sprintf("Passkeys copied %s -> %s.", src.name, dst.name), nil
 }
 
 func mirrorCmd(sync bool, bs []*board) error {
@@ -229,23 +321,30 @@ func mirrorCmd(sync bool, bs []*board) error {
 	for _, l := range s.lines() {
 		fmt.Println(l)
 	}
-	if !sync || s.side == "" {
-		if s.side == "" {
-			fmt.Println("In sync.")
-			if sync {
-				_, _ = s.sync()
-			}
-			return nil
+	if !sync {
+		fmt.Println(s.summary())
+		switch {
+		case s.conflict() || s.passkeySide() == "both":
+			fmt.Println("Run `espcrypt mirror keep main` or `espcrypt mirror keep backup`.")
+		case s.side != "" || s.passkeySide() != "":
+			fmt.Println("Run `espcrypt sync` to copy it.")
 		}
-		if s.side == "both" {
-			return errors.New("both boards changed since the last sync: choose which one to keep in the app (nothing was overwritten)")
-		}
-		src, dst := s.direction()
-		fmt.Printf("Out of sync: %s has newer data. Run `espcrypt sync` to copy it to %s.\n", src.name, dst.name)
 		return nil
+	}
+	if s.passkeySide() == "locked" && !s.conflict() {
+		for _, x := range []*mirrorSide{s.main, s.backup} {
+			b := &board{port: x.via, dev: x.dev, st: x.st}
+			if err := ensureUnlocked(b); err != nil {
+				return err
+			}
+			x.st = b.st
+		}
 	}
 	msg, err := s.sync()
 	if err != nil {
+		if errors.Is(err, errKeep) {
+			return fmt.Errorf("%w\nRun `espcrypt mirror keep main` or `espcrypt mirror keep backup`", err)
+		}
 		return err
 	}
 	fmt.Println(msg)
@@ -254,16 +353,24 @@ func mirrorCmd(sync bool, bs []*board) error {
 
 // keep copies one side over the other whatever changed: "main" or "backup".
 // Used when both boards changed since the last sync.
-func (s *mirrorState) keep(side string) (string, error) {
-	switch side {
-	case "main":
-		s.side = "main"
-	case "backup":
-		s.side = "backup"
-	default:
+func (s *mirrorState) keep(ctx context.Context, vm *vault.Manager, side string) (string, error) {
+	if side != "main" && side != "backup" {
 		return "", errors.New("choose main or backup")
 	}
-	return s.sync()
+	s.side = side
+	src, dst := s.direction()
+	if err := closeVaultsOf(ctx, vm, &board{dev: dst.dev, st: dst.st}); err != nil {
+		return "", err
+	}
+	s.cfg.Conflict = ""
+	if s.main.st.Passkey && s.backup.st.Passkey {
+		s.cfg.PasskeysPending, s.cfg.PasskeyFrom = true, side
+	}
+	msg, err := s.copy(src, dst)
+	if err != nil {
+		return "", err
+	}
+	return s.withPasskeys(msg)
 }
 
 func loadRawSettings() map[string]json.RawMessage {
@@ -280,21 +387,13 @@ func currentMirror() mirrorCfg {
 	return c
 }
 
-func setMirror(c mirrorCfg) error {
-	if err := os.MkdirAll(filepath.Dir(settingsPath()), 0o700); err != nil {
-		return err
-	}
-	return saveMirror(loadRawSettings(), c)
-}
-
 // boardKey is how the app names a board in its settings.
 func boardKey(st espcrypt.DeviceStatus) string {
 	return strings.ToUpper(strings.TrimSpace(st.Chip)) + ":" + strings.ToUpper(strings.TrimSpace(st.DeviceID))
 }
 
-// startMirror makes backup a copy of main and saves the pair, like the app's
-// Backup & mirror page.
-func startMirror(main, backup *board) (string, error) {
+// startMirror makes backup a copy of main and saves the pair, like the app does.
+func startMirror(ctx context.Context, vm *vault.Manager, main, backup *board) (string, error) {
 	if main.st.DeviceID == backup.st.DeviceID {
 		return "", errors.New("choose two different boards")
 	}
@@ -314,6 +413,9 @@ func startMirror(main, backup *board) (string, error) {
 			return "", fmt.Errorf("preparing %s: %w", backup.label(), err)
 		}
 	}
+	if err := closeVaultsOf(ctx, vm, backup); err != nil {
+		return "", err
+	}
 	if _, err := espbackup.SaveBeforeSync(backup.dev, espbackup.SafetyDir(vault.ConfigDir())); err != nil {
 		return "", fmt.Errorf("could not keep a copy of %s first, so nothing was changed: %w", backup.label(), err)
 	}
@@ -326,12 +428,13 @@ func startMirror(main, backup *board) (string, error) {
 	}
 	hash := ""
 	if st, err := backup.dev.Status(); err == nil {
-		hash = st.ContainerHash
+		hash, bs = st.ContainerHash, st
 	}
 	c := mirrorCfg{Main: boardKey(ms), Backup: boardKey(bs), Rev: rev, Hash: hash, PasskeysPending: ms.Passkey && bs.Passkey,
 		PasskeyFrom: "main", LastSync: time.Now().Format("2006-01-02 15:04:05")}
-	if err := setMirror(c); err != nil {
+	if err := saveMirror(c); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s now mirrors %s", backup.label(), main.label()), nil
+	s := &mirrorState{cfg: c, main: &mirrorSide{name: "main", dev: main.dev, st: ms}, backup: &mirrorSide{name: "backup", dev: backup.dev, st: bs}}
+	return s.withPasskeys(fmt.Sprintf("%s now mirrors %s.", backup.label(), main.label()))
 }

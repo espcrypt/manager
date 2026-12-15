@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/firmware"
 )
 
 // runTUI is what `espcrypt` without arguments opens.
@@ -30,20 +31,23 @@ const (
 	pageBoards
 	pageVaults
 	pageSlots
+	pageStatic
 	pageSSH
 	pageKeyfiles
 	pagePasskeys
 	pageWireless
 	pageMirror
 	pageBackup
+	pageLED
 	pageFirmware
 	pageSettings
 	pageLog
 )
 
 var pageNames = []struct{ icon, name string }{
-	{"◆", "Dashboard"}, {"●", "Boards"}, {"■", "Vaults"}, {"#", "Passwords & 2FA"}, {"▲", "SSH keys"},
-	{"◇", "Keyfiles"}, {"✦", "Passkeys"}, {"≈", "Wireless"}, {"⇄", "Mirror"}, {"↺", "Backup"}, {"⚡", "Firmware"}, {"⚙", "Settings"}, {"≡", "Activity"},
+	{"◆", "Home"}, {"●", "Boards"}, {"■", "Vaults"}, {"#", "Codes"}, {"¤", "Static keys"}, {"▲", "SSH keys"},
+	{"◇", "Keyfiles"}, {"✦", "Passkeys"}, {"≈", "Wireless"}, {"⇄", "Mirror"}, {"↺", "Backup"}, {"○", "LED"},
+	{"↯", "Firmware"}, {"⚙", "Settings"}, {"≡", "Activity"},
 }
 
 type row struct {
@@ -70,6 +74,40 @@ type form struct {
 
 func (f *form) visible(i int) bool { return f.fields[i].showIf == nil || f.fields[i].showIf(f) }
 
+// window is the range of fields that fits in h lines, with the focus in it.
+func (f *form) window(h int) (first, last int) {
+	first, last = f.focus, f.focus
+	room := max(1, h/3) - 1
+	for step := true; room > 0 && step; {
+		step = false
+		for i := last + 1; i < len(f.fields) && !step; i++ {
+			if f.visible(i) {
+				last, step = i, true
+				room--
+			}
+		}
+		if room == 0 {
+			break
+		}
+		for i, up := first-1, false; i >= 0 && !up; i-- {
+			if f.visible(i) {
+				first, up, step = i, true, true
+				room--
+			}
+		}
+	}
+	return first, last
+}
+
+func (f *form) more(last int) bool {
+	for i := last + 1; i < len(f.fields); i++ {
+		if f.visible(i) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f *form) value(i int) string {
 	if f.fields[i].options != nil {
 		return f.fields[i].options[f.fields[i].choice]
@@ -93,8 +131,10 @@ type refreshTick time.Time
 type mirrorView struct {
 	lines   []string
 	summary string
-	err     string
-	at      time.Time
+	// choose: both sides changed, so the user picks one.
+	choose bool
+	err    string
+	at     time.Time
 }
 
 type model struct {
@@ -119,6 +159,11 @@ type model struct {
 	mirror  mirrorView
 	radio   map[string]radioView
 	nearby  []string
+	search  *searchBox
+
+	releases    []firmware.Release
+	askedFW     bool
+	mirrorTried time.Time
 }
 
 type radioView struct {
@@ -217,6 +262,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(append(cmds, refreshLater())...)
 	case snapMsg:
 		m.snap, m.loaded = snapshot(msg), true
+		if m.snap.Mirror.Main == "" {
+			m.mirror = mirrorView{}
+		}
+		if len(m.snap.Boards) > 0 && !m.askedFW {
+			m.askedFW = true
+			return m, tea.Batch(loadReleases, m.autoSync())
+		}
+		return m, m.autoSync()
+	case releasesMsg:
+		m.releases = msg
 		return m, nil
 	case progressMsg:
 		m.prog = msg
@@ -250,6 +305,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case remoteFound:
+		if m.busy != "" {
+			return m, nil
+		}
 		return m, refreshCmd(m.s, true)
 	case tea.KeyMsg:
 		return m, m.key(msg)
@@ -301,9 +359,14 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	if m.busy != "" {
 		return nil
 	}
+	if m.search != nil {
+		return m.keySearch(k)
+	}
 	rows := m.rows()
 	cur := m.cursor[m.page]
 	switch k.String() {
+	case "/":
+		return m.openSearch()
 	case "q":
 		return tea.Quit
 	case "R":
@@ -484,6 +547,8 @@ func (m *model) View() string {
 		modal = m.confirmView()
 	case m.info != nil:
 		modal = m.infoView()
+	case m.search != nil:
+		modal = m.searchBoxView()
 	}
 	if modal != "" {
 		return lipgloss.Place(m.w, m.h, lipgloss.Center, lipgloss.Center, modal, lipgloss.WithWhitespaceChars(" "))
@@ -600,7 +665,7 @@ func (m *model) contentView(w, h int) string {
 			b.WriteString(sErr.Render(lipgloss.NewStyle().Width(inner).Render(m.mirror.err)) + "\n")
 		} else {
 			st := sOK
-			if m.mirror.summary != "In sync." {
+			if !strings.HasPrefix(m.mirror.summary, "In sync.") {
 				st = sWarn
 			}
 			b.WriteString(st.Render(m.mirror.summary) + sDim.Render("  checked "+m.mirror.at.Format("15:04:05")) + "\n")
@@ -644,13 +709,17 @@ func (m *model) contentView(w, h int) string {
 	}
 	for i := start; i < end; i++ {
 		r := rows[i]
-		label := r.label
+		name := truncate(r.label, inner-6)
+		label := name
 		if r.style.GetForeground() != nil && i != cur {
 			label = r.style.Render(label)
 		}
-		detail := sMuted.Render(truncate(r.detail, max(10, inner-lipgloss.Width(r.label)-8)))
+		detail := ""
+		if room := inner - lipgloss.Width(name) - 8; room >= 3 {
+			detail = sMuted.Render(truncate(r.detail, room))
+		}
 		if i == cur && m.focus {
-			b.WriteString(sSelected.Render("› "+r.label) + "  " + detail + "\n")
+			b.WriteString(sSelected.Render("› "+name) + "  " + detail + "\n")
 		} else {
 			b.WriteString("  " + sItem.Render(label) + "  " + detail + "\n")
 		}
@@ -681,7 +750,7 @@ func (m *model) dashSummary(w int) string {
 				n++
 			}
 		}
-		boards = sOK.Render(fmt.Sprintf("%d connected", len(s.Boards))) + sMuted.Render(fmt.Sprintf(", %d unlocked", n))
+		boards = sOK.Render(fmt.Sprint(len(s.Boards))) + sMuted.Render(fmt.Sprintf(", %d unlocked", n))
 	} else if len(s.Busy) > 0 {
 		boards = sWarn.Render("held by the app")
 	}
@@ -697,16 +766,20 @@ func (m *model) dashSummary(w int) string {
 			open++
 		}
 	}
-	left := strings.Join([]string{kv("Boards", boards), kv("VeraCrypt", vc)}, "\n")
+	leftW := max(28, w*55/100)
+	line := func(width int) func(k, v string) string {
+		return func(k, v string) string { return sMuted.Width(width).Render(k) + v }
+	}
+	l, rt := line(14), line(10)
+	left := strings.Join([]string{l("Boards", boards), l("VeraCrypt", truncate(vc, leftW-15))}, "\n")
 	creds := 0
 	for _, p := range s.Passkeys {
 		creds += len(p.Creds)
 	}
-	left += "\n" + kv("Paired (air)", fmt.Sprint(len(s.Pairings)))
-	right := strings.Join([]string{kv("Vaults", fmt.Sprintf("%d, %d open", len(s.Vaults), open)),
-		kv("Slots", fmt.Sprint(len(s.Slots))), kv("SSH keys", fmt.Sprint(len(s.Keys))), kv("Passkeys", fmt.Sprint(creds))}, "\n")
-	colW := max(30, w/2-2)
-	return lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(colW).Render(left), lipgloss.NewStyle().Width(colW).Render(right)) + "\n"
+	left += "\n" + l("Paired (air)", fmt.Sprint(len(s.Pairings)))
+	right := strings.Join([]string{rt("Vaults", fmt.Sprintf("%d, %d open", len(s.Vaults), open)),
+		rt("Codes", fmt.Sprint(len(s.Slots))), rt("SSH keys", fmt.Sprint(len(s.Keys))), rt("Passkeys", fmt.Sprint(creds))}, "\n")
+	return lipgloss.JoinHorizontal(lipgloss.Top, lipgloss.NewStyle().Width(leftW).Render(left), lipgloss.NewStyle().Width(w-leftW).Render(right)) + "\n"
 }
 
 func (m *model) pageIntro() string {
@@ -716,9 +789,13 @@ func (m *model) pageIntro() string {
 	case pageBoards:
 		return "espvaults on USB, and paired boards over Wi-Fi. enter unlock/lock · i details · p change passphrase · u update firmware (USB) · R search the air again"
 	case pageVaults:
-		return "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · d remove from list · i details · n new · o open file"
+		return "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · d remove from list · i details · s show file · n new · o open file"
 	case pageSlots:
-		return "Passwords and 2FA codes the board types when you press BOOT in a pattern. enter copy · e edit · x delete · a add password · t add 2FA · m import 2FA file"
+		return "2FA codes and passwords; espcrypt on an ESP32-S3 types them when you press BOOT. enter copy · e edit · x delete · t add 2FA · a add password · m import 2FA file"
+	case pageStatic:
+		return "API keys, licence keys and other text on the unlocked boards. enter copy · i show · r rename · x delete · n new"
+	case pageLED:
+		return "How bright the LED is in each state. + and - change it · enter type a percentage"
 	case pageSSH:
 		return "Keys that never leave the board. enter show · c copy · r rename · x delete · n new. The agent lets ssh use them."
 	case pageKeyfiles:
@@ -726,7 +803,7 @@ func (m *model) pageIntro() string {
 	case pagePasskeys:
 		return "Passkeys (FIDO2) on your security keys. p PIN · t BOOT press on/off · w blink · R erase all · x delete passkey"
 	case pageWireless:
-		return "Vaults and SSH without a cable. enter read settings · m mode (off, Wi-Fi) · p pair (USB, press BOOT) · x unpair · N new name"
+		return "Vaults and SSH without a cable. enter read settings · m mode (off, Wi-Fi) · p pair (USB, press BOOT) · x unpair or remove a computer · N new name"
 	case pageBackup:
 		return "Save a board to a file, or put a backup back: all of it, or the entries you choose."
 	case pageFirmware:
@@ -734,7 +811,7 @@ func (m *model) pageIntro() string {
 	case pageSettings:
 		return "Updates, and the espcrypt app's settings (quit the app first: it writes its own back)."
 	case pageMirror:
-		return "Two boards that hold the same data. Changes here go into the app's settings: quit the app first, or it writes its own back."
+		return "Two boards that hold the same data. While this window is open and the app is not, they are kept the same by themselves."
 	case pageLog:
 		return "What happened in this session."
 	}
@@ -757,7 +834,7 @@ func (m *model) footerView() string {
 		}
 		return "\n " + st.Render(icon+truncate(m.toast, m.w-6))
 	}
-	pairs := []string{"↑↓", "move", "→/enter", "open", "←/esc", "back", "q", "quit", "tab", "switch panel", "1-9 0", "jump", "r", "refresh", "R", "search air"}
+	pairs := []string{"↑↓", "move", "→/enter", "open", "←/esc", "back", "q", "quit", "tab", "switch panel", "/", "search", "1-9 0", "jump", "r", "refresh", "R", "search air"}
 	for n := len(pairs); n >= 2; n -= 2 {
 		if h := helpLine(pairs[:n]...); lipgloss.Width(h) <= m.w-2 {
 			return "\n " + h
@@ -774,8 +851,12 @@ func (m *model) formView() string {
 		b.WriteString(sMuted.Render(f.note) + "\n")
 	}
 	b.WriteString("\n")
+	first, last := f.window(m.h - 10 - lipgloss.Height(f.note))
+	if first > 0 {
+		b.WriteString(sDim.Render("↑ more") + "\n")
+	}
 	for i, fld := range f.fields {
-		if !f.visible(i) {
+		if !f.visible(i) || i < first || i > last {
 			continue
 		}
 		label := sMuted.Render(fld.label)
@@ -799,6 +880,9 @@ func (m *model) formView() string {
 		} else {
 			b.WriteString(fld.input.View() + "\n\n")
 		}
+	}
+	if f.more(last) {
+		b.WriteString(sDim.Render("↓ more") + "\n")
 	}
 	b.WriteString(helpLine("enter", "next/ok", "tab", "next", "←→", "choose", "esc", "cancel"))
 	return sModal.Width(min(80, m.w-4)).Render(b.String())
