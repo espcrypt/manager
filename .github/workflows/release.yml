@@ -29,7 +29,9 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-latest
+    # The Apple silicon runners (macos-latest) are often all taken; GitHub then
+    # drops the job after 15 minutes. The build is universal on either.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
