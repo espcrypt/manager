@@ -43,6 +43,23 @@ func SaveBeforeSync(d *espcrypt.Device, dir string) (string, error) {
 	}
 	f := File{Format: Format, Version: 1, Chip: st.Chip, DeviceID: st.DeviceID,
 		Created: time.Now().Format(time.RFC3339), Rev: rev, Container: base64.StdEncoding.EncodeToString(container)}
+	// Sealed by the board as well; it only gives these while it is unlocked.
+	if st.Unlocked {
+		if st.Passkey {
+			if pk, pkRev, err := d.ExportPasskeys(); err == nil {
+				f.Passkeys, f.PasskeyRev = pk, pkRev
+			}
+		}
+		if st.TOTP {
+			slots, n, err := d.ExportSlots()
+			switch {
+			case err != nil && !strings.Contains(err.Error(), "unknown command"):
+				return "", err
+			case err == nil && n > 0:
+				f.Slots, f.SlotCount = slots, n
+			}
+		}
+	}
 	raw, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return "", err

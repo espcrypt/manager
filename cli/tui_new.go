@@ -325,7 +325,8 @@ func (m *model) autoSync() tea.Cmd {
 		m.mirror = mirrorView{lines: s.lines(), summary: s.summary(), choose: true, at: time.Now()}
 		return nil
 	}
-	if s.side == "" && pk != "main" && pk != "backup" {
+	codes := s.slotSide()
+	if s.side == "" && pk != "main" && pk != "backup" && (codes == "" || codes == "locked") {
 		return nil
 	}
 	m.mirrorTried = time.Now()

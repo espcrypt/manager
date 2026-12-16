@@ -53,7 +53,7 @@
 
   async function start() {
     if (!(await ask({ title: `Make ${short(backupDev)} a mirror?`, danger: true, confirmText: 'Overwrite backup and start', typeToConfirm: 'MIRROR',
-      message: `Everything on ${short(backupDev)} is replaced with the data of ${short(mainDev)}: keyfiles, SSH keys and passkeys. The backup then opens with the main espvault's passphrase. From then on, changes on either espvault are copied to the other one automatically whenever both are connected.` }))) return
+      message: `Everything on ${short(backupDev)} is replaced with the data of ${short(mainDev)}: keyfiles, SSH keys, passkeys and codes. The backup then opens with the main espvault's passphrase. From then on, changes on either espvault are copied to the other one automatically whenever both are connected.` }))) return
     const ok = await withBusy('start', () => Go.StartMirror(mainId, backupId), 'Mirror set up: the backup now holds the same data')
     if (ok) step = 0
   }
@@ -183,12 +183,13 @@
       {#each [['Main', ms.main], ['Backup', ms.backup]] as [role, b]}
         <Row title={`${role}: ${b.label}`} sub={b.connected ? `${transportLabel(b.transport)} · ${b.unlocked ? 'unlocked' : 'locked'}` : 'Not connected'}>
           {#snippet right()}
-            {#if b.connected && !b.unlocked && ms.state === 'unlock'}<button type="button" class="btn h-7" disabled={isUnlocking(b.id)} onclick={() => (app.pinPrompt = { reason: 'Unlock to sync the passkeys.', deviceId: b.id, label: b.label })}>Unlock</button>{/if}
+            {#if b.connected && !b.unlocked && ms.state === 'unlock'}<button type="button" class="btn h-7" disabled={isUnlocking(b.id)} onclick={() => (app.pinPrompt = { reason: 'Unlock to sync the passkeys and codes.', deviceId: b.id, label: b.label })}>Unlock</button>{/if}
           {/snippet}
         </Row>
       {/each}
     </div>
     {#if ms.state === 'waiting'}<p class="hint px-4 pt-2">{ms.message}</p>{/if}
+    {#if ms.note}<p class="hint px-4 pt-2">{ms.note}</p>{/if}
     {#if outside.length}
       <p class="note note-warn">{outside.map(short).join(', ')} {outside.length === 1 ? 'is' : 'are'} connected but not part of this sync.</p>
       <div class="px-3 pt-2"><button type="button" class="btn btn-wide" disabled={!!busy} onclick={() => (step = 2)}>Sync other espvaults…</button></div>

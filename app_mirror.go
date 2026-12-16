@@ -11,6 +11,7 @@ import (
 
 	"espcrypt/internal/backup"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/slots"
 )
 
 type MirrorConfig struct {
@@ -25,6 +26,9 @@ type MirrorConfig struct {
 	PasskeysPending bool   `json:"passkeysPending"`
 	PasskeyFrom     string `json:"passkeyFrom"`
 	LastSync        string `json:"lastSync"`
+
+	// Slots: the codes and passwords, which are not in the container.
+	Slots slots.SyncState `json:"slots"`
 
 	// Conflict: an automatic sync would have removed data that only one
 	// board holds; it waits for the user to choose which board to keep.
@@ -55,6 +59,7 @@ type MirrorStatus struct {
 	LastSync string `json:"lastSync"`
 
 	Error string `json:"error"`
+	Note  string `json:"note"`
 }
 
 var mirrorErr struct {
@@ -212,8 +217,9 @@ func (a *App) GetMirrorStatus() MirrorStatus {
 	}
 	var mainErr, backupErr error
 	me, be := a.mirrorEntry(c.Main), a.mirrorEntry(c.Backup)
-	s.Main, _, mainErr = boardStatus(c.Main, me)
-	s.Backup, _, backupErr = boardStatus(c.Backup, be)
+	var mst, bst espcrypt.DeviceStatus
+	s.Main, mst, mainErr = boardStatus(c.Main, me)
+	s.Backup, bst, backupErr = boardStatus(c.Backup, be)
 	switch {
 	case mainErr != nil || backupErr != nil:
 		s.State = "waiting"
@@ -231,16 +237,21 @@ func (a *App) GetMirrorStatus() MirrorStatus {
 		s.State, s.Message = "conflict", "Both ESP32s changed since the last sync. Choose which one to keep."
 	case containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash) != "":
 		s.State, s.Message = "sync", "Syncing…"
-	case s.Main.Passkey && s.Backup.Passkey && (c.PasskeysPending || s.Main.PasskeyRev != s.Backup.PasskeyRev) &&
-		!(s.Main.Unlocked && s.Backup.Unlocked):
-		s.State, s.Message = "unlock", "Unlock both ESP32s (same passphrase) to sync the passkeys."
+	case !(s.Main.Unlocked && s.Backup.Unlocked) && (c.Slots.Side(mst, bst) != "" ||
+		s.Main.Passkey && s.Backup.Passkey && (c.PasskeysPending || s.Main.PasskeyRev != s.Backup.PasskeyRev)):
+		s.State, s.Message = "unlock", "Unlock both espvaults to sync the passkeys and codes."
 	case s.Main.Passkey && s.Backup.Passkey && s.Main.PasskeyRev != s.Backup.PasskeyRev &&
 		s.Main.PasskeyRev != c.PasskeyRev && s.Backup.PasskeyRev != c.PasskeyRev && !c.PasskeysPending:
 		s.State, s.Message = "conflict", "The passkeys changed on both ESP32s since the last sync. Choose which one to keep."
+	case c.Slots.Side(mst, bst) != "":
+		s.State, s.Message = "sync", "Syncing the codes…"
 	default:
 		s.State, s.Message = "sync", "In sync"
+		if mst.TOTP && bst.TOTP && !slots.Counted(mst, bst) {
+			s.Note = "Update the firmware of both espvaults to 0.1.50 or newer: then changed codes sync by themselves. Until then, use Sync now."
+		}
 	}
-	if s.Error != "" && s.State != "waiting" && s.Message != "In sync" {
+	if s.Error != "" && s.State != "waiting" {
 		s.State, s.Message = "error", "Sync failed: "+s.Error
 	}
 	return s
@@ -323,7 +334,8 @@ func (a *App) mirrorTick(fresh bool) {
 	ms, err1 := ask(m)
 	bs, err2 := ask(b)
 	if !fresh && err1 == nil && err2 == nil && (containerSide(c, ms.Rev, bs.Rev, ms.ContainerHash, bs.ContainerHash) != "" ||
-		ms.Passkey && bs.Passkey && ms.Unlocked && bs.Unlocked && (c.PasskeysPending || ms.PasskeyRev != bs.PasskeyRev)) {
+		ms.Unlocked && bs.Unlocked && (c.Slots.Side(ms, bs) != "" ||
+			ms.Passkey && bs.Passkey && (c.PasskeysPending || ms.PasskeyRev != bs.PasskeyRev))) {
 		// Never copy on an old answer.
 		ms, err1 = m.Device.Status()
 		bs, err2 = b.Device.Status()
@@ -411,6 +423,30 @@ func (a *App) mirrorTick(fresh bool) {
 			}
 		}
 	}
+	slotSide := c.Slots.Side(ms, bs)
+	if fresh && slotSide == "" && ms.TOTP && bs.TOTP && !slots.Counted(ms, bs) {
+		slotSide = "both" // older firmware does not tell: compare them
+	}
+	if slotSide != "" && c.Conflict == "" && failed == nil && ms.Unlocked && bs.Unlocked && ms.ContainerHash == bs.ContainerHash {
+		next, done, err := slots.Sync(slots.SyncBoard{Name: m.Info.Label, Dev: m.Device}, slots.SyncBoard{Name: b.Info.Label, Dev: b.Device},
+			c.Slots, slotSide, backup.SafetyDir(configDir()))
+		var conflict slots.ConflictError
+		switch {
+		case errors.As(err, &conflict):
+			c.Conflict = conflict.Text
+			a.logf("warn", "[Mirror] Not syncing: %s", c.Conflict)
+			changed = true
+		case err != nil:
+			failed = err
+		default:
+			changed = changed || next != c.Slots
+			c.Slots = next
+			if done != "" {
+				a.logf("info", "[Mirror] %s", done)
+				c.LastSync = time.Now().Format("2006-01-02 15:04:05")
+			}
+		}
+	}
 	if changed {
 		a.setMirrorConfig(c)
 		runtime.EventsEmit(a.ctx, "devices:changed", nil)
@@ -452,7 +488,7 @@ func (a *App) StartMirror(mainID, backupID string) error {
 		hash = st.ContainerHash
 	}
 	c := MirrorConfig{Main: mainID, Backup: backupID, Rev: rev, Hash: hash, PasskeysPending: ms.Passkey && bs.Passkey,
-		PasskeyFrom: "main", LastSync: time.Now().Format("2006-01-02 15:04:05")}
+		PasskeyFrom: "main", Slots: slots.SyncState{Pending: "main"}, LastSync: time.Now().Format("2006-01-02 15:04:05")}
 	a.setMirrorConfig(c)
 	a.logf("info", "[Mirror] %s now mirrors %s", b.Info.Label, m.Info.Label)
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
@@ -475,6 +511,7 @@ func (a *App) SwapMirror() {
 	default:
 		c.PasskeyFrom = "backup"
 	}
+	c.Slots = c.Slots.Swapped()
 	a.setMirrorConfig(c)
 }
 
@@ -518,6 +555,7 @@ func (a *App) ResolveMirrorConflict(keep string) error {
 
 		c.PasskeysPending, c.PasskeyFrom = true, keep
 	}
+	c.Slots = slots.SyncState{Pending: keep}
 	c.LastSync = time.Now().Format("2006-01-02 15:04:05")
 	c.Conflict = ""
 	a.setMirrorConfig(c)

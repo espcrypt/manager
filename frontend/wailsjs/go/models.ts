@@ -423,6 +423,7 @@ export namespace main {
 	    passkeysPending: boolean;
 	    passkeyFrom: string;
 	    lastSync: string;
+	    slots: slots.SyncState;
 	    conflict?: string;
 	
 	    static createFrom(source: any = {}) {
@@ -439,8 +440,27 @@ export namespace main {
 	        this.passkeysPending = source["passkeysPending"];
 	        this.passkeyFrom = source["passkeyFrom"];
 	        this.lastSync = source["lastSync"];
+	        this.slots = this.convertValues(source["slots"], slots.SyncState);
 	        this.conflict = source["conflict"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class MirrorStatus {
 	    configured: boolean;
@@ -450,6 +470,7 @@ export namespace main {
 	    message: string;
 	    lastSync: string;
 	    error: string;
+	    note: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new MirrorStatus(source);
@@ -464,6 +485,7 @@ export namespace main {
 	        this.message = source["message"];
 	        this.lastSync = source["lastSync"];
 	        this.error = source["error"];
+	        this.note = source["note"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1091,6 +1113,31 @@ export namespace passkey {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace slots {
+	
+	export class SyncState {
+	    pending?: string;
+	    synced?: boolean;
+	    counts?: boolean;
+	    main?: number;
+	    backup?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SyncState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pending = source["pending"];
+	        this.synced = source["synced"];
+	        this.counts = source["counts"];
+	        this.main = source["main"];
+	        this.backup = source["backup"];
+	    }
 	}
 
 }

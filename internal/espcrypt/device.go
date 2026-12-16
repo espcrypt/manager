@@ -141,6 +141,8 @@ type DeviceStatus struct {
 
 	Rev        uint32 `json:"rev"`
 	PasskeyRev uint32 `json:"passkeyRev"`
+	// SlotRev counts changes to the codes and passwords (0.1.50+; else nil).
+	SlotRev *uint32 `json:"slotRev,omitempty"`
 
 	ContainerHash string `json:"containerHash"`
 

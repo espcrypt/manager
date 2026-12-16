@@ -12,6 +12,7 @@ import (
 
 	espbackup "espcrypt/internal/backup"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/slots"
 	"espcrypt/internal/vault"
 )
 
@@ -24,6 +25,8 @@ type mirrorCfg struct {
 	PasskeysPending bool   `json:"passkeysPending"`
 	PasskeyFrom     string `json:"passkeyFrom"`
 	LastSync        string `json:"lastSync"`
+	// Slots: the codes and passwords, which are not in the container.
+	Slots slots.SyncState `json:"slots"`
 	// Conflict: set by the app or here when a sync would remove data only
 	// one board holds; it waits for a choice in the app.
 	Conflict string `json:"conflict,omitempty"`
@@ -73,6 +76,7 @@ func (c mirrorCfg) swapped() mirrorCfg {
 			c.PasskeyFrom = "backup"
 		}
 	}
+	c.Slots = c.Slots.Swapped()
 	return c
 }
 
@@ -160,9 +164,18 @@ func (s *mirrorState) summary() string {
 	}
 	switch s.passkeySide() {
 	case "":
-		return "In sync."
+		switch s.slotSide() {
+		case "":
+			if m, b := s.main.st, s.backup.st; m.TOTP && b.TOTP && !slots.Counted(m, b) {
+				return "In sync. Codes changed later sync with `espcrypt sync`; with firmware 0.1.50 on both boards they sync by themselves."
+			}
+			return "In sync."
+		case "locked":
+			return "Unlock both boards (same passphrase) to sync the codes."
+		}
+		return "Out of sync: the codes changed."
 	case "locked":
-		return "Unlock both boards (same passphrase) to sync the passkeys."
+		return "Unlock both boards (same passphrase) to sync the passkeys and codes."
 	case "both":
 		return "The passkeys changed on both boards since the last sync: choose which one to keep."
 	}
@@ -199,6 +212,16 @@ func (s *mirrorState) passkeySide() string {
 		return "backup"
 	}
 	return "both"
+}
+
+// slotSide is passkeySide for the codes and passwords; "both" is compared and
+// joined by the sync.
+func (s *mirrorState) slotSide() string {
+	side := s.cfg.Slots.Side(s.main.st, s.backup.st)
+	if side != "" && (!s.main.st.Unlocked || !s.backup.st.Unlocked) {
+		return "locked"
+	}
+	return side
 }
 
 func (s *mirrorState) direction() (src, dst *mirrorSide) {
@@ -295,8 +318,55 @@ func (s *mirrorState) copy(src, dst *mirrorSide) (string, error) {
 	return fmt.Sprintf("Copied %s -> %s over %s in %.1f s.", src.name, dst.name, dst.via, time.Since(start).Seconds()), nil
 }
 
-// withPasskeys copies newer passkeys and adds to msg what came of it.
+// withPasskeys copies newer passkeys and codes and adds to msg what came of it.
 func (s *mirrorState) withPasskeys(msg string) (string, error) {
+	msg, err := s.copyPasskeys(msg)
+	if err != nil {
+		return "", err
+	}
+	side := s.slotSide()
+	if side == "" && s.main.st.TOTP && s.backup.st.TOTP && s.main.st.Unlocked && s.backup.st.Unlocked && !slots.Counted(s.main.st, s.backup.st) {
+		side = "both" // older firmware does not tell: compare them
+	}
+	if side == "" {
+		return msg, nil
+	}
+	if side == "locked" {
+		if strings.Contains(msg, "Unlock both") {
+			return msg, nil
+		}
+		return strings.TrimPrefix(msg+" ", "In sync. ") + "Unlock both boards (same passphrase) to sync the codes.", nil
+	}
+	next, done, err := slots.Sync(slots.SyncBoard{Name: s.main.name, Dev: s.main.dev}, slots.SyncBoard{Name: s.backup.name, Dev: s.backup.dev},
+		s.cfg.Slots, side, espbackup.SafetyDir(vault.ConfigDir()))
+	var conflict slots.ConflictError
+	if errors.As(err, &conflict) {
+		s.cfg.Conflict = conflict.Text
+		_ = saveMirror(s.cfg)
+		return "", fmt.Errorf("%s (%w)", s.conflictText(), errKeep)
+	}
+	if err != nil {
+		return "", err
+	}
+	if done != "" {
+		s.cfg.LastSync = time.Now().Format("2006-01-02 15:04:05")
+		msg = strings.TrimPrefix(msg+" ", "In sync. ") + done + "."
+	}
+	if next != s.cfg.Slots || done != "" {
+		s.cfg.Slots = next
+		if err := saveMirror(s.cfg); err != nil {
+			return "", err
+		}
+	}
+	for _, x := range []*mirrorSide{s.main, s.backup} {
+		if st, err := x.dev.Status(); err == nil {
+			x.st = st
+		}
+	}
+	return msg, nil
+}
+
+func (s *mirrorState) copyPasskeys(msg string) (string, error) {
 	src, dst := s.main, s.backup
 	switch s.passkeySide() {
 	case "":
@@ -340,12 +410,12 @@ func mirrorCmd(sync bool, bs []*board) error {
 		switch {
 		case s.conflict() || s.passkeySide() == "both":
 			fmt.Println("Run `espcrypt mirror keep main` or `espcrypt mirror keep backup`.")
-		case s.side != "" || s.passkeySide() != "":
+		case s.side != "" || s.passkeySide() != "" || s.slotSide() != "":
 			fmt.Println("Run `espcrypt sync` to copy it.")
 		}
 		return nil
 	}
-	if s.passkeySide() == "locked" && !s.conflict() {
+	if (s.passkeySide() == "locked" || s.slotSide() == "locked") && !s.conflict() {
 		for _, x := range []*mirrorSide{s.main, s.backup} {
 			b := &board{port: x.via, dev: x.dev, st: x.st}
 			if err := ensureUnlocked(b); err != nil {
@@ -380,6 +450,7 @@ func (s *mirrorState) keep(ctx context.Context, vm *vault.Manager, side string) 
 	if s.main.st.Passkey && s.backup.st.Passkey {
 		s.cfg.PasskeysPending, s.cfg.PasskeyFrom = true, side
 	}
+	s.cfg.Slots = slots.SyncState{Pending: side}
 	msg, err := s.copy(src, dst)
 	if err != nil {
 		return "", err
@@ -445,7 +516,7 @@ func startMirror(ctx context.Context, vm *vault.Manager, main, backup *board) (s
 		hash, bs = st.ContainerHash, st
 	}
 	c := mirrorCfg{Main: boardKey(ms), Backup: boardKey(bs), Rev: rev, Hash: hash, PasskeysPending: ms.Passkey && bs.Passkey,
-		PasskeyFrom: "main", LastSync: time.Now().Format("2006-01-02 15:04:05")}
+		PasskeyFrom: "main", Slots: slots.SyncState{Pending: "main"}, LastSync: time.Now().Format("2006-01-02 15:04:05")}
 	if err := saveMirror(c); err != nil {
 		return "", err
 	}
