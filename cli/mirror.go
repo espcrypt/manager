@@ -62,6 +62,20 @@ func saveMirror(c mirrorCfg) error {
 	return os.WriteFile(settingsPath(), out, 0o600)
 }
 
+// swapped is c with main and backup the other way round. Passkeys that still
+// wait go from the same board as before.
+func (c mirrorCfg) swapped() mirrorCfg {
+	c.Main, c.Backup = c.Backup, c.Main
+	if c.PasskeysPending {
+		if c.PasskeyFrom == "backup" {
+			c.PasskeyFrom = "main"
+		} else {
+			c.PasskeyFrom = "backup"
+		}
+	}
+	return c
+}
+
 func serialOf(id string) string {
 	if i := strings.LastIndex(id, ":"); i >= 0 {
 		return id[i+1:]

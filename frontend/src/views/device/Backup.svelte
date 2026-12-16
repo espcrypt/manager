@@ -18,6 +18,8 @@
   let backupId = $state('')
   let backupTargetId = $state('')
   let others = $derived(app.devices.filter((d) => d.id !== mainId))
+  // Connected, but not one of the two that are kept in sync.
+  let outside = $derived(app.devices.filter((d) => !d.mirrorRole))
   let backupDev = $derived(app.devices.find((d) => d.id === backupId))
   let backupTarget = $derived(app.devices.find((d) => d.id === backupTargetId))
   let mainDev = $derived(app.devices.find((d) => d.id === mainId))
@@ -175,9 +177,9 @@
   <h2 class="head">Second espvault</h2>
   {#if !loaded}
     <Busy text="Reading sync status…" />
-  {:else if ms.configured && (ms.main?.connected || ms.backup?.connected)}
+  {:else if ms.configured && step === 0}
     <div class="group">
-      <Row title={ms.message} sub={ms.lastSync ? `Last sync ${ms.lastSync}` : ''} />
+      <Row title={ms.state === 'waiting' ? 'Waiting for both espvaults' : ms.message} sub={ms.lastSync ? `Last sync ${ms.lastSync}` : ''} />
       {#each [['Main', ms.main], ['Backup', ms.backup]] as [role, b]}
         <Row title={`${role}: ${b.label}`} sub={b.connected ? `${transportLabel(b.transport)} · ${b.unlocked ? 'unlocked' : 'locked'}` : 'Not connected'}>
           {#snippet right()}
@@ -186,6 +188,11 @@
         </Row>
       {/each}
     </div>
+    {#if ms.state === 'waiting'}<p class="hint px-4 pt-2">{ms.message}</p>{/if}
+    {#if outside.length}
+      <p class="note note-warn">{outside.map(short).join(', ')} {outside.length === 1 ? 'is' : 'are'} connected but not part of this sync.</p>
+      <div class="px-3 pt-2"><button type="button" class="btn btn-wide" disabled={!!busy} onclick={() => (step = 2)}>Sync other espvaults…</button></div>
+    {/if}
     {#if ms.state === 'error'}<p class="note note-warn">{ms.error}. The app keeps retrying.</p>{/if}
     {#if ms.state === 'conflict'}
       <p class="note note-warn">Both changed separately. Keep one; the other is overwritten.</p>
@@ -195,20 +202,19 @@
       </div>
     {/if}
     <div class="grid grid-cols-2 gap-1.5 px-3 pt-2">
-      <button type="button" class="btn" disabled={!!busy} onclick={() => withBusy('sync', () => Go.SyncMirrorNow())}>Sync now</button>
+      <button type="button" class="btn" disabled={!!busy || ms.state === 'waiting'} onclick={() => withBusy('sync', () => Go.SyncMirrorNow())}>Sync now</button>
       <button type="button" class="btn" disabled={!!busy} onclick={() => withBusy('swap', () => Go.SwapMirror(), 'Swapped')}>Swap</button>
     </div>
     <div class="px-3 pt-1.5"><button type="button" class="btn btn-quiet btn-wide text-bad" disabled={!!busy} onclick={stop}>Stop syncing</button></div>
-  {:else if ms.configured}
-    <p class="hint px-4">Connect one of the two synced espvaults to see it.</p>
   {:else}
     <div class="space-y-2 px-3">
-      <p class="hint">A second espvault becomes an exact copy and stays in sync.</p>
+      <p class="hint">A second espvault becomes an exact copy and stays in sync.{ms.configured ? ' This replaces the sync you have now; those espvaults keep their data.' : ''}</p>
       {#if step === 0}
         <button type="button" class="btn btn-wide" disabled={!mainId} onclick={() => (step = 2)}>Set up sync</button>
       {:else}
         {#if !others.length}
-          <Busy text="Plug in the second espvault…" />
+          <Busy text="Waiting for the second espvault…" />
+          <p class="hint">Plug it in by USB. Over Wi-Fi it only shows here after you paired it with this computer once, on its Wireless page.</p>
         {:else if !backupDev}
           <select class="input" bind:value={backupId} aria-label="Second espvault"><option value="">Choose it</option>{#each others as d (d.id)}<option value={d.id}>{short(d)}</option>{/each}</select>
         {:else}

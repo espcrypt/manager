@@ -131,14 +131,66 @@ func (a *App) vaultEntry(id string) *vaultDeviceConnection {
 	return a.vaultdevs[id]
 }
 
+// sameBoard: two device IDs ("ESP32-S3:1C2904BD668C") that name one board,
+// whatever the case or the way the chip is written.
+func sameBoard(x, y string) bool {
+	if x == "" || y == "" {
+		return false
+	}
+	if strings.EqualFold(x, y) {
+		return true
+	}
+	if strings.HasPrefix(strings.ToUpper(x), "PORT:") || strings.HasPrefix(strings.ToUpper(y), "PORT:") {
+		return false
+	}
+	k := boardKey(x)
+	return len(k) >= 6 && k == boardKey(y)
+}
+
+// mirrorEntry is the connected board of one side of the mirror, over USB or
+// Wi-Fi.
+func (a *App) mirrorEntry(id string) *vaultDeviceConnection {
+	if e := a.vaultEntry(id); e != nil {
+		return e
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for other, e := range a.vaultdevs {
+		if sameBoard(other, id) {
+			return e
+		}
+	}
+	return nil
+}
+
+func mirrorLabel(id string) string { return strings.Replace(id, ":", " · ", 1) }
+
+// mirrorMissing says what to do about a side that is not connected.
+func (a *App) mirrorMissing(b MirrorBoard, e *vaultDeviceConnection) string {
+	if e != nil {
+		return b.Label + " is connected but does not answer."
+	}
+	serial := b.ID
+	if i := strings.LastIndex(serial, ":"); i >= 0 {
+		serial = serial[i+1:]
+	}
+	if _, paired := a.pairing(serial); !paired {
+		return b.Label + " is not connected. Plug it in by USB; to sync over Wi-Fi, first pair it with this computer on its Wireless page."
+	}
+	if !a.GetSettings().AutoConnect {
+		return b.Label + " is not connected, and connecting by itself is off in the settings."
+	}
+	return b.Label + " is not found on USB or Wi-Fi."
+}
+
 func boardStatus(id string, e *vaultDeviceConnection) (MirrorBoard, espcrypt.DeviceStatus, error) {
-	b := MirrorBoard{ID: id, Label: id}
+	b := MirrorBoard{ID: id, Label: mirrorLabel(id)}
 	if e == nil {
 		return b, espcrypt.DeviceStatus{}, errors.New("not connected")
 	}
 	b.Label = e.Info.Label
 	b.Transport = transportOf(e.Info.Port)
-	st, err := e.Device.CachedStatus(5 * time.Second)
+	st, err := e.Device.CachedStatus(statusFreshness(e, 5*time.Second))
 	if err != nil {
 		return b, st, err
 	}
@@ -159,16 +211,20 @@ func (a *App) GetMirrorStatus() MirrorStatus {
 		return s
 	}
 	var mainErr, backupErr error
-	s.Main, _, mainErr = boardStatus(c.Main, a.vaultEntry(c.Main))
-	s.Backup, _, backupErr = boardStatus(c.Backup, a.vaultEntry(c.Backup))
+	me, be := a.mirrorEntry(c.Main), a.mirrorEntry(c.Backup)
+	s.Main, _, mainErr = boardStatus(c.Main, me)
+	s.Backup, _, backupErr = boardStatus(c.Backup, be)
 	switch {
 	case mainErr != nil || backupErr != nil:
 		s.State = "waiting"
-		missing := "the backup ESP32"
+		var missing []string
 		if mainErr != nil {
-			missing = "the main ESP32"
+			missing = append(missing, a.mirrorMissing(s.Main, me))
 		}
-		s.Message = "Connect " + missing + " by USB or Wi-Fi. Mirror sync runs while both boards are reachable."
+		if backupErr != nil {
+			missing = append(missing, a.mirrorMissing(s.Backup, be))
+		}
+		s.Message = strings.Join(missing, " ")
 	case c.Conflict != "":
 		s.State, s.Message = "conflict", c.Conflict+" Choose which one to keep; the other is saved as a backup on this computer first."
 	case containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash) == "both":
@@ -239,7 +295,10 @@ func (a *App) copyPasskeys(src, dst *vaultDeviceConnection) (uint32, error) {
 	return rev, nil
 }
 
-func (a *App) mirrorTick() {
+// mirrorTick syncs the two boards when one changed. fresh asks both for their
+// status now; otherwise the status the app already has is enough to see that
+// nothing changed, which keeps the Wi-Fi link free for other commands.
+func (a *App) mirrorTick(fresh bool) {
 	if !mirrorMu.TryLock() {
 		return
 	}
@@ -251,12 +310,24 @@ func (a *App) mirrorTick() {
 	if c.Main == "" || c.Backup == "" {
 		return
 	}
-	m, b := a.vaultEntry(c.Main), a.vaultEntry(c.Backup)
+	m, b := a.mirrorEntry(c.Main), a.mirrorEntry(c.Backup)
 	if m == nil || b == nil {
 		return
 	}
-	ms, err1 := m.Device.Status()
-	bs, err2 := b.Device.Status()
+	ask := func(e *vaultDeviceConnection) (espcrypt.DeviceStatus, error) {
+		if fresh {
+			return e.Device.Status()
+		}
+		return e.Device.CachedStatus(statusFreshness(e, time.Second))
+	}
+	ms, err1 := ask(m)
+	bs, err2 := ask(b)
+	if !fresh && err1 == nil && err2 == nil && (containerSide(c, ms.Rev, bs.Rev, ms.ContainerHash, bs.ContainerHash) != "" ||
+		ms.Passkey && bs.Passkey && ms.Unlocked && bs.Unlocked && (c.PasskeysPending || ms.PasskeyRev != bs.PasskeyRev)) {
+		// Never copy on an old answer.
+		ms, err1 = m.Device.Status()
+		bs, err2 = b.Device.Status()
+	}
 	if err1 != nil {
 		a.setMirrorError(fmt.Errorf("%s does not answer: %w", m.Info.Label, err1))
 		return
@@ -265,6 +336,12 @@ func (a *App) mirrorTick() {
 		a.setMirrorError(fmt.Errorf("%s does not answer: %w", b.Info.Label, err2))
 		return
 	}
+	if ms.Busy || bs.Busy {
+		return
+	}
+	// Both answer: an error from before is over, unless this round fails too.
+	var failed error
+	defer func() { a.setMirrorError(failed) }()
 	changed := false
 
 	side := containerSide(c, ms.Rev, bs.Rev, ms.ContainerHash, bs.ContainerHash)
@@ -284,7 +361,6 @@ func (a *App) mirrorTick() {
 			src, dst = b, m
 		}
 		if src == nil {
-			a.setMirrorError(nil)
 			return
 		}
 		// Never remove on its own what only the other board holds: a keyfile
@@ -298,10 +374,9 @@ func (a *App) mirrorTick() {
 		}
 		rev, err := a.copyContainer(src, dst, false)
 		if err != nil {
-			a.setMirrorError(err)
+			failed = err
 			return
 		}
-		a.setMirrorError(nil)
 		c.Rev = rev
 		c.LastSync = time.Now().Format("2006-01-02 15:04:05")
 		changed = true
@@ -328,7 +403,7 @@ func (a *App) mirrorTick() {
 		if src != nil {
 			rev, err := a.copyPasskeys(src, dst)
 			if err != nil {
-				a.setMirrorError(err)
+				failed = err
 			} else {
 				c.PasskeyRev, c.PasskeysPending = rev, false
 				c.LastSync = time.Now().Format("2006-01-02 15:04:05")
@@ -392,11 +467,19 @@ func (a *App) StopMirror() {
 func (a *App) SwapMirror() {
 	c := a.mirrorConfig()
 	c.Main, c.Backup = c.Backup, c.Main
+	// Passkeys that still wait go from the same board as before the swap.
+	switch {
+	case !c.PasskeysPending:
+	case c.PasskeyFrom == "backup":
+		c.PasskeyFrom = "main"
+	default:
+		c.PasskeyFrom = "backup"
+	}
 	a.setMirrorConfig(c)
 }
 
 func (a *App) SyncMirrorNow() MirrorStatus {
-	a.mirrorTick()
+	a.mirrorTick(true)
 	return a.GetMirrorStatus()
 }
 
@@ -404,7 +487,7 @@ func (a *App) ResolveMirrorConflict(keep string) error {
 	mirrorMu.Lock()
 	defer mirrorMu.Unlock()
 	c := a.mirrorConfig()
-	m, b := a.vaultEntry(c.Main), a.vaultEntry(c.Backup)
+	m, b := a.mirrorEntry(c.Main), a.mirrorEntry(c.Backup)
 	if m == nil || b == nil {
 		return errors.New("connect both espvaults first")
 	}

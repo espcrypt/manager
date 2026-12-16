@@ -34,7 +34,7 @@ func (a *App) autoConnectLoop() {
 		}
 		if a.romBusy.Load() == 0 {
 			a.restorePendingPasskeys()
-			a.mirrorTick()
+			a.mirrorTick(false)
 		}
 		time.Sleep(autoConnectInterval)
 	}

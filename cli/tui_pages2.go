@@ -986,9 +986,7 @@ func (m *model) mirrorRows() []row {
 				return nil
 			}
 			return m.start("Saving…", task(func(context.Context) (string, error) {
-				c := currentMirror()
-				c.Main, c.Backup = c.Backup, c.Main
-				return "Main and backup swapped", saveMirror(c)
+				return "Main and backup swapped", saveMirror(currentMirror().swapped())
 			}))
 		}},
 		row{label: "Stop the mirror", detail: "both boards keep their data", enter: func(m *model) tea.Cmd {

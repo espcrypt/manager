@@ -391,7 +391,7 @@ func mirrorCmds(a []string, bs []*board) error {
 			return errAppRunning
 		}
 		msg := "Main and backup swapped"
-		c.Main, c.Backup = c.Backup, c.Main
+		c = c.swapped()
 		if cmd == "stop" {
 			c, msg = mirrorCfg{}, "Mirror stopped; both boards keep their data"
 		}
