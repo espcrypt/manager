@@ -746,7 +746,16 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 	return vv, nil
 }
 
-func (m *Manager) Lock(ctx context.Context, id string) error {
+// ErrInUse: something still has files of the vault open.
+var ErrInUse = errors.New("something still uses it")
+
+func (m *Manager) Lock(ctx context.Context, id string) error { return m.lock(ctx, id, false) }
+
+// ForceLock closes a vault although something still has it open. What a
+// program has not saved yet is lost, so only on the user's word.
+func (m *Manager) ForceLock(ctx context.Context, id string) error { return m.lock(ctx, id, true) }
+
+func (m *Manager) lock(ctx context.Context, id string, force bool) error {
 	vv, err := m.Get(id)
 	if err != nil {
 		return err
@@ -757,13 +766,16 @@ func (m *Manager) Lock(ctx context.Context, id string) error {
 	target := vv.MountPoint
 
 	info := veracrypt.Detect()
-	_, err = veracrypt.Dismount(ctx, info, target, false)
+	_, err = veracrypt.Dismount(ctx, info, target, force)
 	for attempt := 0; err != nil && attempt < 3; attempt++ {
 		time.Sleep(time.Second)
-		_, err = veracrypt.Dismount(ctx, info, target, false)
+		_, err = veracrypt.Dismount(ctx, info, target, force)
 	}
 	if err != nil {
-		return fmt.Errorf("could not lock %s (close open files and try again): %w", vv.Name, err)
+		if info.Installed && !force {
+			return fmt.Errorf("could not lock %s: %w (close open files and try again)", vv.Name, ErrInUse)
+		}
+		return fmt.Errorf("could not lock %s: %w", vv.Name, err)
 	}
 	if runtime.GOOS != "windows" && strings.HasPrefix(target, mountRoot()) {
 		_ = os.Remove(target)

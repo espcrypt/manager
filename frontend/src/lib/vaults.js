@@ -14,7 +14,17 @@ export async function unlockVault(v) {
   await during(v.id, () => withVaultPIN(() => Go.UnlockVault(v.id, password), `${v.name} is open`, `Unlock your espvault to open ${v.name}.`).catch(() => {}))
 }
 
-export const lockVault = (v) => during(v.id, () => run(() => Go.LockVault(v.id), `${v.name} is locked`))
+export async function lockVault(v) {
+  let inUse = false
+  await during(v.id, () => run(() => Go.LockVault(v.id).catch((e) => {
+    inUse = String(e?.message ?? e).startsWith('VAULT_IN_USE')
+    throw inUse ? 'cancelled' : e
+  }), `${v.name} is locked`))
+  if (!inUse) return
+  if (!(await ask({ title: `${v.name} is still in use`, danger: true, confirmText: 'Lock anyway',
+    message: 'A program or a background service of your computer has it open. Save and close the files in this vault first; changes that are not saved yet are lost when you lock it anyway.' }))) return
+  await during(v.id, () => run(() => Go.ForceLockVault(v.id), `${v.name} is locked`))
+}
 
 export async function lockAllVaults() {
   await run(() => Go.LockAllVaults(), 'All vaults locked')

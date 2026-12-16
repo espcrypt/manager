@@ -82,7 +82,7 @@ func (a *App) trayVault(id string) {
 	}
 	switch {
 	case v.Mounted:
-		if err := a.LockVault(id); err != nil {
+		if err := a.vm.Lock(a.ctxOrBg(), id); err != nil {
 			a.logf("error", "Could not lock %s: %v", v.Name, err)
 			a.notifyForce("Could not lock "+v.Name, err.Error(), "vaults")
 		}

@@ -65,6 +65,8 @@ export function ExportDataObject(arg1:number,arg2:string):Promise<string>;
 
 export function FlashFirmware(arg1:main.FlashRequest):Promise<void>;
 
+export function ForceLockVault(arg1:string):Promise<void>;
+
 export function ForgetVault(arg1:string):Promise<void>;
 
 export function GenerateSSHKey(arg1:string):Promise<main.SSHKeyView>;

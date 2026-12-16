@@ -55,7 +55,7 @@ Vaults
   vaults                          list the vaults known to the app
   open <vault|file.hc32>          unlock the board if needed and mount a vault
                                   (a file: --password if it has one, --keyfile <id>)
-  close <vault>|--all             dismount
+  close <vault>|--all             dismount (close <vault> --force: even when in use)
   vault new <name>                --size 1GB --password --path --encryption --hash
                                   --filesystem --pim --full
   vault rename|remove|password|show <vault>
@@ -412,7 +412,7 @@ func findVault(m *vault.Manager, name string) (vault.View, error) {
 func closeCmd(a []string, bs []*board) error {
 	name := arg(a, 0)
 	if name == "" {
-		return errors.New("usage: espcrypt close <vault>|--all")
+		return errors.New("usage: espcrypt close <vault> [--force] | --all")
 	}
 	m, ctx := manager(bs), context.Background()
 	if name == "--all" {
@@ -426,7 +426,12 @@ func closeCmd(a []string, bs []*board) error {
 	if err != nil {
 		return err
 	}
-	if err := m.Lock(ctx, v.ID); err != nil {
+	if arg(a, 1) == "--force" {
+		err = m.ForceLock(ctx, v.ID)
+	} else if err = m.Lock(ctx, v.ID); errors.Is(err, vault.ErrInUse) {
+		err = fmt.Errorf("%w; `espcrypt close %q --force` closes it anyway, what is not saved is lost", err, v.Name)
+	}
+	if err != nil {
 		return err
 	}
 	fmt.Println(v.Name, "closed")

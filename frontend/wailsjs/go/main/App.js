@@ -118,6 +118,10 @@ export function FlashFirmware(arg1) {
   return window['go']['main']['App']['FlashFirmware'](arg1);
 }
 
+export function ForceLockVault(arg1) {
+  return window['go']['main']['App']['ForceLockVault'](arg1);
+}
+
 export function ForgetVault(arg1) {
   return window['go']['main']['App']['ForgetVault'](arg1);
 }

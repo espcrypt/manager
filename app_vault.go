@@ -61,7 +61,15 @@ func (a *App) UnlockVault(id, password string) (vault.View, error) {
 	return v, err
 }
 
-func (a *App) LockVault(id string) error { return a.vm.Lock(a.ctxOrBg(), id) }
+func (a *App) LockVault(id string) error {
+	err := a.vm.Lock(a.ctxOrBg(), id)
+	if errors.Is(err, vault.ErrInUse) {
+		return fmt.Errorf("VAULT_IN_USE: %w", err)
+	}
+	return err
+}
+
+func (a *App) ForceLockVault(id string) error { return a.vm.ForceLock(a.ctxOrBg(), id) }
 
 func (a *App) LockAllVaults() error {
 	_, err := a.vm.LockAll(a.ctxOrBg())

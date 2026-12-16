@@ -149,7 +149,7 @@ function requireDeviceUnlock(dev, reason = '') {
 }
 
 export function cleanError(msg) {
-  return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '')
+  return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_IN_USE|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '')
 }
 
 export async function withVaultPIN(fn, ok, reason = 'Unlock your espvault to continue.', attempts = 3) {
