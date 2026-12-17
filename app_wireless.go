@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -40,7 +41,7 @@ type WirelessConfig struct {
 }
 
 const (
-	remoteScanInterval = 5 * time.Second
+	remoteScanInterval = 2 * time.Second
 
 	remoteLostAfter  = 20 * time.Second
 	remotePrefixWiFi = "wifi://"
@@ -248,8 +249,9 @@ func (a *App) dropEntry(id string, e *vaultDeviceConnection) {
 		a.activeVaultID = ""
 	}
 	a.mu.Unlock()
-	a.lockVaultsOnRemoval(e.Info)
+	// First, so that nothing still waits on a board that is gone.
 	e.Device.Retire()
+	a.lockVaultsOnRemoval(e.Info)
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	runtime.EventsEmit(a.ctx, "device:changed", false)
 }
@@ -293,6 +295,41 @@ func statusFreshness(e *vaultDeviceConnection, usb time.Duration) time.Duration 
 		return 15 * time.Second
 	}
 	return usb
+}
+
+// linkLoop notices within about 12 seconds that a board on Wi-Fi lost its
+// power or left the network, and closes its vaults.
+func (a *App) linkLoop() {
+	for {
+		select {
+		case <-a.ctxOrBg().Done():
+			return
+		case <-time.After(espcrypt.LinkCheckInterval):
+		}
+		if a.romBusy.Load() != 0 {
+			continue
+		}
+		a.mu.Lock()
+		remote := map[string]*vaultDeviceConnection{}
+		for id, e := range a.vaultdevs {
+			if isRemotePort(e.Info.Port) {
+				remote[id] = e
+			}
+		}
+		a.mu.Unlock()
+		var wg sync.WaitGroup
+		for id, e := range remote {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if e.Device.LinkLost() && a.romBusy.Load() == 0 {
+					a.logf("warn", "[Wireless] %s is gone from the network", e.Info.Label)
+					a.dropEntry(id, e)
+				}
+			}()
+		}
+		wg.Wait()
+	}
 }
 
 func (a *App) remoteLoop() {
@@ -342,7 +379,7 @@ func (a *App) remoteOnce(failures map[string]int) {
 			delete(failures, r.id)
 			continue
 		}
-		if !last.IsZero() && time.Since(last) < remoteLostAfter {
+		if age := time.Since(last); !last.IsZero() && (age < remoteLostAfter || (age < 3*remoteLostAfter && r.e.Device.LinkAlive())) {
 			continue
 		}
 		failures[r.id]++

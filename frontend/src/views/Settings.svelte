@@ -61,7 +61,7 @@
       <Toggle label="Connect automatically" checked={!!settings.autoConnect} onchange={(v) => set('autoConnect', v)} />
       <Toggle label="Stay unlocked" hint="Unlocks by itself after a restart or sleep, without asking" checked={!!settings.stayUnlocked} onchange={(v) => set('stayUnlocked', v)} />
       <Toggle label="Open a vault after unlocking" checked={!!settings.openAfterUnlock} onchange={(v) => set('openAfterUnlock', v)} />
-      <Toggle label="Lock vaults when unplugged" checked={!!settings.lockOnRemove} onchange={(v) => set('lockOnRemove', v)} />
+      <Toggle label="Lock vaults when disconnected" hint="When the espvault is unplugged, or gone from Wi-Fi" checked={!!settings.lockOnRemove} onchange={(v) => set('lockOnRemove', v)} />
     </div>
 
     <h2 class="head">App</h2>

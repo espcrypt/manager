@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -92,12 +93,67 @@ func (s *session) gone(b *board, left []*board) {
 			return
 		}
 	}
-	n, err := s.vm.LockForDevice(context.Background(), serialKey(b.st))
+	n, err := s.vm.LockForLost(context.Background(), serialKey(b.st))
 	switch {
 	case err != nil:
 		s.logf("error", "Could not close the vaults that use %s: %v", b.label(), err)
+		go s.closeWhenFree(b)
 	case n > 0:
 		s.logf("info", "Closed %d vault(s) that need %s", n, b.label())
+	}
+}
+
+// closeWhenFree keeps trying while a program still has files of the vault open,
+// until it works or the board is back. Never by force: that loses unsaved work.
+func (s *session) closeWhenFree(b *board) {
+	for {
+		time.Sleep(5 * time.Second)
+		if !appSettingBool("lockOnRemove") || s.board(b.st.DeviceID) != nil {
+			return
+		}
+		if n, err := s.vm.LockForLost(context.Background(), serialKey(b.st)); err == nil {
+			if n > 0 {
+				s.logf("info", "Closed %d vault(s) that need %s, now that nothing uses them", n, b.label())
+			}
+			return
+		}
+	}
+}
+
+// watchLinks notices within about 12 seconds that a board on Wi-Fi lost its
+// power or left the network, also while a form is open, and closes its vaults.
+func (s *session) watchLinks() {
+	for {
+		time.Sleep(espcrypt.LinkCheckInterval)
+		var wg sync.WaitGroup
+		for _, b := range s.list() {
+			if !remote(b) {
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if !b.dev.LinkLost() {
+					return
+				}
+				s.logf("warn", "%s is gone from the network", b.label())
+				b.dev.Retire()
+				s.mu.Lock()
+				var left []*board
+				for _, o := range s.boards {
+					if o != b {
+						left = append(left, o)
+					}
+				}
+				s.boards = left
+				s.mu.Unlock()
+				s.gone(b, left)
+				if program != nil {
+					program.Send(remoteFound{})
+				}
+			}()
+		}
+		wg.Wait()
 	}
 }
 

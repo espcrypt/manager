@@ -93,9 +93,38 @@ func (a *App) unlockedMirrorPartner(info VaultDeviceInfo) string {
 }
 
 func (a *App) lockVaultsForDevice(info VaultDeviceInfo) {
-	if n, err := a.vm.LockForDevice(a.ctxOrBg(), info.serialKey()); err != nil {
-		a.logf("error", "Could not lock the vaults that use %s: %v", info.Label, err)
-	} else if n > 0 {
-		a.logf("info", "Locked %d vault(s) that need %s", n, info.Label)
+	n, err := a.vm.LockForLost(a.ctxOrBg(), info.serialKey())
+	if err == nil {
+		if n > 0 {
+			a.logf("info", "Locked %d vault(s) that need %s", n, info.Label)
+			runtime.EventsEmit(a.ctx, "vaults:changed", nil)
+		}
+		return
+	}
+	a.logf("error", "Could not lock the vaults that use %s: %v", info.Label, err)
+	a.notifyForce("A vault is still open", info.Label+" is gone, but a program still uses its vault. It closes as soon as that program lets go.", "vaults")
+	go a.lockWhenFree(info)
+}
+
+// lockWhenFree keeps trying to close the vaults of a board that is gone while
+// a program still has files of them open, until it works or the board is back.
+// Never by force: that loses what the program has not saved.
+func (a *App) lockWhenFree(info VaultDeviceInfo) {
+	for {
+		select {
+		case <-a.ctxOrBg().Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+		if !a.GetSettings().LockOnRemove || a.entryByDeviceID(info.Serial) != nil {
+			return
+		}
+		if n, err := a.vm.LockForLost(a.ctxOrBg(), info.serialKey()); err == nil {
+			if n > 0 {
+				a.logf("info", "Locked %d vault(s) that need %s, now that nothing uses them", n, info.Label)
+				runtime.EventsEmit(a.ctx, "vaults:changed", nil)
+			}
+			return
+		}
 	}
 }

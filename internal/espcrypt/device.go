@@ -38,12 +38,20 @@ type Device struct {
 	// Set when the board is unplugged, so a command still waiting for its
 	// reply (an unlock can wait 95 s) stops at once instead of timing out.
 	gone atomic.Bool
+
+	// live is the session over the air in use now, so Retire can end a command
+	// that waits on it.
+	live  atomic.Pointer[Session]
+	watch linkWatch
 }
 
 // Retire never waits: the command that may be running stops on its own once
 // it sees the board is gone, and the port is closed after it.
 func (d *Device) Retire() {
 	d.gone.Store(true)
+	if s := d.live.Load(); s != nil {
+		go s.Close()
+	}
 	finish := func() {
 		d.retired = true
 		d.closeLocked()
@@ -88,6 +96,7 @@ func (d *Device) Close() {
 func (d *Device) closeLocked() {
 	p, sess := d.p, d.sess
 	d.p, d.sess = nil, nil
+	d.live.Store(nil)
 	if p == nil && sess == nil {
 		return
 	}
@@ -423,6 +432,9 @@ func matchResponse(line []byte, q request, dst any) (bool, error) {
 
 func (d *Device) callRemoteLocked(q request, dst any) error {
 	for attempt := 0; ; attempt++ {
+		if d.gone.Load() {
+			return errors.New("the espvault is no longer connected")
+		}
 		fresh := false
 		if d.sess == nil {
 			s, err := d.Link.Dial()
@@ -430,6 +442,7 @@ func (d *Device) callRemoteLocked(q request, dst any) error {
 				return err
 			}
 			d.sess, fresh = s, true
+			d.live.Store(s)
 		}
 		wire, err := json.Marshal(q)
 		if err != nil {
@@ -464,6 +477,7 @@ func (d *Device) callRemoteLocked(q request, dst any) error {
 				}
 				return fmt.Errorf("reading ESP32 response over %s failed: %w", d.Link.Transport(), err)
 			}
+			d.watch.alive()
 			if len(line) > maxResponse {
 				return errors.New("espcrypt response is too large")
 			}

@@ -22,6 +22,7 @@ func runTUI() error {
 	defer s.close()
 	s.startReach()
 	program = tea.NewProgram(newModel(s), tea.WithAltScreen())
+	go s.watchLinks()
 	_, err := program.Run()
 	return err
 }

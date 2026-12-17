@@ -484,10 +484,25 @@ func (m *Manager) keyfileIDOn(d KeyStore, v Vault) (int, error) {
 }
 
 func (m *Manager) LockForDevice(ctx context.Context, serial string) (int, error) {
+	return m.lockWhere(ctx, func(v Vault) bool { return v.UsesDevice(serial) })
+}
+
+// LockForLost closes the vaults of a board that is gone: its own, and those of
+// its sync partner that were opened with it because the partner is not here.
+func (m *Manager) LockForLost(ctx context.Context, serial string) (int, error) {
+	return m.lockWhere(ctx, func(v Vault) bool {
+		if v.UsesDevice(serial) {
+			return true
+		}
+		return v.DeviceSerial != "" && serial != "" && m.SameData != nil && m.SameData(v.DeviceSerial, serial) && m.ownDevice(v.DeviceSerial) == nil
+	})
+}
+
+func (m *Manager) lockWhere(ctx context.Context, which func(Vault) bool) (int, error) {
 	var errs []string
 	locked := 0
 	for _, vv := range m.List() {
-		if vv.Mounted && vv.UsesDevice(serial) {
+		if vv.Mounted && which(vv.Vault) {
 			locked++
 			if err := m.Lock(ctx, vv.ID); err != nil {
 				errs = append(errs, err.Error())

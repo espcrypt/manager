@@ -27,7 +27,7 @@ var appSettings = func() []appSetting {
 	list := []appSetting{
 		{"stay-unlocked", "stayUnlocked", "Stay unlocked, also after a restart", false, false},
 		{"confirm-sign", "confirmSign", "Ask before every SSH signature", false, false},
-		{"lock-on-remove", "lockOnRemove", "Close vaults on unplugging", true, false},
+		{"lock-on-remove", "lockOnRemove", "Close vaults when a board is unplugged or gone", true, false},
 		{"open-after-unlock", "openAfterUnlock", "Show the folder of an opened vault", true, false},
 		{"agent-autostart", "agentAutostart", "Start the SSH agent with the app", false, false},
 		{"auto-connect", "autoConnect", "Connect boards by itself", true, false},

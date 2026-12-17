@@ -181,6 +181,7 @@ func (a *App) startup(ctx context.Context) {
 	go a.initNotifications()
 	go a.autoConnectLoop()
 	go a.remoteLoop()
+	go a.linkLoop()
 	go a.statusLoop()
 	go a.updateLoop()
 	go a.reportUpdateResult()

@@ -246,9 +246,16 @@ func (s *session) scan() {
 			continue
 		}
 		st, err := b.dev.CachedStatus(20 * time.Second)
+		if b.dev.Gone() {
+			continue // watchLinks closes its vaults
+		}
+		if err != nil && b.dev.LinkAlive() && time.Since(b.dev.LastStatusAt()) < time.Minute {
+			st, err = b.st, nil // still there, only slow to answer
+		}
 		if err != nil {
-			b.dev.Close()
+			b.dev.Retire()
 			s.logf("warn", "Lost %s (%s): %v", b.label(), b.port, err)
+			lost = append(lost, b)
 			continue
 		}
 		b.st = st
@@ -263,6 +270,14 @@ func (s *session) scan() {
 	if due {
 		s.lastRemote, s.forceRemote, s.reaching = time.Now(), false, true
 	}
+	// A board that went away during this scan stays away.
+	there := make([]*board, 0, len(keep))
+	for _, b := range keep {
+		if !b.dev.Gone() {
+			there = append(there, b)
+		}
+	}
+	keep = there
 	s.boards, s.busy = keep, busy
 	for _, b := range lost {
 		delete(s.led, b.st.DeviceID)
@@ -280,7 +295,7 @@ func (s *session) scan() {
 
 // remoteEvery: how often the TUI looks for paired boards that are not
 // connected, over Wi-Fi. The first search starts with the TUI.
-const remoteEvery = 15 * time.Second
+const remoteEvery = 5 * time.Second
 
 // remoteFound tells the TUI that boards were reached over the air.
 type remoteFound struct{}
