@@ -33,6 +33,11 @@ type Status struct {
 	MaxCredentials int    `json:"maxCredentials"`
 	Touch          string `json:"touch"`
 	RGBLed         bool   `json:"rgbLed"`
+	// Rename, Usage, Extensions: firmware 0.1.58+ (rename passkeys, usage
+	// log, FIDO2 extensions such as hmac-secret).
+	Rename     bool     `json:"rename"`
+	Usage      bool     `json:"usage"`
+	Extensions []string `json:"extensions"`
 
 	CredentialBytes int     `json:"credentialBytes"`
 	Storage         Storage `json:"storage"`
@@ -54,6 +59,13 @@ type Credential struct {
 	UserName    string `json:"userName"`
 	DisplayName string `json:"displayName"`
 	Created     int    `json:"created"`
+	// Protect is the credProtect level: 1 none, 2 not found without the PIN
+	// unless the site names it, 3 only with the PIN (firmware 0.1.58+).
+	Protect int `json:"protect"`
+	// Usage log (firmware 0.1.58+).
+	Uses     int    `json:"uses"`
+	LastUsed int64  `json:"lastUsed"`
+	LastVia  string `json:"lastVia"`
 }
 
 type request struct {
@@ -165,6 +177,11 @@ func (d *Device) List() ([]Credential, error) {
 		out.Credentials = []Credential{}
 	}
 	return out.Credentials, nil
+}
+
+// Rename changes the name shown for a passkey (firmware 0.1.58+).
+func (d *Device) Rename(id, name string) error {
+	return d.call(request{Command: "passkey_rename", Data: id, Label: name}, 5*time.Second, nil)
 }
 
 func (d *Device) Delete(id string) error {

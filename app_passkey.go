@@ -91,6 +91,22 @@ func (a *App) ListPasskeys(port string) ([]passkey.Credential, error) {
 	return d.List()
 }
 
+func (a *App) RenamePasskey(port, id, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 64 {
+		return errors.New("give the passkey a name (at most 64 characters)")
+	}
+	d, err := a.passkeyDevice(port)
+	if err != nil {
+		return err
+	}
+	if err := d.Rename(id, name); err != nil {
+		return err
+	}
+	a.logf("info", "[Passkey] Passkey renamed to %q on %s", name, port)
+	return nil
+}
+
 func (a *App) DeletePasskey(port, id string) error {
 	d, err := a.passkeyDevice(port)
 	if err != nil {

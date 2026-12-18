@@ -22,12 +22,14 @@ type SSHKey struct {
 	ID     int
 	Label  string
 	Public *ecdsa.PublicKey
+	Usage  Usage
 }
 
 type sshKeyWire struct {
 	ID    int    `json:"id"`
 	Label string `json:"label"`
 	Pub   string `json:"pub"`
+	Usage
 }
 
 func parsePublic(b64 string) (*ecdsa.PublicKey, error) {
@@ -55,7 +57,7 @@ func (d *Device) ListSSHKeys() ([]SSHKey, error) {
 		if err != nil {
 			return nil, err
 		}
-		keys = append(keys, SSHKey{ID: k.ID, Label: k.Label, Public: pub})
+		keys = append(keys, SSHKey{ID: k.ID, Label: k.Label, Public: pub, Usage: k.Usage})
 	}
 	return keys, nil
 }

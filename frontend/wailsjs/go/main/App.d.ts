@@ -193,6 +193,10 @@ export function PGPPublicKey(arg1:number):Promise<pgpkey.Key>;
 
 export function PairWireless(arg1:string):Promise<void>;
 
+export function PamRegister():Promise<number>;
+
+export function PamStatus():Promise<main.PamView>;
+
 export function PickFirmwareFile():Promise<string>;
 
 export function PickRSAKeyFile():Promise<main.RSAKeyFile>;
@@ -210,6 +214,8 @@ export function RSAKeySizes():Promise<Array<number>>;
 export function RemoveCertificate(arg1:number):Promise<void>;
 
 export function RenameDataObject(arg1:number,arg2:string):Promise<void>;
+
+export function RenamePasskey(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function RenameRSAKey(arg1:number,arg2:string):Promise<void>;
 

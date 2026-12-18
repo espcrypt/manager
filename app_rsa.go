@@ -35,7 +35,8 @@ type RSAKeyView struct {
 	PEM         string `json:"pem"`
 	OpenSSH     string `json:"openssh"`
 	// Cert: the attached certificate, if any.
-	Cert *CertView `json:"cert"`
+	Cert  *CertView      `json:"cert"`
+	Usage espcrypt.Usage `json:"usage"`
 }
 
 // RSAKeyFile is a key file picked for import, before it is stored.
@@ -64,7 +65,7 @@ func setPendingRSA(data []byte, name string) {
 
 func rsaView(k espcrypt.RSAKey) RSAKeyView {
 	return RSAKeyView{
-		ID: k.ID, Label: k.Label, Alg: k.Alg, AlgName: k.AlgName(), Bits: k.Bits, Private: k.Private, Origin: k.Origin,
+		ID: k.ID, Label: k.Label, Alg: k.Alg, AlgName: k.AlgName(), Bits: k.Bits, Private: k.Private, Origin: k.Origin, Usage: k.Usage,
 		Cert:        certView(k.Certificate()),
 		Fingerprint: espcrypt.RSAFingerprint(k.Public),
 		PEM:         espcrypt.RSAPublicPEM(k.Public),

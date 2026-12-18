@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
-  import { EventsOn } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, boardState, fmtBytes, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
+  import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
+  import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
   import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile } from '../lib/vaults.js'
   import * as actions from '../lib/actions.js'
@@ -45,6 +45,7 @@
   }, { stamp: contentStamp, ready: () => reachable && wants('passkeys') })
 
   $effect(() => { slots.data; fetched = Date.now() })
+  const withUsage = (text, u) => [text, fmtUsage(u)].filter(Boolean).join(' · ')
   $effect(() => { query; tab; index = query ? 0 : -1 })
   $effect(() => { tab; query = '' })
   $effect(() => {
@@ -72,9 +73,11 @@
 
   function vaultRow(v) {
     const id = 'v' + v.id
+    const keyfile = (files.data ?? []).find((o) => o.fid === v.keyfileFid)
+    const opened = app.status.usage && keyfile?.usage?.lastUsed ? ` · opened ${fmtAgo(keyfile.usage.lastUsed)}` : ''
     return {
       id, icon: v.mounted ? 'unlock' : 'disk', title: v.name, busy: app.busy[v.id],
-      sub: app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}`,
+      sub: app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
       tone: !v.exists ? 'text-warn' : v.mounted ? 'text-ok' : '',
       button: v.mounted ? { label: 'Lock', run: () => lockVault(v) } : { label: 'Unlock', run: () => unlockVault(v), primary: true, disabled: !v.exists || !app.status.connected || isUnlocking() },
       press: v.mounted ? () => Go.OpenPath(v.mountPoint) : v.exists && app.status.connected ? () => unlockVault(v) : null,
@@ -102,7 +105,7 @@
     const id = 'k' + k.id
     const press = () => copy(id, () => Go.CopyStaticKey(k.id))
     return {
-      id, icon: 'code', title: k.label, sub: `${k.size} characters`, value: k.value, press, copyable: true,
+      id, icon: 'code', title: k.label, sub: withUsage(`${k.size} characters`, k.usage), value: k.value, press, copyable: true,
       menu: [{ icon: 'copy', label: 'Copy', run: press }, { icon: 'edit', label: 'Rename', run: () => actions.renameObject(k, 'Rename key') }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeKey(k) }],
     }
   }
@@ -110,7 +113,7 @@
     const id = 'h' + k.deviceId + k.id
     const press = () => copy(id, () => Go.CopyText(k.authorized))
     return {
-      id, icon: 'terminal', title: k.label, sub: k.fingerprint, press, copyable: true,
+      id, icon: 'terminal', title: k.label, sub: withUsage(k.fingerprint, k.usage), press, copyable: true,
       menu: [{ icon: 'copy', label: 'Copy public key', run: press },
         ...(unlocked ? [{ icon: 'edit', label: 'Rename', run: () => actions.renameSSH(k) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSSH(k) }] : [])],
     }
@@ -125,7 +128,7 @@
     const pgp = k.alg !== 'ed25519'
     return {
       id, icon: 'shield', title: k.label, press, copyable: true,
-      sub: `${k.algName || 'RSA-' + k.bits} · ${k.private ? (k.origin === 'generated' ? 'made on the espvault' : 'private key') : 'public key only'}${certText} · ${k.fingerprint}`,
+      sub: withUsage(`${k.algName || 'RSA-' + k.bits} · ${k.private ? (k.origin === 'generated' ? 'made on the espvault' : 'private key') : 'public key only'}${certText}`, k.private ? k.usage : null) + ` · ${k.fingerprint}`,
       menu: [
         { icon: 'copy', label: 'Copy public key (PEM)', run: press },
         { icon: 'copy', label: 'Copy public key (OpenSSH)', run: () => copy(id, () => Go.CopyText(k.openssh)) },
@@ -164,14 +167,25 @@
       ],
     }
   }
-  const passkeyRow = (c) => ({
-    id: 'p' + c.id, icon: 'key', title: c.rpId, sub: c.userName || c.displayName || 'account', press: null,
-    menu: [{ icon: 'trash', label: 'Delete', danger: true, run: () => actions.removePasskey(c.port, c) }],
-  })
+  function passkeyRow(c) {
+    const name = c.displayName && c.displayName !== c.userName ? `${c.displayName} (${c.userName || 'account'})` : c.userName || c.displayName || 'account'
+    const protect = c.protect === 3 ? 'PIN only' : c.protect === 2 ? 'PIN to find' : ''
+    const usage = c.uses ? `used ${c.uses}×${c.lastUsed ? ' · ' + fmtAgo(c.lastUsed) : ''}` : app.status.usage ? 'never used' : ''
+    const site = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(c.rpId) ? 'https://' + c.rpId : ''
+    return {
+      id: 'p' + c.id, icon: 'key', title: c.rpId, sub: [name, protect, usage].filter(Boolean).join(' · '), press: null,
+      menu: [
+        ...(site ? [{ icon: 'folder', label: 'Open site', run: () => BrowserOpenURL(site) }] : []),
+        { icon: 'copy', label: 'Copy site name', run: () => run(() => Go.CopyText(c.rpId), 'Copied') },
+        ...(app.status.passkeyRename ? [{ icon: 'edit', label: 'Rename', run: () => actions.renamePasskey(c.port, c) }] : []),
+        { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removePasskey(c.port, c) },
+      ],
+    }
+  }
   function fileRow(o) {
     const usedBy = (vaults.data ?? []).filter((v) => v.keyfileFid === o.fid).map((v) => v.name)
     return {
-      id: 'f' + o.fid, icon: 'file', title: o.label, sub: `${o.size} bytes${usedBy.length ? ` · opens ${usedBy.join(', ')}` : ''}`, press: null,
+      id: 'f' + o.fid, icon: 'file', title: o.label, sub: withUsage(`${o.size} bytes${usedBy.length ? ` · opens ${usedBy.join(', ')}` : ''}`, o.usage), press: null,
       menu: [{ icon: 'edit', label: 'Rename', run: () => actions.renameObject(o, 'Rename keyfile') }, { icon: 'download', label: 'Export', run: () => actions.exportKeyfile(o) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeKeyfile(o, usedBy) }],
     }
   }

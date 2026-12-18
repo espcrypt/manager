@@ -64,6 +64,12 @@ export async function removeKeyfile(object, usedBy) {
   await after(() => Go.DeleteDataObject(object.id), 'Deleted')
 }
 
+export async function renamePasskey(port, credential) {
+  const old = credential.displayName || credential.userName
+  const name = await promptText('Rename passkey', old, `The name shown for this passkey on ${credential.rpId}. Sites keep their own name for the account.`)
+  if (name && name !== old) await after(() => Go.RenamePasskey(port, credential.id, name), 'Passkey renamed')
+}
+
 export async function removePasskey(port, credential) {
   if (!(await ask({ title: `Delete passkey for ${credential.rpId}?`, danger: true, board: 'confirm', confirmText: 'Delete',
     message: `${credential.userName || credential.displayName || 'This account'} on ${credential.rpId} can no longer sign in with this security key.` }))) return

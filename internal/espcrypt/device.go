@@ -184,6 +184,10 @@ type DeviceStatus struct {
 	KeyTypes      []string `json:"keyTypes"`
 	Certificates  bool     `json:"certificates"`
 	DangerConfirm bool     `json:"dangerConfirm"`
+	// Usage: the board keeps a usage log (0.1.58+); PasskeyRename: it can
+	// rename passkeys.
+	Usage         bool `json:"usage"`
+	PasskeyRename bool `json:"passkeyRename"`
 	// Hardening: the firmware can turn on the chip key and secure boot itself.
 	Hardening bool `json:"hardening"`
 
@@ -280,6 +284,7 @@ type DataObject struct {
 	App     string `json:"app"`
 	Private bool   `json:"private"`
 	Size    int    `json:"size"`
+	Usage   Usage  `json:"usage"`
 }
 
 type PinStatus struct {
@@ -304,6 +309,7 @@ type request struct {
 	Offset  *int   `json:"offset,omitempty"`
 	Rev     uint32 `json:"rev,omitempty"`
 	Time    uint64 `json:"time,omitempty"`
+	Peek    bool   `json:"peek,omitempty"`
 }
 
 type response struct {
@@ -559,7 +565,7 @@ func (d *Device) Transport() string {
 func (d *Device) Status() (DeviceStatus, error) {
 	var st DeviceStatus
 	err := d.call(request{Command: "status"}, &st)
-	if err == nil && st.TOTP && !st.ClockSet {
+	if err == nil && (st.TOTP || st.Usage) && !st.ClockSet {
 		if d.call(request{Command: "set_time", Time: uint64(time.Now().Unix())}, nil) == nil {
 			st.ClockSet = true
 		}
@@ -751,10 +757,19 @@ func (d *Device) NewKeyfileBytes(size int) ([]byte, error) {
 
 func (d *Device) ListDataObjects() ([]*DataObject, error) {
 	var out struct {
-		Objects []*DataObject `json:"objects"`
+		Objects []struct {
+			DataObject
+			Usage
+		} `json:"objects"`
 	}
 	err := d.call(request{Command: "list"}, &out)
-	return out.Objects, err
+	objects := make([]*DataObject, 0, len(out.Objects))
+	for _, o := range out.Objects {
+		obj := o.DataObject
+		obj.Usage = o.Usage
+		objects = append(objects, &obj)
+	}
+	return objects, err
 }
 
 func (d *Device) CreateDataObject(label, app string, private bool, content []byte) (int, error) {

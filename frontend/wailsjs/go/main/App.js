@@ -370,6 +370,14 @@ export function PairWireless(arg1) {
   return window['go']['main']['App']['PairWireless'](arg1);
 }
 
+export function PamRegister() {
+  return window['go']['main']['App']['PamRegister']();
+}
+
+export function PamStatus() {
+  return window['go']['main']['App']['PamStatus']();
+}
+
 export function PickFirmwareFile() {
   return window['go']['main']['App']['PickFirmwareFile']();
 }
@@ -404,6 +412,10 @@ export function RemoveCertificate(arg1) {
 
 export function RenameDataObject(arg1, arg2) {
   return window['go']['main']['App']['RenameDataObject'](arg1, arg2);
+}
+
+export function RenamePasskey(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RenamePasskey'](arg1, arg2, arg3);
 }
 
 export function RenameRSAKey(arg1, arg2) {

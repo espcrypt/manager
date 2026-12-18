@@ -30,8 +30,9 @@ type SSHKeyView struct {
 	Fingerprint string `json:"fingerprint"`
 	Authorized  string `json:"authorized"`
 
-	DeviceID    string `json:"deviceId"`
-	DeviceLabel string `json:"deviceLabel"`
+	DeviceID    string         `json:"deviceId"`
+	DeviceLabel string         `json:"deviceLabel"`
+	Usage       espcrypt.Usage `json:"usage"`
 }
 
 type sshKeyOn struct {
@@ -242,7 +243,7 @@ func (a *App) SetSSHConfig(enable bool) error {
 }
 
 func sshView(k sshKeyOn) SSHKeyView {
-	v := SSHKeyView{ID: k.key.ID, Label: k.key.Label, Type: "ECDSA P-256", DeviceID: k.entry.Info.ID, DeviceLabel: k.entry.Info.Label}
+	v := SSHKeyView{ID: k.key.ID, Label: k.key.Label, Type: "ECDSA P-256", DeviceID: k.entry.Info.ID, DeviceLabel: k.entry.Info.Label, Usage: k.key.Usage}
 	if line, fp, err := sshagent.AuthorizedKey(k.key.Public, keyComment(k)); err == nil {
 		v.Authorized, v.Fingerprint = line, fp
 	}

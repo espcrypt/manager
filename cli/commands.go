@@ -600,9 +600,9 @@ func keyfilesCmd(a []string, bs []*board) error {
 	if cmd == "" || cmd == "list" {
 		var rows []string
 		for _, o := range files {
-			rows = append(rows, fmt.Sprintf("%d\t%s\t%d\t%s", o.ID, o.Label, o.Size, or(strings.Join(vaultsWith(views, o.FID), ", "), "-")))
+			rows = append(rows, fmt.Sprintf("%d\t%s\t%d\t%s\t%s", o.ID, o.Label, o.Size, or(strings.Join(vaultsWith(views, o.FID), ", "), "-"), ago(o.Usage.LastUsed)))
 		}
-		return table("ID\tLABEL\tSIZE\tOPENS", rows)
+		return table("ID\tLABEL\tSIZE\tOPENS\tLAST USED", rows)
 	}
 	o, err := findNamed(files, arg(f.args, 0), "keyfile", func(o *espcrypt.DataObject) string { return o.Label }, func(o *espcrypt.DataObject) int { return o.ID })
 	if err != nil {
@@ -832,7 +832,7 @@ func securityKeys(s *session, sel string) ([]pkView, error) {
 }
 
 func passkeysCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "list delete pin touch blink erase")
+	cmd, rest := sub(a, "list delete rename pin touch blink erase")
 	sel := boardSel
 	if (cmd == "" || cmd == "list") && arg(rest, 0) != "" {
 		sel = rest[0]
@@ -895,6 +895,8 @@ func passkeysCmd(a []string, bs []*board) error {
 		fmt.Println("PIN saved")
 	case "delete":
 		return deletePasskey(d, key, arg(rest, 0), arg(rest, 1))
+	case "rename":
+		return renamePasskey(d, key, arg(rest, 0), arg(rest, 1), arg(rest, 2))
 	case "erase":
 		if err := sureOn(nil, "Every passkey and the PIN on this key are erased for good."); err != nil {
 			return err
@@ -925,10 +927,21 @@ func listPasskeyTable(keys []pkView) error {
 		fmt.Printf("%s: %d of %d passkeys, %s, %s\n", name, k.Status.Credentials, k.Status.MaxCredentials, pin, touch)
 		var rows []string
 		for _, c := range k.Creds {
-			rows = append(rows, c.RPID+"\t"+or(c.UserName, c.DisplayName))
+			uses := "never"
+			if c.Uses > 0 {
+				uses = fmt.Sprint(c.Uses)
+			}
+			protect := ""
+			switch c.Protect {
+			case 2:
+				protect = " (PIN to find)"
+			case 3:
+				protect = " (PIN only)"
+			}
+			rows = append(rows, c.RPID+protect+"\t"+or(c.UserName, c.DisplayName)+"\t"+uses+"\t"+ago(c.LastUsed))
 		}
 		if len(rows) > 0 {
-			if err := table("SITE\tACCOUNT", rows); err != nil {
+			if err := table("SITE\tACCOUNT\tUSES\tLAST USED", rows); err != nil {
 				return err
 			}
 		}

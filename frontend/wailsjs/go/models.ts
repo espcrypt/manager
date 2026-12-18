@@ -134,6 +134,22 @@ export namespace esp {
 
 export namespace espcrypt {
 	
+	export class Usage {
+	    uses: number;
+	    lastUsed: number;
+	    lastVia: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Usage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.uses = source["uses"];
+	        this.lastUsed = source["lastUsed"];
+	        this.lastVia = source["lastVia"];
+	    }
+	}
 	export class DataObject {
 	    id: number;
 	    fid: string;
@@ -141,6 +157,7 @@ export namespace espcrypt {
 	    app: string;
 	    private: boolean;
 	    size: number;
+	    usage: Usage;
 	
 	    static createFrom(source: any = {}) {
 	        return new DataObject(source);
@@ -154,7 +171,26 @@ export namespace espcrypt {
 	        this.app = source["app"];
 	        this.private = source["private"];
 	        this.size = source["size"];
+	        this.usage = this.convertValues(source["usage"], Usage);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class LEDSettings {
 	    adjustable: boolean;
@@ -721,6 +757,42 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class PamView {
+	    os: string;
+	    supported: boolean;
+	    tool: boolean;
+	    toolPath: string;
+	    user: string;
+	    keysFile: string;
+	    registered: number;
+	    install: string;
+	    pamFile: string;
+	    pamLine: string;
+	    loginFile: string;
+	    note: string;
+	    terminal: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PamView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.os = source["os"];
+	        this.supported = source["supported"];
+	        this.tool = source["tool"];
+	        this.toolPath = source["toolPath"];
+	        this.user = source["user"];
+	        this.keysFile = source["keysFile"];
+	        this.registered = source["registered"];
+	        this.install = source["install"];
+	        this.pamFile = source["pamFile"];
+	        this.pamLine = source["pamLine"];
+	        this.loginFile = source["loginFile"];
+	        this.note = source["note"];
+	        this.terminal = source["terminal"];
+	    }
+	}
 	export class PasskeyDeviceInfo {
 	    port: string;
 	    status: passkey.Status;
@@ -811,6 +883,7 @@ export namespace main {
 	    pem: string;
 	    openssh: string;
 	    cert?: certs.View;
+	    usage: espcrypt.Usage;
 	
 	    static createFrom(source: any = {}) {
 	        return new RSAKeyView(source);
@@ -829,6 +902,7 @@ export namespace main {
 	        this.pem = source["pem"];
 	        this.openssh = source["openssh"];
 	        this.cert = this.convertValues(source["cert"], certs.View);
+	        this.usage = this.convertValues(source["usage"], espcrypt.Usage);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -901,6 +975,7 @@ export namespace main {
 	    authorized: string;
 	    deviceId: string;
 	    deviceLabel: string;
+	    usage: espcrypt.Usage;
 	
 	    static createFrom(source: any = {}) {
 	        return new SSHKeyView(source);
@@ -915,7 +990,26 @@ export namespace main {
 	        this.authorized = source["authorized"];
 	        this.deviceId = source["deviceId"];
 	        this.deviceLabel = source["deviceLabel"];
+	        this.usage = this.convertValues(source["usage"], espcrypt.Usage);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class WirelessPairing {
 	    kid: string;
@@ -1034,6 +1128,7 @@ export namespace main {
 	    label: string;
 	    size: number;
 	    value: string;
+	    usage: espcrypt.Usage;
 	
 	    static createFrom(source: any = {}) {
 	        return new StaticKey(source);
@@ -1045,7 +1140,26 @@ export namespace main {
 	        this.label = source["label"];
 	        this.size = source["size"];
 	        this.value = source["value"];
+	        this.usage = this.convertValues(source["usage"], espcrypt.Usage);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class Status {
 	    connected: boolean;
@@ -1355,6 +1469,10 @@ export namespace passkey {
 	    userName: string;
 	    displayName: string;
 	    created: number;
+	    protect: number;
+	    uses: number;
+	    lastUsed: number;
+	    lastVia: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Credential(source);
@@ -1367,6 +1485,10 @@ export namespace passkey {
 	        this.userName = source["userName"];
 	        this.displayName = source["displayName"];
 	        this.created = source["created"];
+	        this.protect = source["protect"];
+	        this.uses = source["uses"];
+	        this.lastUsed = source["lastUsed"];
+	        this.lastVia = source["lastVia"];
 	    }
 	}
 	export class Storage {
@@ -1401,6 +1523,9 @@ export namespace passkey {
 	    maxCredentials: number;
 	    touch: string;
 	    rgbLed: boolean;
+	    rename: boolean;
+	    usage: boolean;
+	    extensions: string[];
 	    credentialBytes: number;
 	    storage: Storage;
 	    combined: boolean;
@@ -1422,6 +1547,9 @@ export namespace passkey {
 	        this.maxCredentials = source["maxCredentials"];
 	        this.touch = source["touch"];
 	        this.rgbLed = source["rgbLed"];
+	        this.rename = source["rename"];
+	        this.usage = source["usage"];
+	        this.extensions = source["extensions"];
 	        this.credentialBytes = source["credentialBytes"];
 	        this.storage = this.convertValues(source["storage"], Storage);
 	        this.combined = source["combined"];

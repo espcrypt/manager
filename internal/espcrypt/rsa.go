@@ -42,7 +42,8 @@ type RSAKey struct {
 	Origin  string
 	Public  crypto.PublicKey
 	// Cert is the attached certificate (DER), if any.
-	Cert []byte
+	Cert  []byte
+	Usage Usage
 }
 
 // AlgName is the type for people: "RSA-2048", "Ed25519", "ECDSA P-256".
@@ -81,6 +82,7 @@ type rsaKeyWire struct {
 	Cert    string `json:"cert"`
 	Private bool   `json:"private"`
 	Origin  string `json:"origin"`
+	Usage
 }
 
 // RSAKeySizes are the RSA sizes a board makes.
@@ -124,7 +126,7 @@ func (w rsaKeyWire) key() (RSAKey, error) {
 	if err != nil {
 		return RSAKey{}, err
 	}
-	k := RSAKey{ID: w.ID, Label: w.Label, Alg: alg, Bits: bits, Private: w.Private, Origin: w.Origin, Public: pub}
+	k := RSAKey{ID: w.ID, Label: w.Label, Alg: alg, Bits: bits, Private: w.Private, Origin: w.Origin, Public: pub, Usage: w.Usage}
 	if w.Cert != "" {
 		k.Cert, _ = base64.StdEncoding.DecodeString(w.Cert)
 	}

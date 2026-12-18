@@ -9,6 +9,7 @@
   import RsaSheet from './RsaSheet.svelte'
   import PgpSheet from './PgpSheet.svelte'
   import CertSheet from './CertSheet.svelte'
+  import PamSheet from './PamSheet.svelte'
 </script>
 
 {#if app.sheet?.type === 'add'}<AddSheet />
@@ -20,4 +21,5 @@
 {:else if ['rsa-generate', 'rsa-import'].includes(app.sheet?.type)}<RsaSheet />
 {:else if ['pgp-sign', 'pgp-verify'].includes(app.sheet?.type)}<PgpSheet />
 {:else if ['cert-new', 'cert-view', 'cert-import', 'p12', 'cert-verify'].includes(app.sheet?.type)}<CertSheet />
+{:else if app.sheet?.type === 'pam'}<PamSheet />
 {/if}

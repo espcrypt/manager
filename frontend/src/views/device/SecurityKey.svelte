@@ -89,6 +89,8 @@
         {#snippet right()}<button type="button" class="btn h-7" onclick={() => run(() => Go.WinkPasskeyDevice(port))}>Blink</button>{/snippet}
       </Row>
       <Row title="Show the passkeys" onclick={() => go('passkeys')} />
+      {#if st.extensions?.length}<Row title="Works with" sub={`Passkeys, ${st.extensions.includes('hmac-secret') ? 'unlocking password managers (PRF), ' : ''}${st.extensions.includes('credProtect') ? 'PIN-protected passkeys, ' : ''}${st.extensions.includes('largeBlobKey') ? 'small data stored per passkey (largeBlob)' : ''}`.replace(/, $/, '')} />{/if}
+      <Row title="Sign in to sudo with the espvault" sub="Linux and macOS, with pam-u2f" onclick={() => (app.sheet = { type: 'pam' })} />
       <Toggle label="Press BOOT to sign in" checked={st.touch === 'button'} disabled={!!busy} onchange={toggleTouch} />
     </div>
     <h2 class="head">{st.pinSet ? 'Change PIN' : 'Set a PIN'}</h2>

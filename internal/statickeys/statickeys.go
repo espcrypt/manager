@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/slots"
 	"espcrypt/internal/vault"
 )
@@ -22,7 +23,8 @@ type Key struct {
 	ID    int    `json:"id"`
 	Label string `json:"label"`
 	Size  int    `json:"size"`
-	Value string `json:"value"`
+	Value string         `json:"value"`
+	Usage espcrypt.Usage `json:"usage"`
 }
 
 // IsKeyfile tells keyfiles apart from the other data objects in the vault.
@@ -36,7 +38,7 @@ func List(d vault.KeyStore) ([]Key, error) {
 	out := []Key{}
 	for _, o := range objects {
 		if o.App == App {
-			out = append(out, Key{ID: o.ID, Label: o.Label, Size: o.Size})
+			out = append(out, Key{ID: o.ID, Label: o.Label, Size: o.Size, Usage: o.Usage})
 		}
 	}
 	return out, nil
@@ -96,7 +98,7 @@ func ListValues(d vault.KeyStore) ([]Key, error) {
 		return nil, err
 	}
 	for i := range keys {
-		data, err := d.ReadDataObject(byte(keys[i].ID))
+		data, err := vault.Peek(d, byte(keys[i].ID))
 		if err != nil {
 			return nil, err
 		}

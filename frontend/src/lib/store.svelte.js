@@ -103,6 +103,26 @@ export function promptText(title, value = '', message = '', { secret = false, co
   })
 }
 
+// "used 12× · 3 h ago over Wi-Fi", or "never used"; '' when the board keeps
+// no usage log (firmware before 0.1.58).
+export function fmtUsage(u) {
+  if (!u || !app.status.usage) return ''
+  if (!u.uses) return 'never used'
+  const parts = [`used ${u.uses}×`]
+  if (u.lastUsed) parts.push(fmtAgo(u.lastUsed))
+  const via = u.lastVia === 'wifi' ? 'over Wi-Fi' : u.lastVia === 'usb' ? 'over USB' : ''
+  return parts.join(' · ') + (via ? ` ${via}` : '')
+}
+
+export function fmtAgo(unix) {
+  const s = Math.max(0, Date.now() / 1000 - unix)
+  if (s < 60) return 'just now'
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`
+  if (s < 172800) return `${Math.floor(s / 3600)} h ago`
+  if (s < 5184000) return `${Math.floor(s / 86400)} days ago`
+  return new Date(unix * 1000).toLocaleDateString()
+}
+
 export function fmtBytes(n) {
   if (!n && n !== 0) return ''
   if (n < 1024) return n + ' B'

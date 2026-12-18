@@ -410,7 +410,7 @@ func (s VaultStore) List() ([]Entry, error) {
 		if object.App != App {
 			continue
 		}
-		data, err := s.D.ReadDataObject(byte(object.ID))
+		data, err := vault.Peek(s.D, byte(object.ID))
 		if err != nil {
 			if strings.HasPrefix(err.Error(), vault.ErrDeviceLocked) || strings.HasPrefix(err.Error(), "VAULT_LOCKED") {
 				return nil, err

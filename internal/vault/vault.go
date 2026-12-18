@@ -174,6 +174,15 @@ type KeyStore interface {
 	RenameDataObject(byte, string) error
 }
 
+// Peek reads a data object only to show it, so the board's usage log does
+// not count it (when the store can say so).
+func Peek(d KeyStore, id byte) ([]byte, error) {
+	if p, ok := d.(interface{ PeekDataObject(byte) ([]byte, error) }); ok {
+		return p.PeekDataObject(id)
+	}
+	return d.ReadDataObject(id)
+}
+
 func NewManager(device func() (KeyStore, error)) *Manager {
 	m := &Manager{Device: device, file: filepath.Join(ConfigDir(), "vaults.json")}
 	if _, err := os.Stat(m.file); os.IsNotExist(err) {
