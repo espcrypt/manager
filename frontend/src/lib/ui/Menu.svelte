@@ -2,19 +2,48 @@
   import Icon from './Icon.svelte'
   let { items = [], label = 'More' } = $props()
   let open = $state(false)
-  let place = $state({ top: 0, right: 0, up: false })
+  let place = $state({ top: 0, right: 0, max: 0 })
   let button
+  let menu = $state()
+
+  const MARGIN = 8
+
+  // Place the menu below the button, or above it when there is more room
+  // there, and always keep it inside the window (it scrolls if it is taller).
+  function position() {
+    if (!button || !menu) return
+    const box = button.getBoundingClientRect()
+    const room = window.innerHeight - MARGIN * 2
+    const height = Math.min(menu.scrollHeight, room)
+    const below = window.innerHeight - MARGIN - box.bottom - 2
+    const above = box.top - MARGIN - 2
+    let top
+    if (height <= below) top = box.bottom + 2
+    else if (height <= above) top = box.top - height - 2
+    else top = Math.max(MARGIN, window.innerHeight - MARGIN - height)
+    const right = Math.max(MARGIN, window.innerWidth - box.right)
+    place = { top, right, max: room }
+  }
 
   function toggle(e) {
     e.stopPropagation()
     if (open) { open = false; return }
-    const box = button.getBoundingClientRect()
-    const root = parseFloat(getComputedStyle(document.documentElement).fontSize)
-    const height = items.length * root * 1.875 + 10
-    const up = box.bottom + height > window.innerHeight - 8
-    place = { top: up ? box.top - height - 2 : box.bottom + 2, right: window.innerWidth - box.right, up }
+    place = { top: -9999, right: 0, max: window.innerHeight - MARGIN * 2 }
     open = true
   }
+
+  $effect(() => {
+    if (open && menu) position()
+  })
+
+  // The page scrolls inside its own panes, so listen for any scroll; a
+  // scroll inside the menu itself keeps it open.
+  $effect(() => {
+    if (!open) return
+    const onScroll = (e) => { if (!menu?.contains(e.target)) close() }
+    document.addEventListener('scroll', onScroll, true)
+    return () => document.removeEventListener('scroll', onScroll, true)
+  })
   const close = () => (open = false)
   function key(e) {
     if (open && e.key === 'Escape') { e.preventDefault(); close(); button.focus() }
@@ -25,7 +54,7 @@
 
 <button bind:this={button} type="button" class="btn btn-icon" title={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" /></button>
 {#if open}
-  <div class="fixed z-20 min-w-40 rounded-sm border border-edge bg-raised py-1 shadow-xl shadow-black/60" role="menu" style="top:{place.top}px; right:{place.right}px">
+  <div bind:this={menu} class="fixed z-20 min-w-40 overflow-y-auto rounded-sm border border-edge bg-raised py-1 shadow-xl shadow-black/60" role="menu" style="top:{place.top}px; right:{place.right}px; max-height:{place.max}px">
     {#each items as item}
       <button type="button" role="menuitem" class="flex h-[28px] w-full items-center gap-2.5 px-3 text-left text-[12.5px] hover:bg-hover {item.danger ? 'text-bad' : 'text-ink'}" onclick={(e) => { e.stopPropagation(); close(); item.run() }}>
         <Icon name={item.icon} class="h-3.5 w-3.5 {item.danger ? '' : 'text-mute'}" />{item.label}
