@@ -1,13 +1,13 @@
-# ESP Crypt browser extension
+# espcrypt browser extension
 
 Passwords, one-time codes and passkeys from your espvault, in Chrome, Edge or Brave.
 
 ## Install
 Open `chrome://extensions`, turn on developer mode, choose "Load unpacked" and pick this folder
-(the ESP Crypt app writes it for you: Settings, Browser extension, Install the extension).
+(the espcrypt app writes it for you: Settings, Browser extension, Install the extension).
 
 ## Two ways to connect
-- With the ESP Crypt app: the extension talks to the app (native messaging). The app unlocks the
+- With the espcrypt app: the extension talks to the app (native messaging). The app unlocks the
   espvault (fingerprint or passphrase), asks you to allow the extension for 15 minutes, and
   nothing is kept in the browser.
 - Without the app: the extension talks to the espvault itself, over USB (Web Serial) or over

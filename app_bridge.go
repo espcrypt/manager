@@ -101,7 +101,7 @@ func (a *App) serveBridge(c net.Conn) {
 		case !okToken:
 			reply["ok"], reply["error"] = false, "not allowed"
 		case env.Origin != "chrome-extension://"+extensionID+"/":
-			reply["ok"], reply["error"] = false, "this browser extension is not the ESP Crypt extension"
+			reply["ok"], reply["error"] = false, "this browser extension is not the espcrypt extension"
 		default:
 			result, err := a.bridgeHandle(req)
 			if err != nil {
@@ -143,7 +143,7 @@ func (a *App) bridgeState() map[string]any {
 	_, label, unlocked, ok := a.bridgeDevice()
 	switch {
 	case !ok:
-		return map[string]any{"state": "offline", "error": "No espvault is connected to the ESP Crypt app"}
+		return map[string]any{"state": "offline", "error": "No espvault is connected to the espcrypt app"}
 	case !unlocked:
 		return map[string]any{"state": "locked", "name": label}
 	case !bridgeApproved():
@@ -156,7 +156,7 @@ func (a *App) bridgeApprove() error {
 	bridgeState.Lock()
 	if bridgeState.asking {
 		bridgeState.Unlock()
-		return errors.New("the ESP Crypt app is already asking")
+		return errors.New("the espcrypt app is already asking")
 	}
 	bridgeState.asking = true
 	bridgeState.Unlock()
@@ -166,7 +166,7 @@ func (a *App) bridgeApprove() error {
 		bridgeState.Unlock()
 	}()
 	if _, _, _, ok := a.bridgeDevice(); !ok {
-		return errors.New("no espvault is connected to the ESP Crypt app")
+		return errors.New("no espvault is connected to the espcrypt app")
 	}
 	a.ShowWindow("")
 	deadline := time.Now().Add(2 * time.Minute)
@@ -183,12 +183,12 @@ func (a *App) bridgeApprove() error {
 	}
 	choice, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
 		Type: runtime.QuestionDialog, Title: "Allow the browser extension?",
-		Message:       "The ESP Crypt browser extension asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.",
+		Message:       "The espcrypt browser extension asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.",
 		Buttons:       []string{"Allow", "Deny"},
 		DefaultButton: "Deny", CancelButton: "Deny",
 	})
 	if err != nil || choice != "Allow" {
-		return errors.New("denied in the ESP Crypt app")
+		return errors.New("denied in the espcrypt app")
 	}
 	bridgeState.Lock()
 	bridgeState.approvedUntil = time.Now().Add(bridgeApproval)
@@ -207,6 +207,9 @@ func (a *App) bridgeHandle(req bridgeRequest) (any, error) {
 		return nil, a.bridgeApprove()
 	case "lock":
 		revokeBridge()
+		if err := a.Logout(); err != nil {
+			return nil, err
+		}
 		return nil, nil
 	}
 	_, _, unlocked, ok := a.bridgeDevice()
@@ -214,7 +217,7 @@ func (a *App) bridgeHandle(req bridgeRequest) (any, error) {
 		return nil, errors.New("the espvault is locked")
 	}
 	if !bridgeApproved() {
-		return nil, errors.New("approve the browser extension in the ESP Crypt app first")
+		return nil, errors.New("approve the browser extension in the espcrypt app first")
 	}
 	var p struct {
 		ID      int          `json:"id"`

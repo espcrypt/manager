@@ -6,6 +6,8 @@
   import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile } from '../lib/vaults.js'
   import * as actions from '../lib/actions.js'
   import Icon from '../lib/ui/Icon.svelte'
+  import Brand from '../lib/ui/Brand.svelte'
+  import { brandFor } from '../lib/brands.js'
   import Menu from '../lib/ui/Menu.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import Busy from '../lib/ui/Busy.svelte'
@@ -136,19 +138,32 @@
       if (!map.has(key)) map.set(key, [])
       map.get(key).push(r)
     }
-    const keys = [...map.keys()].sort((a, b) => a.startsWith('No ') - b.startsWith('No ') || a.localeCompare(b))
+    let entries = [...map.entries()]
+    const other = []
+    if (accGroup === 'site') {
+      const multi = []
+      for (const [key, list] of entries) {
+        if (list.length === 1 && !key.startsWith('No ')) other.push({ ...list[0], sub: [list[0].sub, list[0].site].filter(Boolean).join(' · ') })
+        else multi.push([key, list])
+      }
+      entries = multi
+    }
+    entries.sort((x, y) => x[0].startsWith('No ') - y[0].startsWith('No ') || x[0].localeCompare(y[0]))
+    if (other.length) {
+      other.sort((x, y) => x.title.localeCompare(y.title))
+      const at = entries.findIndex(([key]) => key.startsWith('No '))
+      entries.splice(at < 0 ? entries.length : at, 0, ['Other', other])
+    }
     const groups = []
     const visible = []
     let hidden = 0
-    for (const key of keys) {
-      const list = map.get(key)
-      const single = accGroup === 'site' && list.length === 1
-      const open = single || !!q || accOpen.has(key) || keys.length <= 6
-      let take = open ? (single ? [{ ...list[0], sub: [list[0].sub, list[0].site].filter(Boolean).join(' · ') }] : list) : []
+    for (const [key, list] of entries) {
+      const open = !!q || accOpen.has(key) || entries.length <= 6
+      let take = open ? list : []
       const room = Math.max(0, accLimit - visible.length)
       if (take.length > room) { hidden += take.length - room; take = take.slice(0, room) }
       visible.push(...take)
-      groups.push({ key, count: list.length, single, open, rows: take })
+      groups.push({ key, count: list.length, open, rows: take, brand: accGroup === 'site' && key !== 'Other' && !key.startsWith('No ') ? brandFor([key], '') : null })
     }
     return { groups, visible, more: hidden }
   }
@@ -161,7 +176,7 @@
     const site = a.urls[0] ? (a.urls[0].includes('://') ? a.urls[0] : 'https://' + a.urls[0]) : ''
     const who = a.username || a.email
     return {
-      id, icon: 'password', title: a.title, press, copyable: true, compact: true, site: siteOf(a), folder: a.folder || '',
+      id, icon: 'password', title: a.title, press, copyable: true, compact: true, site: siteOf(a), folder: a.folder || '', brand: brandFor(a.urls, a.title),
       sub: [who, a.hasTotp && left > 0 ? `${left} s` : '', a.hasTotp && left <= 0 ? 'Updating…' : ''].filter(Boolean).join(' · ') || (a.hasPassword ? 'Password' : ''),
       code: a.hasTotp ? a.code : null, stale: a.hasTotp && left <= 0, progress: a.hasTotp ? left / a.period : null,
       menu: [
@@ -332,7 +347,7 @@
           {@const on = flat[index]?.id === row.id}
           <div class="flex items-center gap-1 pr-1.5 {on ? 'item-on' : row.press ? 'item-press' : ''}" data-selected={on ? '' : undefined}>
             <button type="button" class="item min-w-0 flex-1 pr-1 {row.compact ? '!min-h-[36px]' : ''} {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
-              <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
+              <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
               <span class="min-w-0 {row.value !== undefined ? 'w-40 shrink-0' : 'flex-1'}">
                 <span class="title block">{row.title}</span>
                 {#if copied === row.id}<span class="sub block text-ok">Copied, clears in 30 s</span>
@@ -417,12 +432,13 @@
       {/if}
       {#if section.id === 'vaults' && section.rows.filter((r) => r.button.label === 'Lock').length > 1}<button type="button" class="btn mt-2 ml-auto" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
     </div>
-    {#if section.groups && section.rows.length + section.groups.filter((g) => !g.single && !g.plain && !g.open).length}
+    {#if section.groups && section.groups.length}
       <div class="group">
         {#each section.groups as g (g.key)}
-          {#if !g.single && !g.plain}
+          {#if !g.plain}
             <button type="button" class="flex h-8 w-full items-center gap-2 border-t border-line px-3 text-left first:border-t-0 hover:bg-raised" aria-expanded={g.open} onclick={() => toggleGroup(g.key)}>
               <Icon name="chevron" class="h-3.5 w-3.5 text-mute transition-transform {g.open ? 'rotate-90' : ''}" />
+              {#if g.brand}<Brand slug={g.brand} class="h-3.5 w-3.5" />{/if}
               <span class="title flex-1 !text-[12.5px] !font-medium">{g.key}</span>
               <span class="text-[11.5px] text-mute tabular-nums">{g.count}</span>
             </button>

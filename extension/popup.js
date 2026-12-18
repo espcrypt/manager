@@ -2,7 +2,8 @@ import { pick, getSettings, saveSettings, Direct, dropCache } from './lib/backen
 import { code as totpCode } from './lib/totp.js'
 import { matches, passkeyMatches } from './lib/domain.js'
 import { generatePassword } from './lib/generate.js'
-import { icon } from './lib/icons.js'
+import { icon, brandIcon } from './lib/icons.js'
+import { brandFor } from './lib/brands.js'
 
 const view = document.getElementById('view')
 const chip = document.getElementById('chip')
@@ -55,7 +56,7 @@ let chipOverride = ''
 function refreshChip() {
   const s = lastState
   chip.className = 'pill' + (s?.state === 'unlocked' ? ' ok' : '')
-  const text = chipOverride || (!s ? 'Connecting…' : s.state === 'unlocked' ? `Unlocked · ${s.mode === 'manager' ? 'app' : s.via ?? ''}`.replace(/ · $/, '') : s.state === 'locked' ? 'Locked' : s.state === 'offline' ? 'Not connected' : s.state === 'setup' ? 'Not set up' : 'Waiting')
+  const text = chipOverride || (!s ? 'Connecting…' : s.state === 'unlocked' ? `Unlocked · ${s.mode === 'manager' ? 'app' : s.via ?? ''}`.replace(/ · $/, '') : (s.state === 'locked' || s.state === 'approval') ? `Locked${s.mode === 'manager' ? ' · app' : ''}` : s.state === 'offline' ? 'Not connected' : s.state === 'setup' ? 'Not set up' : 'Waiting')
   document.getElementById('chiptext').textContent = text
   lockButton.hidden = s?.state !== 'unlocked'
 }
@@ -74,14 +75,14 @@ async function show() {
   refreshChip()
   const s = lastState
   if (s.state === 'offline') return offline(s)
-  if (s.state === 'setup') return render(note('Set up your espvault', 'This espvault has no passphrase yet. Open the ESP Crypt app to set it up.'))
+  if (s.state === 'setup') return render(note('Set up your espvault', 'This espvault has no passphrase yet. Open the espcrypt app to set it up.'))
   if (s.state === 'locked' || s.state === 'approval') return locked(s)
   return unlocked()
 }
 
 function offline(s) {
   const direct = backend instanceof Direct
-  const nodes = [note(direct ? 'Connect your espvault' : 'ESP Crypt app', s.error || 'No espvault found.')]
+  const nodes = [note(direct ? 'Connect your espvault' : 'espcrypt app', s.error || 'No espvault found.')]
   if (!direct) nodes.push(el('button', { class: 'primary', onclick: () => saveSettings({ mode: 'direct' }).then(() => location.reload()) }, 'Connect directly instead'))
   else nodes.push(connectPanel())
   render(...nodes)
@@ -99,10 +100,10 @@ function locked(s) {
     const status = el('p', { class: 'err' })
     const button = el('button', { class: 'primary', onclick: async () => {
       button.disabled = true
-      button.textContent = 'Waiting for the ESP Crypt app…'
-      try { await backend.approve(); await show() } catch (error) { status.textContent = error.message; button.disabled = false; button.textContent = 'Allow in the ESP Crypt app' }
-    } }, 'Allow in the ESP Crypt app')
-    return render(note('Locked', 'The ESP Crypt app asks for your fingerprint or passphrase. Nothing is kept in the browser.'), el('div', { class: 'stack' }, button, status))
+      button.textContent = 'Waiting for the espcrypt app…'
+      try { await backend.approve(); await show() } catch (error) { status.textContent = error.message; button.disabled = false; button.textContent = 'Allow in the espcrypt app' }
+    } }, 'Allow in the espcrypt app')
+    return render(note('Locked', 'The espcrypt app asks for your fingerprint or passphrase. Nothing is kept in the browser.'), el('div', { class: 'stack' }, button, status))
   }
   const input = el('input', { type: 'password', placeholder: 'Passphrase', autocomplete: 'off' })
   const status = el('p', { class: 'err' })
@@ -196,7 +197,7 @@ function row(a) {
     item.append(el('div', { class: 'menu' }, ...entries.map(([ico, text, run]) => el('button', { onclick: () => { closeMenus(); run() } }, icon(ico, 14), text))))
   } }, icon('more'))
   item.append(...[
-    el('span', { class: 'mark' + (onSite ? ' fill' : '') }, icon(a.hasPassword ? 'key' : 'clock', 15)),
+    el('span', { class: 'mark' + (onSite && !brandFor(a.urls, a.title) ? ' fill' : '') }, brandIcon(brandFor(a.urls, a.title), 15) ?? icon(a.hasPassword ? 'key' : 'clock', 15)),
     el('button', { class: 'main', onclick: primary, title: onSite && a.hasPassword ? 'Fill this page' : 'Copy' }, el('div', { class: 'title' }, a.title), el('div', { class: 'sub' }, who || (a.hasTotp ? 'One-time code' : ''))),
     a.hasTotp ? el('span', { class: 'code', 'data-code': a.id }, '······') : null,
     more].filter(Boolean))
@@ -226,7 +227,7 @@ async function fillPage(a) {
   closeUi()
 }
 
-const passkeyRow = (c) => el('div', { class: 'item static' }, el('span', { class: 'mark' }, icon('shield', 15)), el('div', { class: 'main', style: 'flex:1;min-width:0' }, el('div', { class: 'title' }, c.rpId), el('div', { class: 'sub' }, ['Passkey', c.displayName || c.userName].filter(Boolean).join(' · '))))
+const passkeyRow = (c) => el('div', { class: 'item static' }, el('span', { class: 'mark' }, brandIcon(brandFor([c.rpId], c.rpId), 15) ?? icon('shield', 15)), el('div', { class: 'main', style: 'flex:1;min-width:0' }, el('div', { class: 'title' }, c.rpId), el('div', { class: 'sub' }, ['Passkey', c.displayName || c.userName].filter(Boolean).join(' · '))))
 
 async function passkeys(rows) {
   rows.replaceChildren(el('div', { class: 'empty' }, 'Reading…'))
@@ -274,12 +275,12 @@ async function edit(a) {
 
 async function settingsView() {
   const s = await getSettings()
-  const mode = el('select', {}, ...[['auto', 'Use the ESP Crypt app when it runs, else connect directly'], ['direct', 'Always connect directly'], ['manager', 'Only through the ESP Crypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
+  const mode = el('select', {}, ...[['auto', 'Use the espcrypt app when it runs, else connect directly'], ['direct', 'Always connect directly'], ['manager', 'Only through the espcrypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
   const link = el('select', {}, ...[['wifi', 'Wi-Fi'], ['usb', 'USB']].map(([v, t]) => el('option', { value: v, selected: s.link === v }, t)))
   const minutes = el('input', { type: 'number', min: 1, max: 120, value: s.autoLock })
   const forget = el('button', { class: 'quiet', onclick: async () => { await saveSettings({ pairing: null, host: '' }); await dropCache(); location.reload() } }, 'Forget the Wi-Fi pairing of this browser')
   const saveBtn = el('button', { class: 'primary', onclick: async () => { await saveSettings({ mode: mode.value, link: link.value, autoLock: Math.max(1, Math.min(120, +minutes.value || 5)) }); location.reload() } }, 'Save')
-  render(el('div', { class: 'stack' }, label('Connection', mode), label('Direct connection over', link), label('Forget passwords in the browser after (minutes)', minutes), el('p', { class: 'hint' }, 'Through the ESP Crypt app nothing is kept in the browser. Directly, unlocked data stays in memory only and is erased after this time or when the browser closes.'), saveBtn, forget))
+  render(el('div', { class: 'stack' }, label('Connection', mode), label('Direct connection over', link), label('Forget passwords in the browser after (minutes)', minutes), el('p', { class: 'hint' }, 'Through the espcrypt app nothing is kept in the browser. Directly, unlocked data stays in memory only and is erased after this time or when the browser closes.'), saveBtn, forget))
 }
 
 for (const [id, name] of [['lock', 'lock'], ['full', 'expand'], ['gear', 'cog']]) document.getElementById(id).append(icon(name))

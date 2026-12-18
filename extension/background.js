@@ -37,6 +37,37 @@ function topEmails(list, recent = {}) {
   return [...seen.values()].sort((x, y) => (recent[y.value.toLowerCase()] ?? 0) - (recent[x.value.toLowerCase()] ?? 0) || y.count - x.count || y.last - x.last).slice(0, 5).map((e) => e.value)
 }
 
+async function pendingDecision(url) {
+  const { pendingSave: p } = await chrome.storage.session.get('pendingSave')
+  if (!p || Date.now() - p.at > 120000 || registrable(hostOf(p.url)) !== registrable(hostOf(url))) return { action: 'none' }
+  const b = await getBackend()
+  const state = await b.state()
+  const title = registrable(hostOf(p.url)) || hostOf(p.url)
+  if (state.state !== 'unlocked') return { action: 'locked', title, username: p.username }
+  const same = (await b.list()).find((a) => sameSite(a, p.url) && [a.username, a.email].some((v) => v && v.toLowerCase() === p.username.toLowerCase()))
+  if (same) {
+    const full = await b.reveal(same.id)
+    return full.password === p.password ? { action: 'none' } : { action: 'update', title: same.title, username: p.username, id: same.id }
+  }
+  return { action: 'new', title, username: p.username }
+}
+
+async function saveLogin() {
+  const { pendingSave: p } = await chrome.storage.session.get('pendingSave')
+  if (!p) throw new Error('Nothing to save')
+  const decision = await pendingDecision(p.url)
+  const b = await getBackend()
+  if (decision.action === 'update') {
+    const full = await b.reveal(decision.id)
+    await b.save({ ...full, password: p.password })
+  } else if (decision.action === 'new') {
+    const mail = /@/.test(p.username)
+    await b.save({ id: 0, title: decision.title, urls: [p.origin], username: mail ? '' : p.username, email: mail ? p.username : '', password: p.password, notes: '', folder: '', totp: null, fields: [] })
+  } else throw new Error('Unlock espcrypt first')
+  await chrome.storage.session.remove('pendingSave')
+  return { action: decision.action, title: decision.title }
+}
+
 function sameSite(account, url) {
   const host = hostOf(url)
   return (account.urls ?? []).some((u) => registrable(hostOf(u)) === registrable(host))
@@ -64,6 +95,18 @@ async function handle(message, sender) {
     const full = await b.reveal(message.id)
     await touch('accounts', message.id)
     return { username: full.username || full.email, email: full.email, password: full.password }
+  }
+  if (message.type === 'pending-save') {
+    const origin = new URL(url).origin
+    if (!message.password || message.password.length < 4) return {}
+    await chrome.storage.session.set({ pendingSave: { username: String(message.username ?? ''), password: message.password, url, origin, at: Date.now() } })
+    return {}
+  }
+  if (message.type === 'get-pending') return pendingDecision(url)
+  if (message.type === 'save-login') return saveLogin()
+  if (message.type === 'dismiss-pending') {
+    await chrome.storage.session.remove('pendingSave')
+    return {}
   }
   if (message.type === 'used-account') {
     await touch('accounts', message.id)
@@ -96,16 +139,43 @@ chrome.commands.onCommand.addListener(async (command) => {
   if (tab?.id) chrome.tabs.sendMessage(tab.id, { type: 'fillBest' }).catch(() => {})
 })
 
-chrome.action.onClicked.addListener(async (tab) => {
+const injectable = (url) => /^https?:\/\//.test(url ?? '') && !/^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/.test(url)
+
+async function route(tab) {
+  if (!tab?.id) return
+  try { await chrome.action.setPopup({ tabId: tab.id, popup: injectable(tab.url) ? '' : 'popup.html' }) } catch {}
+}
+
+async function routeAll() {
+  for (const tab of await chrome.tabs.query({})) route(tab)
+}
+
+chrome.tabs.onUpdated.addListener((id, info, tab) => { if (info.url || info.status === 'loading') route(tab) })
+chrome.tabs.onActivated.addListener(async ({ tabId }) => route(await chrome.tabs.get(tabId).catch(() => null)))
+chrome.tabs.onCreated.addListener(route)
+chrome.runtime.onStartup.addListener(routeAll)
+routeAll()
+
+async function showPanel(tab) {
+  const send = () => chrome.tabs.sendMessage(tab.id, { type: 'toggle' }, { frameId: 0 })
+  try { return await send() } catch {}
   try {
-    if (!tab.id || !/^https?:/.test(tab.url ?? '')) throw new Error('no page')
-    await chrome.tabs.sendMessage(tab.id, { type: 'toggle' }, { frameId: 0 })
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] })
+    await new Promise((r) => setTimeout(r, 200))
+    return await send()
+  } catch {}
+  try {
+    await chrome.action.setPopup({ tabId: tab.id, popup: 'popup.html' })
+    await chrome.action.openPopup()
   } catch {
-    chrome.tabs.create({ url: chrome.runtime.getURL('app.html') })
+    chrome.windows.create({ url: chrome.runtime.getURL('popup.html'), type: 'popup', width: 470, height: 640 })
   }
-})
+}
+
+chrome.action.onClicked.addListener(showPanel)
 
 chrome.runtime.onInstalled.addListener(async () => {
+  routeAll()
   for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })) {
     chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] }).catch(() => {})
   }

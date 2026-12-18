@@ -3,7 +3,8 @@ import { chooseSerialPort, grantedPorts } from './lib/transport.js'
 import { code as totpCode } from './lib/totp.js'
 import { generatePassword } from './lib/generate.js'
 import { hostOf } from './lib/domain.js'
-import { icon as realIcon } from './lib/icons.js'
+import { icon as realIcon, brandIcon } from './lib/icons.js'
+import { brandFor } from './lib/brands.js'
 
 const icon = (name) => realIcon(name)
 
@@ -65,7 +66,7 @@ function shell(title, content, actions = []) {
       el('div', { class: 'grow' }),
       nav('settings', 'Connection', 'cog'),
       el('div', { class: 'state' }, el('span', { class: 'dot ' + (unlocked ? 'ok' : state?.state === 'locked' ? 'warn' : '') }),
-        unlocked ? `Unlocked · ${state.mode === 'manager' ? 'ESP Crypt app' : state.via}` : state?.state === 'locked' || state?.state === 'approval' ? 'Locked' : 'Not connected')),
+        unlocked ? `Unlocked · ${state.mode === 'manager' ? 'espcrypt app' : state.via}` : state?.state === 'locked' || state?.state === 'approval' ? 'Locked' : 'Not connected')),
     el('section', { class: 'main' },
       el('header', { class: 'bar' }, el('h1', {}, title), ...actions),
       el('div', { class: 'body' }, ...content)))
@@ -99,7 +100,7 @@ function draw() {
   clearInterval(tick)
   if (view === 'settings') return settingsView()
   if (!state || state.state === 'offline') return offlineView()
-  if (state.state === 'setup') return gate('Set up your espvault', 'This espvault has no passphrase yet. Open the ESP Crypt app to set it up.')
+  if (state.state === 'setup') return gate('Set up your espvault', 'This espvault has no passphrase yet. Open the espcrypt app to set it up.')
   if (state.state === 'locked' || state.state === 'approval') return lockedView()
   if (view === 'logins') return loginsView()
   if (view === 'codes') return codesView()
@@ -107,7 +108,7 @@ function draw() {
   return generatorView()
 }
 
-const usbBusy = 'The USB port is in use. Quit the ESP Crypt app (it holds the port) or another tool, then try again.'
+const usbBusy = 'The USB port is in use. Quit the espcrypt app (it holds the port) or another tool, then try again.'
 const friendly = (error) => (/busy|in use|Failed to open/i.test(error.message) ? usbBusy : /No port selected/.test(error.message) ? 'No device was chosen. Pick the espcrypt device in Chrome\'s list.' : error.message)
 
 function offlineView() {
@@ -140,11 +141,11 @@ function offlineView() {
 function lockedView() {
   const status = el('p', { class: 'err' })
   if (backend.approve) {
-    const b = btn('Allow in the ESP Crypt app', { class: 'primary', onclick: async () => {
+    const b = btn('Allow in the espcrypt app', { class: 'primary', onclick: async () => {
       b.disabled = true
       try { await backend.approve(); await refreshState(); draw() } catch (error) { status.textContent = error.message; b.disabled = false }
     } }, 'lock')
-    return gate('Locked', 'The ESP Crypt app asks for your fingerprint or passphrase. Nothing is kept in the browser.', b, status)
+    return gate('Locked', 'The espcrypt app asks for your fingerprint or passphrase. Nothing is kept in the browser.', b, status)
   }
   const input = el('input', { type: 'password', placeholder: 'Passphrase', autocomplete: 'off', style: 'text-align:center' })
   const go = btn('Unlock', { class: 'primary', type: 'submit' }, 'lock')
@@ -167,10 +168,10 @@ function loginsView() {
   const list = accounts.filter(matchesQuery)
   const found = keys.filter((c) => !query.trim() || `${c.rpId} ${c.userName}`.toLowerCase().includes(query.trim().toLowerCase()))
   const rows = list.map((a) => el('button', { class: 'row' + (selected === a.id ? ' on' : ''), onclick: () => { selected = a.id; editing = null; draw() } },
-    el('span', { class: 'avatar' }, (a.title[0] ?? '?')), el('span', { class: 'txt' }, el('div', { class: 'title' }, a.title), el('div', { class: 'sub' }, a.username || a.email || hostOf(a.urls[0]) || '')), a.hasTotp ? el('span', { class: 'badge' }, '2FA') : null))
-  const keyRows = found.map((c) => el('div', { class: 'row' }, el('span', { class: 'avatar' }, icon('shield')), el('span', { class: 'txt' }, el('div', { class: 'title' }, c.rpId), el('div', { class: 'sub' }, `Passkey · ${c.displayName || c.userName || 'account'}`))))
+    el('span', { class: 'avatar' }, brandIcon(brandFor(a.urls, a.title), 18) ?? (a.title[0] ?? '?')), el('span', { class: 'txt' }, el('div', { class: 'title' }, a.title), el('div', { class: 'sub' }, a.username || a.email || hostOf(a.urls[0]) || '')), a.hasTotp ? el('span', { class: 'badge' }, '2FA') : null))
+  const keyRows = found.map((c) => el('div', { class: 'row' }, el('span', { class: 'avatar' }, brandIcon(brandFor([c.rpId], c.rpId), 18) ?? icon('shield')), el('span', { class: 'txt' }, el('div', { class: 'title' }, c.rpId), el('div', { class: 'sub' }, `Passkey · ${c.displayName || c.userName || 'account'}`))))
   shell('Logins', [
-    el('div', { class: 'listcol' }, rows.length || keyRows.length ? el('div', { class: 'group' }, ...rows, ...keyRows) : el('div', { class: 'empty' }, query ? 'Nothing matches.' : 'No accounts yet. Add one, or import an export in the ESP Crypt app.')),
+    el('div', { class: 'listcol' }, rows.length || keyRows.length ? el('div', { class: 'group' }, ...rows, ...keyRows) : el('div', { class: 'empty' }, query ? 'Nothing matches.' : 'No accounts yet. Add one, or import an export in the espcrypt app.')),
     el('div', { class: 'detail' }, editing ? editForm(editing) : selected ? detail(accounts.find((a) => a.id === selected)) : el('div', { class: 'empty' }, 'Choose an account.')),
   ], [searchBox(), newButton(), lockButton()])
   if (selected && !editing) liveCode()
@@ -186,7 +187,7 @@ function detail(a) {
     btn('Copy', { class: 'quiet', onclick: async () => copy((await backend.reveal(a.id)).password, 'Password') }, 'copy')) : null
   const code = a.hasTotp ? el('div', { class: 'field' }, el('span', { class: 'k' }, 'One-time code'), el('span', { class: 'v' }, el('div', { class: 'code', 'data-code': a.id }, '······'), el('div', { class: 'bartrack' }, el('div', { 'data-bar': a.id }))), btn('Copy', { class: 'quiet', onclick: async () => copy((await codeFor(a.id)).code, 'Code') }, 'copy')) : null
   box.append(
-    el('div', { class: 'dhead' }, el('span', { class: 'avatar big' }, a.title[0] ?? '?'), el('div', {}, el('h2', {}, a.title), el('div', { class: 'sub' }, a.urls[0] ?? '')),
+    el('div', { class: 'dhead' }, el('span', { class: 'avatar big' }, brandIcon(brandFor(a.urls, a.title), 26) ?? (a.title[0] ?? '?')), el('div', {}, el('h2', {}, a.title), el('div', { class: 'sub' }, a.urls[0] ?? '')),
       el('div', { class: 'actions' }, a.urls[0] ? btn('Open site', { onclick: () => chrome.tabs.create({ url: a.urls[0].includes('://') ? a.urls[0] : 'https://' + a.urls[0] }) }, 'link') : null, btn('Edit', { onclick: () => { editing = a; draw() } }, 'edit'), btn('Delete', { class: 'danger', onclick: async () => { if (confirm(`Delete ${a.title}?`)) { await backend.remove(a.id); selected = null; await refreshState(); draw() } } }, 'trash'))),
     el('div', { class: 'group' }, a.username ? field('Username', a.username, a.username) : null, a.email ? field('Email', a.email, a.email) : null, pw, code))
   return box
@@ -270,14 +271,14 @@ function generatorView() {
 
 function settingsView() {
   const s = settings
-  const mode = el('select', {}, ...[['auto', 'Use the ESP Crypt app when it runs, else connect directly'], ['direct', 'Always connect directly'], ['manager', 'Only through the ESP Crypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
+  const mode = el('select', {}, ...[['auto', 'Use the espcrypt app when it runs, else connect directly'], ['direct', 'Always connect directly'], ['manager', 'Only through the espcrypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
   const link = el('select', {}, ...[['wifi', 'Wi-Fi'], ['usb', 'USB']].map(([v, t]) => el('option', { value: v, selected: s.link === v }, t)))
   const host = el('input', { value: s.host, placeholder: 'espcrypt-xxxxxxxxxxxx.local' })
   const minutes = el('input', { type: 'number', min: 1, max: 120, value: s.autoLock })
   const content = el('div', { class: 'page' }, el('div', { class: 'form' },
     el('label', {}, 'Connection', mode), el('label', {}, 'Direct connection over', link), el('label', {}, 'Wi-Fi address', host),
     el('label', {}, 'Forget passwords in the browser after (minutes)', minutes),
-    el('p', { class: 'hint' }, 'Through the ESP Crypt app nothing is kept in the browser. Directly, unlocked data stays in memory only and is erased after this time or when the browser closes.'),
+    el('p', { class: 'hint' }, 'Through the espcrypt app nothing is kept in the browser. Directly, unlocked data stays in memory only and is erased after this time or when the browser closes.'),
     el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
       btn('Save', { class: 'primary', onclick: async () => { await saveSettings({ mode: mode.value, link: link.value, host: host.value.trim(), autoLock: Math.max(1, Math.min(120, +minutes.value || 5)) }); location.reload() } }),
       btn('Forget the Wi-Fi pairing', { class: 'danger', onclick: async () => { await saveSettings({ pairing: null, host: '' }); await dropCache(); location.reload() } }),

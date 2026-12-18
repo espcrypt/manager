@@ -1,3 +1,5 @@
+import { BRANDS, brandColor } from './brands.js'
+
 export const ICONS = {
   key: 'M14 10a4 4 0 1 1-4-4 4 4 0 0 1 4 4zm-1 3l7 7m-3-3l2-2m-5-1l2-2',
   clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-13v4l3 2',
@@ -28,6 +30,26 @@ export function icon(name, size = 16) {
   for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', width: size, height: size })) svg.setAttribute(k, v)
   const path = document.createElementNS(ns, 'path')
   path.setAttribute('d', ICONS[name] ?? '')
+  svg.append(path)
+  return svg
+}
+
+export function brandIcon(slug, size = 16) {
+  const brand = BRANDS[slug]
+  if (!brand) return null
+  if (brand.img) {
+    const img = document.createElement('img')
+    img.src = brand.img
+    img.width = size
+    img.height = size
+    img.style.cssText = 'object-fit:contain;border-radius:3px'
+    return img
+  }
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: brandColor(slug), width: size, height: size })) svg.setAttribute(k, v)
+  const path = document.createElementNS(ns, 'path')
+  path.setAttribute('d', brand.p)
   svg.append(path)
   return svg
 }

@@ -48,7 +48,7 @@ export class Direct {
     let link
     if (this.settings.link === 'usb') {
       const ports = await grantedPorts()
-      if (!ports.length) throw new Error('Connect the espvault by USB from the ESP Crypt popup first')
+      if (!ports.length) throw new Error('Connect the espvault by USB from the espcrypt popup first')
       link = new SerialLink(ports[0])
       try {
         await link.open()
@@ -58,7 +58,7 @@ export class Direct {
           this.settings = { ...this.settings, link: 'wifi' }
           return this.link()
         }
-        throw new Error('The USB port is in use by the ESP Crypt app or another program. Open the ESP Crypt app version that supports the extension, or quit it.')
+        throw new Error('The USB port is in use by the espcrypt app or another program. Open the espcrypt app version that supports the extension, or quit it.')
       }
       this.kept = link
       return link
@@ -205,7 +205,7 @@ export class Manager {
       if (waiter) { this.pending.delete(msg.rid); waiter(msg) }
     })
     port.onDisconnect.addListener(() => {
-      const reason = chrome.runtime.lastError?.message || 'The ESP Crypt app is not running'
+      const reason = chrome.runtime.lastError?.message || 'The espcrypt app is not running'
       this.port = null
       for (const waiter of this.pending.values()) waiter({ ok: false, error: reason })
       this.pending.clear()
@@ -219,8 +219,8 @@ export class Manager {
     const id = ++this.next
     const reply = new Promise((resolve) => this.pending.set(id, resolve))
     port.postMessage({ rid: id, op, params })
-    const msg = await withTimeout(reply, timeout, 'The ESP Crypt app did not answer').finally(() => this.pending.delete(id))
-    if (!msg.ok) throw new Error(msg.error || 'The ESP Crypt app refused')
+    const msg = await withTimeout(reply, timeout, 'The espcrypt app did not answer').finally(() => this.pending.delete(id))
+    if (!msg.ok) throw new Error(msg.error || 'The espcrypt app refused')
     return msg.result
   }
 

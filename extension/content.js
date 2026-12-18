@@ -108,7 +108,7 @@
     box.className = 'box'
     const head = document.createElement('div')
     head.className = 'head'
-    head.textContent = 'ESP Crypt'
+    head.textContent = 'espcrypt'
     box.append(head, ...rows)
     root.append(style, box)
     const r = field.getBoundingClientRect()
@@ -129,7 +129,7 @@
     const rows = []
     const result = reply?.ok ? reply.result : { state: 'offline', items: [] }
     const { state, items } = result
-    if (state === 'locked' || state === 'approval') rows.push(row('Unlock ESP Crypt', 'Open the extension to unlock', () => ask({ type: 'popup' })))
+    if (state === 'locked' || state === 'approval') rows.push(row('Unlock espcrypt', 'Open the extension to unlock', () => ask({ type: 'popup' })))
     else if (state === 'unlocked') {
       if (isOtp(field)) for (const item of items.filter((i) => i.hasTotp)) rows.push(row(`Code for ${item.title}`, item.username || item.email, () => fillCode(item)))
       else for (const item of items.filter((i) => i.hasPassword || i.username || i.email)) rows.push(row(item.title, item.username || item.email, () => fillAccount(item)))
@@ -137,9 +137,9 @@
       const signup = passwords.length >= 2 || passwords.some((p) => /new-password/.test(p.autocomplete)) || /sign.?up|register|create|join|account/i.test(`${location.pathname} ${document.title}`)
       const plainUser = !isOtp(field) && !isPassword(field)
       if (plainUser && (signup || !items.length)) for (const email of (result.emails ?? []).filter((e) => !items.some((i) => (i.email || i.username) === e))) rows.push(row(`Use ${email}`, 'Your most used email', async () => { setValue(field, email); ask({ type: 'used-email', email }) }))
-      if (!isOtp(field) && !items.length && !signup) rows.push(row('No saved login for this site', 'Open ESP Crypt to add one', () => ask({ type: 'popup' })))
+      if (!isOtp(field) && !items.length && !signup) rows.push(row('No saved login for this site', 'Open espcrypt to add one', () => ask({ type: 'popup' })))
       if (passwords.length && (isPassword(field) || signup)) rows.push(row('Generate a strong password', 'Made with the random generator of your espvault', generate))
-    } else rows.push(row('Connect ESP Crypt', 'Your espvault is not connected', () => ask({ type: 'popup' })))
+    } else rows.push(row('Connect espcrypt', 'Your espvault is not connected', () => ask({ type: 'popup' })))
     if (document.activeElement === field) show(field, rows)
   }
 
@@ -158,6 +158,80 @@
     if (host && !event.composedPath().includes(host) && event.target !== current) close()
   }, true)
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { close(); closePanel() } }, true)
+
+  const fieldValue = (el) => (el && el.value ? el.value : '')
+
+  function capture(root) {
+    const scope = root && root.querySelectorAll ? root : document
+    const pw = [...scope.querySelectorAll('input[type=password]')].find((el) => el.value)
+    if (!pw) return
+    const all = [...scope.querySelectorAll('input')].filter((el) => visible(el) && el.value)
+    const at = all.indexOf(pw)
+    let user = ''
+    for (let i = at - 1; i >= 0; i--) if (isUser(all[i]) && !isOtp(all[i])) { user = all[i].value; break }
+    if (!user) user = fieldValue(all.find((el) => el.type === 'email' || /@/.test(el.value)))
+    close()
+    ask({ type: 'pending-save', username: user, password: pw.value })
+    setTimeout(checkPending, 900)
+  }
+
+  document.addEventListener('submit', (event) => capture(event.target), true)
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('button, input[type=submit]')
+    if (button && (button.type === 'submit' || (button.tagName === 'BUTTON' && !button.getAttribute('type')))) capture(button.form ?? document)
+  }, true)
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type !== 'submit') capture(event.target.form ?? document)
+  }, true)
+
+  let saveBox = null
+  function closeSave() { saveBox?.remove(); saveBox = null }
+
+  async function checkPending() {
+    if (window !== window.top || saveBox) return
+    const reply = await ask({ type: 'get-pending' })
+    if (!reply?.ok || !['new', 'update', 'locked'].includes(reply.result.action)) return
+    const { action, title, username } = reply.result
+    saveBox = document.createElement('div')
+    saveBox.style.cssText = 'all:initial;position:fixed;top:12px;right:12px;z-index:2147483647;'
+    const root = saveBox.attachShadow({ mode: 'closed' })
+    const style = document.createElement('style')
+    style.textContent = `.card{font:13px -apple-system,system-ui,sans-serif;width:320px;background:#1a1a20;color:#eceaf4;border:1px solid #2c2c36;border-radius:14px;box-shadow:0 16px 48px #000b;padding:14px}
+.t{font-weight:600;margin-bottom:2px}.s{color:#9a97ad;font-size:12px;margin-bottom:12px;word-break:break-all}
+.r{display:flex;gap:8px}button{font:inherit;font-weight:500;height:30px;padding:0 12px;border:0;border-radius:7px;cursor:pointer;color:#eceaf4;background:#23232b}
+button.p{background:#b4a0ff;color:#16121f;flex:1}button:hover{filter:brightness(1.12)}`
+    const card = document.createElement('div')
+    card.className = 'card'
+    const head = document.createElement('div')
+    head.className = 't'
+    head.textContent = action === 'update' ? 'Update the saved password?' : action === 'locked' ? 'Unlock espcrypt to save this login' : 'Save this login to espcrypt?'
+    const sub = document.createElement('div')
+    sub.className = 's'
+    sub.textContent = [title, username].filter(Boolean).join(' · ')
+    const rows = document.createElement('div')
+    rows.className = 'r'
+    const yes = document.createElement('button')
+    yes.className = 'p'
+    yes.textContent = action === 'update' ? 'Update' : action === 'locked' ? 'Open espcrypt' : 'Save'
+    yes.addEventListener('click', async () => {
+      if (action === 'locked') { await ask({ type: 'popup' }); return }
+      yes.disabled = true
+      const done = await ask({ type: 'save-login' })
+      head.textContent = done?.ok ? 'Saved to espcrypt' : 'Could not save'
+      sub.textContent = done?.ok ? title : done?.error ?? ''
+      rows.remove()
+      setTimeout(closeSave, 1600)
+    })
+    const no = document.createElement('button')
+    no.textContent = 'Not now'
+    no.addEventListener('click', () => { ask({ type: 'dismiss-pending' }); closeSave() })
+    rows.append(yes, no)
+    card.append(head, sub, rows)
+    root.append(style, card)
+    document.documentElement.append(saveBox)
+  }
+
+  setTimeout(checkPending, 1200)
 
   let panel = null
   let frame = null

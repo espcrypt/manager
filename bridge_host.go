@@ -142,7 +142,7 @@ func runNativeHost(args []string) {
 		_ = json.Unmarshal(body, &probe)
 		if conn == nil {
 			if err := connect(); err != nil {
-				fail(probe.RID, "The ESP Crypt app is not running and could not be started")
+				fail(probe.RID, "The espcrypt app is not running and could not be started")
 				continue
 			}
 		}
@@ -151,14 +151,14 @@ func runNativeHost(args []string) {
 		if _, err := conn.Write(append(wrapped, '\n')); err != nil {
 			conn.Close()
 			conn = nil
-			fail(probe.RID, "The ESP Crypt app closed the connection")
+			fail(probe.RID, "The espcrypt app closed the connection")
 			continue
 		}
 		line, err := lines.ReadBytes('\n')
 		if err != nil {
 			conn.Close()
 			conn = nil
-			fail(probe.RID, "The ESP Crypt app closed the connection")
+			fail(probe.RID, "The espcrypt app closed the connection")
 			continue
 		}
 		send(line)
