@@ -195,11 +195,11 @@ function row(a) {
     if (open) return
     item.append(el('div', { class: 'menu' }, ...entries.map(([ico, text, run]) => el('button', { onclick: () => { closeMenus(); run() } }, icon(ico, 14), text))))
   } }, icon('more'))
-  item.append(
+  item.append(...[
     el('span', { class: 'mark' + (onSite ? ' fill' : '') }, icon(a.hasPassword ? 'key' : 'clock', 15)),
     el('button', { class: 'main', onclick: primary, title: onSite && a.hasPassword ? 'Fill this page' : 'Copy' }, el('div', { class: 'title' }, a.title), el('div', { class: 'sub' }, who || (a.hasTotp ? 'One-time code' : ''))),
     a.hasTotp ? el('span', { class: 'code', 'data-code': a.id }, '······') : null,
-    more)
+    more].filter(Boolean))
   return item
 }
 

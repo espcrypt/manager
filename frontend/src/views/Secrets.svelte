@@ -103,6 +103,56 @@
       menu: [{ icon: 'copy', label: 'Copy', run: press }, { icon: 'edit', label: 'Edit', run: () => (app.sheet = { type: 'slot', slot: s }) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSlot(s) }],
     }
   }
+  let accGroup = $state(localStorage.getItem('accGroup') || 'site')
+  let accOpen = $state(new Set())
+  let accLimit = $state(100)
+  $effect(() => { localStorage.setItem('accGroup', accGroup) })
+  $effect(() => { query; accGroup; accLimit = 100 })
+  const SECOND = new Set(['co', 'com', 'org', 'net', 'gov', 'edu', 'ac'])
+  function siteOf(a) {
+    const raw = (a.urls ?? [])[0]
+    if (!raw) return ''
+    let host = ''
+    try { host = new URL(raw.includes('://') ? raw : 'https://' + raw).hostname.toLowerCase().replace(/^www\./, '') } catch { return '' }
+    const parts = host.split('.')
+    if (parts.length <= 2 || /^[\d.]+$/.test(host)) return host
+    const take = parts[parts.length - 1].length === 2 && SECOND.has(parts[parts.length - 2]) ? 3 : 2
+    return parts.slice(-take).join('.')
+  }
+  function toggleGroup(key) {
+    const next = new Set(accOpen)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    accOpen = next
+  }
+  function layoutAccounts(rows, q) {
+    if (accGroup === 'none') {
+      const visible = rows.slice(0, accLimit)
+      return { groups: [{ key: 'all', plain: true, rows: visible }], visible, more: rows.length - visible.length }
+    }
+    const map = new Map()
+    for (const r of rows) {
+      const key = (accGroup === 'site' ? r.site : r.folder) || (accGroup === 'site' ? 'No website' : 'No folder')
+      if (!map.has(key)) map.set(key, [])
+      map.get(key).push(r)
+    }
+    const keys = [...map.keys()].sort((a, b) => a.startsWith('No ') - b.startsWith('No ') || a.localeCompare(b))
+    const groups = []
+    const visible = []
+    let hidden = 0
+    for (const key of keys) {
+      const list = map.get(key)
+      const single = accGroup === 'site' && list.length === 1
+      const open = single || !!q || accOpen.has(key) || keys.length <= 6
+      let take = open ? (single ? [{ ...list[0], sub: [list[0].sub, list[0].site].filter(Boolean).join(' · ') }] : list) : []
+      const room = Math.max(0, accLimit - visible.length)
+      if (take.length > room) { hidden += take.length - room; take = take.slice(0, room) }
+      visible.push(...take)
+      groups.push({ key, count: list.length, single, open, rows: take })
+    }
+    return { groups, visible, more: hidden }
+  }
+
   function accountRow(a) {
     const id = 'a' + a.id
     const left = a.hasTotp ? Math.max(0, a.remaining - Math.floor((now - fetched) / 1000)) : 0
@@ -111,7 +161,7 @@
     const site = a.urls[0] ? (a.urls[0].includes('://') ? a.urls[0] : 'https://' + a.urls[0]) : ''
     const who = a.username || a.email
     return {
-      id, icon: 'password', title: a.title, press, copyable: true,
+      id, icon: 'password', title: a.title, press, copyable: true, compact: true, site: siteOf(a), folder: a.folder || '',
       sub: [who, a.hasTotp && left > 0 ? `${left} s` : '', a.hasTotp && left <= 0 ? 'Updating…' : ''].filter(Boolean).join(' · ') || (a.hasPassword ? 'Password' : ''),
       code: a.hasTotp ? a.code : null, stale: a.hasTotp && left <= 0, progress: a.hasTotp ? left / a.period : null,
       menu: [
@@ -245,7 +295,14 @@
     ]
     return all
       .filter((s) => s.open && wants(s.id))
-      .map((s) => ({ ...s, rows: s.make().filter(match) }))
+      .map((s) => {
+        const rows = s.make().filter(match)
+        if (s.id === 'accounts' && tab === 'codes') {
+          const layout = layoutAccounts(rows, q)
+          return { ...s, rows: layout.visible, groups: layout.groups, more: layout.more, total: rows.length }
+        }
+        return { ...s, rows }
+      })
   })
   let flat = $derived(sections.flatMap((s) => s.rows))
   let overview = $derived(tab === 'home' && !query.trim())
@@ -254,7 +311,7 @@
   let loading = $derived(sections.some((s) => s.source.pending))
   let failed = $derived(sections.find((s) => s.source.error))
   let shown = $derived(sections.filter((s) => s.rows.length || (tab !== 'home' && !s.source.pending)))
-  let count = $derived(flat.length)
+  let count = $derived(sections.reduce((n, s) => n + (s.total ?? s.rows.length), 0))
   let nothing = $derived(!loading && !flat.length)
 
   function key(e) {
@@ -270,6 +327,27 @@
     ssh: 'No SSH keys yet.', rsa: 'No keys yet. Import a .pem or other key file, or generate an RSA, Ed25519 or ECDSA key on the espvault.', passkeys: 'No passkeys yet. Create one on a website and choose security key.', keyfiles: 'No keyfiles yet.',
   }
 </script>
+
+{#snippet line(row)}
+          {@const on = flat[index]?.id === row.id}
+          <div class="flex items-center gap-1 pr-1.5 {on ? 'item-on' : row.press ? 'item-press' : ''}" data-selected={on ? '' : undefined}>
+            <button type="button" class="item min-w-0 flex-1 pr-1 {row.compact ? '!min-h-[36px]' : ''} {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
+              <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
+              <span class="min-w-0 {row.value !== undefined ? 'w-40 shrink-0' : 'flex-1'}">
+                <span class="title block">{row.title}</span>
+                {#if copied === row.id}<span class="sub block text-ok">Copied, clears in 30 s</span>
+                {:else}<span class="sub block {row.tone ?? ''}">{row.sub}</span>{/if}
+              </span>
+              {#if row.value !== undefined}<span class="secret min-w-0 flex-1 text-right break-all">{row.value}</span>{/if}
+              {#if row.code !== undefined && row.code !== null}
+                <span class="secret shrink-0 {row.stale ? '!text-faint' : row.progress < 0.2 ? '!text-warn' : ''}">{row.code.length === 6 ? `${row.code.slice(0, 3)} ${row.code.slice(3)}` : row.code}</span>
+              {/if}
+            </button>
+            {#if row.button}<button type="button" class="btn {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
+            <Menu items={row.menu} />
+          </div>
+          {#if row.busy}<div class="meter !h-0.5"><div class="indeterminate w-1/3"></div></div>{/if}
+{/snippet}
 
 {#if offline}
   <Offline searching={phase === 'searching'} />
@@ -331,29 +409,34 @@
         <button type="button" class="btn mt-2 ml-auto" onclick={() => add({ type: 'keyfile' })}><Icon name="plus" /> Generate</button>
         <button type="button" class="btn mt-2" onclick={actions.newKeyfileFromFile}><Icon name="upload" /> Import file</button>
       {/if}
+      {#if section.id === 'accounts' && tab === 'codes' && (accounts.data ?? []).length > 10}
+        <div class="seg mt-2 ml-auto" role="group" aria-label="Group accounts">
+          {#each [['site', 'Site'], ['folder', 'Folder'], ['none', 'None']] as [id, label]}<button type="button" aria-pressed={accGroup === id} onclick={() => (accGroup = id)}>{label}</button>{/each}
+        </div>
+        {#if accGroup !== 'none'}<button type="button" class="btn btn-quiet mt-2" onclick={() => (accOpen = accOpen.size ? new Set() : new Set(section.groups.map((g) => g.key)))}>{accOpen.size ? 'Collapse all' : 'Expand all'}</button>{/if}
+      {/if}
       {#if section.id === 'vaults' && section.rows.filter((r) => r.button.label === 'Lock').length > 1}<button type="button" class="btn mt-2 ml-auto" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
     </div>
-    {#if section.rows.length}
+    {#if section.groups && section.rows.length + section.groups.filter((g) => !g.single && !g.plain && !g.open).length}
+      <div class="group">
+        {#each section.groups as g (g.key)}
+          {#if !g.single && !g.plain}
+            <button type="button" class="flex h-8 w-full items-center gap-2 border-t border-line px-3 text-left first:border-t-0 hover:bg-raised" aria-expanded={g.open} onclick={() => toggleGroup(g.key)}>
+              <Icon name="chevron" class="h-3.5 w-3.5 text-mute transition-transform {g.open ? 'rotate-90' : ''}" />
+              <span class="title flex-1 !text-[12.5px] !font-medium">{g.key}</span>
+              <span class="text-[11.5px] text-mute tabular-nums">{g.count}</span>
+            </button>
+          {/if}
+          {#each g.rows as row (row.id)}
+            {@render line(row)}
+          {/each}
+        {/each}
+      </div>
+      {#if section.more > 0}<div class="px-4 pt-2"><button type="button" class="btn w-full" onclick={() => (accLimit += 100)}>Show {Math.min(100, section.more)} more of {section.more}</button></div>{/if}
+    {:else if section.rows.length}
       <div class="group">
         {#each section.rows as row (row.id)}
-          {@const on = flat[index]?.id === row.id}
-          <div class="flex items-center gap-1 pr-1.5 {on ? 'item-on' : row.press ? 'item-press' : ''}" data-selected={on ? '' : undefined}>
-            <button type="button" class="item min-w-0 flex-1 pr-1 {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
-              <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
-              <span class="min-w-0 {row.value !== undefined ? 'w-40 shrink-0' : 'flex-1'}">
-                <span class="title block">{row.title}</span>
-                {#if copied === row.id}<span class="sub block text-ok">Copied, clears in 30 s</span>
-                {:else}<span class="sub block {row.tone ?? ''}">{row.sub}</span>{/if}
-              </span>
-              {#if row.value !== undefined}<span class="secret min-w-0 flex-1 text-right break-all">{row.value}</span>{/if}
-              {#if row.code !== undefined && row.code !== null}
-                <span class="secret shrink-0 {row.stale ? '!text-faint' : row.progress < 0.2 ? '!text-warn' : ''}">{row.code.length === 6 ? `${row.code.slice(0, 3)} ${row.code.slice(3)}` : row.code}</span>
-              {/if}
-            </button>
-            {#if row.button}<button type="button" class="btn {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
-            <Menu items={row.menu} />
-          </div>
-          {#if row.busy}<div class="meter !h-0.5"><div class="indeterminate w-1/3"></div></div>{/if}
+          {@render line(row)}
         {/each}
       </div>
     {:else}
