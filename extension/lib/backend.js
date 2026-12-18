@@ -1,0 +1,255 @@
+import { b64, unb64, sleep, withTimeout } from './util.js'
+import { decode, encode, emptyDb, addAccount, removeAccount, normalize } from './codec.js'
+import { code as totpCode } from './totp.js'
+import { WifiLink, SerialLink, grantedPorts } from './transport.js'
+
+export const HOST_NAME = 'com.espcrypt.manager'
+const DEFAULTS = { mode: 'auto', link: 'wifi', host: '', pairing: null, autoLock: 5 }
+
+export async function getSettings() {
+  const { settings } = await chrome.storage.local.get('settings')
+  return { ...DEFAULTS, ...(settings ?? {}) }
+}
+
+export async function saveSettings(patch) {
+  const next = { ...(await getSettings()), ...patch }
+  await chrome.storage.local.set({ settings: next })
+  return next
+}
+
+async function readCache() {
+  const { cache } = await chrome.storage.session.get('cache')
+  if (!cache || Date.now() > cache.until) { await chrome.storage.session.remove('cache'); return null }
+  return cache
+}
+
+export async function writeCache(db, minutes) {
+  await chrome.storage.session.set({ cache: { db: b64(encode(db)), until: Date.now() + minutes * 60000 } })
+}
+
+export async function dropCache() {
+  await chrome.storage.session.remove('cache')
+}
+
+export async function cachedDb() {
+  const cache = await readCache()
+  return cache ? decode(unb64(cache.db)) : null
+}
+
+function view(a) {
+  return { id: a.id, title: a.title, username: a.username, email: a.email, urls: a.urls, folder: a.folder, hasPassword: !!a.password, hasTotp: !!a.totp, hasNotes: !!a.notes }
+}
+
+export class Direct {
+  constructor(settings) { this.settings = settings; this.kept = null }
+
+  async link() {
+    if (this.kept) return this.kept
+    let link
+    if (this.settings.link === 'usb') {
+      const ports = await grantedPorts()
+      if (!ports.length) throw new Error('Connect the espvault by USB from the ESP Crypt popup first')
+      link = new SerialLink(ports[0])
+    } else {
+      if (!this.settings.host || !this.settings.pairing) throw new Error('Pair this browser with your espvault first')
+      link = new WifiLink(this.settings.host, this.settings.pairing)
+    }
+    await link.open()
+    this.kept = link
+    return link
+  }
+
+  async close() {
+    const link = this.kept
+    this.kept = null
+    if (link) await link.close()
+  }
+
+  async call(command, params, timeout) {
+    for (let attempt = 0; ; attempt++) {
+      const link = await this.link()
+      try {
+        return await link.call(command, params, timeout)
+      } catch (error) {
+        if (attempt === 0 && /unplugged|closed|reach|did not answer/i.test(error.message) && this.settings.link === 'wifi') { await this.close(); continue }
+        throw error
+      }
+    }
+  }
+
+  async state() {
+    try {
+      const st = await this.call('status', {}, 6000)
+      return { mode: 'direct', state: !st.initialized && !st.storageReady ? 'setup' : st.unlocked ? 'unlocked' : 'locked', name: st.chip, version: st.version, via: this.settings.link === 'usb' ? 'USB' : 'Wi-Fi' }
+    } catch (error) {
+      return { mode: 'direct', state: 'offline', error: error.message }
+    }
+  }
+
+  async unlock(passphrase) {
+    await this.call('unlock', { pin: passphrase }, 60000)
+    await this.refresh()
+  }
+
+  async lock() {
+    await dropCache()
+    try { await this.call('lock') } catch {}
+  }
+
+  async read() {
+    const chunks = []
+    let total = 0
+    for (let offset = 0; ; ) {
+      let part
+      try { part = await this.call('pw_read', { offset }, 20000) } catch (error) {
+        if (/unknown command/i.test(error.message)) throw new Error('Update the firmware of this espvault to keep passwords on it')
+        throw error
+      }
+      const bytes = unb64(part.data)
+      chunks.push(bytes)
+      total = part.total
+      offset += bytes.length
+      if (offset >= total) break
+      if (!bytes.length) throw new Error('Invalid password data from the espvault')
+    }
+    const data = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
+    let at = 0
+    for (const c of chunks) { data.set(c, at); at += c.length }
+    return decode(data)
+  }
+
+  async write(db) {
+    const data = encode(db)
+    await this.call('pw_write_begin', { size: data.length })
+    for (let off = 0; off < data.length; off += 6144) await this.call('pw_write', { offset: off, data: b64(data.subarray(off, off + 6144)) })
+    await this.call('pw_write_end', {}, 30000)
+  }
+
+  async refresh() {
+    const db = await this.read()
+    await writeCache(db, this.settings.autoLock)
+    return db
+  }
+
+  async db() {
+    return (await cachedDb()) ?? (await this.refresh())
+  }
+
+  async list() { return (await this.db()).accounts.map(view) }
+
+  async reveal(id) {
+    const a = (await this.db()).accounts.find((x) => x.id === id)
+    if (!a) throw new Error('Account not found')
+    return a
+  }
+
+  async code(id) {
+    const a = await this.reveal(id)
+    if (!a.totp) throw new Error('This account has no one-time code')
+    return totpCode(a.totp)
+  }
+
+  async save(account) {
+    const db = await this.refresh()
+    const id = addAccount(db, account)
+    await this.write(db)
+    await writeCache(db, this.settings.autoLock)
+    return id
+  }
+
+  async remove(id) {
+    const db = await this.refresh()
+    removeAccount(db, id)
+    await this.write(db)
+    await writeCache(db, this.settings.autoLock)
+  }
+
+  async passkeys() {
+    const out = await this.call('passkey_list', {}, 10000)
+    return out.credentials ?? []
+  }
+
+  async random(size) {
+    const out = await this.call('random', { size }, 10000)
+    return unb64(out.data)
+  }
+
+  async pairBrowser(name) {
+    const link = await this.link()
+    const pairing = await link.call('radio_pair', { label: name }, 40000)
+    const info = await link.call('radio_get', {}, 8000).catch(() => ({}))
+    return { pairing, info }
+  }
+}
+
+export class Manager {
+  constructor() { this.port = null; this.pending = new Map(); this.next = 0 }
+
+  connect() {
+    if (this.port) return this.port
+    const port = chrome.runtime.connectNative(HOST_NAME)
+    port.onMessage.addListener((msg) => {
+      const waiter = this.pending.get(msg.rid)
+      if (waiter) { this.pending.delete(msg.rid); waiter(msg) }
+    })
+    port.onDisconnect.addListener(() => {
+      const reason = chrome.runtime.lastError?.message || 'The ESP Crypt app is not running'
+      this.port = null
+      for (const waiter of this.pending.values()) waiter({ ok: false, error: reason })
+      this.pending.clear()
+    })
+    this.port = port
+    return port
+  }
+
+  async call(op, params = {}, timeout = 15000) {
+    const port = this.connect()
+    const id = ++this.next
+    const reply = new Promise((resolve) => this.pending.set(id, resolve))
+    port.postMessage({ rid: id, op, params })
+    const msg = await withTimeout(reply, timeout, 'The ESP Crypt app did not answer').finally(() => this.pending.delete(id))
+    if (!msg.ok) throw new Error(msg.error || 'The ESP Crypt app refused')
+    return msg.result
+  }
+
+  async available() {
+    try {
+      await this.call('hello', {}, 2500)
+      return true
+    } catch {
+      this.port?.disconnect()
+      this.port = null
+      return false
+    }
+  }
+
+  async state() {
+    try {
+      const s = await this.call('state', {}, 8000)
+      return { mode: 'manager', ...s }
+    } catch (error) {
+      return { mode: 'manager', state: 'offline', error: error.message }
+    }
+  }
+
+  async approve() { await this.call('approve', {}, 120000) }
+  async lock() { await this.call('lock') }
+  list() { return this.call('list') }
+  reveal(id) { return this.call('reveal', { id }, 30000) }
+  code(id) { return this.call('code', { id }, 30000) }
+  save(account) { return this.call('save', { account: normalize(account) }, 60000) }
+  remove(id) { return this.call('remove', { id }, 60000) }
+  passkeys() { return this.call('passkeys', {}, 15000) }
+  async random(size) { return unb64(await this.call('random', { size }, 15000)) }
+  async close() { this.port?.disconnect(); this.port = null }
+}
+
+export async function pick() {
+  const settings = await getSettings()
+  if (settings.mode !== 'direct') {
+    const manager = new Manager()
+    if (await manager.available()) return manager
+    if (settings.mode === 'manager') return manager
+  }
+  return new Direct(settings)
+}

@@ -6,6 +6,12 @@ async function after(fn, message) {
   return result
 }
 
+export async function removeAccount(account) {
+  if (!(await ask({ title: `Delete ${account.title}?`, danger: true, board: 'confirm', confirmText: 'Delete',
+    message: 'The password and any one-time code are erased from the espvault. Make sure you can still sign in another way.' }))) return
+  await after(() => Go.DeleteAccount(account.id), 'Deleted')
+}
+
 export async function removeSlot(slot) {
   if (!(await ask({ title: `Delete ${slot.label}?`, danger: true, board: 'confirm', confirmText: 'Delete',
     message: slot.kind === 'totp' ? 'The secret is erased from the espvault. Make sure you can still sign in to this account another way.' : 'The password is erased from the espvault.' }))) return

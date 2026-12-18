@@ -64,6 +64,12 @@
       <Toggle label="Lock vaults when disconnected" hint="When the espvault is unplugged, or gone from Wi-Fi" checked={!!settings.lockOnRemove} onchange={(v) => set('lockOnRemove', v)} />
     </div>
 
+    <h2 class="head">Browser extension</h2>
+    <div class="group">
+      <Toggle label="Let the browser extension use this app" hint="It asks for your approval here before it reads anything. Restart the app after changing this" checked={!settings.noBrowserExtension} onchange={(v) => set('noBrowserExtension', !v)} />
+      <Row title="Install the extension" sub="Chrome, Edge or Brave: open the extensions page, turn on developer mode and load this folder" onclick={() => run(() => Go.ShowExtensionFolder())} />
+    </div>
+
     <h2 class="head">App</h2>
     <div class="group">
       <Row title="Updates" sub={updateText}>

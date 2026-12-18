@@ -972,3 +972,57 @@ func (d *Device) LinkQuality() (avg, worst time.Duration, fails, calls int) {
 	}
 	return avg, worst, d.link.fails, d.link.calls
 }
+
+var ErrNoPasswordStore = errors.New("update the firmware of this espvault to keep passwords on it")
+
+func passwordStoreErr(err error) error {
+	if err != nil && strings.Contains(err.Error(), "unknown command") {
+		return ErrNoPasswordStore
+	}
+	return err
+}
+
+func (d *Device) PasswordStoreRead() ([]byte, uint32, error) {
+	var out []byte
+	var rev uint32
+	for off := 0; ; {
+		var chunk struct {
+			Data   string `json:"data"`
+			Offset int    `json:"offset"`
+			Total  int    `json:"total"`
+			Rev    uint32 `json:"rev"`
+		}
+		o := off
+		if err := d.call(request{Command: "pw_read", Offset: &o}, &chunk); err != nil {
+			return nil, 0, passwordStoreErr(err)
+		}
+		b, err := base64.StdEncoding.DecodeString(chunk.Data)
+		if err != nil || chunk.Offset != off || (len(b) == 0 && off < chunk.Total) {
+			return nil, 0, errors.New("invalid password data from the espvault")
+		}
+		out = append(out, b...)
+		off += len(b)
+		rev = chunk.Rev
+		if off >= chunk.Total {
+			return out, rev, nil
+		}
+	}
+}
+
+func (d *Device) PasswordStoreWrite(data []byte) error {
+	if err := d.call(request{Command: "pw_write_begin", Size: len(data)}, nil); err != nil {
+		return passwordStoreErr(err)
+	}
+	const chunk = 6144
+	for off := 0; off < len(data); off += chunk {
+		end := off + chunk
+		if end > len(data) {
+			end = len(data)
+		}
+		o := off
+		if err := d.call(request{Command: "pw_write", Offset: &o, Data: base64.StdEncoding.EncodeToString(data[off:end])}, nil); err != nil {
+			return err
+		}
+	}
+	return d.call(request{Command: "pw_write_end"}, nil)
+}

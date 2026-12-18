@@ -1,0 +1,23 @@
+# ESP Crypt browser extension
+
+Passwords, one-time codes and passkeys from your espvault, in Chrome, Edge or Brave.
+
+## Install
+Open `chrome://extensions`, turn on developer mode, choose "Load unpacked" and pick this folder
+(the ESP Crypt app writes it for you: Settings, Browser extension, Install the extension).
+
+## Two ways to connect
+- With the ESP Crypt app: the extension talks to the app (native messaging). The app unlocks the
+  espvault (fingerprint or passphrase), asks you to allow the extension for 15 minutes, and
+  nothing is kept in the browser.
+- Without the app: the extension talks to the espvault itself, over USB (Web Serial) or over
+  Wi-Fi (WebSocket with the same encrypted session as the app). You type the passphrase in the
+  extension. Unlocked data stays in memory only, for the minutes set in the settings.
+
+Wi-Fi without the app is paired once over USB with a BOOT press. It needs firmware with the
+WebSocket layer and the password store (`pw_*` commands).
+
+## Format
+The password store is one object inside the encrypted container of the espvault: a string table
+(every email, username or password is stored once) coded with a canonical Huffman code, and the
+accounts as indexes into it. `lib/codec.js` and `internal/pwdb` (Go) read and write the same bytes.

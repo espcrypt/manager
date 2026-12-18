@@ -3,6 +3,7 @@
 import {main} from '../models';
 import {certs} from '../models';
 import {vault} from '../models';
+import {pwdb} from '../models';
 import {espcrypt} from '../models';
 import {gitsign} from '../models';
 import {passkey} from '../models';
@@ -23,6 +24,8 @@ export function AppVersion():Promise<string>;
 
 export function BackupToFile(arg1:string):Promise<string>;
 
+export function CancelPasswordImport():Promise<void>;
+
 export function ChangePIN(arg1:string,arg2:string):Promise<void>;
 
 export function ChangePasskeyPIN(arg1:string,arg2:string,arg3:string):Promise<void>;
@@ -39,9 +42,13 @@ export function CloseBackup():Promise<void>;
 
 export function CodeSigningKeys():Promise<Array<main.CodeSigningKey>>;
 
+export function CommitPasswordImport(arg1:Array<number>,arg2:boolean,arg3:boolean):Promise<main.ImportSummary>;
+
 export function ConfirmOnBoard():Promise<string>;
 
 export function ConnectVaultDevice(arg1:string):Promise<void>;
+
+export function CopyAccountField(arg1:number,arg2:string):Promise<void>;
 
 export function CopySlot(arg1:number):Promise<void>;
 
@@ -58,6 +65,8 @@ export function CreateSelfSigned(arg1:number,arg2:certs.Request):Promise<certs.V
 export function CreateVault(arg1:vault.CreateRequest):Promise<vault.View>;
 
 export function DecryptBackup(arg1:string):Promise<Array<main.BackupEntry>>;
+
+export function DeleteAccount(arg1:number):Promise<void>;
 
 export function DeleteDataObject(arg1:number):Promise<void>;
 
@@ -111,6 +120,10 @@ export function GenerateRSAKey(arg1:string,arg2:number):Promise<main.RSAKeyView>
 
 export function GenerateSSHKey(arg1:string):Promise<main.SSHKeyView>;
 
+export function GetAccount(arg1:number):Promise<pwdb.Account>;
+
+export function GetExtensionInfo():Promise<main.ExtensionInfo>;
+
 export function GetLEDSettings():Promise<espcrypt.LEDSettings>;
 
 export function GetLogs():Promise<Array<main.LogEntry>>;
@@ -154,6 +167,8 @@ export function InstallUpdate():Promise<void>;
 export function IssueCertificate(arg1:number,arg2:number,arg3:certs.Request):Promise<certs.View>;
 
 export function KeyTypes():Promise<Array<string>>;
+
+export function ListAccounts():Promise<Array<main.AccountView>>;
 
 export function ListDataObjects():Promise<Array<espcrypt.DataObject>>;
 
@@ -245,9 +260,13 @@ export function RevealVault(arg1:string):Promise<void>;
 
 export function SSHKeyTypes():Promise<Array<main.SSHTypeView>>;
 
+export function SaveAccount(arg1:pwdb.Account):Promise<number>;
+
 export function SaveSSHCertificate(arg1:string):Promise<string>;
 
 export function SaveSettings(arg1:main.Settings):Promise<void>;
+
+export function SelectPasswordImportFile():Promise<main.ImportPreview>;
 
 export function SelectTOTPImportFile():Promise<Array<main.TOTPImportItem>>;
 
@@ -268,6 +287,8 @@ export function SetWireless(arg1:string,arg2:main.WirelessConfig):Promise<void>;
 export function SetupGitSigning(arg1:string,arg2:number,arg3:string):Promise<void>;
 
 export function SetupVaultPIN(arg1:string):Promise<void>;
+
+export function ShowExtensionFolder():Promise<void>;
 
 export function ShowWindow(arg1:string):Promise<void>;
 

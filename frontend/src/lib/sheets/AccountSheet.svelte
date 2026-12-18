@@ -1,0 +1,92 @@
+<script>
+  import { onMount } from 'svelte'
+  import { app, Go, run, changed } from '../store.svelte.js'
+  import Sheet from '../ui/Sheet.svelte'
+  import Spinner from '../ui/Spinner.svelte'
+  import Icon from '../ui/Icon.svelte'
+  import Disclosure from '../ui/Disclosure.svelte'
+
+  const existing = app.sheet.account
+  let form = $state({ id: 0, title: '', username: '', email: '', password: '', notes: '', folder: '', url: '', secret: '', algorithm: 'SHA1', digits: 6, period: 30, show: false, more: false })
+  let extra = { urls: [], fields: [] }
+  let loading = $state(!!existing)
+  let busy = $state(false)
+  let valid = $derived(!!form.title.trim() && !loading)
+  const close = () => { if (!busy) app.sheet = null }
+
+  onMount(async () => {
+    if (!existing) return
+    const a = await run(() => Go.GetAccount(existing.id))
+    if (!a) return close()
+    extra = { urls: a.urls.slice(1), fields: a.fields }
+    form = { ...form, id: a.id, title: a.title, username: a.username, email: a.email, password: a.password, notes: a.notes, folder: a.folder, url: a.urls[0] ?? '',
+      secret: a.totp?.secret ?? '', algorithm: a.totp?.algorithm ?? 'SHA1', digits: a.totp?.digits ?? 6, period: a.totp?.period ?? 30, more: !!(a.notes || a.folder) }
+    loading = false
+  })
+
+  let fromChip = $state(false)
+  async function generate() {
+    let made = ''
+    try { made = await Go.GeneratePassword(24) } catch {}
+    fromChip = !!made
+    if (!made) {
+      const set = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_.!?'
+      made = Array.from(crypto.getRandomValues(new Uint32Array(24)), (n) => set[n % set.length]).join('')
+    }
+    form.password = made
+    form.show = true
+  }
+
+  async function save() {
+    if (!valid || busy) return
+    const f = $state.snapshot(form)
+    busy = true
+    const account = {
+      id: f.id, title: f.title.trim(), username: f.username.trim(), email: f.email.trim(), password: f.password, notes: f.notes, folder: f.folder.trim(),
+      urls: [f.url.trim(), ...extra.urls].filter(Boolean), fields: extra.fields, updated: 0,
+      totp: f.secret.trim() ? { secret: f.secret.trim(), algorithm: f.algorithm, digits: +f.digits, period: +f.period } : null,
+    }
+    const ok = await run(() => Go.SaveAccount(account), existing ? 'Saved' : 'Account added')
+    busy = false
+    if (!ok) return
+    app.sheet = null
+    changed()
+  }
+</script>
+
+<Sheet title={existing ? `Edit ${existing.title}` : 'New account'} onclose={close} onsubmit={save}>
+  {#if loading}
+    <div class="grid place-items-center py-8"><Spinner class="h-5 w-5" /></div>
+  {:else}
+    <label class="field"><span>Name</span><input class="input" bind:value={form.title} maxlength="128" placeholder="e.g. GitHub" /></label>
+    <label class="field"><span>Website</span><input class="input" bind:value={form.url} autocomplete="off" spellcheck="false" placeholder="github.com" /></label>
+    <div class="grid grid-cols-2 gap-2">
+      <label class="field"><span>Username</span><input class="input" bind:value={form.username} autocomplete="off" spellcheck="false" /></label>
+      <label class="field"><span>Email</span><input class="input" bind:value={form.email} autocomplete="off" spellcheck="false" /></label>
+    </div>
+    <div class="field"><span>Password</span>
+      <div class="flex gap-1.5">
+        <input class="input" type={form.show ? 'text' : 'password'} bind:value={form.password} autocomplete="new-password" spellcheck="false" aria-label="Password" />
+        <button type="button" class="btn w-8 px-0" title={form.show ? 'Hide' : 'Show'} onclick={() => (form.show = !form.show)}><Icon name="eye" /></button>
+        <button type="button" class="btn w-8 px-0" title={fromChip ? "Made by the chip of your espvault" : "Make a strong password with the random generator of your espvault"} onclick={generate}><Icon name="refresh" /></button>
+      </div>
+    </div>
+    <label class="field"><span>One-time code secret</span><input class="input" bind:value={form.secret} autocomplete="off" spellcheck="false" placeholder="Optional: the key behind the QR code" /></label>
+    <Disclosure label="More" bind:open={form.more} />
+    {#if form.more}
+      {#if form.secret.trim()}
+        <div class="grid grid-cols-3 gap-2">
+          <label class="field"><span>Algorithm</span><select class="input" bind:value={form.algorithm}><option>SHA1</option><option>SHA256</option><option>SHA512</option></select></label>
+          <label class="field"><span>Digits</span><select class="input" bind:value={form.digits}><option value={6}>6</option><option value={7}>7</option><option value={8}>8</option></select></label>
+          <label class="field"><span>Seconds</span><input class="input" type="number" min="15" max="120" bind:value={form.period} /></label>
+        </div>
+      {/if}
+      <label class="field"><span>Folder</span><input class="input" bind:value={form.folder} /></label>
+      <label class="field"><span>Notes</span><textarea class="input !h-20 py-1.5" bind:value={form.notes}></textarea></label>
+    {/if}
+  {/if}
+  {#snippet footer()}
+    <button type="button" class="btn" disabled={busy} onclick={close}>Cancel</button>
+    <button type="submit" class="btn btn-primary" disabled={!valid || busy}>{#if busy}<Spinner class="h-3.5 w-3.5" />{/if}{existing ? 'Save' : 'Add'}</button>
+  {/snippet}
+</Sheet>

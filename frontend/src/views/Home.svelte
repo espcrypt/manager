@@ -31,10 +31,10 @@
   const source = (id) => sections.find((s) => s.id === id)?.source
   let vaults = $derived([...rows('vaults')].sort((a, b) => (b.button?.label === 'Lock') - (a.button?.label === 'Lock')).slice(0, 3))
   let openVaults = $derived(rows('vaults').filter((r) => r.button?.label === 'Lock').length)
-  let everything = $derived(['codes', 'keys', 'ssh'].flatMap(rows))
+  let everything = $derived(['accounts', 'codes', 'keys', 'ssh'].flatMap(rows))
   let recent = $derived(recents.map((id) => everything.find((r) => r.id === id)).filter(Boolean).slice(0, 4))
   let tiles = $derived([
-    ['vaults', 'disk', 'Vaults'], ['codes', 'clock', 'Codes'], ['keys', 'code', 'Keys'], ['ssh', 'terminal', 'SSH keys'],
+    ['vaults', 'disk', 'Vaults'], ['accounts', 'password', 'Accounts'], ['keys', 'code', 'Keys'], ['ssh', 'terminal', 'SSH keys'],
   ].filter(([id]) => sections.some((s) => s.id === id)))
 
   const hero = {

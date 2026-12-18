@@ -337,8 +337,6 @@ func (a *App) VerifyCertificateFile() (certs.Check, error) {
 	return certs.Verify(all, pool), nil
 }
 
-
-
 // ConfirmOnBoard asks the active espvault for a BOOT press followed by BOOT
 // held for 2 seconds, before a dangerous step (delete, overwrite). It
 // returns "confirmed", or "unsupported" when there is no board to ask or its

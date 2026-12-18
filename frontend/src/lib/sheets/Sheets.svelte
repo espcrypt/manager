@@ -11,11 +11,15 @@
   import CertSheet from './CertSheet.svelte'
   import PamSheet from './PamSheet.svelte'
   import SshSheet from './SshSheet.svelte'
+  import AccountSheet from './AccountSheet.svelte'
+  import PasswordImportSheet from './PasswordImportSheet.svelte'
 </script>
 
 {#if app.sheet?.type === 'add'}<AddSheet />
 {:else if app.sheet?.type === 'slot'}<SlotSheet />
 {:else if app.sheet?.type === 'import'}<ImportSheet />
+{:else if app.sheet?.type === 'account'}<AccountSheet />
+{:else if app.sheet?.type === 'password-import'}<PasswordImportSheet />
 {:else if app.sheet?.type === 'vault'}<VaultSheet />
 {:else if ['key', 'keyfile'].includes(app.sheet?.type)}<NameSheet />
 {:else if ['ssh', 'ssh-import', 'ssh-server', 'git-sign', 'ssh-cert'].includes(app.sheet?.type)}<SshSheet />

@@ -20,9 +20,9 @@ const (
 )
 
 type Key struct {
-	ID    int    `json:"id"`
-	Label string `json:"label"`
-	Size  int    `json:"size"`
+	ID    int            `json:"id"`
+	Label string         `json:"label"`
+	Size  int            `json:"size"`
 	Value string         `json:"value"`
 	Usage espcrypt.Usage `json:"usage"`
 }

@@ -316,7 +316,6 @@ func certCmd(a []string, bs []*board) error {
 	return nil
 }
 
-
 // codesignCmd signs Windows programs with Authenticode (espcrypt codesign).
 func codesignCmd(a []string, bs []*board) error {
 	f, err := parseFlags(a, "tsa desc", "no-timestamp check")

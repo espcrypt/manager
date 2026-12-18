@@ -21,12 +21,13 @@ import (
 )
 
 type Settings struct {
-	StayUnlocked   bool   `json:"stayUnlocked"`
-	ConfirmSign    bool   `json:"confirmSign"`
-	AgentAutostart bool   `json:"agentAutostart"`
-	AutoConnect    bool   `json:"autoConnect"`
-	LastReader     string `json:"lastReader"`
-	ActiveVaultID  string `json:"activeVaultDevice"`
+	StayUnlocked       bool   `json:"stayUnlocked"`
+	NoBrowserExtension bool   `json:"noBrowserExtension"`
+	ConfirmSign        bool   `json:"confirmSign"`
+	AgentAutostart     bool   `json:"agentAutostart"`
+	AutoConnect        bool   `json:"autoConnect"`
+	LastReader         string `json:"lastReader"`
+	ActiveVaultID      string `json:"activeVaultDevice"`
 
 	MountBase       string        `json:"mountBase"`
 	Vaults          []vault.Vault `json:"vaults,omitempty"`
@@ -187,6 +188,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.logf("info", "espcrypt started")
 	a.applyStartAtLogin()
+	a.startBridge()
 	a.startTray()
 	go func() {
 		if n := veracrypt.CleanupStaleMounts(); n > 0 {
@@ -209,6 +211,7 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(context.Context) {
+	a.stopBridge()
 	a.stopTray()
 	if err := a.LockAllVaults(); err != nil {
 		a.logf("error", "Could not lock open vaults during shutdown: %v", err)
@@ -464,6 +467,8 @@ func (a *App) Logout() error {
 			return fmt.Errorf("close the open vaults first (files may be in use): %w", err)
 		}
 		holdLocked(entry.Info.Serial)
+		forgetPasswords()
+		revokeBridge()
 		a.forgetPIN(entry.Info.Serial)
 		if err := entry.Device.Lock(); err != nil {
 			return err

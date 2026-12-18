@@ -27,6 +27,10 @@ func startedInBackground(args []string) bool {
 }
 
 func main() {
+	if isNativeHostLaunch(os.Args[1:]) {
+		runNativeHost(os.Args[1:])
+		return
+	}
 	app := NewApp()
 	app.loadSettings()
 	app.handleArgs(os.Args[1:])

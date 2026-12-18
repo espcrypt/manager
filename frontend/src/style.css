@@ -76,6 +76,8 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
   .note-warn { @apply text-warn; }
   .note-bad { @apply text-bad; }
 
+  .seg-chip { @apply inline-flex h-[28px] cursor-pointer items-center gap-1.5 rounded-sm bg-raised px-2.5 text-[12.5px] text-mute hover:text-ink; }
+  .seg-chip.on { @apply bg-accent/15 text-ink; }
   .seg { @apply flex rounded-sm bg-bg p-0.5; }
   .seg > button { @apply h-6 flex-1 rounded-xs px-2 text-[12px] text-mute hover:text-ink disabled:opacity-40; }
   .seg > button[aria-pressed='true'] { @apply bg-raised text-ink; }

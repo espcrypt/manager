@@ -54,6 +54,8 @@ func (a *App) LockVaultDevice(id string) error {
 		return fmt.Errorf("close the vaults that use %s first (files may be in use): %w", vault.ChipLabel(entry.Info.serialKey()), err)
 	}
 	holdLocked(entry.Info.Serial)
+	forgetPasswords()
+	revokeBridge()
 	a.forgetPIN(entry.Info.Serial)
 	if err := entry.Device.Lock(); err != nil {
 		return err

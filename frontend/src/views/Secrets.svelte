@@ -26,12 +26,13 @@
   let recents = $state(recentIds())
   let searchBox
 
-  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Codes', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certificates', passkeys: 'Passkeys' }
-  const inTab = { home: ['vaults', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
+  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Passwords & 2FA', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certificates', passkeys: 'Passkeys' }
+  const inTab = { home: ['vaults', 'accounts', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['accounts', 'codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
   let tab = $derived(app.tab in inTab ? app.tab : 'home')
   const wants = (id) => inTab[tab].includes(id)
   let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}`).join(','))
   const vaults = resource('vaults', () => Go.ListVaults(), { watch: () => '', stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => wants('vaults') })
+  const accounts = resource('accounts', () => Go.ListAccounts(), { stamp: contentStamp, ready: () => unlocked && wants('accounts') })
   const slots = resource('slots', () => Go.ListTOTPSlots(), { stamp: contentStamp, ready: () => unlocked && wants('codes') })
   const keys = resource('keys', () => Go.ListStaticKeys(), { stamp: contentStamp, ready: () => unlocked && wants('keys') })
   const ssh = resource('ssh', () => Go.ListSSHKeys(), { stamp: () => phase + contentStamp(), ready: () => reachable && actions.canSSH() && wants('ssh') })
@@ -44,7 +45,7 @@
     return ((await Go.ListPasskeys(device.port)) ?? []).map((c) => ({ ...c, port: device.port }))
   }, { stamp: contentStamp, ready: () => reachable && wants('passkeys') })
 
-  $effect(() => { slots.data; fetched = Date.now() })
+  $effect(() => { slots.data; accounts.data; fetched = Date.now() })
   const withUsage = (text, u) => [text, fmtUsage(u)].filter(Boolean).join(' · ')
   $effect(() => { query; tab; index = query ? 0 : -1 })
   $effect(() => { tab; query = '' })
@@ -60,6 +61,7 @@
     const timer = setInterval(() => {
       now = Date.now()
       if (!slots.loading && (slots.data ?? []).some((s) => s.kind === 'totp' && s.remaining - Math.floor((now - fetched) / 1000) <= 0)) slots.reload()
+      if (!accounts.loading && (accounts.data ?? []).some((a) => a.hasTotp && a.remaining - Math.floor((now - fetched) / 1000) <= 0)) accounts.reload()
     }, 1000)
     return () => { off(); clearInterval(timer) }
   })
@@ -99,6 +101,28 @@
       sub: totp ? (left > 0 ? `${left} s` : 'Updating…') : `Password · ${s.length} characters`,
       code: totp ? s.code : null, stale: totp && left <= 0, progress: totp ? left / s.period : null,
       menu: [{ icon: 'copy', label: 'Copy', run: press }, { icon: 'edit', label: 'Edit', run: () => (app.sheet = { type: 'slot', slot: s }) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSlot(s) }],
+    }
+  }
+  function accountRow(a) {
+    const id = 'a' + a.id
+    const left = a.hasTotp ? Math.max(0, a.remaining - Math.floor((now - fetched) / 1000)) : 0
+    const field = a.hasPassword ? 'password' : a.hasTotp ? 'code' : a.username ? 'username' : 'email'
+    const press = () => copy(id, () => Go.CopyAccountField(a.id, field))
+    const site = a.urls[0] ? (a.urls[0].includes('://') ? a.urls[0] : 'https://' + a.urls[0]) : ''
+    const who = a.username || a.email
+    return {
+      id, icon: 'password', title: a.title, press, copyable: true,
+      sub: [who, a.hasTotp && left > 0 ? `${left} s` : '', a.hasTotp && left <= 0 ? 'Updating…' : ''].filter(Boolean).join(' · ') || (a.hasPassword ? 'Password' : ''),
+      code: a.hasTotp ? a.code : null, stale: a.hasTotp && left <= 0, progress: a.hasTotp ? left / a.period : null,
+      menu: [
+        ...(a.hasPassword ? [{ icon: 'copy', label: 'Copy password', run: () => copy(id, () => Go.CopyAccountField(a.id, 'password')) }] : []),
+        ...(a.username ? [{ icon: 'copy', label: 'Copy username', run: () => copy(id, () => Go.CopyAccountField(a.id, 'username')) }] : []),
+        ...(a.email ? [{ icon: 'copy', label: 'Copy email', run: () => copy(id, () => Go.CopyAccountField(a.id, 'email')) }] : []),
+        ...(a.hasTotp ? [{ icon: 'copy', label: 'Copy code', run: () => copy(id, () => Go.CopyAccountField(a.id, 'code')) }] : []),
+        ...(site ? [{ icon: 'folder', label: 'Open site', run: () => BrowserOpenURL(site) }] : []),
+        { icon: 'edit', label: 'Edit', run: () => (app.sheet = { type: 'account', account: a }) },
+        { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeAccount(a) },
+      ],
     }
   }
   function keyRow(k) {
@@ -211,7 +235,8 @@
     const match = (row) => !q || `${row.title} ${row.sub ?? ''}`.toLowerCase().includes(q)
     const all = [
       { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => (vaults.data ?? []).map(vaultRow) },
-      { id: 'codes', label: 'Codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
+      { id: 'accounts', label: 'Accounts', source: accounts, open: unlocked, make: () => (accounts.data ?? []).map(accountRow) },
+      { id: 'codes', label: 'BOOT codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
       { id: 'ssh', label: 'SSH keys', source: ssh, open: reachable && actions.canSSH(), make: () => (ssh.data ?? []).map(sshRow) },
       { id: 'rsa', label: 'Keys & certificates', source: rsa, open: unlocked && !!app.status.rsaKeys, make: () => (rsa.data ?? []).map(rsaRow) },
@@ -241,7 +266,7 @@
   $effect(() => { if (index >= 0) document.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' }) })
 
   const empty = {
-    home: 'Nothing here yet. Add a code, key or vault.', codes: 'No codes or passwords yet.', keys: 'No static keys yet.', vaults: 'No vaults yet.',
+    home: 'Nothing here yet. Add an account, key or vault.', codes: 'No accounts yet. Add one, or import an export from your password manager.', accounts: 'No accounts yet. Add one, or import an export from your password manager.', keys: 'No static keys yet.', vaults: 'No vaults yet.',
     ssh: 'No SSH keys yet.', rsa: 'No keys yet. Import a .pem or other key file, or generate an RSA, Ed25519 or ECDSA key on the espvault.', passkeys: 'No passkeys yet. Create one on a website and choose security key.', keyfiles: 'No keyfiles yet.',
   }
 </script>
@@ -255,9 +280,8 @@
     <button type="button" class="btn" disabled={!app.status.connected || app.busy.open} onclick={openVaultFile}><Icon name="folder" /> Open file</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'vault' })}><Icon name="plus" /> New vault</button>
   {:else if tab === 'codes'}
-    <button type="button" class="btn" onclick={() => add({ type: 'import' })}><Icon name="download" /> Import</button>
-    <button type="button" class="btn" onclick={() => add({ type: 'slot', kind: 'password' })}>Password</button>
-    <button type="button" class="btn btn-primary" onclick={() => add({ type: 'slot', kind: 'totp' })}><Icon name="plus" /> Code</button>
+    <button type="button" class="btn" onclick={() => add({ type: 'password-import' })}><Icon name="download" /> Import</button>
+    <button type="button" class="btn btn-primary" onclick={() => add({ type: 'account' })}><Icon name="plus" /> Account</button>
   {:else if tab === 'keys'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'key' })}><Icon name="plus" /> New key</button>
   {:else if tab === 'ssh'}
     <button type="button" class="btn" onclick={() => go('agent')}><Icon name="terminal" /> Agent{app.status.agent?.running ? ' on' : ' off'}</button>

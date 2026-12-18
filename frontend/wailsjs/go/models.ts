@@ -408,6 +408,44 @@ export namespace gitsign {
 
 export namespace main {
 	
+	export class AccountView {
+	    id: number;
+	    title: string;
+	    username: string;
+	    email: string;
+	    folder: string;
+	    urls: string[];
+	    hasPassword: boolean;
+	    hasNotes: boolean;
+	    fields: number;
+	    hasTotp: boolean;
+	    code: string;
+	    remaining: number;
+	    period: number;
+	    updated: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AccountView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.username = source["username"];
+	        this.email = source["email"];
+	        this.folder = source["folder"];
+	        this.urls = source["urls"];
+	        this.hasPassword = source["hasPassword"];
+	        this.hasNotes = source["hasNotes"];
+	        this.fields = source["fields"];
+	        this.hasTotp = source["hasTotp"];
+	        this.code = source["code"];
+	        this.remaining = source["remaining"];
+	        this.period = source["period"];
+	        this.updated = source["updated"];
+	    }
+	}
 	export class AgentStatus {
 	    running: boolean;
 	    socket: string;
@@ -544,6 +582,22 @@ export namespace main {
 	        this.baud = source["baud"];
 	    }
 	}
+	export class ExtensionInfo {
+	    folder: string;
+	    id: string;
+	    enabled: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.folder = source["folder"];
+	        this.id = source["id"];
+	        this.enabled = source["enabled"];
+	    }
+	}
 	export class FirmwareRelease {
 	    firmware: string;
 	    chip: string;
@@ -675,6 +729,85 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class ImportRow {
+	    index: number;
+	    title: string;
+	    username: string;
+	    email: string;
+	    url: string;
+	    hasPassword: boolean;
+	    hasTotp: boolean;
+	    status: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.index = source["index"];
+	        this.title = source["title"];
+	        this.username = source["username"];
+	        this.email = source["email"];
+	        this.url = source["url"];
+	        this.hasPassword = source["hasPassword"];
+	        this.hasTotp = source["hasTotp"];
+	        this.status = source["status"];
+	    }
+	}
+	export class ImportPreview {
+	    format: string;
+	    rows: ImportRow[];
+	    skipped: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.format = source["format"];
+	        this.rows = this.convertValues(source["rows"], ImportRow);
+	        this.skipped = source["skipped"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class ImportSummary {
+	    added: number;
+	    merged: number;
+	    duplicate: number;
+	    left: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.added = source["added"];
+	        this.merged = source["merged"];
+	        this.duplicate = source["duplicate"];
+	        this.left = source["left"];
+	    }
 	}
 	export class LogEntry {
 	    time: string;
@@ -1144,6 +1277,7 @@ export namespace main {
 	}
 	export class Settings {
 	    stayUnlocked: boolean;
+	    noBrowserExtension: boolean;
 	    confirmSign: boolean;
 	    agentAutostart: boolean;
 	    autoConnect: boolean;
@@ -1170,6 +1304,7 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.stayUnlocked = source["stayUnlocked"];
+	        this.noBrowserExtension = source["noBrowserExtension"];
 	        this.confirmSign = source["confirmSign"];
 	        this.agentAutostart = source["agentAutostart"];
 	        this.autoConnect = source["autoConnect"];
@@ -1711,6 +1846,94 @@ export namespace pgpkey {
 	        this.message = source["message"];
 	    }
 	}
+
+}
+
+export namespace pwdb {
+	
+	export class Field {
+	    name: string;
+	    value: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Field(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.value = source["value"];
+	    }
+	}
+	export class TOTP {
+	    secret: string;
+	    algorithm: string;
+	    digits: number;
+	    period: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new TOTP(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.secret = source["secret"];
+	        this.algorithm = source["algorithm"];
+	        this.digits = source["digits"];
+	        this.period = source["period"];
+	    }
+	}
+	export class Account {
+	    id: number;
+	    title: string;
+	    username: string;
+	    email: string;
+	    password: string;
+	    notes: string;
+	    folder: string;
+	    urls: string[];
+	    totp?: TOTP;
+	    fields: Field[];
+	    updated: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Account(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.username = source["username"];
+	        this.email = source["email"];
+	        this.password = source["password"];
+	        this.notes = source["notes"];
+	        this.folder = source["folder"];
+	        this.urls = source["urls"];
+	        this.totp = this.convertValues(source["totp"], TOTP);
+	        this.fields = this.convertValues(source["fields"], Field);
+	        this.updated = source["updated"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 
 }
 

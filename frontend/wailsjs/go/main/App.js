@@ -26,6 +26,10 @@ export function BackupToFile(arg1) {
   return window['go']['main']['App']['BackupToFile'](arg1);
 }
 
+export function CancelPasswordImport() {
+  return window['go']['main']['App']['CancelPasswordImport']();
+}
+
 export function ChangePIN(arg1, arg2) {
   return window['go']['main']['App']['ChangePIN'](arg1, arg2);
 }
@@ -58,12 +62,20 @@ export function CodeSigningKeys() {
   return window['go']['main']['App']['CodeSigningKeys']();
 }
 
+export function CommitPasswordImport(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CommitPasswordImport'](arg1, arg2, arg3);
+}
+
 export function ConfirmOnBoard() {
   return window['go']['main']['App']['ConfirmOnBoard']();
 }
 
 export function ConnectVaultDevice(arg1) {
   return window['go']['main']['App']['ConnectVaultDevice'](arg1);
+}
+
+export function CopyAccountField(arg1, arg2) {
+  return window['go']['main']['App']['CopyAccountField'](arg1, arg2);
 }
 
 export function CopySlot(arg1) {
@@ -96,6 +108,10 @@ export function CreateVault(arg1) {
 
 export function DecryptBackup(arg1) {
   return window['go']['main']['App']['DecryptBackup'](arg1);
+}
+
+export function DeleteAccount(arg1) {
+  return window['go']['main']['App']['DeleteAccount'](arg1);
 }
 
 export function DeleteDataObject(arg1) {
@@ -202,6 +218,14 @@ export function GenerateSSHKey(arg1) {
   return window['go']['main']['App']['GenerateSSHKey'](arg1);
 }
 
+export function GetAccount(arg1) {
+  return window['go']['main']['App']['GetAccount'](arg1);
+}
+
+export function GetExtensionInfo() {
+  return window['go']['main']['App']['GetExtensionInfo']();
+}
+
 export function GetLEDSettings() {
   return window['go']['main']['App']['GetLEDSettings']();
 }
@@ -288,6 +312,10 @@ export function IssueCertificate(arg1, arg2, arg3) {
 
 export function KeyTypes() {
   return window['go']['main']['App']['KeyTypes']();
+}
+
+export function ListAccounts() {
+  return window['go']['main']['App']['ListAccounts']();
 }
 
 export function ListDataObjects() {
@@ -470,12 +498,20 @@ export function SSHKeyTypes() {
   return window['go']['main']['App']['SSHKeyTypes']();
 }
 
+export function SaveAccount(arg1) {
+  return window['go']['main']['App']['SaveAccount'](arg1);
+}
+
 export function SaveSSHCertificate(arg1) {
   return window['go']['main']['App']['SaveSSHCertificate'](arg1);
 }
 
 export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
+}
+
+export function SelectPasswordImportFile() {
+  return window['go']['main']['App']['SelectPasswordImportFile']();
 }
 
 export function SelectTOTPImportFile() {
@@ -516,6 +552,10 @@ export function SetupGitSigning(arg1, arg2, arg3) {
 
 export function SetupVaultPIN(arg1) {
   return window['go']['main']['App']['SetupVaultPIN'](arg1);
+}
+
+export function ShowExtensionFolder() {
+  return window['go']['main']['App']['ShowExtensionFolder']();
 }
 
 export function ShowWindow(arg1) {

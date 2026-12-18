@@ -238,6 +238,7 @@ func (a *App) forgetPairing(deviceID string) {
 }
 
 func (a *App) dropEntry(id string, e *vaultDeviceConnection) {
+	forgetPasswords()
 	a.mu.Lock()
 	if a.vaultdevs[id] != e {
 		a.mu.Unlock()
