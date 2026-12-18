@@ -26,7 +26,15 @@
   let st = $derived(app.status)
   let selected = $derived(ports.find((p) => p.name === opt.port))
   let noPort = $derived(!opt.port || !!busy)
-  let factoryBlocked = $derived(!!chip && (!chip.securityInfoAvailable || chip.secureBoot || chip.flashEncrypted))
+  let factoryBlocked = $derived(!!chip && (!chip.securityInfoAvailable || chip.secureBoot || chip.flashEncrypted || chip.chipKey))
+  // How the board keeps its secrets (firmware 0.1.52 on).
+  let sealed = $derived(!!st.chipKey && st.chipKey !== 'absent')
+  const chipKeyText = {
+    on: 'Data sealed with its chip',
+    partial: 'Some data is not sealed with its chip yet',
+    fault: 'Its chip key cannot be used: nothing sealed is read or replaced',
+    unknown: 'Chip key state unknown',
+  }
   let registered = $derived(app.devices.find((device) => device.port === opt.port))
   let activeDevice = $derived(app.devices.find((d) => d.active))
   // Firmware goes over USB: over the air an update is slow and, if the link
@@ -207,6 +215,12 @@
           {#if busy === 'ota'}<Spinner class="h-3.5 w-3.5" /> Updating…{:else}{customOta ? 'Install file' : newer ? `Update to ${activeBundle.version}` : 'Reinstall'}{/if}
         </button>
         <p class="text-[11.5px] {overAir ? 'text-warn' : 'text-mute'}">{overAir ? 'Plug it in by USB to update.' : 'Everything on it is kept.'}</p>
+        {#if sealed || st.secureBoot}
+          <p class="text-[11.5px] {st.chipKey === 'fault' || st.chipKey === 'partial' ? 'text-warn' : 'text-mute'}">
+            {[sealed ? chipKeyText[st.chipKey] ?? st.chipKey : '', st.secureBoot ? 'secure boot on' : 'secure boot off', st.jtagDisabled ? 'JTAG off' : ''].filter(Boolean).join(' · ')}{st.chipKeyNote ? ` (${st.chipKeyNote})` : ''}
+          </p>
+          {#if sealed}<p class="text-[11.5px] text-mute">Backups and syncs of its vault data need it unlocked. It only takes signed updates from this app, never older firmware.</p>{/if}
+        {/if}
       </div>
     </div>
   {/if}
@@ -231,7 +245,7 @@
     {#if passkeyBlocked}<p class="text-[12px] text-warn">This board is an {boardChip}: choose Lite.</p>
     {:else if boardChip && !chipBundle && !customFactory && releasesLoaded}<p class="text-[12px] text-warn">There is no build for {boardChip}.</p>
     {:else if !installable && releasesLoaded}<p class="text-[12px] text-warn">No firmware downloaded yet. Connect to the internet or choose a file below.</p>{/if}
-    {#if factoryBlocked}<p class="text-[12px] text-bad">Secure Boot or flash encryption is on: this chip cannot be reflashed.</p>{/if}
+    {#if factoryBlocked}<p class="text-[12px] text-bad">{chip?.chipKey && !chip?.secureBoot ? 'This board keeps its data sealed with its chip: update it above instead.' : 'Secure Boot or flash encryption is on: this chip cannot be reflashed.'}</p>{/if}
     {#if registered}<p class="text-[12px] text-warn">This board is an espvault. Everything on it is erased.</p>{/if}
 
     <button type="button" class="btn btn-wide {registered ? 'btn-danger' : 'btn-primary'}" disabled={noPort || factoryBlocked || passkeyBlocked || !installable} onclick={flashFactory}>

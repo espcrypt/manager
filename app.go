@@ -59,6 +59,10 @@ type Status struct {
 	Firmware          string             `json:"firmware"`
 	SecureBoot        bool               `json:"secureBoot"`
 	FlashEncrypted    bool               `json:"flashEncrypted"`
+	SecureDownload    bool               `json:"secureDownload"`
+	JTAGDisabled      bool               `json:"jtagDisabled"`
+	ChipKey           string             `json:"chipKey"`
+	ChipKeyNote       string             `json:"chipKeyNote"`
 	VaultStorageReady bool               `json:"vaultStorageReady"`
 	Port              string             `json:"port"`
 	Serial            string             `json:"serial"`
@@ -378,6 +382,10 @@ func (a *App) GetStatus() Status {
 		}
 		st.SecureBoot = cs.SecureBoot
 		st.FlashEncrypted = cs.FlashEncrypted
+		st.SecureDownload, st.JTAGDisabled = cs.SecureDownload, cs.JTAGDisabled
+		if cs.ChipKey != nil {
+			st.ChipKey, st.ChipKeyNote = cs.ChipKey.State, cs.ChipKey.Note
+		}
 		st.VaultStorageReady = cs.StorageReady
 		st.Passkey = cs.Passkey
 		st.SSH = cs.SSH || st.Firmware == FirmwareVaultKey

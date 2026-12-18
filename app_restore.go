@@ -199,6 +199,13 @@ func (a *App) targetKey(e *vaultDeviceConnection, st espcrypt.DeviceStatus, pass
 		return nil, nil, errors.New("the passphrase of the espvault must be 4 to 64 bytes")
 	}
 	if st.Initialized {
+		if st.Sealed() && !st.Unlocked {
+			// Its data only leaves it unlocked, so the board checks the
+			// passphrase itself (a wrong one counts as a failed attempt).
+			if err := e.Device.Unlock(pass); err != nil {
+				return nil, nil, fmt.Errorf("%s did not unlock: %w", e.Info.Label, err)
+			}
+		}
 		current, _, err := e.Device.ExportContainer()
 		if err != nil {
 			return nil, nil, err

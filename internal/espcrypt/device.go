@@ -144,6 +144,10 @@ type DeviceStatus struct {
 	SecureBoot     bool   `json:"secureBoot"`
 	FlashEncrypted bool   `json:"flashEncrypted"`
 	StorageReady   bool   `json:"storageReady"`
+	// Reported from firmware 0.1.52 on.
+	SecureDownload bool           `json:"secureDownload"`
+	JTAGDisabled   bool           `json:"jtagDisabled"`
+	ChipKey        *ChipKeyStatus `json:"chipKey,omitempty"`
 
 	Passkey bool    `json:"passkey"`
 	Storage Storage `json:"storage"`
@@ -178,6 +182,34 @@ type DeviceStatus struct {
 	// Trigger is what the firmware did with the last BOOT pattern (0.1.17+).
 	Trigger *TriggerStatus `json:"trigger,omitempty"`
 }
+
+// ChipKeyStatus is how the board keeps its secrets: "absent" (as before),
+// "on" (sealed with a key only its chip can make), "partial" (some data
+// could not be sealed yet), "fault" (the chip key cannot be used; the board
+// then reads and replaces nothing sealed) or "unknown".
+type ChipKeyStatus struct {
+	State string `json:"state"`
+	Note  string `json:"note,omitempty"`
+	Plain int    `json:"plain"`
+	Block *int   `json:"block,omitempty"`
+}
+
+// Sealed reports a board whose data is bound to its chip: its passphrase
+// container only leaves it unlocked, it takes no older firmware, and it is
+// never written over USB download mode by this app.
+func (s DeviceStatus) Sealed() bool {
+	if s.ChipKey == nil {
+		return false
+	}
+	switch s.ChipKey.State {
+	case "", "absent":
+		return s.ChipKey.Block != nil
+	}
+	return true
+}
+
+// Hardened reports a board with secure boot or a chip key.
+func (s DeviceStatus) Hardened() bool { return s.SecureBoot || s.FlashEncrypted || s.Sealed() }
 
 type TriggerStatus struct {
 	Seq     int    `json:"seq"`

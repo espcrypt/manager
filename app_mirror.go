@@ -83,6 +83,26 @@ func (a *App) setMirrorError(err error) {
 
 var mirrorMu sync.Mutex
 
+// sealedLocked names the board that has to be unlocked before the data can
+// be copied the way side says: a board that keeps its data sealed with its
+// chip only lets it out unlocked, and the board written to is saved first.
+func sealedLocked(side string, m, b espcrypt.DeviceStatus, mLabel, bLabel string) string {
+	if side != "main" && side != "backup" {
+		return ""
+	}
+	src, dst, srcLabel, dstLabel := m, b, mLabel, bLabel
+	if side == "backup" {
+		src, dst, srcLabel, dstLabel = b, m, bLabel, mLabel
+	}
+	if src.Sealed() && !src.Unlocked {
+		return srcLabel
+	}
+	if dst.Sealed() && !dst.Unlocked && dst.Initialized {
+		return dstLabel
+	}
+	return ""
+}
+
 func containerSide(c MirrorConfig, mRev, bRev uint32, mHash, bHash string) string {
 	if mHash != "" && bHash != "" {
 		if mHash == bHash {
@@ -235,6 +255,9 @@ func (a *App) GetMirrorStatus() MirrorStatus {
 		s.State, s.Message = "conflict", c.Conflict+" Choose which one to keep; the other is saved as a backup on this computer first."
 	case containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash) == "both":
 		s.State, s.Message = "conflict", "Both ESP32s changed since the last sync. Choose which one to keep."
+	case sealedLocked(containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash), mst, bst, s.Main.Label, s.Backup.Label) != "":
+		s.State, s.Message = "unlock", "Unlock "+sealedLocked(containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash), mst, bst, s.Main.Label, s.Backup.Label)+
+			" to sync: it keeps its data sealed with its chip, so the data only leaves it unlocked."
 	case containerSide(c, s.Main.Rev, s.Backup.Rev, s.Main.Hash, s.Backup.Hash) != "":
 		s.State, s.Message = "sync", "Syncing…"
 	case !(s.Main.Unlocked && s.Backup.Unlocked) && (c.Slots.Side(mst, bst) != "" ||
@@ -373,6 +396,10 @@ func (a *App) mirrorTick(fresh bool) {
 			src, dst = b, m
 		}
 		if src == nil {
+			return
+		}
+		if sealedLocked(side, ms, bs, m.Info.Label, b.Info.Label) != "" {
+			// The status asks to unlock it; trying now only fails.
 			return
 		}
 		// Never remove on its own what only the other board holds: a keyfile

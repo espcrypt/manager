@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
 	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/vault"
@@ -187,6 +188,23 @@ func (m *model) boardRows() []row {
 	return r
 }
 
+// chipKeyLabel says how the board keeps its secrets.
+func chipKeyLabel(st espcrypt.DeviceStatus) string {
+	if st.ChipKey == nil {
+		return "no (firmware before 0.1.52)"
+	}
+	label := map[string]string{"absent": "no", "on": "yes, data sealed with the chip",
+		"partial": "partly: some data is not sealed yet", "fault": "FAULT: sealed data is left alone",
+		"unknown": "unknown"}[st.ChipKey.State]
+	if label == "" {
+		label = st.ChipKey.State
+	}
+	if st.ChipKey.Note != "" {
+		label += " (" + st.ChipKey.Note + ")"
+	}
+	return label
+}
+
 func boardDetails(b boardView) string {
 	st := b.St
 	yes := map[bool]string{true: "yes", false: "no"}
@@ -197,6 +215,7 @@ func boardDetails(b boardView) string {
 		"Firmware      " + strings.TrimSpace(st.Firmware+" "+st.Version+" "+st.Built),
 		"Unlocked      " + yes[st.Unlocked],
 		"Secure boot   " + yes[st.SecureBoot],
+		"Chip key      " + chipKeyLabel(st),
 		"Flash enc.    " + yes[st.FlashEncrypted],
 		fmt.Sprintf("Storage       %d/%d entries", st.Storage.UsedEntries, st.Storage.TotalEntries),
 		fmt.Sprintf("Data rev      %d  %s", st.Rev, st.ContainerHash),

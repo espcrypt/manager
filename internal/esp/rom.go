@@ -96,7 +96,10 @@ type Loader struct {
 	SecureBoot            bool
 	FlashEncrypted        bool
 	SecureDownload        bool
-	log                   func(string)
+	// ChipKey: an eFuse key block has the HMAC_UP purpose, so the firmware
+	// keeps its data sealed with the chip.
+	ChipKey bool
+	log     func(string)
 
 	dead bool
 }
@@ -366,6 +369,9 @@ func (l *Loader) detect() error {
 		l.SecureBoot = flags&(1<<0) != 0
 		l.SecureDownload = flags&(1<<2) != 0
 		l.FlashEncrypted = bits.OnesCount8(info[4])%2 == 1
+		for _, purpose := range info[5:11] {
+			l.ChipKey = l.ChipKey || purpose&0x0f == 8
+		}
 		switch binary.LittleEndian.Uint32(info[12:16]) {
 		case 9:
 			l.Chip = "ESP32-S3"

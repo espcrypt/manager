@@ -11,6 +11,7 @@ import (
 
 	"espcrypt/internal/esp"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/firmware"
 	"espcrypt/internal/passkey"
 )
 
@@ -29,6 +30,7 @@ type ChipInfo struct {
 	SecureBoot            bool   `json:"secureBoot"`
 	FlashEncrypted        bool   `json:"flashEncrypted"`
 	SecureDownload        bool   `json:"secureDownload"`
+	ChipKey               bool   `json:"chipKey"`
 }
 
 func (a *App) ListSerialPorts() ([]esp.PortInfo, error) {
@@ -113,7 +115,7 @@ func (a *App) ESPChipInfo(o ESPOptions) (ChipInfo, error) {
 	ci := ChipInfo{
 		Chip: l.Chip, MAC: l.MAC, FlashMB: l.FlashLen >> 20, FlashID: fmt.Sprintf("%06X", l.FlashID),
 		SecurityInfoAvailable: l.SecurityInfoAvailable, SecureBoot: l.SecureBoot,
-		FlashEncrypted: l.FlashEncrypted, SecureDownload: l.SecureDownload,
+		FlashEncrypted: l.FlashEncrypted, SecureDownload: l.SecureDownload, ChipKey: l.ChipKey,
 	}
 	return ci, nil
 }
@@ -233,6 +235,9 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 	if l.SecureBoot || l.FlashEncrypted {
 		return errors.New("this device already has Secure Boot or flash encryption enabled; install updates through signed OTA")
 	}
+	if l.ChipKey {
+		return errors.New("this espvault keeps its data sealed with its chip; update it with a signed update from the app, not over USB download mode")
+	}
 	if data == nil {
 		bundled, ok := releaseImage(l.Chip, r.Firmware, "factory")
 		if !ok {
@@ -342,6 +347,9 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	}
 	fw := vaultFirmwareOf(status)
 	builtIn := data == nil
+	// A hardened board is only ever updated by the firmware itself, which
+	// checks the signature and refuses firmware too old for its sealed data.
+	usbFallback := !status.Hardened()
 	if data == nil {
 		bundled, ok := releaseImage(status.Chip, fw, "ota")
 		if !ok {
@@ -354,6 +362,9 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	}
 	if !hasAppDescriptor(data) {
 		return notBootableError(fmt.Sprintf("The %s update for %s", fw, status.Chip))
+	}
+	if status.Sealed() && !firmware.KnowsChipKey(data) {
+		return firmware.ErrTooOldForSealed
 	}
 	if err := dev.Lock(); err != nil {
 		return fmt.Errorf("could not lock Vault before update: %w", err)
@@ -369,14 +380,14 @@ func (a *App) UpdateVaultFirmware(file string) error {
 			a.logf("warn", "[ESP32] The board restarted before confirming; checking the firmware once it is back")
 			dev.Close()
 			err := a.confirmUpdate(entry.Info.ID, data)
-			if errors.Is(err, errOldFirmware) && builtIn && !isRemotePort(entry.Info.Port) {
+			if errors.Is(err, errOldFirmware) && builtIn && usbFallback && !isRemotePort(entry.Info.Port) {
 
 				a.logf("warn", "[ESP32] %s kept its old firmware; installing the update over USB instead (data is kept)", entry.Info.Label)
 				return a.updateOverUSB(entry.Info.ID, entry.Info.Port, fw)
 			}
 			return err
 		}
-		if builtIn && !isRemotePort(entry.Info.Port) {
+		if builtIn && usbFallback && !isRemotePort(entry.Info.Port) {
 			a.logf("warn", "[ESP32] The running firmware rejected the Rust OTA image (%v); downloading and installing the Rust factory image from the firmware release over USB while preserving Vault data", err)
 			dev.Close()
 			return a.updateOverUSB(entry.Info.ID, entry.Info.Port, fw)
@@ -456,8 +467,8 @@ func (a *App) updateOverUSB(id, port, fw string) error {
 	if !l.SecurityInfoAvailable {
 		return errors.New("could not read ROM security state; refusing to erase or flash this device")
 	}
-	if l.SecureBoot || l.FlashEncrypted {
-		return errors.New("this board has hardware Secure Boot or flash encryption; it cannot be updated over USB")
+	if l.SecureBoot || l.FlashEncrypted || l.ChipKey {
+		return errors.New("this board has secure boot or keeps its data sealed with its chip; it cannot be updated over USB download mode")
 	}
 	image, ok := releaseImage(l.Chip, fw, "factory")
 	if !ok {

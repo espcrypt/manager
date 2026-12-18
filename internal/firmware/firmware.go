@@ -380,6 +380,17 @@ func HasAppDescriptor(app []byte) bool {
 	return len(app) >= descOff+4 && binary.LittleEndian.Uint32(app[descOff:]) == 0xABCD5432
 }
 
+// chipKeyMarker is in every firmware that knows data sealed with the chip
+// (0.1.52 on). A board with such data refuses an update without it.
+var chipKeyMarker = []byte("espcrypt:chip-key-v1:ok!")
+
+// ErrTooOldForSealed is the app's own copy of the board's refusal, given
+// before anything is sent.
+var ErrTooOldForSealed = errors.New("this firmware is too old for this espvault: its data is sealed with its chip, and older firmware cannot read it. Install 0.1.52 or newer")
+
+// KnowsChipKey reports firmware that reads data sealed with the chip.
+func KnowsChipKey(app []byte) bool { return bytes.Contains(app, chipKeyMarker) }
+
 // FactoryBootable is HasAppDescriptor for the app inside a merged factory image.
 func FactoryBootable(img []byte) bool {
 	off := FactoryAppOffset(img)

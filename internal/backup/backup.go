@@ -68,6 +68,9 @@ func Make(d *espcrypt.Device) (data []byte, name, note string, err error) {
 	if err != nil {
 		return nil, "", "", err
 	}
+	if st.Sealed() && !st.Unlocked && st.Initialized {
+		return nil, "", "", errors.New("unlock the espvault first: it keeps its data sealed with its chip, so a backup can only be made while it is unlocked")
+	}
 	container, rev, err := d.ExportContainer()
 	if err != nil {
 		return nil, "", "", err
@@ -275,6 +278,13 @@ func TargetKey(d *espcrypt.Device, st espcrypt.DeviceStatus, pass, label string)
 		return nil, nil, errors.New("the passphrase of the espvault must be 4 to 64 bytes")
 	}
 	if st.Initialized {
+		if st.Sealed() && !st.Unlocked {
+			// Its data only leaves it unlocked, so the board checks the
+			// passphrase itself (a wrong one counts as a failed attempt).
+			if err := d.Unlock(pass); err != nil {
+				return nil, nil, fmt.Errorf("%s did not unlock: %w", label, err)
+			}
+		}
 		current, _, err := d.ExportContainer()
 		if err != nil {
 			return nil, nil, err

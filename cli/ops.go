@@ -605,6 +605,9 @@ func updateFirmware(ctx context.Context, vm *vault.Manager, b *board, data []byt
 	if !firmware.HasAppDescriptor(data) {
 		return "", firmware.NotBootableError("The " + firmware.DisplayName(fw) + " update for " + st.Chip)
 	}
+	if st.Sealed() && !firmware.KnowsChipKey(data) {
+		return "", firmware.ErrTooOldForSealed
+	}
 	if err := lockBoard(ctx, vm, b); err != nil {
 		return "", err
 	}
@@ -622,7 +625,8 @@ func updateFirmware(ctx context.Context, vm *vault.Manager, b *board, data []byt
 		}
 	}
 	if err != nil {
-		if release && !remote(b) {
+		// A hardened board only takes updates from its own firmware.
+		if release && !remote(b) && !st.Hardened() {
 			return "", errNeedsFlash{fw, err}
 		}
 		return "", err

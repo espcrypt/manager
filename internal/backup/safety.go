@@ -7,6 +7,7 @@ package backup
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,6 +34,9 @@ func SaveBeforeSync(d *espcrypt.Device, dir string) (string, error) {
 	}
 	if !st.StorageReady {
 		return "", nil
+	}
+	if st.Sealed() && !st.Unlocked && st.Initialized {
+		return "", errors.New("unlock it first: it keeps its data sealed with its chip, so its data can only be saved while it is unlocked")
 	}
 	container, rev, err := d.ExportContainer()
 	if err != nil {

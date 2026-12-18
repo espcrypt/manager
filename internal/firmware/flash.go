@@ -106,6 +106,9 @@ func CheckLoader(l *esp.Loader) error {
 	if l.SecureBoot || l.FlashEncrypted {
 		return errors.New("this device already has Secure Boot or flash encryption enabled; install updates through signed OTA")
 	}
+	if l.ChipKey {
+		return errors.New("this espvault keeps its data sealed with its chip; update it with a signed update from the app, not over USB download mode")
+	}
 	return nil
 }
 
