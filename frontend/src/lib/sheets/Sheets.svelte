@@ -8,6 +8,7 @@
   import ChooserSheet from './ChooserSheet.svelte'
   import RsaSheet from './RsaSheet.svelte'
   import PgpSheet from './PgpSheet.svelte'
+  import CertSheet from './CertSheet.svelte'
 </script>
 
 {#if app.sheet?.type === 'add'}<AddSheet />
@@ -18,4 +19,5 @@
 {:else if app.sheet?.type === 'chooser'}<ChooserSheet />
 {:else if ['rsa-generate', 'rsa-import'].includes(app.sheet?.type)}<RsaSheet />
 {:else if ['pgp-sign', 'pgp-verify'].includes(app.sheet?.type)}<PgpSheet />
+{:else if ['cert-new', 'cert-view', 'cert-import', 'p12', 'cert-verify'].includes(app.sheet?.type)}<CertSheet />
 {/if}

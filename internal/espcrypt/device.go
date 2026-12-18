@@ -31,6 +31,7 @@ type Device struct {
 	sess *Session
 
 	cacheMu sync.Mutex
+	link    linkStats
 	last    DeviceStatus
 	lastAt  time.Time
 
@@ -179,6 +180,10 @@ type DeviceStatus struct {
 	RSAKeys bool `json:"rsaKeys"`
 	// RSAExport: private RSA keys can be exported, after a BOOT press (0.1.55 on).
 	RSAExport bool `json:"rsaExport"`
+	// KeyTypes, Certificates, DangerConfirm: firmware 0.1.56 on.
+	KeyTypes      []string `json:"keyTypes"`
+	Certificates  bool     `json:"certificates"`
+	DangerConfirm bool     `json:"dangerConfirm"`
 	// Hardening: the firmware can turn on the chip key and secure boot itself.
 	Hardening bool `json:"hardening"`
 
@@ -261,6 +266,11 @@ type Storage struct {
 	MaxObjects        int `json:"maxObjects"`
 	MaxObjectBytes    int `json:"maxObjectBytes"`
 	Objects           int `json:"objects"`
+	// Flash wear (firmware 0.1.56 on): pages taken into use since the
+	// storage was made, the page size and the erases a sector stands.
+	PagesUsed   int `json:"pagesUsed"`
+	PageBytes   int `json:"pageBytes"`
+	EraseCycles int `json:"eraseCycles"`
 }
 
 type DataObject struct {
@@ -311,6 +321,10 @@ func (d *Device) call(q request, dst any) (err error) {
 		return errors.New("the espvault is still busy with an earlier command and does not answer; unplug it and plug it back in")
 	}
 	defer d.mu.Unlock()
+	if q.Command == "status" {
+		started := time.Now()
+		defer func() { d.link.add(time.Since(started), err) }()
+	}
 	defer func() {
 		if err != nil && strings.HasPrefix(err.Error(), "VAULT_LOCKED") {
 			d.cacheMu.Lock()
@@ -432,7 +446,7 @@ func replyTimeout(command string) time.Duration {
 		return 3 * time.Second
 	case "passkey_reset", "radio_pair", "radio_set":
 		return 40 * time.Second
-	case "chip_key_burn", "secure_boot_end":
+	case "chip_key_burn", "secure_boot_end", "danger_confirm", "rsa_export":
 		// Waits up to 30 s for a BOOT press, then burns or writes.
 		return 90 * time.Second
 	case "unlock", "change_pin", "setup_pin":
@@ -901,4 +915,42 @@ func (d *Device) ImportSlots(data string) error {
 func (d *Device) ImportPasskeys(data string) error {
 	defer d.forgetStatus()
 	return d.call(request{Command: "passkey_import", Data: data}, nil)
+}
+
+// linkStats keeps the round trips of the last status calls, for the
+// connection quality on the health overview.
+type linkStats struct {
+	mu    sync.Mutex
+	times []time.Duration
+	fails int
+	calls int
+}
+
+func (l *linkStats) add(d time.Duration, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls++
+	if err != nil {
+		l.fails++
+		return
+	}
+	l.times = append(l.times, d)
+	if len(l.times) > 12 {
+		l.times = l.times[1:]
+	}
+}
+
+// LinkQuality: the average and slowest round trip of the recent status
+// calls, and how many of all status calls failed.
+func (d *Device) LinkQuality() (avg, worst time.Duration, fails, calls int) {
+	d.link.mu.Lock()
+	defer d.link.mu.Unlock()
+	for _, t := range d.link.times {
+		avg += t
+		worst = max(worst, t)
+	}
+	if n := len(d.link.times); n > 0 {
+		avg /= time.Duration(n)
+	}
+	return avg, worst, d.link.fails, d.link.calls
 }

@@ -50,6 +50,10 @@ export function CloseBackup() {
   return window['go']['main']['App']['CloseBackup']();
 }
 
+export function ConfirmOnBoard() {
+  return window['go']['main']['App']['ConfirmOnBoard']();
+}
+
 export function ConnectVaultDevice(arg1) {
   return window['go']['main']['App']['ConnectVaultDevice'](arg1);
 }
@@ -66,8 +70,16 @@ export function CopyText(arg1) {
   return window['go']['main']['App']['CopyText'](arg1);
 }
 
+export function CreateCSR(arg1, arg2) {
+  return window['go']['main']['App']['CreateCSR'](arg1, arg2);
+}
+
 export function CreateKeyfile(arg1, arg2) {
   return window['go']['main']['App']['CreateKeyfile'](arg1, arg2);
+}
+
+export function CreateSelfSigned(arg1, arg2) {
+  return window['go']['main']['App']['CreateSelfSigned'](arg1, arg2);
 }
 
 export function CreateVault(arg1) {
@@ -126,12 +138,20 @@ export function EnableSecureBoot() {
   return window['go']['main']['App']['EnableSecureBoot']();
 }
 
+export function ExportCertificate(arg1, arg2) {
+  return window['go']['main']['App']['ExportCertificate'](arg1, arg2);
+}
+
 export function ExportDataObject(arg1, arg2) {
   return window['go']['main']['App']['ExportDataObject'](arg1, arg2);
 }
 
 export function ExportPGPPublicKey(arg1) {
   return window['go']['main']['App']['ExportPGPPublicKey'](arg1);
+}
+
+export function ExportPKCS12(arg1, arg2) {
+  return window['go']['main']['App']['ExportPKCS12'](arg1, arg2);
 }
 
 export function ExportRSAPrivateKey(arg1, arg2) {
@@ -156,6 +176,10 @@ export function ForgetPickedRSAKey() {
 
 export function ForgetVault(arg1) {
   return window['go']['main']['App']['ForgetVault'](arg1);
+}
+
+export function GenerateKey(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GenerateKey'](arg1, arg2, arg3);
 }
 
 export function GenerateRSAKey(arg1, arg2) {
@@ -206,8 +230,20 @@ export function HardenState() {
   return window['go']['main']['App']['HardenState']();
 }
 
+export function Health() {
+  return window['go']['main']['App']['Health']();
+}
+
 export function HideWindow() {
   return window['go']['main']['App']['HideWindow']();
+}
+
+export function ImportCertificate(arg1) {
+  return window['go']['main']['App']['ImportCertificate'](arg1);
+}
+
+export function ImportCertificateText(arg1, arg2) {
+  return window['go']['main']['App']['ImportCertificateText'](arg1, arg2);
 }
 
 export function ImportKeyfile(arg1) {
@@ -228,6 +264,14 @@ export function InitializeVaultStorage() {
 
 export function InstallUpdate() {
   return window['go']['main']['App']['InstallUpdate']();
+}
+
+export function IssueCertificate(arg1, arg2, arg3) {
+  return window['go']['main']['App']['IssueCertificate'](arg1, arg2, arg3);
+}
+
+export function KeyTypes() {
+  return window['go']['main']['App']['KeyTypes']();
 }
 
 export function ListDataObjects() {
@@ -346,6 +390,10 @@ export function RSAKeySizes() {
   return window['go']['main']['App']['RSAKeySizes']();
 }
 
+export function RemoveCertificate(arg1) {
+  return window['go']['main']['App']['RemoveCertificate'](arg1);
+}
+
 export function RenameDataObject(arg1, arg2) {
   return window['go']['main']['App']['RenameDataObject'](arg1, arg2);
 }
@@ -426,6 +474,10 @@ export function ShowWindow(arg1) {
   return window['go']['main']['App']['ShowWindow'](arg1);
 }
 
+export function SignCSRFile(arg1, arg2) {
+  return window['go']['main']['App']['SignCSRFile'](arg1, arg2);
+}
+
 export function SignFileWithRSAKey(arg1) {
   return window['go']['main']['App']['SignFileWithRSAKey'](arg1);
 }
@@ -496,6 +548,10 @@ export function VCInfo() {
 
 export function VCInstall() {
   return window['go']['main']['App']['VCInstall']();
+}
+
+export function VerifyCertificateFile() {
+  return window['go']['main']['App']['VerifyCertificateFile']();
 }
 
 export function VerifyFileWithRSAKey(arg1) {

@@ -88,9 +88,12 @@ export async function selectBoardByPort(port) {
   if (await run(() => Go.SetActiveVaultDevice(dev.id))) await refreshStatus()
 }
 
-export function ask({ title, message, confirmText = 'Confirm', danger = false, typeToConfirm = '' }) {
+// board: 'confirm' = the espvault confirms (BOOT press, then BOOT held 2 s)
+// before the step, falling back to the button on boards that cannot;
+// 'after' = the board itself asks for it after the button (the dialog says so).
+export function ask({ title, message, confirmText = 'Confirm', danger = false, board = '' }) {
   return new Promise((resolve) => {
-    app.dialog = { title, message, confirmText, danger, typeToConfirm, resolve }
+    app.dialog = { title, message, confirmText, danger, board, resolve }
   })
 }
 

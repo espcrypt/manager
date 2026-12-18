@@ -100,7 +100,7 @@
 
   async function unpair(c) {
     const self = c.kid === info.pairedAs
-    if (!(await ask({ title: self ? 'Unpair this computer?' : `Remove ${c.label}?`, danger: true, confirmText: 'Remove',
+    if (!(await ask({ title: self ? 'Unpair this computer?' : `Remove ${c.label}?`, danger: true, board: 'confirm', confirmText: 'Remove',
       message: self ? 'This computer then reaches the espvault only over USB, until you pair it again.' : `${c.label} can no longer reach this espvault over Wi-Fi. The espvault restarts.` }))) return
     busy = 'unpair'
     const ok = await run(() => Go.UnpairWireless(dev.id, c.kid), 'Pairing removed')

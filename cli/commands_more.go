@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -325,7 +327,7 @@ func removeComputer(b *board, name string) error {
 		if !strings.EqualFold(c.KeyID, name) && !strings.EqualFold(c.Label, name) {
 			continue
 		}
-		if err := sure(c.Label+" can no longer reach this board over Wi-Fi.", "REMOVE"); err != nil {
+		if err := sureOn(b, c.Label+" can no longer reach this board over Wi-Fi."); err != nil {
 			return err
 		}
 		if err := removeClient(b, c.KeyID); err != nil {
@@ -365,7 +367,7 @@ func mirrorCmds(a []string, bs []*board) error {
 		if main == other {
 			return errors.New("name two different boards")
 		}
-		if err := sure("Everything on "+other.label()+" is replaced by the data on "+main.label()+".", "MIRROR"); err != nil {
+		if err := sureOn(main, "Everything on "+other.label()+" is replaced by the data on "+main.label()+"."); err != nil {
 			return err
 		}
 		msg, err := startMirror(ctx, manager(all), main, other)
@@ -383,7 +385,13 @@ func mirrorCmds(a []string, bs []*board) error {
 			return err
 		}
 		defer s.close()
-		if err := sure("The other board is overwritten with the data of "+side+".", strings.ToUpper(side)); err != nil {
+		var keeper *board
+		if side == "main" && s.main != nil && s.main.dev != nil {
+			keeper = &board{dev: s.main.dev, st: s.main.st}
+		} else if side == "backup" && s.backup != nil && s.backup.dev != nil {
+			keeper = &board{dev: s.backup.dev, st: s.backup.st}
+		}
+		if err := sureOn(keeper, "The other board is overwritten with the data of "+side+"."); err != nil {
 			return err
 		}
 		msg, err := s.keep(ctx, manager(bs), side)
@@ -501,7 +509,7 @@ func restoreCmd(a []string, bs []*board) error {
 	ctx, vm := context.Background(), manager([]*board{b})
 	warn := fmt.Sprintf("Everything on %s is replaced by the backup of %s %s from %s.", b.label(), o.file.Chip, short(o.file.DeviceID), o.file.Created)
 	if len(f.val) == 0 {
-		if err := sure(warn+" Afterwards it opens with the passphrase of the backup.", "RESTORE"); err != nil {
+		if err := sureOn(b, warn+" Afterwards it opens with the passphrase of the backup."); err != nil {
 			return err
 		}
 		msg, rest, err := restoreAll(ctx, vm, b, o.file, o.sealed)
@@ -532,7 +540,7 @@ func restoreCmd(a []string, bs []*board) error {
 			picked = append(picked, e.Index)
 		}
 	}
-	if err := sure(fmt.Sprintf("%s %d of %d entries are put back; the board keeps its own passphrase.", warn, len(picked), len(o.entries)), "RESTORE"); err != nil {
+	if err := sureOn(b, fmt.Sprintf("%s %d of %d entries are put back; the board keeps its own passphrase.", warn, len(picked), len(o.entries))); err != nil {
 		return err
 	}
 	var target string
@@ -706,7 +714,7 @@ func installCmd(a []string) error {
 		return err
 	}
 	if !j.keep {
-		if err := sure("The board on "+j.port+" is erased: keyfiles, SSH keys, passkeys and codes on it are lost.", "ERASE"); err != nil {
+		if err := sureOn(nil, "The board on "+j.port+" is erased: keyfiles, SSH keys, passkeys and codes on it are lost."); err != nil {
 			return err
 		}
 	}
@@ -811,7 +819,7 @@ func selfUpdateCmd(a []string) error {
 }
 
 func appUpdateCmd() error {
-	if err := sure("The espcrypt app is closed and replaced by the latest release. Close your vaults first.", "UPDATE"); err != nil {
+	if err := sureOn(nil, "The espcrypt app is closed and replaced by the latest release. Close your vaults first."); err != nil {
 		return err
 	}
 	msg, err := updateApp(context.Background())
@@ -827,7 +835,7 @@ func appUpdateCmd() error {
 
 func rsaCmd(a []string, bs []*board) error {
 	cmd, rest := sub(a, "list new generate import public sign verify export-private pgp-public pgp-sign pgp-verify rename delete")
-	f, err := parseFlags(rest, "bits name passphrase out sig", "openssh pem")
+	f, err := parseFlags(rest, "bits name passphrase out sig type", "openssh pem")
 	if err != nil {
 		return err
 	}
@@ -840,20 +848,34 @@ func rsaCmd(a []string, bs []*board) error {
 		return err
 	}
 	if st, err := b.dev.CachedStatus(10 * time.Second); err == nil && st.Version != "" && !st.RSAKeys {
-		return fmt.Errorf("%s runs firmware %s, which has no RSA keys yet (espcrypt update)", b.label(), st.Version)
+		return fmt.Errorf("%s runs firmware %s, which has no keys yet (espcrypt update)", b.label(), st.Version)
 	}
 	switch cmd {
 	case "new", "generate":
 		name := strings.TrimSpace(strings.Join(f.args, " "))
 		if name == "" {
-			return errors.New("usage: espcrypt rsa generate <name> [--bits 2048|3072|4096]")
+			return errors.New("usage: espcrypt rsa generate <name> [--type rsa|ed25519|p256|p384] [--bits 2048|3072|4096]")
 		}
 		bits, err := f.number("bits", 2048)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "Making an RSA-%d key with the chip's RSA hardware…\n", bits)
-		k, millis, err := b.dev.GenerateRSAKey(name, bits)
+		alg := strings.ToLower(or(f.val["type"], espcrypt.AlgRSA))
+		if alias, ok := map[string]string{"p-256": "p256", "p-384": "p384", "ecdsa": "p256", "ed": "ed25519"}[alg]; ok {
+			alg = alias
+		}
+		if !slices.Contains(espcrypt.KeyAlgs, alg) {
+			return errors.New("--type is rsa, ed25519, p256 or p384")
+		}
+		if alg != espcrypt.AlgRSA && !slices.Contains(b.st.KeyTypes, alg) {
+			return fmt.Errorf("firmware %s makes no %s keys yet (espcrypt update)", b.st.Version, espcrypt.AlgName(alg, 0))
+		}
+		if alg == espcrypt.AlgRSA {
+			fmt.Fprintf(os.Stderr, "Making an RSA-%d key with the chip's RSA hardware…\n", bits)
+		} else {
+			fmt.Fprintf(os.Stderr, "Making an %s key on the board…\n", espcrypt.AlgName(alg, 0))
+		}
+		k, millis, err := b.dev.GenerateKey(name, alg, bits)
 		if err != nil {
 			return err
 		}
@@ -906,7 +928,14 @@ func rsaCmd(a []string, bs []*board) error {
 		if parsed.Private {
 			kind = "private key"
 		}
-		fmt.Printf("RSA-%d %s %q stored on %s (%s)\n", k.Bits, kind, name, b.label(), espcrypt.RSAFingerprint(k.Public))
+		fmt.Printf("%s %s %q stored on %s (%s)\n", k.AlgName(), kind, name, b.label(), espcrypt.RSAFingerprint(k.Public))
+		if parsed.Cert != nil && b.st.Certificates {
+			if err := b.dev.SetCertificate(k, parsed.Cert); err != nil {
+				fmt.Fprintln(os.Stderr, "The certificate in the file was not attached:", err)
+			} else {
+				fmt.Println("Its certificate is attached too")
+			}
+		}
 		return nil
 	}
 	keys, err := b.dev.ListRSAKeys()
@@ -931,18 +960,22 @@ func rsaCmd(a []string, bs []*board) error {
 	}
 	if cmd == "" || cmd == "list" {
 		if len(keys) == 0 {
-			fmt.Println("No RSA keys (espcrypt rsa generate <name>, espcrypt rsa import <file>)")
+			fmt.Println("No keys (espcrypt rsa generate <name> [--type ed25519], espcrypt rsa import <file>)")
 		}
 		for _, k := range keys {
 			kind := "public only"
 			if k.Private {
 				kind = "private"
 			}
-			fmt.Printf("%-24s RSA-%d  %-11s %-9s %s\n", k.Label, k.Bits, kind, k.Origin, espcrypt.RSAFingerprint(k.Public))
+			cert := ""
+			if c := k.Certificate(); c != nil {
+				cert = "  cert " + c.Subject.CommonName + " until " + c.NotAfter.Format("2006-01-02")
+			}
+			fmt.Printf("%-24s %-12s %-11s %-9s %s%s\n", k.Label, k.AlgName(), kind, k.Origin, espcrypt.RSAFingerprint(k.Public), cert)
 		}
 		return nil
 	}
-	k, err := findNamed(keys, arg(f.args, 0), "RSA key", func(k espcrypt.RSAKey) string { return k.Label }, func(k espcrypt.RSAKey) int { return k.ID })
+	k, err := findNamed(keys, arg(f.args, 0), "key", func(k espcrypt.RSAKey) string { return k.Label }, func(k espcrypt.RSAKey) int { return k.ID })
 	if err != nil {
 		return err
 	}
@@ -966,8 +999,25 @@ func rsaCmd(a []string, bs []*board) error {
 		if err != nil {
 			return err
 		}
-		sum := sha256.Sum256(content)
-		sig, err := b.dev.SignRSA(k, crypto.SHA256, sum[:])
+		var sig []byte
+		how := "SHA-256, PKCS#1 v1.5"
+		switch k.Alg {
+		case espcrypt.AlgEd25519:
+			sum := sha512.Sum512(content)
+			sig, err = b.dev.SignMessage(k, sum[:])
+			how = "Ed25519 over SHA-512"
+		case espcrypt.AlgP384:
+			sum := sha512.Sum384(content)
+			sig, err = b.dev.SignRSA(k, crypto.SHA384, sum[:])
+			how = "ECDSA, SHA-384"
+		case espcrypt.AlgP256:
+			sum := sha256.Sum256(content)
+			sig, err = b.dev.SignRSA(k, crypto.SHA256, sum[:])
+			how = "ECDSA, SHA-256"
+		default:
+			sum := sha256.Sum256(content)
+			sig, err = b.dev.SignRSA(k, crypto.SHA256, sum[:])
+		}
 		if err != nil {
 			return err
 		}
@@ -978,7 +1028,7 @@ func rsaCmd(a []string, bs []*board) error {
 		if err := os.WriteFile(out, sig, 0o644); err != nil {
 			return err
 		}
-		fmt.Println("Signature (SHA-256, PKCS#1 v1.5) saved as", out)
+		fmt.Println("Signature ("+how+") saved as", out)
 		return nil
 	case "verify":
 		file := arg(f.args, 1)
@@ -1028,10 +1078,10 @@ func rsaCmd(a []string, bs []*board) error {
 		if out == "" {
 			return errors.New("usage: espcrypt rsa export-private <name> --out <file> [--openssh]")
 		}
-		if err := sure("The private key of "+k.Label+" is saved to "+out+" WITHOUT any protection: whoever gets that file can sign as you.", "EXPORT"); err != nil {
+		if err := sureOn(nil, "The private key of "+k.Label+" is saved to "+out+" WITHOUT any protection: whoever gets that file can sign as you."); err != nil {
 			return err
 		}
-		fmt.Fprintln(os.Stderr, "Press BOOT on the board within 30 seconds…")
+		fmt.Fprintln(os.Stderr, bootHint(b))
 		der, err := b.dev.ExportRSAPrivateKey(k)
 		if err != nil {
 			return err
@@ -1064,13 +1114,13 @@ func rsaCmd(a []string, bs []*board) error {
 		if k.Private {
 			what = "The private key " + k.Label + " is erased from " + b.label() + ". Unless you kept a copy or a backup, it is gone."
 		}
-		if err := sure(what, "DELETE"); err != nil {
+		if err := sureOn(b, what); err != nil {
 			return err
 		}
 		if err := b.dev.DeleteDataObject(byte(k.ID)); err != nil {
 			return err
 		}
-		fmt.Println("RSA key", k.Label, "deleted")
+		fmt.Println("Key", k.Label, "deleted")
 		return nil
 	}
 	return nil
@@ -1134,15 +1184,13 @@ func secureBootCmd(a []string, bs []*board) error {
 		fmt.Println("Secure boot bootloader of", release, "checked")
 	}
 	what := "A random secret is burned into the chip's eFuses; its data is then sealed with it and opens on this chip only."
-	word := "CHIP KEY"
 	if !chipKey {
 		what = "The chip will only ever start firmware signed by espcrypt, and can no longer be erased with a factory install."
-		word = "SECURE BOOT"
 	}
-	if err := sure(what+" This is permanent. Have a recent backup.", word); err != nil {
+	if err := sureOn(nil, what+" This is permanent. Have a recent backup."); err != nil {
 		return err
 	}
-	fmt.Println("Press BOOT on the board within 30 seconds…")
+	fmt.Println(bootHint(b))
 	if chipKey {
 		err = b.dev.BurnChipKey()
 	} else {
@@ -1185,4 +1233,12 @@ func onOffText(on bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// bootHint says what the board wants for a dangerous step.
+func bootHint(b *board) string {
+	if b.st.DangerConfirm {
+		return "Press BOOT on the board, then hold BOOT for 2 seconds (within 30 seconds)…"
+	}
+	return "Press BOOT on the board within 30 seconds…"
 }

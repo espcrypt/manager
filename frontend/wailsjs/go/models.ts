@@ -1,3 +1,100 @@
+export namespace certs {
+	
+	export class Check {
+	    valid: boolean;
+	    subject: string;
+	    chain: string[];
+	    problem: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Check(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.valid = source["valid"];
+	        this.subject = source["subject"];
+	        this.chain = source["chain"];
+	        this.problem = source["problem"];
+	    }
+	}
+	export class Request {
+	    commonName: string;
+	    organization: string;
+	    unit: string;
+	    country: string;
+	    province: string;
+	    locality: string;
+	    dns: string;
+	    ips: string;
+	    emails: string;
+	    days: number;
+	    ca: boolean;
+	    usage: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Request(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.commonName = source["commonName"];
+	        this.organization = source["organization"];
+	        this.unit = source["unit"];
+	        this.country = source["country"];
+	        this.province = source["province"];
+	        this.locality = source["locality"];
+	        this.dns = source["dns"];
+	        this.ips = source["ips"];
+	        this.emails = source["emails"];
+	        this.days = source["days"];
+	        this.ca = source["ca"];
+	        this.usage = source["usage"];
+	    }
+	}
+	export class View {
+	    commonName: string;
+	    subject: string;
+	    issuer: string;
+	    serial: string;
+	    notBefore: string;
+	    notAfter: string;
+	    daysLeft: number;
+	    expired: boolean;
+	    selfSigned: boolean;
+	    isCA: boolean;
+	    names: string[];
+	    usage: string[];
+	    sigAlg: string;
+	    fingerprint: string;
+	    pem: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new View(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.commonName = source["commonName"];
+	        this.subject = source["subject"];
+	        this.issuer = source["issuer"];
+	        this.serial = source["serial"];
+	        this.notBefore = source["notBefore"];
+	        this.notAfter = source["notAfter"];
+	        this.daysLeft = source["daysLeft"];
+	        this.expired = source["expired"];
+	        this.selfSigned = source["selfSigned"];
+	        this.isCA = source["isCA"];
+	        this.names = source["names"];
+	        this.usage = source["usage"];
+	        this.sigAlg = source["sigAlg"];
+	        this.fingerprint = source["fingerprint"];
+	        this.pem = source["pem"];
+	    }
+	}
+
+}
+
 export namespace esp {
 	
 	export class PortInfo {
@@ -170,6 +267,9 @@ export namespace espcrypt {
 	    maxObjects: number;
 	    maxObjectBytes: number;
 	    objects: number;
+	    pagesUsed: number;
+	    pageBytes: number;
+	    eraseCycles: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Storage(source);
@@ -187,6 +287,9 @@ export namespace espcrypt {
 	        this.maxObjects = source["maxObjects"];
 	        this.maxObjectBytes = source["maxObjectBytes"];
 	        this.objects = source["objects"];
+	        this.pagesUsed = source["pagesUsed"];
+	        this.pageBytes = source["pageBytes"];
+	        this.eraseCycles = source["eraseCycles"];
 	    }
 	}
 	export class TriggerStatus {
@@ -396,6 +499,64 @@ export namespace main {
 	        this.reason = source["reason"];
 	    }
 	}
+	export class HealthItem {
+	    key: string;
+	    title: string;
+	    value: string;
+	    detail: string;
+	    level: string;
+	    percent: number;
+	    action: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HealthItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.title = source["title"];
+	        this.value = source["value"];
+	        this.detail = source["detail"];
+	        this.level = source["level"];
+	        this.percent = source["percent"];
+	        this.action = source["action"];
+	    }
+	}
+	export class HealthView {
+	    label: string;
+	    level: string;
+	    items: HealthItem[];
+	
+	    static createFrom(source: any = {}) {
+	        return new HealthView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.level = source["level"];
+	        this.items = this.convertValues(source["items"], HealthItem);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class LogEntry {
 	    time: string;
 	    level: string;
@@ -593,6 +754,8 @@ export namespace main {
 	    needsPassphrase: boolean;
 	    private: boolean;
 	    bits: number;
+	    algName: string;
+	    hasCert: boolean;
 	    error: string;
 	
 	    static createFrom(source: any = {}) {
@@ -605,18 +768,23 @@ export namespace main {
 	        this.needsPassphrase = source["needsPassphrase"];
 	        this.private = source["private"];
 	        this.bits = source["bits"];
+	        this.algName = source["algName"];
+	        this.hasCert = source["hasCert"];
 	        this.error = source["error"];
 	    }
 	}
 	export class RSAKeyView {
 	    id: number;
 	    label: string;
+	    alg: string;
+	    algName: string;
 	    bits: number;
 	    private: boolean;
 	    origin: string;
 	    fingerprint: string;
 	    pem: string;
 	    openssh: string;
+	    cert?: certs.View;
 	
 	    static createFrom(source: any = {}) {
 	        return new RSAKeyView(source);
@@ -626,13 +794,34 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.label = source["label"];
+	        this.alg = source["alg"];
+	        this.algName = source["algName"];
 	        this.bits = source["bits"];
 	        this.private = source["private"];
 	        this.origin = source["origin"];
 	        this.fingerprint = source["fingerprint"];
 	        this.pem = source["pem"];
 	        this.openssh = source["openssh"];
+	        this.cert = this.convertValues(source["cert"], certs.View);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class RestoreBudget {
 	    bytes: number;
@@ -745,6 +934,7 @@ export namespace main {
 	    mirror: MirrorConfig;
 	    sshKeys?: Record<string, Array<cachedSSHKey>>;
 	    wireless?: Record<string, WirelessPairing>;
+	    backups?: Record<string, string>;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -770,6 +960,7 @@ export namespace main {
 	        this.mirror = this.convertValues(source["mirror"], MirrorConfig);
 	        this.sshKeys = this.convertValues(source["sshKeys"], Array<cachedSSHKey>, true);
 	        this.wireless = this.convertValues(source["wireless"], WirelessPairing, true);
+	        this.backups = source["backups"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -830,6 +1021,9 @@ export namespace main {
 	    ssh: boolean;
 	    rsaKeys: boolean;
 	    rsaExport: boolean;
+	    keyTypes: string[];
+	    certificates: boolean;
+	    dangerConfirm: boolean;
 	    storage: espcrypt.Storage;
 	    firmwareVersion: string;
 	    firmwareBuilt: string;
@@ -863,6 +1057,9 @@ export namespace main {
 	        this.ssh = source["ssh"];
 	        this.rsaKeys = source["rsaKeys"];
 	        this.rsaExport = source["rsaExport"];
+	        this.keyTypes = source["keyTypes"];
+	        this.certificates = source["certificates"];
+	        this.dangerConfirm = source["dangerConfirm"];
 	        this.storage = this.convertValues(source["storage"], espcrypt.Storage);
 	        this.firmwareVersion = source["firmwareVersion"];
 	        this.firmwareBuilt = source["firmwareBuilt"];

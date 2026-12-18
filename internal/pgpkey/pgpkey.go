@@ -1,4 +1,4 @@
-// Package pgpkey does OpenPGP with RSA keys kept on an espvault: a PGP
+// Package pgpkey does OpenPGP with RSA and ECDSA keys kept on an espvault: a PGP
 // public key to hand out, clearsigned messages signed on the board and the
 // check of such messages, plus the check of plain file signatures.
 package pgpkey
@@ -6,6 +6,8 @@ package pgpkey
 import (
 	"bytes"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -16,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/openpgp/armor"     //nolint:staticcheck // only RSA signing, which it does well
+	"golang.org/x/crypto/openpgp/armor"     //nolint:staticcheck // RSA and ECDSA signing, which it does well
 	"golang.org/x/crypto/openpgp/clearsign" //nolint:staticcheck
 	"golang.org/x/crypto/openpgp/packet"    //nolint:staticcheck
 
@@ -28,19 +30,22 @@ import (
 // fingerprint on every computer, every time.
 var Created = time.Unix(1735689600, 0) // 2025-01-01 00:00:00 UTC
 
-// signer signs with an RSA key on the board (PKCS#1 v1.5).
-type signer struct {
-	dev *espcrypt.Device
-	key espcrypt.RSAKey
+// pgpReady: PGP works with RSA and ECDSA keys here (not Ed25519).
+func pgpReady(k espcrypt.RSAKey) error {
+	if k.Alg == espcrypt.AlgEd25519 {
+		return errors.New("PGP is available for RSA and ECDSA keys, not for Ed25519 keys")
+	}
+	return nil
 }
 
-func (s signer) Public() crypto.PublicKey { return s.key.Public }
-
-func (s signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts) ([]byte, error) {
-	if _, pss := opts.(*rsa.PSSOptions); pss {
-		return nil, errors.New("the board signs with PKCS#1 v1.5 only")
+func pgpPublic(k espcrypt.RSAKey) *packet.PublicKey {
+	switch pub := k.Public.(type) {
+	case *rsa.PublicKey:
+		return packet.NewRSAPublicKey(Created, pub)
+	case *ecdsa.PublicKey:
+		return packet.NewECDSAPublicKey(Created, pub)
 	}
-	return s.dev.SignRSA(s.key, opts.HashFunc(), digest)
+	return nil
 }
 
 type Key struct {
@@ -58,7 +63,10 @@ func PublicKey(dev *espcrypt.Device, k espcrypt.RSAKey) (Key, error) {
 	if !k.Private {
 		return Key{}, errors.New("a PGP key needs the private key on the board, to sign its own name")
 	}
-	priv := packet.NewSignerPrivateKey(Created, signer{dev, k})
+	if err := pgpReady(k); err != nil {
+		return Key{}, err
+	}
+	priv := packet.NewSignerPrivateKey(Created, dev.KeySigner(k))
 	pub := &priv.PublicKey
 	uid := packet.NewUserId(k.Label, "made on an espvault", "")
 	if uid == nil {
@@ -67,7 +75,7 @@ func PublicKey(dev *espcrypt.Device, k espcrypt.RSAKey) (Key, error) {
 	primary := true
 	self := &packet.Signature{
 		SigType:      packet.SigTypePositiveCert,
-		PubKeyAlgo:   packet.PubKeyAlgoRSA,
+		PubKeyAlgo:   pub.PubKeyAlgo,
 		Hash:         crypto.SHA256,
 		CreationTime: Created,
 		IssuerKeyId:  &pub.KeyId,
@@ -81,7 +89,7 @@ func PublicKey(dev *espcrypt.Device, k espcrypt.RSAKey) (Key, error) {
 		return Key{}, err
 	}
 	var out bytes.Buffer
-	w, err := armor.Encode(&out, "PGP PUBLIC KEY BLOCK", map[string]string{"Comment": "espvault RSA key " + k.Label})
+	w, err := armor.Encode(&out, "PGP PUBLIC KEY BLOCK", map[string]string{"Comment": "espvault " + k.AlgName() + " key " + k.Label})
 	if err != nil {
 		return Key{}, err
 	}
@@ -106,7 +114,10 @@ func Sign(dev *espcrypt.Device, k espcrypt.RSAKey, text string) (string, error) 
 	if strings.TrimSpace(text) == "" {
 		return "", errors.New("write the message first")
 	}
-	priv := packet.NewSignerPrivateKey(Created, signer{dev, k})
+	if err := pgpReady(k); err != nil {
+		return "", err
+	}
+	priv := packet.NewSignerPrivateKey(Created, dev.KeySigner(k))
 	var out bytes.Buffer
 	w, err := clearsign.Encode(&out, priv, &packet.Config{DefaultHash: crypto.SHA256, Time: time.Now})
 	if err != nil {
@@ -149,8 +160,8 @@ func Verify(keys []espcrypt.RSAKey, text string) (Result, error) {
 		res.Signed = sig.CreationTime.Local().Format("2006-01-02 15:04")
 	}
 	for _, k := range keys {
-		pub := packet.NewRSAPublicKey(Created, k.Public)
-		if pub.KeyId != *sig.IssuerKeyId {
+		pub := pgpPublic(k)
+		if pub == nil || pub.KeyId != *sig.IssuerKeyId {
 			continue
 		}
 		res.Key, res.Fingerprint = k.Label, fingerprint(pub)
@@ -162,8 +173,9 @@ func Verify(keys []espcrypt.RSAKey, text string) (Result, error) {
 	return res, fmt.Errorf("signed by PGP key %016X, which is not on this espvault", *sig.IssuerKeyId)
 }
 
-// VerifyFile checks a file against a PKCS#1 v1.5 signature (SHA-256, -384
-// or -512), the kind "Sign a file" makes.
+// VerifyFile checks a file against a signature as "Sign a file" makes it:
+// RSA PKCS#1 v1.5 or ECDSA (DER) over SHA-256/384/512 of the file, or
+// Ed25519 over the SHA-512 of the file.
 func VerifyFile(k espcrypt.RSAKey, file, sigPath string) (string, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -176,11 +188,24 @@ func VerifyFile(k espcrypt.RSAKey, file, sigPath string) (string, error) {
 	s256 := sha256.Sum256(data)
 	s384 := sha512.Sum384(data)
 	s512 := sha512.Sum512(data)
+	if pub, ok := k.Public.(ed25519.PublicKey); ok {
+		if ed25519.Verify(pub, s512[:], sig) {
+			return fmt.Sprintf("Valid: signed with %s (Ed25519 over SHA-512)", k.Label), nil
+		}
+		return "", fmt.Errorf("NOT valid: this signature was not made with %s for this file", k.Label)
+	}
 	for _, c := range []struct {
 		h crypto.Hash
 		d []byte
 	}{{crypto.SHA256, s256[:]}, {crypto.SHA384, s384[:]}, {crypto.SHA512, s512[:]}} {
-		if rsa.VerifyPKCS1v15(k.Public, c.h, c.d, sig) == nil {
+		ok := false
+		switch pub := k.Public.(type) {
+		case *rsa.PublicKey:
+			ok = rsa.VerifyPKCS1v15(pub, c.h, c.d, sig) == nil
+		case *ecdsa.PublicKey:
+			ok = ecdsa.VerifyASN1(pub, c.d, sig)
+		}
+		if ok {
 			return fmt.Sprintf("Valid: signed with %s (%s)", k.Label, c.h), nil
 		}
 	}

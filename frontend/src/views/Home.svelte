@@ -1,7 +1,7 @@
 <script>
-  import { app, boardState, firmwareName, lockBoard, go } from '../lib/store.svelte.js'
+  import { onDestroy } from 'svelte'
+  import { app, boardState, firmwareName, lockBoard, go, Go } from '../lib/store.svelte.js'
   import { lockAllVaults } from '../lib/vaults.js'
-  import { kb, storageRows, fullest } from '../lib/storage.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import UnlockFields from '../lib/shell/UnlockFields.svelte'
@@ -10,7 +10,23 @@
   let phase = $derived(boardState())
   let st = $derived(app.status)
   let active = $derived(app.devices.find((d) => d.active))
-  let space = $derived(fullest(storageRows(st.storage)))
+
+  // Health: storage, flash wear, connection and the last backup.
+  let health = $state(null)
+  let healthBusy = false
+  async function loadHealth() {
+    if (healthBusy || !active) return
+    healthBusy = true
+    try { health = await Go.Health() } catch { health = null }
+    healthBusy = false
+  }
+  $effect(() => { if (active && (phase === 'unlocked' || phase === 'locked')) { void st.unlocked; void app.reload; loadHealth() } else health = null })
+  const timer = setInterval(loadHealth, 30000)
+  onDestroy(() => clearInterval(timer))
+  const dot = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', unknown: 'bg-faint' }
+  const tone = { ok: 'text-ink', warn: 'text-warn', bad: 'text-bad', unknown: 'text-mute' }
+  const actions = { backup: 'mirror', update: 'esp32' }
+  let attention = $derived(health?.items?.filter((i) => i.level === 'bad' || i.level === 'warn') ?? [])
   const rows = (id) => sections.find((s) => s.id === id)?.rows ?? []
   const source = (id) => sections.find((s) => s.id === id)?.source
   let vaults = $derived([...rows('vaults')].sort((a, b) => (b.button?.label === 'Lock') - (a.button?.label === 'Lock')).slice(0, 3))
@@ -48,11 +64,6 @@
     </div>
     {#if phase === 'locked'}
       <div class="mt-3 space-y-1.5"><UnlockFields /></div>
-    {:else if phase === 'unlocked' && space}
-      <div class="mt-2.5 flex items-center gap-3">
-        <div class="meter flex-1"><div class={space.pct >= 0.9 ? '!bg-warn' : ''} style="width:{Math.max(1, space.pct * 100)}%"></div></div>
-        <span class="text-[10.5px] text-mute">{kb(space.max - space.used)} free</span>
-      </div>
     {/if}
   </section>
 
@@ -68,6 +79,28 @@
         </button>
       {/each}
     </div>
+  {/if}
+
+  {#if health?.items?.length}
+    <section>
+      <div class="flex items-center gap-2 pb-1.5">
+        <h2 class="flex-1 text-[11.5px] font-semibold text-mute">Health</h2>
+        <span class="flex items-center gap-1.5 text-[11px] {tone[health.level]}"><span class="h-1.5 w-1.5 rounded-full {dot[health.level]}"></span>{health.level === 'ok' ? 'All good' : `${attention.length} to look at`}</span>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        {#each health.items as item (item.key)}
+          <button type="button" class="min-w-0 rounded-lg bg-surface px-2.5 py-2 text-left {item.action ? 'hover:bg-raised' : 'cursor-default'}" title={item.detail}
+            onclick={() => item.action && go(actions[item.action])}>
+            <span class="flex items-center gap-1.5 text-[11.5px] text-mute"><span class="h-1.5 w-1.5 shrink-0 rounded-full {dot[item.level]}"></span><span class="truncate">{item.title}</span></span>
+            <span class="mt-0.5 block truncate text-[13px] font-semibold {tone[item.level]}">{item.value}</span>
+            {#if item.percent >= 0}
+              <div class="meter mt-1 !h-1"><div class={item.level === 'bad' ? '!bg-bad' : item.level === 'warn' ? '!bg-warn' : ''} style="width:{Math.max(2, item.percent)}%"></div></div>
+            {/if}
+            <span class="mt-0.5 block truncate text-[10.5px] text-mute">{item.detail}</span>
+          </button>
+        {/each}
+      </div>
+    </section>
   {/if}
 
   {#if phase === 'unlocked'}

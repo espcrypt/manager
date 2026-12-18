@@ -52,7 +52,7 @@
   }
 
   async function start() {
-    if (!(await ask({ title: `Make ${short(backupDev)} a mirror?`, danger: true, confirmText: 'Overwrite backup and start', typeToConfirm: 'MIRROR',
+    if (!(await ask({ title: `Make ${short(backupDev)} a mirror?`, danger: true, confirmText: 'Overwrite backup and start', board: 'confirm',
       message: `Everything on ${short(backupDev)} is replaced with the data of ${short(mainDev)}: keyfiles, SSH keys, passkeys and codes. The backup then opens with the main espvault's passphrase. From then on, changes on either espvault are copied to the other one automatically whenever both are connected.` }))) return
     const ok = await withBusy('start', () => Go.StartMirror(mainId, backupId), 'Mirror set up: the backup now holds the same data')
     if (ok) step = 0
@@ -66,7 +66,7 @@
   async function resolve(keep) {
     const keepDev = keep === 'main' ? ms.main : ms.backup
     const loseDev = keep === 'main' ? ms.backup : ms.main
-    if (!(await ask({ title: `Keep ${keepDev.label}?`, danger: true, confirmText: `Keep ${keep}`,
+    if (!(await ask({ title: `Keep ${keepDev.label}?`, danger: true, board: 'confirm', confirmText: `Keep ${keep}`,
       message: `The changes made on ${loseDev.label} since the last sync are overwritten with the data of ${keepDev.label}.` }))) return
     await withBusy('resolve', () => Go.ResolveMirrorConflict(keep), 'Conflict resolved')
   }

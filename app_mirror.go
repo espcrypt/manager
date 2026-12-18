@@ -606,6 +606,13 @@ func (a *App) BackupToFile(deviceID string) (string, error) {
 		return "", err
 	}
 	a.logf("info", "[Backup] %s saved to %s%s", e.Info.Label, path, note)
+	a.mu.Lock()
+	if a.settings.Backups == nil {
+		a.settings.Backups = map[string]string{}
+	}
+	a.settings.Backups[strings.ToUpper(e.Info.Serial)] = time.Now().Format(time.RFC3339)
+	a.mu.Unlock()
+	_ = a.persistSettings()
 	return path + note, nil
 }
 

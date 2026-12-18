@@ -4,12 +4,14 @@ import (
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,16 +22,20 @@ import (
 	"espcrypt/internal/espcrypt"
 )
 
-// RSAKeyView is an RSA key on the board as the app shows it.
+// RSAKeyView is a key on the board (RSA, Ed25519, ECDSA) as the app shows it.
 type RSAKeyView struct {
 	ID          int    `json:"id"`
 	Label       string `json:"label"`
+	Alg         string `json:"alg"`
+	AlgName     string `json:"algName"`
 	Bits        int    `json:"bits"`
 	Private     bool   `json:"private"`
 	Origin      string `json:"origin"`
 	Fingerprint string `json:"fingerprint"`
 	PEM         string `json:"pem"`
 	OpenSSH     string `json:"openssh"`
+	// Cert: the attached certificate, if any.
+	Cert *CertView `json:"cert"`
 }
 
 // RSAKeyFile is a key file picked for import, before it is stored.
@@ -38,6 +44,8 @@ type RSAKeyFile struct {
 	NeedsPassphrase bool   `json:"needsPassphrase"`
 	Private         bool   `json:"private"`
 	Bits            int    `json:"bits"`
+	AlgName         string `json:"algName"`
+	HasCert         bool   `json:"hasCert"`
 	Error           string `json:"error"`
 }
 
@@ -56,7 +64,8 @@ func setPendingRSA(data []byte, name string) {
 
 func rsaView(k espcrypt.RSAKey) RSAKeyView {
 	return RSAKeyView{
-		ID: k.ID, Label: k.Label, Bits: k.Bits, Private: k.Private, Origin: k.Origin,
+		ID: k.ID, Label: k.Label, Alg: k.Alg, AlgName: k.AlgName(), Bits: k.Bits, Private: k.Private, Origin: k.Origin,
+		Cert:        certView(k.Certificate()),
 		Fingerprint: espcrypt.RSAFingerprint(k.Public),
 		PEM:         espcrypt.RSAPublicPEM(k.Public),
 		OpenSSH:     espcrypt.RSAPublicOpenSSH(k.Public, sshComment(k.Label)),
@@ -97,32 +106,54 @@ func (a *App) ListRSAKeys() ([]RSAKeyView, error) {
 	return out, nil
 }
 
-// RSAKeySizes: the sizes the board makes.
+// RSAKeySizes: the RSA sizes the board makes.
 func (a *App) RSAKeySizes() []int { return espcrypt.RSAKeySizes }
 
+// KeyTypes: the key types the active board makes ("rsa", "ed25519",
+// "p256", "p384"); only "rsa" on older firmware.
+func (a *App) KeyTypes() []string {
+	entry, err := a.activeVault()
+	if err != nil {
+		return []string{espcrypt.AlgRSA}
+	}
+	if st, ok := entry.Device.LastStatus(time.Minute); ok && len(st.KeyTypes) > 0 {
+		return st.KeyTypes
+	}
+	return []string{espcrypt.AlgRSA}
+}
+
 func (a *App) GenerateRSAKey(label string, bits int) (RSAKeyView, error) {
+	return a.GenerateKey(label, espcrypt.AlgRSA, bits)
+}
+
+// GenerateKey makes a key on the board: RSA (bits, by the RSA accelerator),
+// Ed25519, ECDSA P-256 or P-384.
+func (a *App) GenerateKey(label, alg string, bits int) (RSAKeyView, error) {
 	label = strings.TrimSpace(label)
 	if label == "" {
-		return RSAKeyView{}, errors.New("give the RSA key a name")
+		return RSAKeyView{}, errors.New("give the key a name")
 	}
 	entry, err := a.rsaDevice()
 	if err != nil {
 		return RSAKeyView{}, err
 	}
+	if alg != espcrypt.AlgRSA && !slices.Contains(a.KeyTypes(), alg) {
+		return RSAKeyView{}, fmt.Errorf("this firmware makes no %s keys yet; update it first", espcrypt.AlgName(alg, bits))
+	}
 	started := time.Now()
-	k, millis, err := entry.Device.GenerateRSAKey(label, bits)
+	k, millis, err := entry.Device.GenerateKey(label, alg, bits)
 	if err != nil {
-		a.logf("error", "RSA key generation failed: %v", err)
+		a.logf("error", "Key generation failed: %v", err)
 		return RSAKeyView{}, rsaError(err)
 	}
-	a.logf("info", "RSA-%d key %q made on %s by its RSA accelerator in %.1f s (%.1f s with the transfer)", k.Bits, label, entry.Info.Label, float64(millis)/1000, time.Since(started).Seconds())
+	a.logf("info", "%s key %q made on %s in %.1f s (%.1f s with the transfer)", k.AlgName(), label, entry.Info.Label, float64(millis)/1000, time.Since(started).Seconds())
 	return rsaView(k), nil
 }
 
 // PickRSAKeyFile lets the user choose a key file and says what is in it.
 // The file stays in memory (never in the frontend) until ImportPickedRSAKey.
 func (a *App) PickRSAKeyFile() (RSAKeyFile, error) {
-	p, b, err := a.openFile("Choose an RSA key", runtime.FileFilter{DisplayName: "Keys (*.pem, *.der, *.key, *.pub, id_rsa, *.crt)", Pattern: "*.pem;*.der;*.key;*.pub;*.crt;*.cer;id_rsa*;*"})
+	p, b, err := a.openFile("Choose a key", runtime.FileFilter{DisplayName: "Keys (*.pem, *.der, *.key, *.pub, id_*, *.crt)", Pattern: "*.pem;*.der;*.key;*.pub;*.crt;*.cer;id_*;*"})
 	if err != nil {
 		return RSAKeyFile{}, err
 	}
@@ -145,6 +176,7 @@ func describeRSA(b []byte, name string) RSAKeyFile {
 		info.Error = err.Error()
 	default:
 		info.Private, info.Bits = parsed.Private, parsed.Bits
+		info.AlgName, info.HasCert = espcrypt.AlgName(parsed.Alg, parsed.Bits), parsed.Cert != nil
 		if parsed.Comment != "" && (name == "" || strings.HasSuffix(name, ".pub")) {
 			info.Name = parsed.Comment
 		}
@@ -163,7 +195,7 @@ func (a *App) DescribeRSAKeyText(text string) RSAKeyFile {
 func (a *App) storeRSA(label string, data []byte, passphrase string) (RSAKeyView, error) {
 	label = strings.TrimSpace(label)
 	if label == "" {
-		return RSAKeyView{}, errors.New("give the RSA key a name")
+		return RSAKeyView{}, errors.New("give the key a name")
 	}
 	parsed, err := espcrypt.ParseRSAKey(data, passphrase)
 	if err != nil {
@@ -176,7 +208,7 @@ func (a *App) storeRSA(label string, data []byte, passphrase string) (RSAKeyView
 	}
 	k, err := entry.Device.ImportRSAKey(label, parsed.DER)
 	if err != nil {
-		a.logf("error", "RSA key import failed: %v", err)
+		a.logf("error", "Key import failed: %v", err)
 		return RSAKeyView{}, rsaError(err)
 	}
 	k.Private = parsed.Private
@@ -184,7 +216,15 @@ func (a *App) storeRSA(label string, data []byte, passphrase string) (RSAKeyView
 	if parsed.Private {
 		kind = "private key"
 	}
-	a.logf("info", "RSA-%d %s %q stored on %s", k.Bits, kind, label, entry.Info.Label)
+	a.logf("info", "%s %s %q stored on %s", k.AlgName(), kind, label, entry.Info.Label)
+	if parsed.Cert != nil {
+		if err := entry.Device.SetCertificate(k, parsed.Cert); err != nil {
+			a.logf("warn", "The certificate in the file was not attached: %v", err)
+		} else {
+			k.Cert = parsed.Cert
+			a.logf("info", "Certificate attached to %q", label)
+		}
+	}
 	return rsaView(k), nil
 }
 
@@ -228,13 +268,13 @@ func (a *App) findRSA(id int) (*vaultDeviceConnection, espcrypt.RSAKey, error) {
 			return entry, k, nil
 		}
 	}
-	return nil, espcrypt.RSAKey{}, errors.New("that RSA key is no longer on the board")
+	return nil, espcrypt.RSAKey{}, errors.New("that key is no longer on the board")
 }
 
 func (a *App) RenameRSAKey(id int, label string) error {
 	label = strings.TrimSpace(label)
 	if label == "" {
-		return errors.New("give the RSA key a name")
+		return errors.New("give the key a name")
 	}
 	entry, _, err := a.findRSA(id)
 	if err != nil {
@@ -251,7 +291,7 @@ func (a *App) DeleteRSAKey(id int) error {
 	if err := entry.Device.DeleteDataObject(byte(id)); err != nil {
 		return err
 	}
-	a.logf("warn", "RSA key %q deleted from %s", k.Label, entry.Info.Label)
+	a.logf("warn", "%s key %q deleted from %s", k.AlgName(), k.Label, entry.Info.Label)
 	return nil
 }
 
@@ -285,13 +325,16 @@ func (a *App) ExportRSAPrivateKey(id int, format string) (string, error) {
 	}
 	name := safeName(k.Label) + ".key.pem"
 	if format == "openssh" {
-		name = safeName(k.Label) + ".id_rsa"
+		name = safeName(k.Label) + map[string]string{espcrypt.AlgEd25519: ".id_ed25519", espcrypt.AlgP256: ".id_ecdsa", espcrypt.AlgP384: ".id_ecdsa"}[k.Alg]
+		if k.Alg == espcrypt.AlgRSA {
+			name = safeName(k.Label) + ".id_rsa"
+		}
 	}
 	p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: "Export private key", DefaultFilename: name})
 	if err != nil || p == "" {
 		return "", errors.New("cancelled")
 	}
-	a.logf("info", "Exporting the private RSA key %q: press BOOT on the board", k.Label)
+	a.logf("info", "Exporting the private key %q: press BOOT on the board, then hold BOOT for 2 seconds", k.Label)
 	der, err := entry.Device.ExportRSAPrivateKey(k)
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown command") {
@@ -321,12 +364,13 @@ func (a *App) ExportRSAPrivateKey(id int, format string) (string, error) {
 	if err := os.WriteFile(p, out, 0o600); err != nil {
 		return "", err
 	}
-	a.logf("warn", "Private RSA key %q saved unencrypted to %s", k.Label, p)
+	a.logf("warn", "Private key %q saved unencrypted to %s", k.Label, p)
 	return p, nil
 }
 
-// SignFileWithRSAKey signs a file (SHA-256, PKCS#1 v1.5) on the board and
-// saves the signature next to it as <file>.sig.
+// SignFileWithRSAKey signs a file on the board and saves the signature next
+// to it as <file>.sig: RSA PKCS#1 v1.5 over SHA-256, ECDSA (DER) over
+// SHA-256 (P-256) or SHA-384 (P-384), Ed25519 over the SHA-512 of the file.
 func (a *App) SignFileWithRSAKey(id int) (string, error) {
 	entry, k, err := a.findRSA(id)
 	if err != nil {
@@ -343,8 +387,21 @@ func (a *App) SignFileWithRSAKey(id int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(f)
-	sig, err := entry.Device.SignRSA(k, crypto.SHA256, sum[:])
+	var sig []byte
+	check := "sha256"
+	switch k.Alg {
+	case espcrypt.AlgEd25519:
+		sum := sha512.Sum512(f)
+		sig, err = entry.Device.SignMessage(k, sum[:])
+		check = ""
+	case espcrypt.AlgP384:
+		sum := sha512.Sum384(f)
+		sig, err = entry.Device.SignRSA(k, crypto.SHA384, sum[:])
+		check = "sha384"
+	default:
+		sum := sha256.Sum256(f)
+		sig, err = entry.Device.SignRSA(k, crypto.SHA256, sum[:])
+	}
 	if err != nil {
 		return "", rsaError(err)
 	}
@@ -352,6 +409,10 @@ func (a *App) SignFileWithRSAKey(id int) (string, error) {
 	if err := os.WriteFile(out, sig, 0o644); err != nil {
 		return "", err
 	}
-	a.logf("info", "Signed %s with RSA key %q (check: openssl dgst -sha256 -verify key.pem -signature %s %s)", filepath.Base(p), k.Label, filepath.Base(out), filepath.Base(p))
+	if check != "" {
+		a.logf("info", "Signed %s with %q (check: openssl dgst -%s -verify key.pem -signature %s %s)", filepath.Base(p), k.Label, check, filepath.Base(out), filepath.Base(p))
+	} else {
+		a.logf("info", "Signed %s with %q (Ed25519 over the SHA-512 of the file)", filepath.Base(p), k.Label)
+	}
 	return out, nil
 }

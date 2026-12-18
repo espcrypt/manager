@@ -299,7 +299,7 @@ func codesCmd(a []string, bs []*board) error {
 		if s.Kind == slots.KindTOTP {
 			msg += " Make sure you can still sign in to this account another way."
 		}
-		if err := sure(msg, "DELETE"); err != nil {
+		if err := sureOn(b, msg); err != nil {
 			return err
 		}
 		if err := store.Remove(s.ID); err != nil {
@@ -523,7 +523,7 @@ func keysCmd(a []string, bs []*board) error {
 	case "rename":
 		return renameObject(b, k.ID, rest)
 	case "delete":
-		if err := sure(k.Label+" is erased from "+b.label()+" and cannot be read back.", "DELETE"); err != nil {
+		if err := sureOn(b, k.Label+" is erased from "+b.label()+" and cannot be read back."); err != nil {
 			return err
 		}
 		if _, err := statickeys.Delete(b.dev, k.ID); err != nil {
@@ -623,7 +623,7 @@ func keyfilesCmd(a []string, bs []*board) error {
 		if used := vaultsWith(views, o.FID); len(used) > 0 {
 			msg += " It opens: " + strings.Join(used, ", ") + "."
 		}
-		if err := sure(msg, "DELETE"); err != nil {
+		if err := sureOn(b, msg); err != nil {
 			return err
 		}
 		if err := b.dev.DeleteDataObject(byte(o.ID)); err != nil {
@@ -670,7 +670,7 @@ func sshCmd(a []string, bs []*board) error {
 	if cmd == "rename" {
 		return renameObject(b, k.ID, rest)
 	}
-	if err := sure("SSH key "+k.Label+" is erased from "+b.label()+". It exists nowhere else: servers that only trust it no longer let you in.", "DELETE"); err != nil {
+	if err := sureOn(b, "SSH key "+k.Label+" is erased from "+b.label()+". It exists nowhere else: servers that only trust it no longer let you in."); err != nil {
 		return err
 	}
 	if err := b.dev.DeleteDataObject(byte(k.ID)); err != nil {
@@ -896,7 +896,7 @@ func passkeysCmd(a []string, bs []*board) error {
 	case "delete":
 		return deletePasskey(d, key, arg(rest, 0), arg(rest, 1))
 	case "erase":
-		if err := sure("Every passkey and the PIN on this key are erased for good.", "ERASE"); err != nil {
+		if err := sureOn(nil, "Every passkey and the PIN on this key are erased for good."); err != nil {
 			return err
 		}
 		fmt.Fprintln(os.Stderr, "Press BOOT on the board within 30 seconds...")
@@ -950,7 +950,7 @@ func deletePasskey(d *passkey.Device, key pkView, site, who string) error {
 		return fmt.Errorf("%d passkeys for %s: name the account too", len(hits), site)
 	}
 	c := hits[0]
-	if err := sure(fmt.Sprintf("%s can no longer sign in to %s with this key.", or(or(c.UserName, c.DisplayName), "This account"), c.RPID), "DELETE"); err != nil {
+	if err := sureOn(nil, fmt.Sprintf("%s can no longer sign in to %s with this key.", or(or(c.UserName, c.DisplayName), "This account"), c.RPID)); err != nil {
 		return err
 	}
 	if err := d.Delete(c.ID); err != nil {

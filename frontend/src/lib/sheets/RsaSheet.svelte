@@ -7,6 +7,15 @@
   const generate = app.sheet.type === 'rsa-generate'
   let name = $state('')
   let bits = $state(2048)
+  let alg = $state('rsa')
+  const types = $derived(app.status.keyTypes?.length ? app.status.keyTypes : ['rsa'])
+  const typeNames = { rsa: 'RSA', ed25519: 'Ed25519', p256: 'ECDSA P-256', p384: 'ECDSA P-384' }
+  const typeHints = {
+    rsa: 'Works everywhere: TLS, code signing, PGP, older systems.',
+    ed25519: 'Small and fast. SSH, modern signing; not for PGP here, and not every CA takes it.',
+    p256: 'Small and fast, widely supported: TLS, code signing, PGP, passkeys.',
+    p384: 'Like P-256 with a larger margin; asked for by some governments and CAs.',
+  }
   let busy = $state(false)
   let started = $state(0)
   let seconds = $state(0)
@@ -49,10 +58,10 @@
     if (generate) {
       started = Date.now()
       const tick = setInterval(() => (seconds = Math.floor((Date.now() - started) / 1000)), 500)
-      done = await run(() => Go.GenerateRSAKey(name, +bits), 'RSA key made on the chip')
+      done = await run(() => Go.GenerateKey(name, alg, +bits), `${typeNames[alg]} key made on the espvault`)
       clearInterval(tick)
     } else {
-      done = await run(() => (source === 'file' ? Go.ImportPickedRSAKey(name, passphrase) : Go.ImportRSAKeyText(name, text, passphrase)), 'RSA key stored')
+      done = await run(() => (source === 'file' ? Go.ImportPickedRSAKey(name, passphrase) : Go.ImportRSAKeyText(name, text, passphrase)), 'Key stored')
     }
     busy = false
     if (!done) return
@@ -64,31 +73,39 @@
   }
 </script>
 
-<Sheet title={generate ? 'Generate RSA key' : 'Import RSA key'} onclose={busy ? null : close} onsubmit={save}>
+<Sheet title={generate ? 'Generate key' : 'Import key'} onclose={busy ? null : close} onsubmit={save}>
   {#if generate}
     <label class="field"><span>Name</span><input class="input" bind:value={name} maxlength="64" placeholder="e.g. code signing or backup server" disabled={busy} /></label>
-    <label class="field"><span>Size</span>
-      <select class="input" bind:value={bits} disabled={busy}>
-        <option value={2048}>2048 bits (standard)</option>
-        <option value={3072}>3072 bits</option>
-        <option value={4096}>4096 bits</option>
+    <label class="field"><span>Type</span>
+      <select class="input" bind:value={alg} disabled={busy}>
+        {#each types as t (t)}<option value={t}>{typeNames[t] ?? t}</option>{/each}
       </select>
     </label>
-    <p class="hint">The key is made on your espvault by the chip's RSA hardware and kept in its encrypted storage. The private key stays on the board unless you export it, which needs a BOOT press. This takes {sizes[bits]}.</p>
-    {#if busy}<p class="hint text-accent">Making the key on the chip… {seconds} s</p>{/if}
+    {#if alg === 'rsa'}
+      <label class="field"><span>Size</span>
+        <select class="input" bind:value={bits} disabled={busy}>
+          <option value={2048}>2048 bits (standard)</option>
+          <option value={3072}>3072 bits</option>
+          <option value={4096}>4096 bits</option>
+        </select>
+      </label>
+    {/if}
+    <p class="hint">{typeHints[alg]}</p>
+    <p class="hint">The key is made on your espvault{alg === 'rsa' ? " by the chip's RSA hardware" : ''} and kept in its encrypted storage. The private key stays on the board unless you export it, which you confirm on the board. {alg === 'rsa' ? `This takes ${sizes[bits]}.` : 'This takes a moment.'}</p>
+    {#if busy}<p class="hint text-accent">Making the key on the espvault… {seconds} s</p>{/if}
   {:else}
     <div class="flex items-center gap-2">
       <button type="button" class="btn" onclick={pick} disabled={busy}><Icon name="upload" /> Choose key file</button>
-      <span class="hint min-w-0 truncate">{source === 'file' ? (info?.name || 'File chosen') : '.pem, .der, .key, id_rsa, .pub or a certificate'}</span>
+      <span class="hint min-w-0 truncate">{source === 'file' ? (info?.name || 'File chosen') : '.pem, .der, .key, id_rsa, id_ed25519, .pub or a certificate'}</span>
     </div>
     <label class="field"><span>Or paste the key</span>
-      <textarea class="input !h-28 font-mono text-[11px]" bind:value={text} oninput={pasted} spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----  or  ssh-rsa AAAA…" disabled={busy}></textarea>
+      <textarea class="input !h-28 font-mono text-[11px]" bind:value={text} oninput={pasted} spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----  or  ssh-ed25519 AAAA…" disabled={busy}></textarea>
     </label>
     {#if info}
       {#if info.error}<p class="note note-warn">{info.error}</p>
       {:else if info.needsPassphrase}
         <label class="field"><span>Passphrase of the key file</span><input class="input" type="password" bind:value={passphrase} autocomplete="off" disabled={busy} /></label>
-      {:else}<p class="hint text-ok">RSA-{info.bits} {info.private ? 'private key' : 'public key'}</p>{/if}
+      {:else}<p class="hint text-ok">{info.algName} {info.private ? 'private key' : 'public key'}{info.hasCert ? ' with its certificate' : ''}</p>{/if}
       {#if info.private && !info.error}<p class="hint">The private key is kept in the encrypted storage of your espvault (passphrase and, on boards with a chip key, the chip). Remove the file afterwards if you no longer need it.</p>{/if}
     {/if}
     <label class="field"><span>Name</span><input class="input" bind:value={name} maxlength="64" placeholder="Name on the espvault" disabled={busy} /></label>

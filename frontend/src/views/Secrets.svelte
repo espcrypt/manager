@@ -26,7 +26,7 @@
   let recents = $state(recentIds())
   let searchBox
 
-  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Codes', keys: 'Static keys', ssh: 'SSH keys', rsa: 'RSA keys', passkeys: 'Passkeys' }
+  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Codes', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certificates', passkeys: 'Passkeys' }
   const inTab = { home: ['vaults', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
   let tab = $derived(app.tab in inTab ? app.tab : 'home')
   const wants = (id) => inTab[tab].includes(id)
@@ -116,11 +116,16 @@
     }
   }
   function rsaRow(k) {
-    const id = 'r' + k.id
+    const id = 'rsa-' + k.id
     const press = () => copy(id, () => Go.CopyText(k.pem))
+    const all = rsa.data ?? []
+    const c = k.cert
+    const certs = !!app.status.certificates
+    const certText = c ? ` · cert ${c.commonName || 'attached'}${c.isCA ? ' (CA)' : ''}${c.expired ? ' · EXPIRED' : c.daysLeft < 30 ? ` · ${c.daysLeft} days left` : ''}` : ''
+    const pgp = k.alg !== 'ed25519'
     return {
       id, icon: 'shield', title: k.label, press, copyable: true,
-      sub: `RSA-${k.bits} · ${k.private ? (k.origin === 'generated' ? 'made on the chip' : 'private key') : 'public key only'} · ${k.fingerprint}`,
+      sub: `${k.algName || 'RSA-' + k.bits} · ${k.private ? (k.origin === 'generated' ? 'made on the espvault' : 'private key') : 'public key only'}${certText} · ${k.fingerprint}`,
       menu: [
         { icon: 'copy', label: 'Copy public key (PEM)', run: press },
         { icon: 'copy', label: 'Copy public key (OpenSSH)', run: () => copy(id, () => Go.CopyText(k.openssh)) },
@@ -128,11 +133,28 @@
         { icon: 'download', label: 'Export public key (.pub)', run: () => run(() => Go.ExportRSAPublicKey(k.id, 'openssh'), 'Exported') },
         ...(k.private ? [
           { icon: 'edit', label: 'Sign a file…', run: () => run(() => Go.SignFileWithRSAKey(k.id), 'Signed; the signature is saved as .sig') },
-          { icon: 'edit', label: 'Sign a PGP message…', run: () => add({ type: 'pgp-sign', key: k }) },
-          { icon: 'copy', label: 'Copy PGP public key', run: () => copy(id, async () => Go.CopyText((await Go.PGPPublicKey(k.id)).armored)) },
-          { icon: 'download', label: 'Export PGP public key (.asc)', run: () => run(() => Go.ExportPGPPublicKey(k.id), 'Exported') },
+          ...(pgp ? [
+            { icon: 'edit', label: 'Sign a PGP message…', run: () => add({ type: 'pgp-sign', key: k }) },
+            { icon: 'copy', label: 'Copy PGP public key', run: () => copy(id, async () => Go.CopyText((await Go.PGPPublicKey(k.id)).armored)) },
+            { icon: 'download', label: 'Export PGP public key (.asc)', run: () => run(() => Go.ExportPGPPublicKey(k.id), 'Exported') },
+          ] : []),
         ] : []),
         { icon: 'check', label: 'Verify a file…', run: () => run(() => Go.VerifyFileWithRSAKey(k.id)) },
+        ...(certs && c ? [
+          { icon: 'shield', label: 'View certificate', run: () => add({ type: 'cert-view', key: k }) },
+          ...(k.private && app.status.rsaExport ? [{ icon: 'download', label: 'Export key + certificate (.p12)…', danger: true, run: () => add({ type: 'p12', key: k }) }] : []),
+          ...(k.private && c.isCA ? [{ icon: 'edit', label: 'Sign a certificate request (CSR)…', run: () => add({ type: 'cert-new', key: k, mode: 'sign-csr', keys: all }) }] : []),
+        ] : []),
+        ...(certs && k.private ? [
+          { icon: 'plus', label: 'Make certificate request (CSR)…', run: () => add({ type: 'cert-new', key: k, mode: 'csr', keys: all }) },
+          { icon: 'plus', label: 'Make self-signed certificate…', run: () => add({ type: 'cert-new', key: k, mode: 'self', keys: all }) },
+          { icon: 'plus', label: 'Make CA certificate…', run: () => add({ type: 'cert-new', key: k, mode: 'ca', keys: all }) },
+        ] : []),
+        ...(certs && all.some((o) => o.id !== k.id && o.private && o.cert?.isCA) ? [
+          { icon: 'plus', label: 'Get certificate from a CA here…', run: () => add({ type: 'cert-new', key: k, mode: 'issue', keys: all }) },
+        ] : []),
+        ...(certs ? [{ icon: 'upload', label: c ? 'Replace certificate…' : 'Import certificate…', run: () => add({ type: 'cert-import', key: k }) }] : []),
+        ...(certs && c ? [{ icon: 'trash', label: 'Remove certificate', danger: true, run: () => actions.removeCertificate(k) }] : []),
         ...(k.private && app.status.rsaExport ? [
           { icon: 'download', label: 'Export private key (.pem)…', danger: true, run: () => actions.exportRSAPrivate(k, 'pem') },
           { icon: 'download', label: 'Export private key (OpenSSH)…', danger: true, run: () => actions.exportRSAPrivate(k, 'openssh') },
@@ -167,7 +189,7 @@
       { id: 'codes', label: 'Codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
       { id: 'ssh', label: 'SSH keys', source: ssh, open: reachable && actions.canSSH(), make: () => (ssh.data ?? []).map(sshRow) },
-      { id: 'rsa', label: 'RSA keys', source: rsa, open: unlocked && !!app.status.rsaKeys, make: () => (rsa.data ?? []).map(rsaRow) },
+      { id: 'rsa', label: 'Keys & certificates', source: rsa, open: unlocked && !!app.status.rsaKeys, make: () => (rsa.data ?? []).map(rsaRow) },
       { id: 'passkeys', label: 'Passkeys', source: passkeys, open: reachable, make: () => (passkeys.data ?? []).map(passkeyRow) },
       { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => o.app !== 'TOTP' && o.app !== 'APIKEY').map(fileRow) },
     ]
@@ -195,7 +217,7 @@
 
   const empty = {
     home: 'Nothing here yet. Add a code, key or vault.', codes: 'No codes or passwords yet.', keys: 'No static keys yet.', vaults: 'No vaults yet.',
-    ssh: 'No SSH keys yet.', rsa: 'No RSA keys yet. Import a .pem or other key file, or generate one on the chip.', passkeys: 'No passkeys yet. Create one on a website and choose security key.', keyfiles: 'No keyfiles yet.',
+    ssh: 'No SSH keys yet.', rsa: 'No keys yet. Import a .pem or other key file, or generate an RSA, Ed25519 or ECDSA key on the espvault.', passkeys: 'No passkeys yet. Create one on a website and choose security key.', keyfiles: 'No keyfiles yet.',
   }
 </script>
 
@@ -215,6 +237,7 @@
   {:else if tab === 'ssh'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'ssh' })}><Icon name="plus" /> New SSH key</button>
   {:else if tab === 'rsa' && app.status.rsaKeys}
     <button type="button" class="btn" onclick={() => add({ type: 'pgp-verify' })}><Icon name="check" /> Verify message</button>
+    {#if app.status.certificates}<button type="button" class="btn" onclick={() => add({ type: 'cert-verify' })}><Icon name="shield" /> Check certificate</button>{/if}
     <button type="button" class="btn" onclick={() => add({ type: 'rsa-import' })}><Icon name="upload" /> Import</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'rsa-generate' })}><Icon name="plus" /> Generate</button>
   {/if}
@@ -242,7 +265,7 @@
   {/if}
 
   {#if tab === 'rsa' && reachable && app.status.connected && !app.status.rsaKeys}
-    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">This espvault's firmware has no RSA keys yet. Update its firmware first.</span><button type="button" class="btn h-7" onclick={() => go('esp32')}>Firmware</button></div>
+    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">This espvault's firmware has no keys and certificates yet. Update its firmware first.</span><button type="button" class="btn h-7" onclick={() => go('esp32')}>Firmware</button></div>
   {/if}
 
   {#if failed}

@@ -43,7 +43,7 @@
     <label class="field"><span>Signed message</span>
       <textarea class="input !h-40 font-mono text-[10.5px]" bind:value={text} spellcheck="false" placeholder="-----BEGIN PGP SIGNED MESSAGE-----" disabled={busy}></textarea>
     </label>
-    <p class="hint">Checked against the RSA keys on this espvault.</p>
+    <p class="hint">Checked against the RSA and ECDSA keys on this espvault.</p>
     {#if result}
       {#if result.error}<p class="note note-warn">{result.error}</p>
       {:else if result.valid}<p class="note text-ok">Valid signature by “{result.key}”{result.signed ? `, signed ${result.signed}` : ''}.<br /><span class="font-mono text-[10px]">{result.fingerprint}</span></p>

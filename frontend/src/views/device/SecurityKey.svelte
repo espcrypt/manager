@@ -67,7 +67,7 @@
   }
 
   async function reset() {
-    if (!(await ask({ title: 'Erase all passkeys?', danger: true, confirmText: 'Erase, then press BOOT', typeToConfirm: 'RESET',
+    if (!(await ask({ title: 'Erase all passkeys?', danger: true, confirmText: 'Erase, then press BOOT',
       message: 'Every passkey and the PIN on this key are erased for good. Accounts that use it for sign-in or 2FA need another method. Press BOOT on the espvault within 30 seconds to confirm.' }))) return
     await withBusy('reset', () => Go.ResetPasskeyDevice(port), 'Security key erased')
   }

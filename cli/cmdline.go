@@ -130,16 +130,26 @@ func newSecret(prompt, env string) (string, error) {
 	return s, err
 }
 
-// sure lets an erase or a replace go on only when word is typed, or with --yes.
-func sure(message, word string) error {
+// sureOn lets an erase, an export or a replace go on. On a board whose
+// firmware has it, BOOT is pressed and then held for 2 seconds on the board
+// itself; otherwise (or with b nil) it asks yes or no. --yes skips the
+// question, never the board.
+func sureOn(b *board, message string) error {
+	if b != nil && b.st.DangerConfirm {
+		fmt.Fprintf(os.Stderr, "%s\nTo go on: press BOOT on the board, then hold BOOT for 2 seconds (30 seconds; Ctrl+C stops)…\n", message)
+		if err := b.dev.DangerConfirm(); err != nil {
+			return errors.New("stopped; nothing was changed (" + err.Error() + ")")
+		}
+		return nil
+	}
 	if assumeYes {
 		return nil
 	}
 	if !interactive() {
 		return errors.New(message + " Add --yes to go on")
 	}
-	fmt.Fprintf(os.Stderr, "%s\nType %s to go on: ", message, word)
-	if s, err := readLine(); err != nil || s != word {
+	fmt.Fprintf(os.Stderr, "%s\nGo on? [y/N] ", message)
+	if s, err := readLine(); err != nil || !strings.EqualFold(strings.TrimSpace(s), "y") && !strings.EqualFold(strings.TrimSpace(s), "yes") {
 		return errors.New("stopped; nothing was changed")
 	}
 	return nil

@@ -149,7 +149,6 @@
 
   async function flashFactory() {
     const what = customFactory ? `The custom image ${fileName(customFactory)}` : `The latest ${firmware}`
-    const hasData = registered || selected?.passkey
     const erases = registered
       ? `${shortPort(opt.port)} is an espvault (${registered.label}). Its stored data and passphrase are erased for good.`
       : selected?.passkey
@@ -158,7 +157,7 @@
     const role = firmware === 'espcrypt'
       ? 'Afterwards the board is an espvault running espcrypt: vaults, SSH keys, slots and passkeys.'
       : 'Afterwards the board is an espvault running espcrypt lite: vaults, SSH keys and slots.'
-    const confirmed = await ask({ title: `Install ${firmware} on ${shortPort(opt.port)}`, danger: true, confirmText: 'Erase and install', typeToConfirm: hasData ? 'ERASE FLASH' : '',
+    const confirmed = await ask({ title: `Install ${firmware} on ${shortPort(opt.port)}`, danger: true, confirmText: 'Erase and install',
       message: `${what} is installed on the ESP32 on ${shortPort(opt.port)}. ${erases} ${role} No eFuses are programmed, so the board stays reflashable.` })
     if (!confirmed) return
     const ok = await withBusy('factory', () => Go.FlashFirmware({ ...$state.snapshot(opt), firmware, file: customFactory }),
@@ -213,12 +212,12 @@
     if (!(await ask({
       title: chipKey ? 'Turn on the chip key' : 'Turn on secure boot',
       danger: true,
-      typeToConfirm: chipKey ? 'CHIP KEY' : 'SECURE BOOT',
+      board: 'after',
       confirmText: 'Turn on',
       message: (chipKey
         ? 'This is permanent: the eFuses of this chip can never be changed back. Its data stays, but is sealed with the chip: a backup restores on any espvault, the raw flash only on this one. '
         : 'This is permanent: this chip will only ever start firmware signed by espcrypt, and the factory install can no longer erase it. Updates from this app keep working. ')
-        + 'Make sure you have a recent backup. After you confirm, press BOOT on the board within 30 seconds. It restarts; leave it plugged in until the app sees it again.',
+        + 'Make sure you have a recent backup. After you confirm, press BOOT on the board, then hold BOOT for 2 seconds (within 30 seconds; older firmware wants one press). It restarts; leave it plugged in until the app sees it again.',
     }))) return
     await withBusy('harden', () => (chipKey ? Go.EnableChipKey() : Go.EnableSecureBoot()),
       chipKey ? 'Chip key on; the data is sealed with the chip' : 'Secure boot is on')
@@ -270,7 +269,7 @@
         </p>
         {#if harden.step === 'chipkey' || harden.step === 'secureboot'}
           <button type="button" class="btn btn-wide btn-danger" disabled={!!busy || overAir} onclick={hardenStep}>
-            {#if busy === 'harden'}<Spinner class="h-3.5 w-3.5" /> Press BOOT on the board…{:else}{harden.step === 'chipkey' ? 'Turn on chip key' : 'Turn on secure boot'}{/if}
+            {#if busy === 'harden'}<Spinner class="h-3.5 w-3.5" /> Confirm on the board…{:else}{harden.step === 'chipkey' ? 'Turn on chip key' : 'Turn on secure boot'}{/if}
           </button>
           {#if busy === 'harden'}<p class="text-[11.5px] text-mute">The board restarts after BOOT; it reconnects by itself. Do not unplug it.</p>{/if}
         {:else if harden.step === 'update'}

@@ -45,6 +45,9 @@ type Settings struct {
 	SSHKeys map[string][]cachedSSHKey `json:"sshKeys,omitempty"`
 
 	Wireless map[string]WirelessPairing `json:"wireless,omitempty"`
+
+	// Backups: when each espvault (by serial) was last saved to a backup file.
+	Backups map[string]string `json:"backups,omitempty"`
 }
 
 type LogEntry struct {
@@ -73,11 +76,14 @@ type Status struct {
 	Revision      uint32 `json:"revision"`
 	ContainerHash string `json:"containerHash"`
 
-	Passkey bool             `json:"passkey"`
-	SSH     bool             `json:"ssh"`
-	RSAKeys bool             `json:"rsaKeys"`
-	RSAExport bool           `json:"rsaExport"`
-	Storage espcrypt.Storage `json:"storage"`
+	Passkey       bool             `json:"passkey"`
+	SSH           bool             `json:"ssh"`
+	RSAKeys       bool             `json:"rsaKeys"`
+	RSAExport     bool             `json:"rsaExport"`
+	KeyTypes      []string         `json:"keyTypes"`
+	Certificates  bool             `json:"certificates"`
+	DangerConfirm bool             `json:"dangerConfirm"`
+	Storage       espcrypt.Storage `json:"storage"`
 
 	FirmwareVersion string `json:"firmwareVersion"`
 	FirmwareBuilt   string `json:"firmwareBuilt"`
@@ -393,6 +399,7 @@ func (a *App) GetStatus() Status {
 		st.SSH = cs.SSH || st.Firmware == FirmwareVaultKey
 		st.RSAKeys = cs.RSAKeys
 		st.RSAExport = cs.RSAExport
+		st.KeyTypes, st.Certificates, st.DangerConfirm = cs.KeyTypes, cs.Certificates, cs.DangerConfirm
 		st.Storage = cs.Storage
 		st.Revision, st.ContainerHash = cs.Rev, cs.ContainerHash
 		st.FirmwareVersion, st.FirmwareBuilt = cs.Version, cs.Built
