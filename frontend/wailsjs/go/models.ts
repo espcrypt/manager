@@ -409,6 +409,32 @@ export namespace main {
 	        this.chipKey = source["chipKey"];
 	    }
 	}
+	export class CodeSigningKey {
+	    id: number;
+	    label: string;
+	    algName: string;
+	    subject: string;
+	    issuer: string;
+	    until: string;
+	    selfSigned: boolean;
+	    problem: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodeSigningKey(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.algName = source["algName"];
+	        this.subject = source["subject"];
+	        this.issuer = source["issuer"];
+	        this.until = source["until"];
+	        this.selfSigned = source["selfSigned"];
+	        this.problem = source["problem"];
+	    }
+	}
 	export class ESPOptions {
 	    port: string;
 	    reset: string;
@@ -980,6 +1006,28 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class SignedFile {
+	    name: string;
+	    path: string;
+	    ok: boolean;
+	    message: string;
+	    timestamped: boolean;
+	    replaced: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SignedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.ok = source["ok"];
+	        this.message = source["message"];
+	        this.timestamped = source["timestamped"];
+	        this.replaced = source["replaced"];
+	    }
 	}
 	export class StaticKey {
 	    id: number;

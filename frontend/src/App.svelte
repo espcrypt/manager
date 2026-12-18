@@ -13,9 +13,10 @@
   import Secrets from './views/Secrets.svelte'
   import Device from './views/Device.svelte'
   import Settings from './views/Settings.svelte'
+  import CodeSigning from './views/CodeSigning.svelte'
 
   const mac = /Mac/.test(navigator.userAgent)
-  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'clock', 'Codes'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['passkeys', 'key', 'Passkeys']]
+  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'clock', 'Codes'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing'], ['passkeys', 'key', 'Passkeys']]
   const bottom = [['device', 'chip', 'Device'], ['settings', 'sliders', 'Settings']]
 
   let update = $state(null)
@@ -28,7 +29,7 @@
 
   let phase = $derived(boardState())
   let active = $derived(app.devices.find((d) => d.active))
-  let visible = $derived(top.filter(([id]) => (id !== 'ssh' || canSSH()) && (id !== 'passkeys' || app.status.passkey)))
+  let visible = $derived(top.filter(([id]) => (id !== 'ssh' || canSSH()) && (id !== 'passkeys' || app.status.passkey) && (id !== 'codesign' || app.status.certificates)))
   let all = $derived([...visible, ...bottom])
   const names = { boot: 'Starting', reading: 'Reading', searching: 'Checking Wi-Fi', none: 'Not connected', storage: 'Set up', setup: 'Set up', locked: 'Locked', unlocked: 'Unlocked' }
   const dots = { unlocked: 'bg-ok', locked: 'bg-warn', setup: 'bg-warn', storage: 'bg-warn', reading: 'bg-warn', searching: 'bg-warn', none: 'bg-faint', boot: 'bg-faint' }
@@ -136,7 +137,7 @@
         </div>
       {/if}
 
-      {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else}<Secrets />{/if}
+      {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else}<Secrets />{/if}
 
       {#if app.progress}
         <div class="shrink-0 border-t border-line px-4 py-2" role="status" aria-live="polite">

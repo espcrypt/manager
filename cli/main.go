@@ -64,6 +64,9 @@ On the board
                                   import <key> <file|->, export <key> [--der|--chain] [--out f],
                                   p12 <key> [--password p] [--out f.p12], remove <key>,
                                   verify <file>
+  codesign <key> <program>...     sign Windows programs (.exe, .dll, .sys) with Authenticode;
+                                  [--no-timestamp] [--tsa <url>] [--desc <text>];
+                                  check <program>
   agent [status]                  run the SSH agent in this terminal until Ctrl+C
   ssh-config [on|off]             let ssh use the espcrypt agent (~/.ssh/config)
   passkeys                        passkeys; delete <site> [account], pin, touch on|off,
@@ -306,7 +309,7 @@ func run(cmd string, a []string) error {
 	withBoards := map[string]func(a []string, bs []*board) error{
 		"status": statusCmd, "info": infoCmd, "unlock": unlockCmd, "lock": lockCmd, "setup": setupCmd,
 		"passphrase": passphraseCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
-		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
+		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "codesign": codesignCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
 		"wifi": wifiCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
 		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1)) },
 		"sync":    func(_ []string, bs []*board) error { return mirrorCmd(true, bs) },

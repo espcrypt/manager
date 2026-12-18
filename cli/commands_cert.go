@@ -10,6 +10,7 @@ import (
 
 	"software.sslmate.com/src/go-pkcs12"
 
+	"espcrypt/internal/authenticode"
 	"espcrypt/internal/certs"
 	"espcrypt/internal/espcrypt"
 )
@@ -315,3 +316,112 @@ func certCmd(a []string, bs []*board) error {
 	return nil
 }
 
+
+// codesignCmd signs Windows programs with Authenticode (espcrypt codesign).
+func codesignCmd(a []string, bs []*board) error {
+	f, err := parseFlags(a, "tsa desc", "no-timestamp check")
+	if err != nil {
+		return err
+	}
+	if f.val["check"] != "" || arg(f.args, 0) == "check" {
+		files := f.args
+		if arg(files, 0) == "check" {
+			files = files[1:]
+		}
+		if len(files) == 0 {
+			return errors.New("usage: espcrypt codesign check <program>")
+		}
+		for _, p := range files {
+			data, err := os.ReadFile(cleanPath(p))
+			if err != nil {
+				return err
+			}
+			signed, err := authenticode.Signed(data)
+			switch {
+			case err != nil:
+				fmt.Printf("%s: NOT valid: %v\n", p, err)
+			case !signed:
+				fmt.Printf("%s: not signed\n", p)
+			default:
+				fmt.Printf("%s: signed, unchanged since\n", p)
+			}
+		}
+		return nil
+	}
+	if len(f.args) < 2 {
+		return errors.New("usage: espcrypt codesign <key> <program>... [--no-timestamp] [--tsa <url>] [--desc <text>]")
+	}
+	b, err := unlockedBoard(bs, "")
+	if err != nil {
+		return err
+	}
+	keys, err := b.dev.ListRSAKeys()
+	if err != nil {
+		return err
+	}
+	k, err := findNamed(keys, f.args[0], "key", func(k espcrypt.RSAKey) string { return k.Label }, func(k espcrypt.RSAKey) int { return k.ID })
+	if err != nil {
+		return err
+	}
+	if !k.Private {
+		return errors.New("only the public part of " + k.Label + " is stored")
+	}
+	c := k.Certificate()
+	if err := authenticode.CheckCertificate(c); err != nil {
+		return err
+	}
+	var chain []*x509.Certificate
+	for cur := c; string(cur.RawIssuer) != string(cur.RawSubject) && len(chain) < 8; {
+		var next *x509.Certificate
+		for _, o := range keys {
+			if p := o.Certificate(); p != nil && p.IsCA && cur.CheckSignatureFrom(p) == nil {
+				next = p
+				break
+			}
+		}
+		if next == nil {
+			break
+		}
+		chain = append(chain, next)
+		cur = next
+	}
+	tsa := or(f.val["tsa"], authenticode.DefaultTimestampURL)
+	if f.val["no-timestamp"] != "" {
+		tsa = ""
+	}
+	failed := 0
+	for _, p := range f.args[1:] {
+		p = cleanPath(p)
+		info, err := os.Stat(p)
+		if err == nil {
+			var data, signed []byte
+			var res authenticode.Result
+			if data, err = os.ReadFile(p); err == nil {
+				if signed, res, err = authenticode.Sign(data, c, b.dev.KeySigner(k), authenticode.Options{Chain: chain, TimestampURL: tsa, Description: f.val["desc"]}); err == nil {
+					if err = os.WriteFile(p+".signing", signed, info.Mode().Perm()); err == nil {
+						if err = os.Rename(p+".signing", p); err != nil {
+							os.Remove(p + ".signing")
+						}
+					}
+				}
+			}
+			if err == nil {
+				note := ""
+				if res.Timestamped {
+					note = ", timestamped"
+				}
+				if res.Replaced {
+					note += ", old signature replaced"
+				}
+				fmt.Printf("%s: signed with %s%s\n", p, k.Label, note)
+				continue
+			}
+		}
+		failed++
+		fmt.Fprintf(os.Stderr, "%s: %v\n", p, err)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d programs not signed", failed, len(f.args)-1)
+	}
+	return nil
+}

@@ -42,12 +42,20 @@ export function CheckForUpdate() {
   return window['go']['main']['App']['CheckForUpdate']();
 }
 
+export function CheckProgram() {
+  return window['go']['main']['App']['CheckProgram']();
+}
+
 export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
 }
 
 export function CloseBackup() {
   return window['go']['main']['App']['CloseBackup']();
+}
+
+export function CodeSigningKeys() {
+  return window['go']['main']['App']['CodeSigningKeys']();
 }
 
 export function ConfirmOnBoard() {
@@ -486,6 +494,10 @@ export function SignPGPMessage(arg1, arg2) {
   return window['go']['main']['App']['SignPGPMessage'](arg1, arg2);
 }
 
+export function SignPrograms(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SignPrograms'](arg1, arg2, arg3);
+}
+
 export function StartAgent() {
   return window['go']['main']['App']['StartAgent']();
 }
@@ -516,6 +528,10 @@ export function TakePendingVaultOpen() {
 
 export function TestNotification() {
   return window['go']['main']['App']['TestNotification']();
+}
+
+export function TimestampURL() {
+  return window['go']['main']['App']['TimestampURL']();
 }
 
 export function UnlockVault(arg1, arg2) {

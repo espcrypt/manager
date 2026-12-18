@@ -29,9 +29,13 @@ export function ChangeVaultPassword(arg1:string,arg2:string,arg3:string):Promise
 
 export function CheckForUpdate():Promise<main.UpdateInfo>;
 
+export function CheckProgram():Promise<main.SignedFile>;
+
 export function ClearLogs():Promise<void>;
 
 export function CloseBackup():Promise<void>;
+
+export function CodeSigningKeys():Promise<Array<main.CodeSigningKey>>;
 
 export function ConfirmOnBoard():Promise<string>;
 
@@ -251,6 +255,8 @@ export function SignFileWithRSAKey(arg1:number):Promise<string>;
 
 export function SignPGPMessage(arg1:number,arg2:string):Promise<string>;
 
+export function SignPrograms(arg1:number,arg2:string,arg3:string):Promise<Array<main.SignedFile>>;
+
 export function StartAgent():Promise<void>;
 
 export function StartMirror(arg1:string,arg2:string):Promise<void>;
@@ -266,6 +272,8 @@ export function SyncMirrorNow():Promise<main.MirrorStatus>;
 export function TakePendingVaultOpen():Promise<string>;
 
 export function TestNotification():Promise<void>;
+
+export function TimestampURL():Promise<string>;
 
 export function UnlockVault(arg1:string,arg2:string):Promise<vault.View>;
 
