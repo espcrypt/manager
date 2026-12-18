@@ -27,6 +27,11 @@ export async function renameSSH(key) {
   if (name && name !== key.label) await after(() => Go.RenameSSHKey(key.deviceId, key.id, name))
 }
 
+export async function useForSSH(key, on) {
+  if (!on && !(await ask({ title: 'Stop using for SSH', confirmText: 'Stop', message: `“${key.label}” stays in Keys & certificates; the SSH agent just no longer offers it.` }))) return
+  await after(() => Go.UseKeyForSSH(key.id, on), on ? `“${key.label}” is now an SSH key` : 'No longer used for SSH')
+}
+
 export async function removeSSH(key) {
   if (!(await ask({ title: 'Delete SSH key', danger: true, confirmText: 'Delete', board: 'confirm',
     message: `“${key.label}” is erased from ${key.deviceLabel}. The private key exists nowhere else, so servers that only trust it will no longer let you in.` }))) return

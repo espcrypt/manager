@@ -45,7 +45,12 @@ On the board
   keys                            static keys; show|copy|add|delete <name>, rename <old> <new>
   keyfiles                        VeraCrypt keyfiles; new <name> [--size 64], import <file>,
                                   export <name> [file], rename <old> <new>, delete <name>
-  ssh                             public SSH keys; new <name>, rename <old> <new>, delete <name>
+  ssh                             public SSH keys; rename <old> <new>, delete <name>
+  ssh new <name> [--type t]       make one: ed25519 (default), p256, p384, rsa2048/3072/4096 (RSA accelerator)
+  ssh import <file> [--name n]    store an existing private key (id_ed25519, id_rsa, .pem) as SSH key
+  ssh use|unuse <key>             let the agent offer a key from 'espcrypt rsa', or stop
+  ssh cert <ca> <key.pub> --principals a,b [--host] [--days 30]   sign an SSH certificate
+  ssh git-sign <key> [--email e]  sign Git commits and tags with this key; git-unsign stops
   secure-boot [status|chip-key|enable]  ESP32-S3 over USB: burn the chip key, then turn
                                   on secure boot (each permanent, needs a BOOT press)
   rsa                             keys in the encrypted storage (RSA, Ed25519, ECDSA P-256/384);
@@ -315,7 +320,7 @@ func run(cmd string, a []string) error {
 		"passphrase": passphraseCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
 		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "codesign": codesignCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "usage": usageCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
 		"wifi": wifiCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
-		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1)) },
+		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1), "") },
 		"sync":    func(_ []string, bs []*board) error { return mirrorCmd(true, bs) },
 		"pair":    func(a []string, bs []*board) error { return pairCmd(bs, arg(a, 0)) },
 		"unpair":  func(a []string, bs []*board) error { return unpairCmd(bs, arg(a, 0)) },

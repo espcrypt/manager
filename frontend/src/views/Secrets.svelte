@@ -113,9 +113,17 @@
     const id = 'h' + k.deviceId + k.id
     const press = () => copy(id, () => Go.CopyText(k.authorized))
     return {
-      id, icon: 'terminal', title: k.label, sub: withUsage(k.fingerprint, k.usage), press, copyable: true,
+      id, icon: 'terminal', title: k.label, sub: withUsage(`${k.type}${k.hardware ? ' · RSA accelerator' : ''} · ${k.fingerprint}`, k.usage), press, copyable: true,
       menu: [{ icon: 'copy', label: 'Copy public key', run: press },
-        ...(unlocked ? [{ icon: 'edit', label: 'Rename', run: () => actions.renameSSH(k) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSSH(k) }] : [])],
+        { icon: 'download', label: 'Export public key (.pub)', run: () => run(() => Go.ExportSSHPublicKey(k.deviceId, k.id), 'Exported') },
+        { icon: 'terminal', label: 'Add to a server…', run: () => add({ type: 'ssh-server', key: k }) },
+        ...(unlocked ? [
+          { icon: 'edit', label: 'Sign Git commits with this key…', run: () => add({ type: 'git-sign', key: k }) },
+          { icon: 'shield', label: 'Sign an SSH certificate (CA)…', run: () => add({ type: 'ssh-cert', key: k }) },
+          ...(k.kind === 'key' && app.status.rsaExport ? [{ icon: 'download', label: 'Export private key (OpenSSH)…', danger: true, run: () => actions.exportRSAPrivate(k, 'openssh') }] : []),
+          { icon: 'edit', label: 'Rename', run: () => actions.renameSSH(k) },
+          ...(k.kind === 'key' ? [{ icon: 'x', label: 'Stop using for SSH', run: () => actions.useForSSH(k, false) }] : []),
+          { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSSH(k) }] : [])],
     }
   }
   function rsaRow(k) {
@@ -128,7 +136,7 @@
     const pgp = k.alg !== 'ed25519'
     return {
       id, icon: 'shield', title: k.label, press, copyable: true,
-      sub: withUsage(`${k.algName || 'RSA-' + k.bits} · ${k.private ? (k.origin === 'generated' ? 'made on the espvault' : 'private key') : 'public key only'}${certText}`, k.private ? k.usage : null) + ` · ${k.fingerprint}`,
+      sub: withUsage(`${k.algName || 'RSA-' + k.bits} · ${k.private ? (k.origin === 'generated' ? 'made on the espvault' : 'private key') : 'public key only'}${certText}${k.ssh ? ' · SSH' : ''}`, k.private ? k.usage : null) + ` · ${k.fingerprint}`,
       menu: [
         { icon: 'copy', label: 'Copy public key (PEM)', run: press },
         { icon: 'copy', label: 'Copy public key (OpenSSH)', run: () => copy(id, () => Go.CopyText(k.openssh)) },
@@ -162,6 +170,9 @@
           { icon: 'download', label: 'Export private key (.pem)…', danger: true, run: () => actions.exportRSAPrivate(k, 'pem') },
           { icon: 'download', label: 'Export private key (OpenSSH)…', danger: true, run: () => actions.exportRSAPrivate(k, 'openssh') },
         ] : []),
+        ...(k.private && app.status.sshKeyTypes?.length ? [k.ssh
+          ? { icon: 'x', label: 'Stop using for SSH', run: () => actions.useForSSH(k, false) }
+          : { icon: 'terminal', label: 'Use for SSH', run: () => actions.useForSSH(k, true) }] : []),
         { icon: 'edit', label: 'Rename', run: () => actions.renameRSA(k) },
         { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeRSA(k) },
       ],
@@ -248,7 +259,10 @@
     <button type="button" class="btn" onclick={() => add({ type: 'slot', kind: 'password' })}>Password</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'slot', kind: 'totp' })}><Icon name="plus" /> Code</button>
   {:else if tab === 'keys'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'key' })}><Icon name="plus" /> New key</button>
-  {:else if tab === 'ssh'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'ssh' })}><Icon name="plus" /> New SSH key</button>
+  {:else if tab === 'ssh'}
+    <button type="button" class="btn" onclick={() => go('agent')}><Icon name="terminal" /> Agent{app.status.agent?.running ? ' on' : ' off'}</button>
+    {#if unlocked && app.status.sshKeyTypes?.length}<button type="button" class="btn" onclick={() => add({ type: 'ssh-import' })}><Icon name="upload" /> Import</button>{/if}
+    <button type="button" class="btn btn-primary" onclick={() => add({ type: 'ssh' })}><Icon name="plus" /> New SSH key</button>
   {:else if tab === 'rsa' && app.status.rsaKeys}
     <button type="button" class="btn" onclick={() => add({ type: 'pgp-verify' })}><Icon name="check" /> Verify message</button>
     {#if app.status.certificates}<button type="button" class="btn" onclick={() => add({ type: 'cert-verify' })}><Icon name="shield" /> Check certificate</button>{/if}

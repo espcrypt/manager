@@ -1,12 +1,11 @@
 <script>
-  import { app, Go, run, withVaultPIN, changed, go } from '../store.svelte.js'
+  import { app, Go, run, changed, go } from '../store.svelte.js'
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
 
   const type = app.sheet.type
   const text = {
     key: { title: 'New static key', name: 'Name (optional)', placeholder: 'e.g. OpenAI', action: 'Save', filter: 'keys' },
-    ssh: { title: 'New SSH key', name: 'Name', placeholder: 'e.g. laptop or github', action: 'Generate', filter: 'ssh' },
     keyfile: { title: 'New keyfile', name: 'Name', placeholder: 'Name', action: 'Generate', filter: 'keyfiles' },
   }[type]
   let name = $state('')
@@ -20,7 +19,6 @@
     if (!ok || busy) return
     busy = true
     const done = type === 'key' ? await run(() => Go.AddStaticKey(name, value), 'Key saved')
-      : type === 'ssh' ? await withVaultPIN(() => Go.GenerateSSHKey(name), 'SSH key created')
       : await run(() => Go.CreateKeyfile(name, +size), 'Keyfile created')
     busy = false
     if (!done) return

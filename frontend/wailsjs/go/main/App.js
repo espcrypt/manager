@@ -170,6 +170,10 @@ export function ExportRSAPublicKey(arg1, arg2) {
   return window['go']['main']['App']['ExportRSAPublicKey'](arg1, arg2);
 }
 
+export function ExportSSHPublicKey(arg1, arg2) {
+  return window['go']['main']['App']['ExportSSHPublicKey'](arg1, arg2);
+}
+
 export function FlashFirmware(arg1) {
   return window['go']['main']['App']['FlashFirmware'](arg1);
 }
@@ -232,6 +236,10 @@ export function GetWireless(arg1) {
 
 export function GetWirelessSearch() {
   return window['go']['main']['App']['GetWirelessSearch']();
+}
+
+export function GitSigningStatus() {
+  return window['go']['main']['App']['GitSigningStatus']();
 }
 
 export function HardenState() {
@@ -346,6 +354,10 @@ export function Logout() {
   return window['go']['main']['App']['Logout']();
 }
 
+export function NewSSHKey(arg1, arg2, arg3) {
+  return window['go']['main']['App']['NewSSHKey'](arg1, arg2, arg3);
+}
+
 export function NotificationsStatus() {
   return window['go']['main']['App']['NotificationsStatus']();
 }
@@ -454,6 +466,14 @@ export function RevealVault(arg1) {
   return window['go']['main']['App']['RevealVault'](arg1);
 }
 
+export function SSHKeyTypes() {
+  return window['go']['main']['App']['SSHKeyTypes']();
+}
+
+export function SaveSSHCertificate(arg1) {
+  return window['go']['main']['App']['SaveSSHCertificate'](arg1);
+}
+
 export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
 }
@@ -464,6 +484,10 @@ export function SelectTOTPImportFile() {
 
 export function SetActiveVaultDevice(arg1) {
   return window['go']['main']['App']['SetActiveVaultDevice'](arg1);
+}
+
+export function SetAgentEnvironment() {
+  return window['go']['main']['App']['SetAgentEnvironment']();
 }
 
 export function SetLEDBrightness(arg1) {
@@ -484,6 +508,10 @@ export function SetSSHConfig(arg1) {
 
 export function SetWireless(arg1, arg2) {
   return window['go']['main']['App']['SetWireless'](arg1, arg2);
+}
+
+export function SetupGitSigning(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetupGitSigning'](arg1, arg2, arg3);
 }
 
 export function SetupVaultPIN(arg1) {
@@ -510,6 +538,10 @@ export function SignPrograms(arg1, arg2, arg3) {
   return window['go']['main']['App']['SignPrograms'](arg1, arg2, arg3);
 }
 
+export function SignSSHCertificate(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SignSSHCertificate'](arg1, arg2, arg3);
+}
+
 export function StartAgent() {
   return window['go']['main']['App']['StartAgent']();
 }
@@ -520,6 +552,10 @@ export function StartMirror(arg1, arg2) {
 
 export function StopAgent() {
   return window['go']['main']['App']['StopAgent']();
+}
+
+export function StopGitSigning() {
+  return window['go']['main']['App']['StopGitSigning']();
 }
 
 export function StopMirror() {
@@ -568,6 +604,10 @@ export function UpdateSlot(arg1, arg2, arg3, arg4, arg5, arg6) {
 
 export function UpdateVaultFirmware(arg1) {
   return window['go']['main']['App']['UpdateVaultFirmware'](arg1);
+}
+
+export function UseKeyForSSH(arg1, arg2) {
+  return window['go']['main']['App']['UseKeyForSSH'](arg1, arg2);
 }
 
 export function VCInfo() {

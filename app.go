@@ -85,6 +85,7 @@ type Status struct {
 	DangerConfirm bool             `json:"dangerConfirm"`
 	Usage         bool             `json:"usage"`
 	PasskeyRename bool             `json:"passkeyRename"`
+	SSHKeyTypes   []string         `json:"sshKeyTypes"`
 	Storage       espcrypt.Storage `json:"storage"`
 
 	FirmwareVersion string `json:"firmwareVersion"`
@@ -402,7 +403,7 @@ func (a *App) GetStatus() Status {
 		st.RSAKeys = cs.RSAKeys
 		st.RSAExport = cs.RSAExport
 		st.KeyTypes, st.Certificates, st.DangerConfirm = cs.KeyTypes, cs.Certificates, cs.DangerConfirm
-		st.Usage, st.PasskeyRename = cs.Usage, cs.PasskeyRename
+		st.Usage, st.PasskeyRename, st.SSHKeyTypes = cs.Usage, cs.PasskeyRename, cs.SSHKeyTypes
 		st.Storage = cs.Storage
 		st.Revision, st.ContainerHash = cs.Rev, cs.ContainerHash
 		st.FirmwareVersion, st.FirmwareBuilt = cs.Version, cs.Built

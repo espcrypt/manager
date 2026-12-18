@@ -44,6 +44,8 @@ type RSAKey struct {
 	// Cert is the attached certificate (DER), if any.
 	Cert  []byte
 	Usage Usage
+	// SSH: the SSH agent offers this key (firmware 0.1.59+).
+	SSH bool
 }
 
 // AlgName is the type for people: "RSA-2048", "Ed25519", "ECDSA P-256".
@@ -82,6 +84,7 @@ type rsaKeyWire struct {
 	Cert    string `json:"cert"`
 	Private bool   `json:"private"`
 	Origin  string `json:"origin"`
+	SSH     bool   `json:"ssh"`
 	Usage
 }
 
@@ -126,7 +129,7 @@ func (w rsaKeyWire) key() (RSAKey, error) {
 	if err != nil {
 		return RSAKey{}, err
 	}
-	k := RSAKey{ID: w.ID, Label: w.Label, Alg: alg, Bits: bits, Private: w.Private, Origin: w.Origin, Public: pub, Usage: w.Usage}
+	k := RSAKey{ID: w.ID, Label: w.Label, Alg: alg, Bits: bits, Private: w.Private, Origin: w.Origin, Public: pub, Usage: w.Usage, SSH: w.SSH}
 	if w.Cert != "" {
 		k.Cert, _ = base64.StdEncoding.DecodeString(w.Cert)
 	}
@@ -197,6 +200,16 @@ func (d *Device) ImportRSAKey(label string, der []byte) (RSAKey, error) {
 		return RSAKey{}, err
 	}
 	return RSAKey{ID: out.ID, Label: label, Alg: alg, Bits: bits, Origin: "imported", Public: pub}, nil
+}
+
+// SetKeySSH lets the SSH agent offer a key (on) or not (off). Only keys
+// with their private key can be SSH keys.
+func (d *Device) SetKeySSH(key RSAKey, on bool) error {
+	mode := "off"
+	if on {
+		mode = "on"
+	}
+	return d.call(request{Command: "key_set_ssh", IDValue: key.ID, Label: mode}, nil)
 }
 
 // SetCertificate attaches a certificate (DER) to a key, or removes it (nil).

@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"crypto/ecdsa"
-	"crypto/elliptic"
 
 	"espcrypt/internal/backup"
 	"espcrypt/internal/esp"
@@ -237,23 +234,13 @@ func publicKeyLine(k espcrypt.SSHKey) (line, fingerprint string, err error) {
 // rememberedSSHKeys are the public keys the app saved when the board was
 // unlocked, so a locked board still offers its keys.
 func rememberedSSHKeys(st espcrypt.DeviceStatus, settings map[string]json.RawMessage) []espcrypt.SSHKey {
-	var all map[string][]struct {
-		ID    int    `json:"id"`
-		Label string `json:"label"`
-		Pub   string `json:"pub"`
-	}
+	var all map[string][]espcrypt.SSHKeyRecord
 	_ = json.Unmarshal(settings["sshKeys"], &all)
 	var out []espcrypt.SSHKey
 	for _, c := range all[boardKey(st)] {
-		raw, err := base64.StdEncoding.DecodeString(c.Pub)
-		if err != nil {
-			continue
+		if k, ok := c.SSHKey(); ok {
+			out = append(out, k)
 		}
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
-		if err != nil {
-			continue
-		}
-		out = append(out, espcrypt.SSHKey{ID: c.ID, Label: c.Label, Public: pub})
 	}
 	return out
 }

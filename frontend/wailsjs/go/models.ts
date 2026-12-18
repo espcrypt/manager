@@ -292,6 +292,30 @@ export namespace espcrypt {
 		    return a;
 		}
 	}
+	export class SSHKeyRecord {
+	    id: number;
+	    label: string;
+	    pub?: string;
+	    ssh?: string;
+	    key?: boolean;
+	    alg?: string;
+	    bits?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHKeyRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.pub = source["pub"];
+	        this.ssh = source["ssh"];
+	        this.key = source["key"];
+	        this.alg = source["alg"];
+	        this.bits = source["bits"];
+	    }
+	}
 	export class Storage {
 	    usedEntries: number;
 	    freeEntries: number;
@@ -344,6 +368,39 @@ export namespace espcrypt {
 	        this.presses = source["presses"];
 	        this.holdMs = source["holdMs"];
 	        this.result = source["result"];
+	    }
+	}
+
+}
+
+export namespace gitsign {
+	
+	export class Status {
+	    git: boolean;
+	    email: string;
+	    key: string;
+	    format: string;
+	    sign: boolean;
+	    agent: string;
+	    envSet: boolean;
+	    envLine: string;
+	    os: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Status(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.git = source["git"];
+	        this.email = source["email"];
+	        this.key = source["key"];
+	        this.format = source["format"];
+	        this.sign = source["sign"];
+	        this.agent = source["agent"];
+	        this.envSet = source["envSet"];
+	        this.envLine = source["envLine"];
+	        this.os = source["os"];
 	    }
 	}
 
@@ -884,6 +941,7 @@ export namespace main {
 	    openssh: string;
 	    cert?: certs.View;
 	    usage: espcrypt.Usage;
+	    ssh: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RSAKeyView(source);
@@ -903,6 +961,7 @@ export namespace main {
 	        this.openssh = source["openssh"];
 	        this.cert = this.convertValues(source["cert"], certs.View);
 	        this.usage = this.convertValues(source["usage"], espcrypt.Usage);
+	        this.ssh = source["ssh"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -967,6 +1026,24 @@ export namespace main {
 	        this.targetPass = source["targetPass"];
 	    }
 	}
+	export class SSHCertView {
+	    certificate: string;
+	    summary: string;
+	    trustServer: string;
+	    trustClient: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHCertView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.certificate = source["certificate"];
+	        this.summary = source["summary"];
+	        this.trustServer = source["trustServer"];
+	        this.trustClient = source["trustClient"];
+	    }
+	}
 	export class SSHKeyView {
 	    id: number;
 	    label: string;
@@ -976,6 +1053,10 @@ export namespace main {
 	    deviceId: string;
 	    deviceLabel: string;
 	    usage: espcrypt.Usage;
+	    kind: string;
+	    alg: string;
+	    bits: number;
+	    hardware: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new SSHKeyView(source);
@@ -991,6 +1072,10 @@ export namespace main {
 	        this.deviceId = source["deviceId"];
 	        this.deviceLabel = source["deviceLabel"];
 	        this.usage = this.convertValues(source["usage"], espcrypt.Usage);
+	        this.kind = source["kind"];
+	        this.alg = source["alg"];
+	        this.bits = source["bits"];
+	        this.hardware = source["hardware"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1010,6 +1095,28 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class SSHTypeView {
+	    alg: string;
+	    bits: number;
+	    label: string;
+	    note: string;
+	    hardware: boolean;
+	    available: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHTypeView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.alg = source["alg"];
+	        this.bits = source["bits"];
+	        this.label = source["label"];
+	        this.note = source["note"];
+	        this.hardware = source["hardware"];
+	        this.available = source["available"];
+	    }
 	}
 	export class WirelessPairing {
 	    kid: string;
@@ -1052,7 +1159,7 @@ export namespace main {
 	    noQuickUnlock: boolean;
 	    noAutoUpdate: boolean;
 	    mirror: MirrorConfig;
-	    sshKeys?: Record<string, Array<cachedSSHKey>>;
+	    sshKeys?: Record<string, Array<espcrypt.SSHKeyRecord>>;
 	    wireless?: Record<string, WirelessPairing>;
 	    backups?: Record<string, string>;
 	
@@ -1078,7 +1185,7 @@ export namespace main {
 	        this.noQuickUnlock = source["noQuickUnlock"];
 	        this.noAutoUpdate = source["noAutoUpdate"];
 	        this.mirror = this.convertValues(source["mirror"], MirrorConfig);
-	        this.sshKeys = this.convertValues(source["sshKeys"], Array<cachedSSHKey>, true);
+	        this.sshKeys = this.convertValues(source["sshKeys"], Array<espcrypt.SSHKeyRecord>, true);
 	        this.wireless = this.convertValues(source["wireless"], WirelessPairing, true);
 	        this.backups = source["backups"];
 	    }
@@ -1186,6 +1293,9 @@ export namespace main {
 	    keyTypes: string[];
 	    certificates: boolean;
 	    dangerConfirm: boolean;
+	    usage: boolean;
+	    passkeyRename: boolean;
+	    sshKeyTypes: string[];
 	    storage: espcrypt.Storage;
 	    firmwareVersion: string;
 	    firmwareBuilt: string;
@@ -1222,6 +1332,9 @@ export namespace main {
 	        this.keyTypes = source["keyTypes"];
 	        this.certificates = source["certificates"];
 	        this.dangerConfirm = source["dangerConfirm"];
+	        this.usage = source["usage"];
+	        this.passkeyRename = source["passkeyRename"];
+	        this.sshKeyTypes = source["sshKeyTypes"];
 	        this.storage = this.convertValues(source["storage"], espcrypt.Storage);
 	        this.firmwareVersion = source["firmwareVersion"];
 	        this.firmwareBuilt = source["firmwareBuilt"];
@@ -1442,22 +1555,6 @@ export namespace main {
 	        this.problem = source["problem"];
 	    }
 	}
-	export class cachedSSHKey {
-	    id: number;
-	    label: string;
-	    pub: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new cachedSSHKey(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.label = source["label"];
-	        this.pub = source["pub"];
-	    }
-	}
 
 }
 
@@ -1637,6 +1734,31 @@ export namespace slots {
 	        this.counts = source["counts"];
 	        this.main = source["main"];
 	        this.backup = source["backup"];
+	    }
+	}
+
+}
+
+export namespace sshcert {
+	
+	export class Request {
+	    publicKey: string;
+	    host: boolean;
+	    principals: string[];
+	    days: number;
+	    keyId: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Request(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.publicKey = source["publicKey"];
+	        this.host = source["host"];
+	        this.principals = source["principals"];
+	        this.days = source["days"];
+	        this.keyId = source["keyId"];
 	    }
 	}
 

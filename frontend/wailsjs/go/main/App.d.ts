@@ -4,9 +4,11 @@ import {main} from '../models';
 import {certs} from '../models';
 import {vault} from '../models';
 import {espcrypt} from '../models';
+import {gitsign} from '../models';
 import {passkey} from '../models';
 import {esp} from '../models';
 import {pgpkey} from '../models';
+import {sshcert} from '../models';
 import {veracrypt} from '../models';
 
 export function AddPasswordSlot(arg1:string,arg2:string,arg3:boolean,arg4:number,arg5:number):Promise<void>;
@@ -93,6 +95,8 @@ export function ExportRSAPrivateKey(arg1:number,arg2:string):Promise<string>;
 
 export function ExportRSAPublicKey(arg1:number,arg2:string):Promise<string>;
 
+export function ExportSSHPublicKey(arg1:string,arg2:number):Promise<string>;
+
 export function FlashFirmware(arg1:main.FlashRequest):Promise<void>;
 
 export function ForceLockVault(arg1:string):Promise<void>;
@@ -124,6 +128,8 @@ export function GetUnlocking():Promise<Array<string>>;
 export function GetWireless(arg1:string):Promise<main.WirelessInfo>;
 
 export function GetWirelessSearch():Promise<main.WirelessSearch>;
+
+export function GitSigningStatus():Promise<gitsign.Status>;
 
 export function HardenState():Promise<main.HardenView>;
 
@@ -181,6 +187,8 @@ export function Login(arg1:string):Promise<void>;
 
 export function Logout():Promise<void>;
 
+export function NewSSHKey(arg1:string,arg2:string,arg3:number):Promise<main.SSHKeyView>;
+
 export function NotificationsStatus():Promise<string>;
 
 export function OpenBackup():Promise<main.BackupOutline>;
@@ -235,11 +243,17 @@ export function RevealPath(arg1:string):Promise<void>;
 
 export function RevealVault(arg1:string):Promise<void>;
 
+export function SSHKeyTypes():Promise<Array<main.SSHTypeView>>;
+
+export function SaveSSHCertificate(arg1:string):Promise<string>;
+
 export function SaveSettings(arg1:main.Settings):Promise<void>;
 
 export function SelectTOTPImportFile():Promise<Array<main.TOTPImportItem>>;
 
 export function SetActiveVaultDevice(arg1:string):Promise<void>;
+
+export function SetAgentEnvironment():Promise<void>;
 
 export function SetLEDBrightness(arg1:Record<string, number>):Promise<espcrypt.LEDSettings>;
 
@@ -250,6 +264,8 @@ export function SetPasskeyTouch(arg1:string,arg2:string):Promise<void>;
 export function SetSSHConfig(arg1:boolean):Promise<void>;
 
 export function SetWireless(arg1:string,arg2:main.WirelessConfig):Promise<void>;
+
+export function SetupGitSigning(arg1:string,arg2:number,arg3:string):Promise<void>;
 
 export function SetupVaultPIN(arg1:string):Promise<void>;
 
@@ -263,11 +279,15 @@ export function SignPGPMessage(arg1:number,arg2:string):Promise<string>;
 
 export function SignPrograms(arg1:number,arg2:string,arg3:string):Promise<Array<main.SignedFile>>;
 
+export function SignSSHCertificate(arg1:string,arg2:number,arg3:sshcert.Request):Promise<main.SSHCertView>;
+
 export function StartAgent():Promise<void>;
 
 export function StartMirror(arg1:string,arg2:string):Promise<void>;
 
 export function StopAgent():Promise<void>;
+
+export function StopGitSigning():Promise<void>;
 
 export function StopMirror():Promise<void>;
 
@@ -292,6 +312,8 @@ export function UpdatePasskeyFirmware(arg1:string):Promise<void>;
 export function UpdateSlot(arg1:number,arg2:string,arg3:string,arg4:boolean,arg5:number,arg6:number):Promise<void>;
 
 export function UpdateVaultFirmware(arg1:string):Promise<void>;
+
+export function UseKeyForSSH(arg1:number,arg2:boolean):Promise<void>;
 
 export function VCInfo():Promise<veracrypt.Info>;
 

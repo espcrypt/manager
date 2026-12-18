@@ -188,6 +188,9 @@ type DeviceStatus struct {
 	// rename passkeys.
 	Usage         bool `json:"usage"`
 	PasskeyRename bool `json:"passkeyRename"`
+	// SSHKeyTypes: the key types that can be SSH keys (0.1.59+); without it
+	// only the original ECDSA P-256 SSH keys.
+	SSHKeyTypes []string `json:"sshKeyTypes"`
 	// Hardening: the firmware can turn on the chip key and secure boot itself.
 	Hardening bool `json:"hardening"`
 

@@ -1,9 +1,6 @@
 package main
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,6 +30,12 @@ type SSHKeyView struct {
 	DeviceID    string         `json:"deviceId"`
 	DeviceLabel string         `json:"deviceLabel"`
 	Usage       espcrypt.Usage `json:"usage"`
+	// Kind: "ssh" (an original SSH key) or "key" (a key from Keys &
+	// certificates used for SSH; it can be exported and certified there).
+	Kind     string `json:"kind"`
+	Alg      string `json:"alg"`
+	Bits     int    `json:"bits"`
+	Hardware bool   `json:"hardware"`
 }
 
 type sshKeyOn struct {
@@ -40,11 +43,7 @@ type sshKeyOn struct {
 	key   espcrypt.SSHKey
 }
 
-type cachedSSHKey struct {
-	ID    int    `json:"id"`
-	Label string `json:"label"`
-	Pub   string `json:"pub"`
-}
+type cachedSSHKey = espcrypt.SSHKeyRecord
 
 const unlockWaitForSSH = 90 * time.Second
 
@@ -72,11 +71,9 @@ func sshComment(label string) string {
 func (a *App) cacheSSHKeys(deviceID string, keys []espcrypt.SSHKey) {
 	cached := make([]cachedSSHKey, 0, len(keys))
 	for _, k := range keys {
-		raw, err := k.Public.Bytes()
-		if err != nil {
-			continue
+		if r, ok := espcrypt.RecordOf(k); ok {
+			cached = append(cached, r)
 		}
-		cached = append(cached, cachedSSHKey{ID: k.ID, Label: k.Label, Pub: base64.StdEncoding.EncodeToString(raw)})
 	}
 	a.mu.Lock()
 	if a.settings.SSHKeys == nil {
@@ -116,15 +113,9 @@ func (a *App) deviceSSHKeys(entry *vaultDeviceConnection) ([]espcrypt.SSHKey, er
 	cached := append([]cachedSSHKey(nil), a.settings.SSHKeys[entry.Info.ID]...)
 	a.mu.Unlock()
 	for _, c := range cached {
-		raw, err := base64.StdEncoding.DecodeString(c.Pub)
-		if err != nil {
-			continue
+		if k, ok := c.SSHKey(); ok {
+			keys = append(keys, k)
 		}
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw)
-		if err != nil {
-			continue
-		}
-		keys = append(keys, espcrypt.SSHKey{ID: c.ID, Label: c.Label, Public: pub})
 	}
 	return keys, nil
 }
@@ -243,7 +234,11 @@ func (a *App) SetSSHConfig(enable bool) error {
 }
 
 func sshView(k sshKeyOn) SSHKeyView {
-	v := SSHKeyView{ID: k.key.ID, Label: k.key.Label, Type: "ECDSA P-256", DeviceID: k.entry.Info.ID, DeviceLabel: k.entry.Info.Label, Usage: k.key.Usage}
+	v := SSHKeyView{ID: k.key.ID, Label: k.key.Label, Type: k.key.Type(), DeviceID: k.entry.Info.ID, DeviceLabel: k.entry.Info.Label, Usage: k.key.Usage,
+		Kind: "ssh", Alg: espcrypt.AlgP256}
+	if k.key.Key != nil {
+		v.Kind, v.Alg, v.Bits, v.Hardware = "key", k.key.Key.Alg, k.key.Key.Bits, k.key.Key.Alg == espcrypt.AlgRSA
+	}
 	if line, fp, err := sshagent.AuthorizedKey(k.key.Public, keyComment(k)); err == nil {
 		v.Authorized, v.Fingerprint = line, fp
 	}

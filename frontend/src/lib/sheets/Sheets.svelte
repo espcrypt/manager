@@ -10,13 +10,15 @@
   import PgpSheet from './PgpSheet.svelte'
   import CertSheet from './CertSheet.svelte'
   import PamSheet from './PamSheet.svelte'
+  import SshSheet from './SshSheet.svelte'
 </script>
 
 {#if app.sheet?.type === 'add'}<AddSheet />
 {:else if app.sheet?.type === 'slot'}<SlotSheet />
 {:else if app.sheet?.type === 'import'}<ImportSheet />
 {:else if app.sheet?.type === 'vault'}<VaultSheet />
-{:else if ['key', 'ssh', 'keyfile'].includes(app.sheet?.type)}<NameSheet />
+{:else if ['key', 'keyfile'].includes(app.sheet?.type)}<NameSheet />
+{:else if ['ssh', 'ssh-import', 'ssh-server', 'git-sign', 'ssh-cert'].includes(app.sheet?.type)}<SshSheet />
 {:else if app.sheet?.type === 'chooser'}<ChooserSheet />
 {:else if ['rsa-generate', 'rsa-import'].includes(app.sheet?.type)}<RsaSheet />
 {:else if ['pgp-sign', 'pgp-verify'].includes(app.sheet?.type)}<PgpSheet />
