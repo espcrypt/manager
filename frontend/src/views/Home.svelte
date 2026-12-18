@@ -3,6 +3,7 @@
   import { app, boardState, firmwareName, lockBoard, go, Go } from '../lib/store.svelte.js'
   import { lockAllVaults } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
+  import Brand from '../lib/ui/Brand.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import UnlockFields from '../lib/shell/UnlockFields.svelte'
 
@@ -110,7 +111,7 @@
         <div class="grid grid-cols-2 gap-2">
           {#each recent as row (row.id)}
             <button type="button" class="flex min-w-0 items-center gap-2.5 rounded-lg bg-surface px-2.5 py-1.5 text-left hover:bg-raised" title="Click to copy" onclick={() => row.press?.()}>
-              <span class="mark"><Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" /></span>
+              <span class="mark">{#if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
               <span class="min-w-0 flex-1">
                 <span class="title block">{row.title}</span>
                 <span class="sub block {copied === row.id ? 'text-ok' : row.code || row.value ? '!text-accent tabular-nums' : ''}">{copied === row.id ? 'Copied' : row.code ? `${row.code.slice(0, 3)} ${row.code.slice(3)}` : (row.value ?? 'Click to copy')}</span>

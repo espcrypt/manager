@@ -157,8 +157,18 @@ jobs:
     needs: [version, macos, windows, cli]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
+      - name: Browser extension
+        run: |
+          v="${{ needs.version.outputs.version }}"
+          mkdir -p work/espcrypt-extension
+          cp -R extension/. work/espcrypt-extension/
+          rm -f work/espcrypt-extension/README.md
+          jq --arg v "$v" '.version = $v' extension/manifest.json > work/espcrypt-extension/manifest.json
+          (cd work && zip -qr ../dist/espcrypt-extension.zip espcrypt-extension)
+          rm -rf work
       - name: Fixed download names
         run: |
           v="${{ needs.version.outputs.version }}"; cd dist
