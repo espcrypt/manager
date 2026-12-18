@@ -5,6 +5,7 @@ import {vault} from '../models';
 import {espcrypt} from '../models';
 import {passkey} from '../models';
 import {esp} from '../models';
+import {pgpkey} from '../models';
 import {veracrypt} from '../models';
 
 export function AddPasswordSlot(arg1:string,arg2:string,arg3:boolean,arg4:number,arg5:number):Promise<void>;
@@ -70,6 +71,10 @@ export function EnableChipKey():Promise<void>;
 export function EnableSecureBoot():Promise<void>;
 
 export function ExportDataObject(arg1:number,arg2:string):Promise<string>;
+
+export function ExportPGPPublicKey(arg1:number):Promise<string>;
+
+export function ExportRSAPrivateKey(arg1:number,arg2:string):Promise<string>;
 
 export function ExportRSAPublicKey(arg1:number,arg2:string):Promise<string>;
 
@@ -157,6 +162,8 @@ export function OpenPath(arg1:string):Promise<void>;
 
 export function OpenVaultFile(arg1:string,arg2:string,arg3:number,arg4:boolean):Promise<vault.OpenResult>;
 
+export function PGPPublicKey(arg1:number):Promise<pgpkey.Key>;
+
 export function PairWireless(arg1:string):Promise<void>;
 
 export function PickFirmwareFile():Promise<string>;
@@ -215,6 +222,8 @@ export function ShowWindow(arg1:string):Promise<void>;
 
 export function SignFileWithRSAKey(arg1:number):Promise<string>;
 
+export function SignPGPMessage(arg1:number,arg2:string):Promise<string>;
+
 export function StartAgent():Promise<void>;
 
 export function StartMirror(arg1:string,arg2:string):Promise<void>;
@@ -246,5 +255,9 @@ export function UpdateVaultFirmware(arg1:string):Promise<void>;
 export function VCInfo():Promise<veracrypt.Info>;
 
 export function VCInstall():Promise<void>;
+
+export function VerifyFileWithRSAKey(arg1:number):Promise<string>;
+
+export function VerifyPGPMessage(arg1:string):Promise<pgpkey.Result>;
 
 export function WinkPasskeyDevice(arg1:string):Promise<void>;

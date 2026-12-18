@@ -829,6 +829,7 @@ export namespace main {
 	    passkey: boolean;
 	    ssh: boolean;
 	    rsaKeys: boolean;
+	    rsaExport: boolean;
 	    storage: espcrypt.Storage;
 	    firmwareVersion: string;
 	    firmwareBuilt: string;
@@ -861,6 +862,7 @@ export namespace main {
 	        this.passkey = source["passkey"];
 	        this.ssh = source["ssh"];
 	        this.rsaKeys = source["rsaKeys"];
+	        this.rsaExport = source["rsaExport"];
 	        this.storage = this.convertValues(source["storage"], espcrypt.Storage);
 	        this.firmwareVersion = source["firmwareVersion"];
 	        this.firmwareBuilt = source["firmwareBuilt"];
@@ -1197,6 +1199,47 @@ export namespace passkey {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace pgpkey {
+	
+	export class Key {
+	    fingerprint: string;
+	    keyId: string;
+	    armored: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Key(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fingerprint = source["fingerprint"];
+	        this.keyId = source["keyId"];
+	        this.armored = source["armored"];
+	    }
+	}
+	export class Result {
+	    valid: boolean;
+	    key: string;
+	    fingerprint: string;
+	    signed: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Result(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.valid = source["valid"];
+	        this.key = source["key"];
+	        this.fingerprint = source["fingerprint"];
+	        this.signed = source["signed"];
+	        this.message = source["message"];
+	    }
 	}
 
 }

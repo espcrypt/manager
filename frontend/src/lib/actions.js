@@ -44,6 +44,12 @@ export async function removeRSA(key) {
   await after(() => Go.DeleteRSAKey(key.id), 'RSA key deleted')
 }
 
+export async function exportRSAPrivate(key, format) {
+  if (!(await ask({ title: 'Export private key', danger: true, confirmText: 'Export private key', typeToConfirm: 'EXPORT',
+    message: `The private key of “${key.label}” is saved to a file WITHOUT any protection: whoever gets that file can sign as you and use it everywhere this key is trusted. Only do this for a backup or a move, and keep the file on encrypted storage. You choose where to save it; then press BOOT on the espvault within 30 seconds.` }))) return
+  run(() => Go.ExportRSAPrivateKey(key.id, format), 'Private key exported')
+}
+
 export async function exportKeyfile(object) {
   if (!(await ask({ title: 'Export keyfile', confirmText: 'Export…', message: 'The exported copy is not protected by your espvault. Keep it as an offline backup, preferably on encrypted storage.' }))) return
   run(() => Go.ExportDataObject(object.id, object.label), 'Exported')

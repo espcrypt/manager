@@ -74,7 +74,7 @@
         <option value={4096}>4096 bits</option>
       </select>
     </label>
-    <p class="hint">The key is made on your espvault by the chip's RSA hardware and kept in its encrypted storage. The private key never leaves the board. This takes {sizes[bits]}.</p>
+    <p class="hint">The key is made on your espvault by the chip's RSA hardware and kept in its encrypted storage. The private key stays on the board unless you export it, which needs a BOOT press. This takes {sizes[bits]}.</p>
     {#if busy}<p class="hint text-accent">Making the key on the chip… {seconds} s</p>{/if}
   {:else}
     <div class="flex items-center gap-2">

@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -19,8 +21,11 @@ import (
 	"espcrypt/internal/esp"
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
+	"espcrypt/internal/pgpkey"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // ---- vaults ----
@@ -821,8 +826,8 @@ func appUpdateCmd() error {
 // ---- RSA keys ----
 
 func rsaCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "list new generate import public sign rename delete")
-	f, err := parseFlags(rest, "bits name passphrase out", "openssh pem")
+	cmd, rest := sub(a, "list new generate import public sign verify export-private pgp-public pgp-sign pgp-verify rename delete")
+	f, err := parseFlags(rest, "bits name passphrase out sig", "openssh pem")
 	if err != nil {
 		return err
 	}
@@ -908,6 +913,22 @@ func rsaCmd(a []string, bs []*board) error {
 	if err != nil {
 		return err
 	}
+	if cmd == "pgp-verify" {
+		text, err := readInput(arg(f.args, 0))
+		if err != nil {
+			return err
+		}
+		res, err := pgpkey.Verify(keys, string(text))
+		if err != nil {
+			return err
+		}
+		if !res.Valid {
+			return fmt.Errorf("NOT valid: the message was changed, or the signature does not belong to %q", res.Key)
+		}
+		fmt.Fprintf(os.Stderr, "Valid signature by %q (%s), signed %s\n", res.Key, res.Fingerprint, res.Signed)
+		fmt.Print(res.Message)
+		return nil
+	}
 	if cmd == "" || cmd == "list" {
 		if len(keys) == 0 {
 			fmt.Println("No RSA keys (espcrypt rsa generate <name>, espcrypt rsa import <file>)")
@@ -959,6 +980,83 @@ func rsaCmd(a []string, bs []*board) error {
 		}
 		fmt.Println("Signature (SHA-256, PKCS#1 v1.5) saved as", out)
 		return nil
+	case "verify":
+		file := arg(f.args, 1)
+		if file == "" {
+			return errors.New("usage: espcrypt rsa verify <name> <file> [--sig <file.sig>]")
+		}
+		sig := f.val["sig"]
+		if sig == "" {
+			sig = cleanPath(file) + ".sig"
+		}
+		msg, err := pgpkey.VerifyFile(k, cleanPath(file), cleanPath(sig))
+		if err != nil {
+			return err
+		}
+		fmt.Println(msg)
+		return nil
+	case "pgp-public":
+		key, err := pgpkey.PublicKey(b.dev, k)
+		if err != nil {
+			return err
+		}
+		if p := f.val["out"]; p != "" {
+			return os.WriteFile(cleanPath(p), []byte(key.Armored), 0o644)
+		}
+		fmt.Fprintln(os.Stderr, "PGP fingerprint", key.Fingerprint)
+		fmt.Print(key.Armored)
+		return nil
+	case "pgp-sign":
+		text, err := readInput(arg(f.args, 1))
+		if err != nil {
+			return err
+		}
+		out, err := pgpkey.Sign(b.dev, k, string(text))
+		if err != nil {
+			return err
+		}
+		if p := f.val["out"]; p != "" {
+			return os.WriteFile(cleanPath(p), []byte(out), 0o644)
+		}
+		fmt.Print(out)
+		return nil
+	case "export-private":
+		if !k.Private {
+			return errors.New("only the public part of this key is stored")
+		}
+		out := f.val["out"]
+		if out == "" {
+			return errors.New("usage: espcrypt rsa export-private <name> --out <file> [--openssh]")
+		}
+		if err := sure("The private key of "+k.Label+" is saved to "+out+" WITHOUT any protection: whoever gets that file can sign as you.", "EXPORT"); err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stderr, "Press BOOT on the board within 30 seconds…")
+		der, err := b.dev.ExportRSAPrivateKey(k)
+		if err != nil {
+			return err
+		}
+		defer clear(der)
+		var data []byte
+		if f.val["openssh"] != "" {
+			parsed, err := x509.ParsePKCS8PrivateKey(der)
+			if err != nil {
+				return err
+			}
+			block, err := ssh.MarshalPrivateKey(parsed, strings.ReplaceAll(k.Label, " ", "-")+"@espcrypt")
+			if err != nil {
+				return err
+			}
+			data = pem.EncodeToMemory(block)
+		} else {
+			data = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+		}
+		defer clear(data)
+		if err := os.WriteFile(cleanPath(out), data, 0o600); err != nil {
+			return err
+		}
+		fmt.Println("Private key saved (unprotected) to", out)
+		return nil
 	case "rename":
 		return renameObject(b, k.ID, f.args[1:])
 	case "delete":
@@ -976,6 +1074,14 @@ func rsaCmd(a []string, bs []*board) error {
 		return nil
 	}
 	return nil
+}
+
+// readInput reads a file, or standard input for "-" or nothing.
+func readInput(path string) ([]byte, error) {
+	if path == "" || path == "-" {
+		return io.ReadAll(os.Stdin)
+	}
+	return os.ReadFile(cleanPath(path))
 }
 
 // ---- secure boot ----

@@ -363,3 +363,30 @@ func RSAFingerprint(pub *rsa.PublicKey) string {
 	}
 	return ssh.FingerprintSHA256(k)
 }
+
+// ExportRSAPrivateKey fetches the private key (PKCS#8 DER) of a stored RSA
+// key. The board hands it out only after a BOOT press (firmware 0.1.55 on).
+// Wipe the result after use.
+func (d *Device) ExportRSAPrivateKey(key RSAKey) ([]byte, error) {
+	if !key.Private {
+		return nil, errors.New("only the public part of this key is stored")
+	}
+	var out struct {
+		Priv string `json:"priv"`
+	}
+	if err := d.call(request{Command: "rsa_export", IDValue: key.ID}, &out); err != nil {
+		return nil, err
+	}
+	der, err := base64.StdEncoding.DecodeString(out.Priv)
+	out.Priv = ""
+	if err != nil {
+		return nil, errors.New("the board sent an unreadable key")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(der)
+	priv, ok := parsed.(*rsa.PrivateKey)
+	if err != nil || !ok || !bytes.Equal(priv.PublicKey.N.Bytes(), key.Public.N.Bytes()) {
+		clear(der)
+		return nil, errors.New("the board sent a key that does not match its public key")
+	}
+	return der, nil
+}

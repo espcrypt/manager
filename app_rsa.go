@@ -2,7 +2,10 @@ package main
 
 import (
 	"crypto"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"golang.org/x/crypto/ssh"
 
 	"espcrypt/internal/espcrypt"
 )
@@ -262,6 +266,63 @@ func (a *App) ExportRSAPublicKey(id int, format string) (string, error) {
 		return a.saveFile("Export public key", safeName(k.Label)+".pub", []byte(v.OpenSSH+"\n"))
 	}
 	return a.saveFile("Export public key", safeName(k.Label)+".pem", []byte(v.PEM))
+}
+
+// ExportRSAPrivateKey saves the private key of a stored RSA key, unencrypted,
+// as PKCS#8 PEM ("pem") or an OpenSSH private key ("openssh"). The file is
+// chosen first; then the board asks for a BOOT press before it hands the key
+// out.
+func (a *App) ExportRSAPrivateKey(id int, format string) (string, error) {
+	entry, k, err := a.findRSA(id)
+	if err != nil {
+		return "", err
+	}
+	if !k.Private {
+		return "", errors.New("only the public part of this key is stored")
+	}
+	if st, ok := entry.Device.LastStatus(time.Minute); ok && st.Version != "" && !st.RSAExport {
+		return "", fmt.Errorf("firmware %s cannot export private keys yet; update its firmware first", st.Version)
+	}
+	name := safeName(k.Label) + ".key.pem"
+	if format == "openssh" {
+		name = safeName(k.Label) + ".id_rsa"
+	}
+	p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: "Export private key", DefaultFilename: name})
+	if err != nil || p == "" {
+		return "", errors.New("cancelled")
+	}
+	a.logf("info", "Exporting the private RSA key %q: press BOOT on the board", k.Label)
+	der, err := entry.Device.ExportRSAPrivateKey(k)
+	if err != nil {
+		if strings.Contains(err.Error(), "unknown command") {
+			return "", errors.New("this firmware cannot export private keys yet; update it first")
+		}
+		return "", err
+	}
+	defer clear(der)
+	var out []byte
+	if format == "openssh" {
+		parsed, err := x509.ParsePKCS8PrivateKey(der)
+		if err != nil {
+			return "", err
+		}
+		block, err := ssh.MarshalPrivateKey(parsed, sshComment(k.Label))
+		if err != nil {
+			return "", err
+		}
+		out = pem.EncodeToMemory(block)
+		if priv, ok := parsed.(*rsa.PrivateKey); ok {
+			priv.D.SetInt64(0)
+		}
+	} else {
+		out = pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	}
+	defer clear(out)
+	if err := os.WriteFile(p, out, 0o600); err != nil {
+		return "", err
+	}
+	a.logf("warn", "Private RSA key %q saved unencrypted to %s", k.Label, p)
+	return p, nil
 }
 
 // SignFileWithRSAKey signs a file (SHA-256, PKCS#1 v1.5) on the board and

@@ -51,7 +51,10 @@ On the board
   rsa                             RSA keys in the encrypted storage; generate <name> [--bits 2048|
                                   3072|4096] (made by the chip), import <file|-> [--name]
                                   [--passphrase], public <name> [--openssh] [--out f],
-                                  sign <name> <file> [--out f.sig], rename, delete <name>
+                                  sign <name> <file> [--out f.sig], verify <name> <file> [--sig],
+                                  pgp-public <name>, pgp-sign <name> [file|-], pgp-verify [file|-],
+                                  export-private <name> --out f [--openssh] (BOOT press),
+                                  rename, delete <name>
   agent [status]                  run the SSH agent in this terminal until Ctrl+C
   ssh-config [on|off]             let ssh use the espcrypt agent (~/.ssh/config)
   passkeys                        passkeys; delete <site> [account], pin, touch on|off,

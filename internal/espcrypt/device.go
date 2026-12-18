@@ -177,6 +177,8 @@ type DeviceStatus struct {
 	SSH bool `json:"ssh"`
 	// RSAKeys: the firmware keeps RSA keys (0.1.54 on).
 	RSAKeys bool `json:"rsaKeys"`
+	// RSAExport: private RSA keys can be exported, after a BOOT press (0.1.55 on).
+	RSAExport bool `json:"rsaExport"`
 	// Hardening: the firmware can turn on the chip key and secure boot itself.
 	Hardening bool `json:"hardening"`
 

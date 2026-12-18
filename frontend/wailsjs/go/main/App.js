@@ -130,6 +130,14 @@ export function ExportDataObject(arg1, arg2) {
   return window['go']['main']['App']['ExportDataObject'](arg1, arg2);
 }
 
+export function ExportPGPPublicKey(arg1) {
+  return window['go']['main']['App']['ExportPGPPublicKey'](arg1);
+}
+
+export function ExportRSAPrivateKey(arg1, arg2) {
+  return window['go']['main']['App']['ExportRSAPrivateKey'](arg1, arg2);
+}
+
 export function ExportRSAPublicKey(arg1, arg2) {
   return window['go']['main']['App']['ExportRSAPublicKey'](arg1, arg2);
 }
@@ -302,6 +310,10 @@ export function OpenVaultFile(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['OpenVaultFile'](arg1, arg2, arg3, arg4);
 }
 
+export function PGPPublicKey(arg1) {
+  return window['go']['main']['App']['PGPPublicKey'](arg1);
+}
+
 export function PairWireless(arg1) {
   return window['go']['main']['App']['PairWireless'](arg1);
 }
@@ -418,6 +430,10 @@ export function SignFileWithRSAKey(arg1) {
   return window['go']['main']['App']['SignFileWithRSAKey'](arg1);
 }
 
+export function SignPGPMessage(arg1, arg2) {
+  return window['go']['main']['App']['SignPGPMessage'](arg1, arg2);
+}
+
 export function StartAgent() {
   return window['go']['main']['App']['StartAgent']();
 }
@@ -480,6 +496,14 @@ export function VCInfo() {
 
 export function VCInstall() {
   return window['go']['main']['App']['VCInstall']();
+}
+
+export function VerifyFileWithRSAKey(arg1) {
+  return window['go']['main']['App']['VerifyFileWithRSAKey'](arg1);
+}
+
+export function VerifyPGPMessage(arg1) {
+  return window['go']['main']['App']['VerifyPGPMessage'](arg1);
 }
 
 export function WinkPasskeyDevice(arg1) {

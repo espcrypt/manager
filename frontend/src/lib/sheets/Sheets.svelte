@@ -7,6 +7,7 @@
   import NameSheet from './NameSheet.svelte'
   import ChooserSheet from './ChooserSheet.svelte'
   import RsaSheet from './RsaSheet.svelte'
+  import PgpSheet from './PgpSheet.svelte'
 </script>
 
 {#if app.sheet?.type === 'add'}<AddSheet />
@@ -16,4 +17,5 @@
 {:else if ['key', 'ssh', 'keyfile'].includes(app.sheet?.type)}<NameSheet />
 {:else if app.sheet?.type === 'chooser'}<ChooserSheet />
 {:else if ['rsa-generate', 'rsa-import'].includes(app.sheet?.type)}<RsaSheet />
+{:else if ['pgp-sign', 'pgp-verify'].includes(app.sheet?.type)}<PgpSheet />
 {/if}

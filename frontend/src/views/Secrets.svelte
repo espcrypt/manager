@@ -126,7 +126,17 @@
         { icon: 'copy', label: 'Copy public key (OpenSSH)', run: () => copy(id, () => Go.CopyText(k.openssh)) },
         { icon: 'download', label: 'Export public key (.pem)', run: () => run(() => Go.ExportRSAPublicKey(k.id, 'pem'), 'Exported') },
         { icon: 'download', label: 'Export public key (.pub)', run: () => run(() => Go.ExportRSAPublicKey(k.id, 'openssh'), 'Exported') },
-        ...(k.private ? [{ icon: 'edit', label: 'Sign a file…', run: () => run(() => Go.SignFileWithRSAKey(k.id), 'Signed; the signature is saved as .sig') }] : []),
+        ...(k.private ? [
+          { icon: 'edit', label: 'Sign a file…', run: () => run(() => Go.SignFileWithRSAKey(k.id), 'Signed; the signature is saved as .sig') },
+          { icon: 'edit', label: 'Sign a PGP message…', run: () => add({ type: 'pgp-sign', key: k }) },
+          { icon: 'copy', label: 'Copy PGP public key', run: () => copy(id, async () => Go.CopyText((await Go.PGPPublicKey(k.id)).armored)) },
+          { icon: 'download', label: 'Export PGP public key (.asc)', run: () => run(() => Go.ExportPGPPublicKey(k.id), 'Exported') },
+        ] : []),
+        { icon: 'check', label: 'Verify a file…', run: () => run(() => Go.VerifyFileWithRSAKey(k.id)) },
+        ...(k.private && app.status.rsaExport ? [
+          { icon: 'download', label: 'Export private key (.pem)…', danger: true, run: () => actions.exportRSAPrivate(k, 'pem') },
+          { icon: 'download', label: 'Export private key (OpenSSH)…', danger: true, run: () => actions.exportRSAPrivate(k, 'openssh') },
+        ] : []),
         { icon: 'edit', label: 'Rename', run: () => actions.renameRSA(k) },
         { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeRSA(k) },
       ],
@@ -204,6 +214,7 @@
   {:else if tab === 'keys'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'key' })}><Icon name="plus" /> New key</button>
   {:else if tab === 'ssh'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'ssh' })}><Icon name="plus" /> New SSH key</button>
   {:else if tab === 'rsa' && app.status.rsaKeys}
+    <button type="button" class="btn" onclick={() => add({ type: 'pgp-verify' })}><Icon name="check" /> Verify message</button>
     <button type="button" class="btn" onclick={() => add({ type: 'rsa-import' })}><Icon name="upload" /> Import</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'rsa-generate' })}><Icon name="plus" /> Generate</button>
   {/if}
