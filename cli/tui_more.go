@@ -56,9 +56,9 @@ func (s *session) resume(port string) {
 // the board is unlocked.
 func (s *session) applyPending(id string) string {
 	s.mu.Lock()
-	pk, sl := s.pendingPK[id], s.pendingSlots[id]
+	pk, sl, pw := s.pendingPK[id], s.pendingSlots[id], s.pendingPW[id]
 	s.mu.Unlock()
-	if pk == "" && sl == "" {
+	if pk == "" && sl == "" && pw.passwords == "" {
 		return ""
 	}
 	b := s.board(id)
@@ -68,22 +68,26 @@ func (s *session) applyPending(id string) string {
 	if st, err := b.dev.Status(); err != nil || !st.Unlocked {
 		return ""
 	}
-	msg := pendingParts{pk, sl}.putBack(b)
+	msg := pendingParts{pk, sl, pw.passwords, pw.passwordBytes}.putBack(b)
 	s.mu.Lock()
 	delete(s.pendingPK, id)
 	delete(s.pendingSlots, id)
+	delete(s.pendingPW, id)
 	s.mu.Unlock()
 	s.logf("info", "Backup on %s: %s", b.label(), msg)
 	return msg
 }
 
-func (s *session) setPending(id, passkeys, slotData string) {
+func (s *session) setPending(id, passkeys, slotData, passwords string, passwordBytes int) {
 	s.mu.Lock()
 	if passkeys != "" {
 		s.pendingPK[id] = passkeys
 	}
 	if slotData != "" {
 		s.pendingSlots[id] = slotData
+	}
+	if passwords != "" {
+		s.pendingPW[id] = pendingParts{passwords: passwords, passwordBytes: passwordBytes}
 	}
 	s.mu.Unlock()
 }
@@ -317,7 +321,7 @@ func (m *model) restoreFull(id string) tea.Cmd {
 						m.s.mu.Lock()
 						delete(m.s.pins, id)
 						m.s.mu.Unlock()
-						m.s.setPending(id, rest.passkeys, rest.slots)
+						m.s.setPending(id, rest.passkeys, rest.slots, rest.passwords, rest.passwordBytes)
 						if b.st.Unlocked {
 							if n := m.s.applyPending(id); n != "" {
 								msg += " " + n + "."

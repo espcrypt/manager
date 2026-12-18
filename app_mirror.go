@@ -270,7 +270,7 @@ func (a *App) GetMirrorStatus() MirrorStatus {
 		s.State, s.Message = "sync", "Syncing the codes…"
 	default:
 		s.State, s.Message = "sync", "In sync"
-		if mst.TOTP && bst.TOTP && !slots.Counted(mst, bst) {
+		if slots.Holds(mst) && slots.Holds(bst) && !slots.Counted(mst, bst) {
 			s.Note = "Update the firmware of both espvaults to 0.1.50 or newer: then changed codes sync by themselves. Until then, use Sync now."
 		}
 	}
@@ -451,7 +451,7 @@ func (a *App) mirrorTick(fresh bool) {
 		}
 	}
 	slotSide := c.Slots.Side(ms, bs)
-	if fresh && slotSide == "" && ms.TOTP && bs.TOTP && !slots.Counted(ms, bs) {
+	if fresh && slotSide == "" && slots.Holds(ms) && slots.Holds(bs) && !slots.Counted(ms, bs) {
 		slotSide = "both" // older firmware does not tell: compare them
 	}
 	if slotSide != "" && c.Conflict == "" && failed == nil && ms.Unlocked && bs.Unlocked && ms.ContainerHash == bs.ContainerHash {
@@ -619,6 +619,13 @@ func (a *App) BackupToFile(deviceID string) (string, error) {
 var pendingPasskeyRestore = map[string]string{}
 var pendingSlotRestore = map[string]string{}
 
+type pendingPasswords struct {
+	data  string
+	bytes int
+}
+
+var pendingPasswordRestore = map[string]pendingPasswords{}
+
 func (a *App) RestoreFromFile(deviceID string) (string, error) {
 	e := a.vaultEntry(deviceID)
 	if e == nil {
@@ -668,6 +675,16 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 			msg += " The passkeys are restored once it is unlocked."
 		} else {
 			msg += " The passkeys in the backup need espcrypt firmware (ESP32-S3) on this board."
+		}
+	}
+	if f.Passwords != "" {
+		if st.PasswordStore {
+			mirrorMu.Lock()
+			pendingPasswordRestore[e.Info.ID] = pendingPasswords{f.Passwords, f.PasswordBytes}
+			mirrorMu.Unlock()
+			msg += " The passwords are restored once it is unlocked."
+		} else {
+			msg += " The passwords in the backup need newer firmware on this board."
 		}
 	}
 	if f.Slots != "" {
@@ -724,5 +741,21 @@ func (a *App) restorePendingPasskeys() {
 			a.logf("info", "[Backup] Slots restored on %s", e.Info.Label)
 		}
 		delete(pendingSlotRestore, id)
+	}
+	for id, p := range pendingPasswordRestore {
+		e := a.vaultEntry(id)
+		if e == nil {
+			continue
+		}
+		st, err := e.Device.Status()
+		if err != nil || !st.Unlocked {
+			continue
+		}
+		if err := e.Device.ImportPasswords(p.data, p.bytes); err != nil {
+			a.logf("error", "[Backup] Restoring the passwords on %s failed: %v", e.Info.Label, err)
+		} else {
+			a.logf("info", "[Backup] Passwords restored on %s", e.Info.Label)
+		}
+		delete(pendingPasswordRestore, id)
 	}
 }

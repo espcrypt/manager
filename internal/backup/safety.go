@@ -64,6 +64,11 @@ func SaveBeforeSync(d *espcrypt.Device, dir string) (string, error) {
 			}
 		}
 	}
+	if st.Unlocked && st.PasswordStore {
+		if pw, n, err := d.ExportPasswords(); err == nil && n > 0 {
+			f.Passwords, f.PasswordBytes = pw, n
+		}
+	}
 	raw, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return "", err

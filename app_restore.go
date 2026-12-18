@@ -286,7 +286,7 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 	if len(blob) > budget.Bytes {
 		return "", fmt.Errorf("this selection takes %s; this espvault has room for %s", kib(len(blob)), kib(budget.Bytes))
 	}
-	passkeys, slots := "", ""
+	passkeys, slots, passwords := "", "", ""
 	if c.Passkeys && f.Passkeys != "" && st.Passkey {
 		if passkeys, err = resealPayload(f.Passkeys, "PKS1", key, tkey); err != nil {
 			return "", err
@@ -294,6 +294,12 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 	}
 	if c.Slots && f.Slots != "" && st.TOTP {
 		if slots, err = resealPayload(f.Slots, "SLT1", key, tkey); err != nil {
+			return "", err
+		}
+	}
+
+	if c.Slots && f.Passwords != "" && st.PasswordStore {
+		if passwords, err = backup.ResealPasswords(f.Passwords, key, tkey); err != nil {
 			return "", err
 		}
 	}
@@ -331,6 +337,10 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 	if slots != "" {
 		pendingSlotRestore[e.Info.ID] = slots
 		msg += " The slots are put back now."
+	}
+	if passwords != "" {
+		pendingPasswordRestore[e.Info.ID] = pendingPasswords{passwords, f.PasswordBytes}
+		msg += " The passwords are put back now."
 	}
 	mirrorMu.Unlock()
 	go a.restorePendingPasskeys()

@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	MaxBytes     = 56 * 1024
+	MaxBytes     = 48 * 1024
 	epoch        = 1735689600
 	maxStringLen = 4096
 )

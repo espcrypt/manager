@@ -53,6 +53,9 @@ type File struct {
 	// Slots, sealed by the espvault with the container key (not readable here).
 	Slots     string `json:"slots,omitempty"`
 	SlotCount int    `json:"slotCount,omitempty"`
+	// Passwords: the password store, chunk by chunk, sealed with the container key.
+	Passwords     string `json:"passwords,omitempty"`
+	PasswordBytes int    `json:"passwordBytes,omitempty"`
 }
 
 func Wipe(b []byte) {
@@ -101,6 +104,15 @@ func Make(d *espcrypt.Device) (data []byte, name, note string, err error) {
 			case n > 0:
 				f.Slots, f.SlotCount = slots, n
 			}
+		}
+	}
+	if st.PasswordStore {
+		if !st.Unlocked {
+			note += " (without passwords: unlock the espvault to include them)"
+		} else if pw, n, err := d.ExportPasswords(); err != nil && !errors.Is(err, espcrypt.ErrNoPasswordStore) {
+			return nil, "", "", err
+		} else if n > 0 {
+			f.Passwords, f.PasswordBytes = pw, n
 		}
 	}
 	data, _ = json.MarshalIndent(f, "", "  ")
@@ -362,10 +374,12 @@ func (o *Opened) Wipe() {
 
 // Part is what a partial restore puts on an espvault.
 type Part struct {
-	Blob     []byte
-	Rev      uint32
-	Passkeys string
-	Slots    string
+	Blob          []byte
+	Rev           uint32
+	Passkeys      string
+	Slots         string
+	Passwords     string
+	PasswordBytes int
 }
 
 // Build seals the chosen entries (and the passkeys and slots, if asked) with
@@ -414,6 +428,12 @@ func (o *Opened) Build(d *espcrypt.Device, st espcrypt.DeviceStatus, label strin
 		if p.Slots, err = Reseal(o.File.Slots, "SLT1", o.Key, tkey); err != nil {
 			return Part{}, err
 		}
+	}
+	if slots && o.File.Passwords != "" && st.PasswordStore {
+		if p.Passwords, err = ResealPasswords(o.File.Passwords, o.Key, tkey); err != nil {
+			return Part{}, err
+		}
+		p.PasswordBytes = o.File.PasswordBytes
 	}
 	return p, nil
 }

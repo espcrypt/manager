@@ -116,6 +116,8 @@ export function ForgetVault(arg1:string):Promise<void>;
 
 export function GenerateKey(arg1:string,arg2:string,arg3:number):Promise<main.RSAKeyView>;
 
+export function GeneratePassword(arg1:number):Promise<string>;
+
 export function GenerateRSAKey(arg1:string,arg2:number):Promise<main.RSAKeyView>;
 
 export function GenerateSSHKey(arg1:string):Promise<main.SSHKeyView>;

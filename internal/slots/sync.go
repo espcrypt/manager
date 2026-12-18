@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"espcrypt/internal/backup"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/pwdb"
 )
 
 // SyncState is what the mirror remembers about the codes and passwords of its
@@ -41,11 +44,13 @@ func (s SyncState) Swapped() SyncState {
 // codes (espcrypt 0.1.50 and newer).
 func Counted(m, b espcrypt.DeviceStatus) bool { return m.SlotRev != nil && b.SlotRev != nil }
 
+func Holds(s espcrypt.DeviceStatus) bool { return s.TOTP || s.PasswordStore }
+
 // Side says which board has newer codes: "" in sync (or one of them cannot
 // hold codes), "main", "backup", or "both" when that has to be found out by
 // comparing them.
 func (s SyncState) Side(m, b espcrypt.DeviceStatus) string {
-	if !m.TOTP || !b.TOTP {
+	if !Holds(m) || !Holds(b) {
 		return ""
 	}
 	if s.Pending != "" {
@@ -89,16 +94,25 @@ func (e ConflictError) Error() string { return e.Text }
 // new state and what was done ("" when they were the same already). What is
 // replaced is saved in dir first.
 func Sync(m, b SyncBoard, s SyncState, side, dir string) (SyncState, string, error) {
-	ml, err := m.Dev.ListSlots()
+	mst, err := m.Dev.Status()
 	if err != nil {
-		return s, "", syncErr("reading the codes of", m.Name, err)
+		return s, "", err
 	}
-	bl, err := b.Dev.ListSlots()
+	bst, err := b.Dev.Status()
 	if err != nil {
-		return s, "", syncErr("reading the codes of", b.Name, err)
+		return s, "", err
 	}
 	done := ""
-	if !sameSlots(ml, bl) {
+	var ml, bl []espcrypt.SlotEntry
+	if mst.TOTP && bst.TOTP {
+		if ml, err = m.Dev.ListSlots(); err != nil {
+			return s, "", syncErr("reading the codes of", m.Name, err)
+		}
+		if bl, err = b.Dev.ListSlots(); err != nil {
+			return s, "", syncErr("reading the codes of", b.Name, err)
+		}
+	}
+	if mst.TOTP && bst.TOTP && !sameSlots(ml, bl) {
 		src, dst, old := m, b, bl
 		switch {
 		case side == "backup", side == "both" && len(missingSlots(ml, bl)) == 0:
@@ -133,6 +147,18 @@ func Sync(m, b SyncBoard, s SyncState, side, dir string) (SyncState, string, err
 			return s, "", syncErr("writing the codes of", dst.Name, err)
 		}
 		done = fmt.Sprintf("%d codes copied from %s to %s", n, src.Name, dst.Name)
+	}
+	if mst.PasswordStore && bst.PasswordStore {
+		text, err := syncPasswords(m, b, side, dir)
+		if err != nil {
+			return s, done, err
+		}
+		if text != "" {
+			if done != "" {
+				done += "; "
+			}
+			done += text
+		}
 	}
 	ms, err := m.Dev.Status()
 	if err != nil {
@@ -207,4 +233,90 @@ func clash(mainName, backupName string, main, extra []espcrypt.SlotEntry) string
 		}
 	}
 	return ""
+}
+
+func fingerprint(a pwdb.Account) string {
+	parts := []string{a.Title, a.Username, a.Email, a.Password, a.Notes, a.Folder, strings.Join(a.URLs, "\x01")}
+	if a.TOTP != nil {
+		parts = append(parts, fmt.Sprintf("%s/%s/%d/%d", a.TOTP.Secret, a.TOTP.Algorithm, a.TOTP.Digits, a.TOTP.Period))
+	}
+	for _, f := range a.Fields {
+		parts = append(parts, f.Name+"="+f.Value)
+	}
+	return strings.Join(parts, "\x00")
+}
+
+func fingerprints(db *pwdb.DB) []string {
+	out := make([]string, len(db.Accounts))
+	for i, a := range db.Accounts {
+		out[i] = fingerprint(a)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func samePasswords(a, b *pwdb.DB) bool {
+	x, y := fingerprints(a), fingerprints(b)
+	if len(x) != len(y) {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func syncPasswords(m, b SyncBoard, side, dir string) (string, error) {
+	mdb, err := pwdb.Load(m.Dev)
+	if err != nil {
+		return "", syncErr("reading the passwords of", m.Name, err)
+	}
+	bdb, err := pwdb.Load(b.Dev)
+	if err != nil {
+		return "", syncErr("reading the passwords of", b.Name, err)
+	}
+	if samePasswords(mdb, bdb) {
+		return "", nil
+	}
+	now := time.Now().Unix()
+	write := func(dst SyncBoard, db *pwdb.DB, had int) error {
+		if had > 0 {
+			if _, err := backup.SaveBeforeSync(dst.Dev, dir); err != nil {
+				return fmt.Errorf("could not keep a copy of %s before syncing its passwords: %w", dst.Name, err)
+			}
+		}
+		if err := pwdb.Save(dst.Dev, db); err != nil {
+			return syncErr("writing the passwords of", dst.Name, err)
+		}
+		return nil
+	}
+	switch side {
+	case "main":
+		if err := write(b, mdb, len(bdb.Accounts)); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%d passwords copied from %s to %s", len(mdb.Accounts), m.Name, b.Name), nil
+	case "backup":
+		if err := write(m, bdb, len(mdb.Accounts)); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%d passwords copied from %s to %s", len(bdb.Accounts), b.Name, m.Name), nil
+	}
+	merged := &pwdb.DB{NextID: mdb.NextID, Accounts: append([]pwdb.Account(nil), mdb.Accounts...)}
+	for _, a := range bdb.Accounts {
+		merged.Merge(a, now)
+	}
+	if !samePasswords(merged, mdb) {
+		if err := write(m, merged, len(mdb.Accounts)); err != nil {
+			return "", err
+		}
+	}
+	if !samePasswords(merged, bdb) {
+		if err := write(b, merged, len(bdb.Accounts)); err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("%d passwords joined on %s and %s", len(merged.Accounts), m.Name, b.Name), nil
 }

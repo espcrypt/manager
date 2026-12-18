@@ -100,8 +100,8 @@
     host.style.cssText = 'all:initial;position:absolute;z-index:2147483647;'
     const root = host.attachShadow({ mode: 'closed' })
     const style = document.createElement('style')
-    style.textContent = `.box{font:13px -apple-system,system-ui,sans-serif;background:#1a1a20;color:#eceaf4;border:1px solid #2c2c36;border-radius:8px;box-shadow:0 8px 24px #0008;min-width:240px;max-width:340px;overflow:hidden}
-.head{padding:6px 10px;font-size:11px;color:#9a97ad;border-bottom:1px solid #2c2c36;letter-spacing:.02em}
+    style.textContent = `.box{font:13px -apple-system,system-ui,sans-serif;background:#1a1a20;color:#eceaf4;border:1px solid #2c2c36;border-radius:12px;box-shadow:0 8px 24px #0008;min-width:260px;max-width:360px;max-height:min(320px,55vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.head{position:sticky;top:0;background:#1a1a20;padding:7px 10px;font-size:11px;color:#9a97ad;border-bottom:1px solid #2c2c36;letter-spacing:.02em}
 .row{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;background:none;border:0;color:inherit;padding:8px 10px;cursor:pointer;font:inherit}
 .row:hover{background:#26262f}.title{font-weight:500}.sub{font-size:11.5px;color:#9a97ad}`
     const box = document.createElement('div')
@@ -133,8 +133,12 @@
     else if (state === 'unlocked') {
       if (isOtp(field)) for (const item of items.filter((i) => i.hasTotp)) rows.push(row(`Code for ${item.title}`, item.username || item.email, () => fillCode(item)))
       else for (const item of items.filter((i) => i.hasPassword || i.username || i.email)) rows.push(row(item.title, item.username || item.email, () => fillAccount(item)))
-      if (!isOtp(field) && !items.length) rows.push(row('No saved login for this site', 'Open ESP Crypt to add one', () => ask({ type: 'popup' })))
-      if (isPassword(field)) rows.push(row('Generate a strong password', 'Made with the random generator of your espvault', generate))
+      const passwords = inputs().filter(isPassword)
+      const signup = passwords.length >= 2 || passwords.some((p) => /new-password/.test(p.autocomplete)) || /sign.?up|register|create|join|account/i.test(`${location.pathname} ${document.title}`)
+      const plainUser = !isOtp(field) && !isPassword(field)
+      if (plainUser && (signup || !items.length)) for (const email of (result.emails ?? []).filter((e) => !items.some((i) => (i.email || i.username) === e))) rows.push(row(`Use ${email}`, 'Your most used email', async () => { setValue(field, email); ask({ type: 'used-email', email }) }))
+      if (!isOtp(field) && !items.length && !signup) rows.push(row('No saved login for this site', 'Open ESP Crypt to add one', () => ask({ type: 'popup' })))
+      if (passwords.length && (isPassword(field) || signup)) rows.push(row('Generate a strong password', 'Made with the random generator of your espvault', generate))
     } else rows.push(row('Connect ESP Crypt', 'Your espvault is not connected', () => ask({ type: 'popup' })))
     if (document.activeElement === field) show(field, rows)
   }
@@ -153,10 +157,37 @@
   document.addEventListener('mousedown', (event) => {
     if (host && !event.composedPath().includes(host) && event.target !== current) close()
   }, true)
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') close() }, true)
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { close(); closePanel() } }, true)
+
+  let panel = null
+  let frame = null
+  const closePanel = () => { panel?.remove(); panel = null; frame = null }
+
+  function togglePanel(forceShow) {
+    if (window !== window.top) return false
+    if (panel) { if (!forceShow) closePanel(); return true }
+    panel = document.createElement('div')
+    panel.style.cssText = 'all:initial;position:fixed;top:12px;right:12px;z-index:2147483647;'
+    const root = panel.attachShadow({ mode: 'closed' })
+    frame = document.createElement('iframe')
+    frame.src = chrome.runtime.getURL('popup.html?embed=1')
+    frame.allow = 'clipboard-write'
+    frame.style.cssText = 'width:440px;height:260px;border:0;border-radius:20px;background:transparent;color-scheme:normal;box-shadow:0 24px 70px #000b,0 0 0 1px #2a2a33;display:block'
+    root.append(frame)
+    document.documentElement.append(panel)
+    return true
+  }
+
+  window.addEventListener('message', (event) => {
+    if (!frame || event.source !== frame.contentWindow || !event.data?.espcrypt) return
+    if (event.data.espcrypt === 'close') closePanel()
+    else if (event.data.espcrypt === 'height') frame.style.height = `${Math.min(640, Math.max(160, event.data.value | 0))}px`
+  })
+  document.addEventListener('mousedown', (event) => { if (panel && !event.composedPath().includes(panel)) closePanel() }, true)
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return false
+    if (message.type === 'toggle') { respond({ ok: togglePanel(message.show) }); return false }
     if (message.type === 'fill') { fill(message.secret); respond({ ok: true }) }
     else if (message.type === 'fillCode') { setValue(loginFields().otp, message.code); respond({ ok: true }) }
     else if (message.type === 'fillBest') {

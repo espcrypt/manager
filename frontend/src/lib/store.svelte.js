@@ -249,7 +249,7 @@ export function go(page) {
   app.screen = place[1] ?? ''
 }
 
-export const changed = () => { app.reload++ }
+export const changed = () => { app.reload++; refreshStatus() }
 
 export const contentStamp = () => {
   const st = app.status

@@ -370,9 +370,12 @@ func saveBackup(b *board, dest string) (path, note string, err error) {
 }
 
 // parts of a backup that go back once the board is unlocked.
-type pendingParts struct{ passkeys, slots string }
+type pendingParts struct {
+	passkeys, slots, passwords string
+	passwordBytes              int
+}
 
-func (p pendingParts) empty() bool { return p.passkeys == "" && p.slots == "" }
+func (p pendingParts) empty() bool { return p.passkeys == "" && p.slots == "" && p.passwords == "" }
 
 // putBack restores the passkeys and slots of a backup on an unlocked board.
 func (p pendingParts) putBack(b *board) string {
@@ -389,6 +392,13 @@ func (p pendingParts) putBack(b *board) string {
 			notes = append(notes, "codes not restored: "+err.Error())
 		} else {
 			notes = append(notes, "codes restored")
+		}
+	}
+	if p.passwords != "" {
+		if err := b.dev.ImportPasswords(p.passwords, p.passwordBytes); err != nil {
+			notes = append(notes, "passwords not restored: "+err.Error())
+		} else {
+			notes = append(notes, "passwords restored")
 		}
 	}
 	return strings.Join(notes, "; ")
@@ -431,6 +441,13 @@ func restoreAll(ctx context.Context, vm *vault.Manager, b *board, f *backup.File
 			msg += " The passkeys need espcrypt firmware (ESP32-S3) on this board."
 		}
 	}
+	if f.Passwords != "" {
+		if st.PasswordStore {
+			p.passwords, p.passwordBytes = f.Passwords, f.PasswordBytes
+		} else {
+			msg += " The passwords need newer firmware on this board."
+		}
+	}
 	if f.Slots != "" {
 		if st.TOTP {
 			p.slots = f.Slots
@@ -464,7 +481,7 @@ func restoreSome(ctx context.Context, vm *vault.Manager, b *board, o *backup.Ope
 	}
 	b.st.Unlocked = true
 	msg += " The board keeps its own passphrase and is unlocked."
-	if n := (pendingParts{part.Passkeys, part.Slots}).putBack(b); n != "" {
+	if n := (pendingParts{part.Passkeys, part.Slots, part.Passwords, part.PasswordBytes}).putBack(b); n != "" {
 		msg += " " + n + "."
 	}
 	return msg, nil

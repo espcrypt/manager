@@ -210,6 +210,10 @@ export function GenerateKey(arg1, arg2, arg3) {
   return window['go']['main']['App']['GenerateKey'](arg1, arg2, arg3);
 }
 
+export function GeneratePassword(arg1) {
+  return window['go']['main']['App']['GeneratePassword'](arg1);
+}
+
 export function GenerateRSAKey(arg1, arg2) {
   return window['go']['main']['App']['GenerateRSAKey'](arg1, arg2);
 }

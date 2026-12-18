@@ -65,6 +65,7 @@ type session struct {
 	// board is unlocked.
 	pendingPK    map[string]string
 	pendingSlots map[string]string
+	pendingPW    map[string]pendingParts
 
 	// pins: passphrases kept in memory while Stay unlocked is on; held: boards
 	// the user locked, which stay locked.
@@ -104,7 +105,7 @@ func newSession() *session {
 	s := &session{keys: map[string][]sshEntry{}, kfs: map[string][]*espcrypt.DataObject{},
 		slots: map[string][]slots.Slot{}, slotErr: map[string]string{},
 		led: map[string]espcrypt.LEDSettings{}, pins: map[string]string{}, held: map[string]bool{},
-		paused: map[string]bool{}, pendingPK: map[string]string{}, pendingSlots: map[string]string{}}
+		paused: map[string]bool{}, pendingPK: map[string]string{}, pendingSlots: map[string]string{}, pendingPW: map[string]pendingParts{}}
 	s.firstScan = make(chan struct{})
 	s.vm = vault.NewManager(s.pick)
 	s.vm.Devices = func() []vault.KeyStore {

@@ -156,7 +156,8 @@ type DeviceStatus struct {
 	Rev        uint32 `json:"rev"`
 	PasskeyRev uint32 `json:"passkeyRev"`
 	// SlotRev counts changes to the codes and passwords (0.1.50+; else nil).
-	SlotRev *uint32 `json:"slotRev,omitempty"`
+	SlotRev       *uint32 `json:"slotRev,omitempty"`
+	PasswordStore bool    `json:"pwStore"`
 
 	ContainerHash string `json:"containerHash"`
 
@@ -1010,6 +1011,7 @@ func (d *Device) PasswordStoreRead() ([]byte, uint32, error) {
 }
 
 func (d *Device) PasswordStoreWrite(data []byte) error {
+	defer d.forgetStatus()
 	if err := d.call(request{Command: "pw_write_begin", Size: len(data)}, nil); err != nil {
 		return passwordStoreErr(err)
 	}
@@ -1021,6 +1023,45 @@ func (d *Device) PasswordStoreWrite(data []byte) error {
 		}
 		o := off
 		if err := d.call(request{Command: "pw_write", Offset: &o, Data: base64.StdEncoding.EncodeToString(data[off:end])}, nil); err != nil {
+			return err
+		}
+	}
+	return d.call(request{Command: "pw_write_end"}, nil)
+}
+
+const passwordChunk = 6144
+
+func (d *Device) ExportPasswords() (string, int, error) {
+	var parts []string
+	total := 0
+	for off := 0; ; off += passwordChunk {
+		var chunk struct {
+			Data  string `json:"data"`
+			Total int    `json:"total"`
+		}
+		o := off
+		if err := d.call(request{Command: "pw_read", Label: "wrap", Offset: &o}, &chunk); err != nil {
+			return "", 0, passwordStoreErr(err)
+		}
+		if chunk.Total == 0 {
+			return "", 0, nil
+		}
+		parts = append(parts, chunk.Data)
+		total = chunk.Total
+		if off+passwordChunk >= total {
+			return strings.Join(parts, ","), total, nil
+		}
+	}
+}
+
+func (d *Device) ImportPasswords(joined string, total int) error {
+	defer d.forgetStatus()
+	if err := d.call(request{Command: "pw_write_begin", Size: total}, nil); err != nil {
+		return passwordStoreErr(err)
+	}
+	for i, part := range strings.Split(joined, ",") {
+		o := i * passwordChunk
+		if err := d.call(request{Command: "pw_write", Label: "wrap", Offset: &o, Data: part}, nil); err != nil {
 			return err
 		}
 	}

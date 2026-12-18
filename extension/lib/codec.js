@@ -169,7 +169,7 @@ export function encode(db) {
     }
     if (flags & HAS.fields) { varint(out, a.fields.length); for (const f of a.fields) { varint(out, index.get(f.name)); varint(out, index.get(f.value)) } }
   }
-  if (out.length > 56 * 1024) throw new Error('The password store is too large for the encrypted storage of the espvault')
+  if (out.length > 48 * 1024) throw new Error('The password store is too large for the encrypted storage of the espvault')
   return Uint8Array.from(out)
 }
 

@@ -37,7 +37,7 @@ export async function cachedDb() {
 }
 
 function view(a) {
-  return { id: a.id, title: a.title, username: a.username, email: a.email, urls: a.urls, folder: a.folder, hasPassword: !!a.password, hasTotp: !!a.totp, hasNotes: !!a.notes }
+  return { id: a.id, title: a.title, username: a.username, email: a.email, urls: a.urls, folder: a.folder, hasPassword: !!a.password, hasTotp: !!a.totp, hasNotes: !!a.notes, updated: a.updated ?? 0 }
 }
 
 export class Direct {
@@ -50,6 +50,18 @@ export class Direct {
       const ports = await grantedPorts()
       if (!ports.length) throw new Error('Connect the espvault by USB from the ESP Crypt popup first')
       link = new SerialLink(ports[0])
+      try {
+        await link.open()
+      } catch (error) {
+        await link.close().catch(() => {})
+        if (this.settings.pairing && this.settings.host) {
+          this.settings = { ...this.settings, link: 'wifi' }
+          return this.link()
+        }
+        throw new Error('The USB port is in use by the ESP Crypt app or another program. Open the ESP Crypt app version that supports the extension, or quit it.')
+      }
+      this.kept = link
+      return link
     } else {
       if (!this.settings.host || !this.settings.pairing) throw new Error('Pair this browser with your espvault first')
       link = new WifiLink(this.settings.host, this.settings.pairing)

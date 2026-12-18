@@ -45,3 +45,12 @@ export function matches(accounts, pageUrl) {
     .sort((x, y) => y[0] - x[0] || x[1].title.localeCompare(y[1].title))
     .map(([, a]) => a)
 }
+
+export function passkeyMatches(keys, pageUrl) {
+  const host = hostOf(pageUrl)
+  if (!host) return []
+  return keys.filter((c) => {
+    const rp = (c.rpId ?? '').toLowerCase().replace(/^www\./, '')
+    return rp && (host === rp || host.endsWith('.' + rp) || rp.endsWith('.' + host))
+  })
+}
