@@ -75,6 +75,7 @@ type Status struct {
 
 	Passkey bool             `json:"passkey"`
 	SSH     bool             `json:"ssh"`
+	RSAKeys bool             `json:"rsaKeys"`
 	Storage espcrypt.Storage `json:"storage"`
 
 	FirmwareVersion string `json:"firmwareVersion"`
@@ -389,6 +390,7 @@ func (a *App) GetStatus() Status {
 		st.VaultStorageReady = cs.StorageReady
 		st.Passkey = cs.Passkey
 		st.SSH = cs.SSH || st.Firmware == FirmwareVaultKey
+		st.RSAKeys = cs.RSAKeys
 		st.Storage = cs.Storage
 		st.Revision, st.ContainerHash = cs.Rev, cs.ContainerHash
 		st.FirmwareVersion, st.FirmwareBuilt = cs.Version, cs.Built

@@ -86,6 +86,10 @@ export function DeletePasskey(arg1, arg2) {
   return window['go']['main']['App']['DeletePasskey'](arg1, arg2);
 }
 
+export function DeleteRSAKey(arg1) {
+  return window['go']['main']['App']['DeleteRSAKey'](arg1);
+}
+
 export function DeleteSSHKey(arg1, arg2) {
   return window['go']['main']['App']['DeleteSSHKey'](arg1, arg2);
 }
@@ -96,6 +100,10 @@ export function DeleteStaticKey(arg1) {
 
 export function DeleteTOTPSlot(arg1) {
   return window['go']['main']['App']['DeleteTOTPSlot'](arg1);
+}
+
+export function DescribeRSAKeyText(arg1) {
+  return window['go']['main']['App']['DescribeRSAKeyText'](arg1);
 }
 
 export function Disconnect() {
@@ -110,8 +118,20 @@ export function ESPChipInfo(arg1) {
   return window['go']['main']['App']['ESPChipInfo'](arg1);
 }
 
+export function EnableChipKey() {
+  return window['go']['main']['App']['EnableChipKey']();
+}
+
+export function EnableSecureBoot() {
+  return window['go']['main']['App']['EnableSecureBoot']();
+}
+
 export function ExportDataObject(arg1, arg2) {
   return window['go']['main']['App']['ExportDataObject'](arg1, arg2);
+}
+
+export function ExportRSAPublicKey(arg1, arg2) {
+  return window['go']['main']['App']['ExportRSAPublicKey'](arg1, arg2);
 }
 
 export function FlashFirmware(arg1) {
@@ -122,8 +142,16 @@ export function ForceLockVault(arg1) {
   return window['go']['main']['App']['ForceLockVault'](arg1);
 }
 
+export function ForgetPickedRSAKey() {
+  return window['go']['main']['App']['ForgetPickedRSAKey']();
+}
+
 export function ForgetVault(arg1) {
   return window['go']['main']['App']['ForgetVault'](arg1);
+}
+
+export function GenerateRSAKey(arg1, arg2) {
+  return window['go']['main']['App']['GenerateRSAKey'](arg1, arg2);
 }
 
 export function GenerateSSHKey(arg1) {
@@ -166,12 +194,24 @@ export function GetWirelessSearch() {
   return window['go']['main']['App']['GetWirelessSearch']();
 }
 
+export function HardenState() {
+  return window['go']['main']['App']['HardenState']();
+}
+
 export function HideWindow() {
   return window['go']['main']['App']['HideWindow']();
 }
 
 export function ImportKeyfile(arg1) {
   return window['go']['main']['App']['ImportKeyfile'](arg1);
+}
+
+export function ImportPickedRSAKey(arg1, arg2) {
+  return window['go']['main']['App']['ImportPickedRSAKey'](arg1, arg2);
+}
+
+export function ImportRSAKeyText(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ImportRSAKeyText'](arg1, arg2, arg3);
 }
 
 export function InitializeVaultStorage() {
@@ -196,6 +236,10 @@ export function ListPasskeyDevices() {
 
 export function ListPasskeys(arg1) {
   return window['go']['main']['App']['ListPasskeys'](arg1);
+}
+
+export function ListRSAKeys() {
+  return window['go']['main']['App']['ListRSAKeys']();
 }
 
 export function ListSSHKeys() {
@@ -266,6 +310,10 @@ export function PickFirmwareFile() {
   return window['go']['main']['App']['PickFirmwareFile']();
 }
 
+export function PickRSAKeyFile() {
+  return window['go']['main']['App']['PickRSAKeyFile']();
+}
+
 export function PickVaultFile(arg1, arg2) {
   return window['go']['main']['App']['PickVaultFile'](arg1, arg2);
 }
@@ -282,8 +330,16 @@ export function QuitApp() {
   return window['go']['main']['App']['QuitApp']();
 }
 
+export function RSAKeySizes() {
+  return window['go']['main']['App']['RSAKeySizes']();
+}
+
 export function RenameDataObject(arg1, arg2) {
   return window['go']['main']['App']['RenameDataObject'](arg1, arg2);
+}
+
+export function RenameRSAKey(arg1, arg2) {
+  return window['go']['main']['App']['RenameRSAKey'](arg1, arg2);
 }
 
 export function RenameSSHKey(arg1, arg2, arg3) {
@@ -356,6 +412,10 @@ export function SetupVaultPIN(arg1) {
 
 export function ShowWindow(arg1) {
   return window['go']['main']['App']['ShowWindow'](arg1);
+}
+
+export function SignFileWithRSAKey(arg1) {
+  return window['go']['main']['App']['SignFileWithRSAKey'](arg1);
 }
 
 export function StartAgent() {

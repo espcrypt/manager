@@ -5,8 +5,11 @@ package main
 
 import (
 	"context"
+	"crypto"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +17,7 @@ import (
 
 	"espcrypt/internal/backup"
 	"espcrypt/internal/esp"
+	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
@@ -812,4 +816,267 @@ func appUpdateCmd() error {
 	}
 	fmt.Println(msg)
 	return nil
+}
+
+// ---- RSA keys ----
+
+func rsaCmd(a []string, bs []*board) error {
+	cmd, rest := sub(a, "list new generate import public sign rename delete")
+	f, err := parseFlags(rest, "bits name passphrase out", "openssh pem")
+	if err != nil {
+		return err
+	}
+	sel := ""
+	if cmd == "" || cmd == "list" {
+		sel = arg(f.args, 0)
+	}
+	b, err := unlockedBoard(bs, sel)
+	if err != nil {
+		return err
+	}
+	if st, err := b.dev.CachedStatus(10 * time.Second); err == nil && st.Version != "" && !st.RSAKeys {
+		return fmt.Errorf("%s runs firmware %s, which has no RSA keys yet (espcrypt update)", b.label(), st.Version)
+	}
+	switch cmd {
+	case "new", "generate":
+		name := strings.TrimSpace(strings.Join(f.args, " "))
+		if name == "" {
+			return errors.New("usage: espcrypt rsa generate <name> [--bits 2048|3072|4096]")
+		}
+		bits, err := f.number("bits", 2048)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "Making an RSA-%d key with the chip's RSA hardware…\n", bits)
+		k, millis, err := b.dev.GenerateRSAKey(name, bits)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "Done in %.1f s on the board\n", float64(millis)/1000)
+		fmt.Print(espcrypt.RSAPublicPEM(k.Public))
+		return nil
+	case "import":
+		path := arg(f.args, 0)
+		if path == "" {
+			return errors.New("usage: espcrypt rsa import <file|-> [--name <name>] [--passphrase <p>]")
+		}
+		var data []byte
+		if path == "-" {
+			data, err = io.ReadAll(os.Stdin)
+		} else {
+			data, err = os.ReadFile(cleanPath(path))
+		}
+		if err != nil {
+			return err
+		}
+		defer func() {
+			for i := range data {
+				data[i] = 0
+			}
+		}()
+		name := f.val["name"]
+		if name == "" && path != "-" {
+			name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		}
+		if strings.TrimSpace(name) == "" {
+			return errors.New("give the key a name with --name")
+		}
+		pass := f.val["passphrase"]
+		parsed, err := espcrypt.ParseRSAKey(data, pass)
+		if errors.Is(err, espcrypt.ErrPassphraseNeeded) && path != "-" {
+			if pass, err = secret("Passphrase of the key file: "); err != nil {
+				return err
+			}
+			parsed, err = espcrypt.ParseRSAKey(data, pass)
+		}
+		if err != nil {
+			return err
+		}
+		defer parsed.Wipe()
+		k, err := b.dev.ImportRSAKey(name, parsed.DER)
+		if err != nil {
+			return err
+		}
+		kind := "public key"
+		if parsed.Private {
+			kind = "private key"
+		}
+		fmt.Printf("RSA-%d %s %q stored on %s (%s)\n", k.Bits, kind, name, b.label(), espcrypt.RSAFingerprint(k.Public))
+		return nil
+	}
+	keys, err := b.dev.ListRSAKeys()
+	if err != nil {
+		return err
+	}
+	if cmd == "" || cmd == "list" {
+		if len(keys) == 0 {
+			fmt.Println("No RSA keys (espcrypt rsa generate <name>, espcrypt rsa import <file>)")
+		}
+		for _, k := range keys {
+			kind := "public only"
+			if k.Private {
+				kind = "private"
+			}
+			fmt.Printf("%-24s RSA-%d  %-11s %-9s %s\n", k.Label, k.Bits, kind, k.Origin, espcrypt.RSAFingerprint(k.Public))
+		}
+		return nil
+	}
+	k, err := findNamed(keys, arg(f.args, 0), "RSA key", func(k espcrypt.RSAKey) string { return k.Label }, func(k espcrypt.RSAKey) int { return k.ID })
+	if err != nil {
+		return err
+	}
+	switch cmd {
+	case "public":
+		out := espcrypt.RSAPublicPEM(k.Public)
+		if f.val["openssh"] != "" {
+			out = espcrypt.RSAPublicOpenSSH(k.Public, strings.ReplaceAll(k.Label, " ", "-")+"@espcrypt") + "\n"
+		}
+		if p := f.val["out"]; p != "" {
+			return os.WriteFile(cleanPath(p), []byte(out), 0o644)
+		}
+		fmt.Print(out)
+		return nil
+	case "sign":
+		file := arg(f.args, 1)
+		if file == "" {
+			return errors.New("usage: espcrypt rsa sign <name> <file> [--out <file.sig>]")
+		}
+		content, err := os.ReadFile(cleanPath(file))
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(content)
+		sig, err := b.dev.SignRSA(k, crypto.SHA256, sum[:])
+		if err != nil {
+			return err
+		}
+		out := f.val["out"]
+		if out == "" {
+			out = cleanPath(file) + ".sig"
+		}
+		if err := os.WriteFile(out, sig, 0o644); err != nil {
+			return err
+		}
+		fmt.Println("Signature (SHA-256, PKCS#1 v1.5) saved as", out)
+		return nil
+	case "rename":
+		return renameObject(b, k.ID, f.args[1:])
+	case "delete":
+		what := "The public key " + k.Label + " is erased from " + b.label() + "."
+		if k.Private {
+			what = "The private key " + k.Label + " is erased from " + b.label() + ". Unless you kept a copy or a backup, it is gone."
+		}
+		if err := sure(what, "DELETE"); err != nil {
+			return err
+		}
+		if err := b.dev.DeleteDataObject(byte(k.ID)); err != nil {
+			return err
+		}
+		fmt.Println("RSA key", k.Label, "deleted")
+		return nil
+	}
+	return nil
+}
+
+// ---- secure boot ----
+
+func secureBootCmd(a []string, bs []*board) error {
+	cmd, rest := sub(a, "status chip-key enable")
+	b, err := pick(bs, arg(rest, 0))
+	if err != nil {
+		return err
+	}
+	st := b.st
+	fmt.Printf("%s: chip key %s, secure boot %s\n", b.label(), chipKeyState(st), onOffText(st.SecureBoot))
+	if cmd == "" || cmd == "status" {
+		return nil
+	}
+	switch {
+	case st.Chip != "ESP32-S3":
+		return errors.New("only the ESP32-S3 has the chip key and secure boot")
+	case !st.Hardening:
+		return fmt.Errorf("firmware %s cannot do this yet (espcrypt update)", st.Version)
+	case remote(b):
+		return errors.New("connect the board with USB: this is never done over Wi-Fi")
+	}
+	if err := ensureUnlocked(b); err != nil {
+		return err
+	}
+	hs, err := b.dev.HardenState()
+	if err != nil {
+		return err
+	}
+	chipKey := cmd == "chip-key"
+	if chipKey && hs.ChipKey {
+		return errors.New("the chip key is already on")
+	}
+	if !chipKey && hs.SecureBoot {
+		return errors.New("secure boot is already on")
+	}
+	if !chipKey && !hs.ChipKey {
+		return errors.New("turn on the chip key first: espcrypt secure-boot chip-key")
+	}
+	if blocked := map[bool]string{true: hs.ChipKeyBlocked, false: hs.SecureBootBlocked}[chipKey]; blocked != "" {
+		return errors.New(blocked)
+	}
+	var image []byte
+	if !chipKey {
+		var release string
+		if image, release, err = firmware.SecureBootloader(); err != nil {
+			return err
+		}
+		fmt.Println("Secure boot bootloader of", release, "checked")
+	}
+	what := "A random secret is burned into the chip's eFuses; its data is then sealed with it and opens on this chip only."
+	word := "CHIP KEY"
+	if !chipKey {
+		what = "The chip will only ever start firmware signed by espcrypt, and can no longer be erased with a factory install."
+		word = "SECURE BOOT"
+	}
+	if err := sure(what+" This is permanent. Have a recent backup.", word); err != nil {
+		return err
+	}
+	fmt.Println("Press BOOT on the board within 30 seconds…")
+	if chipKey {
+		err = b.dev.BurnChipKey()
+	} else {
+		err = b.dev.InstallSecureBootloader(image)
+	}
+	if err != nil {
+		return err
+	}
+	id := st.DeviceID
+	b.dev.Close()
+	fmt.Println("Done; the board restarts. Leave it plugged in…")
+	time.Sleep(2 * time.Second)
+	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+		found, _ := boards()
+		for _, nb := range found {
+			if nb.st.DeviceID != id {
+				continue
+			}
+			fmt.Printf("%s is back: chip key %s, secure boot %s\n", nb.label(), chipKeyState(nb.st), onOffText(nb.st.SecureBoot))
+			closeAll(found)
+			if chipKey && chipKeyState(nb.st) != "on" || !chipKey && !nb.st.SecureBoot {
+				return errors.New("the step did not take; see espcrypt info")
+			}
+			return nil
+		}
+		closeAll(found)
+	}
+	return errors.New("the board did not come back; unplug it, plug it in again and run espcrypt secure-boot")
+}
+
+func chipKeyState(st espcrypt.DeviceStatus) string {
+	if st.ChipKey == nil || st.ChipKey.State == "" {
+		return "absent"
+	}
+	return st.ChipKey.State
+}
+
+func onOffText(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }

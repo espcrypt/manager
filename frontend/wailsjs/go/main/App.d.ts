@@ -49,11 +49,15 @@ export function DeleteDataObject(arg1:number):Promise<void>;
 
 export function DeletePasskey(arg1:string,arg2:string):Promise<void>;
 
+export function DeleteRSAKey(arg1:number):Promise<void>;
+
 export function DeleteSSHKey(arg1:string,arg2:number):Promise<void>;
 
 export function DeleteStaticKey(arg1:number):Promise<void>;
 
 export function DeleteTOTPSlot(arg1:number):Promise<void>;
+
+export function DescribeRSAKeyText(arg1:string):Promise<main.RSAKeyFile>;
 
 export function Disconnect():Promise<void>;
 
@@ -61,13 +65,23 @@ export function DisconnectVaultDevice(arg1:string):Promise<void>;
 
 export function ESPChipInfo(arg1:main.ESPOptions):Promise<main.ChipInfo>;
 
+export function EnableChipKey():Promise<void>;
+
+export function EnableSecureBoot():Promise<void>;
+
 export function ExportDataObject(arg1:number,arg2:string):Promise<string>;
+
+export function ExportRSAPublicKey(arg1:number,arg2:string):Promise<string>;
 
 export function FlashFirmware(arg1:main.FlashRequest):Promise<void>;
 
 export function ForceLockVault(arg1:string):Promise<void>;
 
+export function ForgetPickedRSAKey():Promise<void>;
+
 export function ForgetVault(arg1:string):Promise<void>;
+
+export function GenerateRSAKey(arg1:string,arg2:number):Promise<main.RSAKeyView>;
 
 export function GenerateSSHKey(arg1:string):Promise<main.SSHKeyView>;
 
@@ -89,9 +103,15 @@ export function GetWireless(arg1:string):Promise<main.WirelessInfo>;
 
 export function GetWirelessSearch():Promise<main.WirelessSearch>;
 
+export function HardenState():Promise<main.HardenView>;
+
 export function HideWindow():Promise<void>;
 
 export function ImportKeyfile(arg1:string):Promise<number>;
+
+export function ImportPickedRSAKey(arg1:string,arg2:string):Promise<main.RSAKeyView>;
+
+export function ImportRSAKeyText(arg1:string,arg2:string,arg3:string):Promise<main.RSAKeyView>;
 
 export function InitializeVaultStorage():Promise<void>;
 
@@ -104,6 +124,8 @@ export function ListFirmwareReleases():Promise<Array<main.FirmwareRelease>>;
 export function ListPasskeyDevices():Promise<Array<main.PasskeyDeviceInfo>>;
 
 export function ListPasskeys(arg1:string):Promise<Array<passkey.Credential>>;
+
+export function ListRSAKeys():Promise<Array<main.RSAKeyView>>;
 
 export function ListSSHKeys():Promise<Array<main.SSHKeyView>>;
 
@@ -139,6 +161,8 @@ export function PairWireless(arg1:string):Promise<void>;
 
 export function PickFirmwareFile():Promise<string>;
 
+export function PickRSAKeyFile():Promise<main.RSAKeyFile>;
+
 export function PickVaultFile(arg1:boolean,arg2:string):Promise<string>;
 
 export function QuickUnlock(arg1:string):Promise<void>;
@@ -147,7 +171,11 @@ export function QuickUnlockStatus(arg1:string):Promise<main.QuickUnlockInfo>;
 
 export function QuitApp():Promise<void>;
 
+export function RSAKeySizes():Promise<Array<number>>;
+
 export function RenameDataObject(arg1:number,arg2:string):Promise<void>;
+
+export function RenameRSAKey(arg1:number,arg2:string):Promise<void>;
 
 export function RenameSSHKey(arg1:string,arg2:number,arg3:string):Promise<void>;
 
@@ -184,6 +212,8 @@ export function SetWireless(arg1:string,arg2:main.WirelessConfig):Promise<void>;
 export function SetupVaultPIN(arg1:string):Promise<void>;
 
 export function ShowWindow(arg1:string):Promise<void>;
+
+export function SignFileWithRSAKey(arg1:number):Promise<string>;
 
 export function StartAgent():Promise<void>;
 

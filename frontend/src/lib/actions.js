@@ -33,6 +33,17 @@ export async function removeSSH(key) {
   await after(() => Go.DeleteSSHKey(key.deviceId, key.id), 'SSH key deleted')
 }
 
+export async function renameRSA(key) {
+  const name = await promptText('Rename RSA key', key.label)
+  if (name && name !== key.label) await after(() => Go.RenameRSAKey(key.id, name))
+}
+
+export async function removeRSA(key) {
+  if (!(await ask({ title: 'Delete RSA key', danger: true, confirmText: 'Delete forever', typeToConfirm: key.label,
+    message: key.private ? `The private key of “${key.label}” is erased from the espvault. Unless you kept a copy, or it is in a backup, everything that only trusts this key stops working.` : `The public key “${key.label}” is erased from the espvault.` }))) return
+  await after(() => Go.DeleteRSAKey(key.id), 'RSA key deleted')
+}
+
 export async function exportKeyfile(object) {
   if (!(await ask({ title: 'Export keyfile', confirmText: 'Export…', message: 'The exported copy is not protected by your espvault. Keep it as an offline backup, preferably on encrypted storage.' }))) return
   run(() => Go.ExportDataObject(object.id, object.label), 'Exported')

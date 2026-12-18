@@ -190,6 +190,42 @@
     await refreshStatus()
   }
 
+  // Secure boot wizard (ESP32-S3, firmware 0.1.54 on): the board does both
+  // steps itself after its own checks and a BOOT press, then restarts.
+  let harden = $state(null)
+  let hardenFor = ''
+  async function loadHarden() {
+    if (!activeDevice || activeDevice.chip !== 'ESP32-S3') { harden = null; return }
+    harden = await Go.HardenState().catch((e) => ({ step: 'error', reason: String(e?.message ?? e) }))
+  }
+  $effect(() => {
+    const key = activeDevice ? `${activeDevice.id}|${st.unlocked}|${st.firmwareVersion}|${st.secureBoot}|${st.chipKey}` : ''
+    if (key !== hardenFor && !busy) { hardenFor = key; loadHarden() }
+  })
+  const hardenText = {
+    chipkey: 'Step 1 of 2: the chip key. A random secret is burned into the chip; from then on its data is sealed with it and opens on this chip only.',
+    secureboot: 'Step 2 of 2: secure boot. From then on the chip only starts firmware signed by espcrypt.',
+    done: 'Chip key and secure boot are on.',
+  }
+  async function hardenStep() {
+    const step = harden?.step
+    const chipKey = step === 'chipkey'
+    if (!(await ask({
+      title: chipKey ? 'Turn on the chip key' : 'Turn on secure boot',
+      danger: true,
+      typeToConfirm: chipKey ? 'CHIP KEY' : 'SECURE BOOT',
+      confirmText: 'Turn on',
+      message: (chipKey
+        ? 'This is permanent: the eFuses of this chip can never be changed back. Its data stays, but is sealed with the chip: a backup restores on any espvault, the raw flash only on this one. '
+        : 'This is permanent: this chip will only ever start firmware signed by espcrypt, and the factory install can no longer erase it. Updates from this app keep working. ')
+        + 'Make sure you have a recent backup. After you confirm, press BOOT on the board within 30 seconds. It restarts; leave it plugged in until the app sees it again.',
+    }))) return
+    await withBusy('harden', () => (chipKey ? Go.EnableChipKey() : Go.EnableSecureBoot()),
+      chipKey ? 'Chip key on; the data is sealed with the chip' : 'Secure boot is on')
+    await refreshStatus()
+    await loadHarden()
+  }
+
   const portLabel = (p) => {
     const d = app.devices.find((x) => x.port === p.name)
     return `${shortPort(p.name)} · ${d ? `espvault ${d.chip}` : p.passkey && !p.vault ? 'security key' : p.likely ? 'ESP32 board' : p.kind}`
@@ -220,6 +256,25 @@
             {[sealed ? chipKeyText[st.chipKey] ?? st.chipKey : '', st.secureBoot ? 'secure boot on' : 'secure boot off', st.jtagDisabled ? 'JTAG off' : ''].filter(Boolean).join(' · ')}{st.chipKeyNote ? ` (${st.chipKeyNote})` : ''}
           </p>
           {#if sealed}<p class="text-[11.5px] text-mute">Backups and syncs of its vault data need it unlocked. It only takes signed updates from this app, never older firmware.</p>{/if}
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  {#if harden && activeDevice?.chip === 'ESP32-S3'}
+    <h2 class="head">Secure boot</h2>
+    <div class="group">
+      <div class="space-y-2 px-3 py-2.5">
+        <p class="text-[12px] {harden.step?.startsWith('blocked') || harden.step === 'error' ? 'text-warn' : 'text-mute'}">
+          {#if harden.step?.startsWith('blocked')}{harden.step.endsWith('chipkey') ? 'The chip key' : 'Secure boot'} cannot be turned on: {harden.reason}{:else}{hardenText[harden.step] ?? harden.reason ?? ''}{/if}
+        </p>
+        {#if harden.step === 'chipkey' || harden.step === 'secureboot'}
+          <button type="button" class="btn btn-wide btn-danger" disabled={!!busy || overAir} onclick={hardenStep}>
+            {#if busy === 'harden'}<Spinner class="h-3.5 w-3.5" /> Press BOOT on the board…{:else}{harden.step === 'chipkey' ? 'Turn on chip key' : 'Turn on secure boot'}{/if}
+          </button>
+          {#if busy === 'harden'}<p class="text-[11.5px] text-mute">The board restarts after BOOT; it reconnects by itself. Do not unplug it.</p>{/if}
+        {:else if harden.step === 'update'}
+          <p class="text-[11.5px] text-mute">Update the firmware above, then come back here.</p>
         {/if}
       </div>
     </div>

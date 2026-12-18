@@ -26,8 +26,8 @@
   let recents = $state(recentIds())
   let searchBox
 
-  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Codes', keys: 'Static keys', ssh: 'SSH keys', passkeys: 'Passkeys' }
-  const inTab = { home: ['vaults', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['codes'], keys: ['keys'], ssh: ['ssh'], passkeys: ['passkeys'] }
+  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Codes', keys: 'Static keys', ssh: 'SSH keys', rsa: 'RSA keys', passkeys: 'Passkeys' }
+  const inTab = { home: ['vaults', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
   let tab = $derived(app.tab in inTab ? app.tab : 'home')
   const wants = (id) => inTab[tab].includes(id)
   let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}`).join(','))
@@ -35,6 +35,7 @@
   const slots = resource('slots', () => Go.ListTOTPSlots(), { stamp: contentStamp, ready: () => unlocked && wants('codes') })
   const keys = resource('keys', () => Go.ListStaticKeys(), { stamp: contentStamp, ready: () => unlocked && wants('keys') })
   const ssh = resource('ssh', () => Go.ListSSHKeys(), { stamp: () => phase + contentStamp(), ready: () => reachable && actions.canSSH() && wants('ssh') })
+  const rsa = resource('rsa', () => Go.ListRSAKeys(), { stamp: contentStamp, ready: () => unlocked && !!app.status.rsaKeys && wants('rsa') })
   const files = resource('keyfiles', () => Go.ListDataObjects(), { stamp: contentStamp, ready: () => unlocked && wants('keyfiles') })
   const passkeys = resource('passkeys', async () => {
     const devices = (await Go.ListPasskeyDevices()) ?? []
@@ -114,6 +115,23 @@
         ...(unlocked ? [{ icon: 'edit', label: 'Rename', run: () => actions.renameSSH(k) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSSH(k) }] : [])],
     }
   }
+  function rsaRow(k) {
+    const id = 'r' + k.id
+    const press = () => copy(id, () => Go.CopyText(k.pem))
+    return {
+      id, icon: 'shield', title: k.label, press, copyable: true,
+      sub: `RSA-${k.bits} · ${k.private ? (k.origin === 'generated' ? 'made on the chip' : 'private key') : 'public key only'} · ${k.fingerprint}`,
+      menu: [
+        { icon: 'copy', label: 'Copy public key (PEM)', run: press },
+        { icon: 'copy', label: 'Copy public key (OpenSSH)', run: () => copy(id, () => Go.CopyText(k.openssh)) },
+        { icon: 'download', label: 'Export public key (.pem)', run: () => run(() => Go.ExportRSAPublicKey(k.id, 'pem'), 'Exported') },
+        { icon: 'download', label: 'Export public key (.pub)', run: () => run(() => Go.ExportRSAPublicKey(k.id, 'openssh'), 'Exported') },
+        ...(k.private ? [{ icon: 'edit', label: 'Sign a file…', run: () => run(() => Go.SignFileWithRSAKey(k.id), 'Signed; the signature is saved as .sig') }] : []),
+        { icon: 'edit', label: 'Rename', run: () => actions.renameRSA(k) },
+        { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeRSA(k) },
+      ],
+    }
+  }
   const passkeyRow = (c) => ({
     id: 'p' + c.id, icon: 'key', title: c.rpId, sub: c.userName || c.displayName || 'account', press: null,
     menu: [{ icon: 'trash', label: 'Delete', danger: true, run: () => actions.removePasskey(c.port, c) }],
@@ -139,6 +157,7 @@
       { id: 'codes', label: 'Codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
       { id: 'ssh', label: 'SSH keys', source: ssh, open: reachable && actions.canSSH(), make: () => (ssh.data ?? []).map(sshRow) },
+      { id: 'rsa', label: 'RSA keys', source: rsa, open: unlocked && !!app.status.rsaKeys, make: () => (rsa.data ?? []).map(rsaRow) },
       { id: 'passkeys', label: 'Passkeys', source: passkeys, open: reachable, make: () => (passkeys.data ?? []).map(passkeyRow) },
       { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => o.app !== 'TOTP' && o.app !== 'APIKEY').map(fileRow) },
     ]
@@ -166,7 +185,7 @@
 
   const empty = {
     home: 'Nothing here yet. Add a code, key or vault.', codes: 'No codes or passwords yet.', keys: 'No static keys yet.', vaults: 'No vaults yet.',
-    ssh: 'No SSH keys yet.', passkeys: 'No passkeys yet. Create one on a website and choose security key.', keyfiles: 'No keyfiles yet.',
+    ssh: 'No SSH keys yet.', rsa: 'No RSA keys yet. Import a .pem or other key file, or generate one on the chip.', passkeys: 'No passkeys yet. Create one on a website and choose security key.', keyfiles: 'No keyfiles yet.',
   }
 </script>
 
@@ -184,6 +203,9 @@
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'slot', kind: 'totp' })}><Icon name="plus" /> Code</button>
   {:else if tab === 'keys'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'key' })}><Icon name="plus" /> New key</button>
   {:else if tab === 'ssh'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'ssh' })}><Icon name="plus" /> New SSH key</button>
+  {:else if tab === 'rsa' && app.status.rsaKeys}
+    <button type="button" class="btn" onclick={() => add({ type: 'rsa-import' })}><Icon name="upload" /> Import</button>
+    <button type="button" class="btn btn-primary" onclick={() => add({ type: 'rsa-generate' })}><Icon name="plus" /> Generate</button>
   {/if}
 </PageHead>
 <div class="relative shrink-0 px-4 pb-1.5">
@@ -206,6 +228,10 @@
       <p class="text-[13.5px] text-ink">{phase === 'storage' ? 'Prepare the storage first' : 'Choose a passphrase first'}</p>
       <button type="button" class="btn btn-primary mt-3" onclick={() => go('security')}>Continue</button>
     </div>
+  {/if}
+
+  {#if tab === 'rsa' && reachable && app.status.connected && !app.status.rsaKeys}
+    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">This espvault's firmware has no RSA keys yet. Update its firmware first.</span><button type="button" class="btn h-7" onclick={() => go('esp32')}>Firmware</button></div>
   {/if}
 
   {#if failed}

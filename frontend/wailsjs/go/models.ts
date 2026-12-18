@@ -287,6 +287,7 @@ export namespace main {
 	    secureBoot: boolean;
 	    flashEncrypted: boolean;
 	    secureDownload: boolean;
+	    chipKey: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ChipInfo(source);
@@ -302,6 +303,7 @@ export namespace main {
 	        this.secureBoot = source["secureBoot"];
 	        this.flashEncrypted = source["flashEncrypted"];
 	        this.secureDownload = source["secureDownload"];
+	        this.chipKey = source["chipKey"];
 	    }
 	}
 	export class ESPOptions {
@@ -366,6 +368,32 @@ export namespace main {
 	        this.firmware = source["firmware"];
 	        this.file = source["file"];
 	        this.keepData = source["keepData"];
+	    }
+	}
+	export class HardenView {
+	    label: string;
+	    chip: string;
+	    version: string;
+	    usb: boolean;
+	    chipKey: boolean;
+	    secureBoot: boolean;
+	    step: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HardenView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.chip = source["chip"];
+	        this.version = source["version"];
+	        this.usb = source["usb"];
+	        this.chipKey = source["chipKey"];
+	        this.secureBoot = source["secureBoot"];
+	        this.step = source["step"];
+	        this.reason = source["reason"];
 	    }
 	}
 	export class LogEntry {
@@ -560,6 +588,52 @@ export namespace main {
 	        this.held = source["held"];
 	    }
 	}
+	export class RSAKeyFile {
+	    name: string;
+	    needsPassphrase: boolean;
+	    private: boolean;
+	    bits: number;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RSAKeyFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.needsPassphrase = source["needsPassphrase"];
+	        this.private = source["private"];
+	        this.bits = source["bits"];
+	        this.error = source["error"];
+	    }
+	}
+	export class RSAKeyView {
+	    id: number;
+	    label: string;
+	    bits: number;
+	    private: boolean;
+	    origin: string;
+	    fingerprint: string;
+	    pem: string;
+	    openssh: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RSAKeyView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.bits = source["bits"];
+	        this.private = source["private"];
+	        this.origin = source["origin"];
+	        this.fingerprint = source["fingerprint"];
+	        this.pem = source["pem"];
+	        this.openssh = source["openssh"];
+	    }
+	}
 	export class RestoreBudget {
 	    bytes: number;
 	    maxEntries: number;
@@ -740,6 +814,10 @@ export namespace main {
 	    firmware: string;
 	    secureBoot: boolean;
 	    flashEncrypted: boolean;
+	    secureDownload: boolean;
+	    jtagDisabled: boolean;
+	    chipKey: string;
+	    chipKeyNote: string;
 	    vaultStorageReady: boolean;
 	    port: string;
 	    serial: string;
@@ -750,6 +828,7 @@ export namespace main {
 	    containerHash: string;
 	    passkey: boolean;
 	    ssh: boolean;
+	    rsaKeys: boolean;
 	    storage: espcrypt.Storage;
 	    firmwareVersion: string;
 	    firmwareBuilt: string;
@@ -767,6 +846,10 @@ export namespace main {
 	        this.firmware = source["firmware"];
 	        this.secureBoot = source["secureBoot"];
 	        this.flashEncrypted = source["flashEncrypted"];
+	        this.secureDownload = source["secureDownload"];
+	        this.jtagDisabled = source["jtagDisabled"];
+	        this.chipKey = source["chipKey"];
+	        this.chipKeyNote = source["chipKeyNote"];
 	        this.vaultStorageReady = source["vaultStorageReady"];
 	        this.port = source["port"];
 	        this.serial = source["serial"];
@@ -777,6 +860,7 @@ export namespace main {
 	        this.containerHash = source["containerHash"];
 	        this.passkey = source["passkey"];
 	        this.ssh = source["ssh"];
+	        this.rsaKeys = source["rsaKeys"];
 	        this.storage = this.convertValues(source["storage"], espcrypt.Storage);
 	        this.firmwareVersion = source["firmwareVersion"];
 	        this.firmwareBuilt = source["firmwareBuilt"];

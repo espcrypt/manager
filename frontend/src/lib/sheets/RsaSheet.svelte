@@ -1,0 +1,100 @@
+<script>
+  import { app, Go, run, changed, go } from '../store.svelte.js'
+  import Sheet from '../ui/Sheet.svelte'
+  import Spinner from '../ui/Spinner.svelte'
+  import Icon from '../ui/Icon.svelte'
+
+  const generate = app.sheet.type === 'rsa-generate'
+  let name = $state('')
+  let bits = $state(2048)
+  let busy = $state(false)
+  let started = $state(0)
+  let seconds = $state(0)
+
+  // import: a picked file (kept by the app, never here) or pasted text
+  let source = $state('')
+  let text = $state('')
+  let info = $state(null)
+  let passphrase = $state('')
+  let timer
+
+  let ok = $derived(!!name.trim() && (generate || (info && !info.error)))
+  const close = () => { if (!generate && source === 'file') Go.ForgetPickedRSAKey(); app.sheet = null }
+  const sizes = { 2048: 'a few seconds', 3072: 'up to half a minute', 4096: 'up to a few minutes' }
+
+  async function pick() {
+    const picked = await run(() => Go.PickRSAKeyFile())
+    if (!picked) return
+    source = 'file'
+    text = ''
+    passphrase = ''
+    info = picked
+    if (!name.trim() && picked.name) name = picked.name
+  }
+  function pasted() {
+    clearTimeout(timer)
+    timer = setTimeout(async () => {
+      if (!text.trim()) { info = null; source = ''; return }
+      if (source === 'file') Go.ForgetPickedRSAKey()
+      source = 'text'
+      info = await Go.DescribeRSAKeyText(text)
+      if (!name.trim() && info?.name) name = info.name
+    }, 250)
+  }
+
+  async function save() {
+    if (!ok || busy) return
+    busy = true
+    let done
+    if (generate) {
+      started = Date.now()
+      const tick = setInterval(() => (seconds = Math.floor((Date.now() - started) / 1000)), 500)
+      done = await run(() => Go.GenerateRSAKey(name, +bits), 'RSA key made on the chip')
+      clearInterval(tick)
+    } else {
+      done = await run(() => (source === 'file' ? Go.ImportPickedRSAKey(name, passphrase) : Go.ImportRSAKeyText(name, text, passphrase)), 'RSA key stored')
+    }
+    busy = false
+    if (!done) return
+    text = ''
+    passphrase = ''
+    app.sheet = null
+    go('rsa')
+    changed()
+  }
+</script>
+
+<Sheet title={generate ? 'Generate RSA key' : 'Import RSA key'} onclose={busy ? null : close} onsubmit={save}>
+  {#if generate}
+    <label class="field"><span>Name</span><input class="input" bind:value={name} maxlength="64" placeholder="e.g. code signing or backup server" disabled={busy} /></label>
+    <label class="field"><span>Size</span>
+      <select class="input" bind:value={bits} disabled={busy}>
+        <option value={2048}>2048 bits (standard)</option>
+        <option value={3072}>3072 bits</option>
+        <option value={4096}>4096 bits</option>
+      </select>
+    </label>
+    <p class="hint">The key is made on your espvault by the chip's RSA hardware and kept in its encrypted storage. The private key never leaves the board. This takes {sizes[bits]}.</p>
+    {#if busy}<p class="hint text-accent">Making the key on the chip… {seconds} s</p>{/if}
+  {:else}
+    <div class="flex items-center gap-2">
+      <button type="button" class="btn" onclick={pick} disabled={busy}><Icon name="upload" /> Choose key file</button>
+      <span class="hint min-w-0 truncate">{source === 'file' ? (info?.name || 'File chosen') : '.pem, .der, .key, id_rsa, .pub or a certificate'}</span>
+    </div>
+    <label class="field"><span>Or paste the key</span>
+      <textarea class="input !h-28 font-mono text-[11px]" bind:value={text} oninput={pasted} spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----  or  ssh-rsa AAAA…" disabled={busy}></textarea>
+    </label>
+    {#if info}
+      {#if info.error}<p class="note note-warn">{info.error}</p>
+      {:else if info.needsPassphrase}
+        <label class="field"><span>Passphrase of the key file</span><input class="input" type="password" bind:value={passphrase} autocomplete="off" disabled={busy} /></label>
+      {:else}<p class="hint text-ok">RSA-{info.bits} {info.private ? 'private key' : 'public key'}</p>{/if}
+      {#if info.private && !info.error}<p class="hint">The private key is kept in the encrypted storage of your espvault (passphrase and, on boards with a chip key, the chip). Remove the file afterwards if you no longer need it.</p>{/if}
+    {/if}
+    <label class="field"><span>Name</span><input class="input" bind:value={name} maxlength="64" placeholder="Name on the espvault" disabled={busy} /></label>
+  {/if}
+  {#snippet footer()}
+    <button type="button" class="btn" onclick={close} disabled={busy}>Cancel</button>
+    <button type="submit" class="btn btn-primary" disabled={!ok || busy}>{#if busy}<Spinner class="h-3.5 w-3.5" />{/if}{generate ? 'Generate' : 'Store'}</button>
+  {/snippet}
+</Sheet>

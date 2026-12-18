@@ -371,6 +371,27 @@ func Image(chip, firmware, kind string) ([]byte, bool) {
 	return b, true
 }
 
+// SecureBootloader is the ESP32-S3 secure boot bootloader of the latest
+// release, checked against SHA256SUMS and the release signing key.
+func SecureBootloader() ([]byte, string, error) {
+	dir, release, err := Dir()
+	if err != nil {
+		return nil, "", err
+	}
+	const name = "esp32s3-secure-bootloader.bin"
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return nil, "", fmt.Errorf("release %s has no secure boot bootloader", release)
+	}
+	if err := CheckSignature(name, b); err != nil {
+		return nil, "", err
+	}
+	if len(b) < 0x2000 || len(b) > 0x8000 || len(b)%0x1000 != 0 || b[0] != 0xE9 || b[12] != 9 || b[13] != 0 {
+		return nil, "", errors.New("the secure boot bootloader in the release is not an ESP32-S3 bootloader")
+	}
+	return b, release, nil
+}
+
 // HasAppDescriptor reports whether an app image starts its first segment with
 // the ESP-IDF app descriptor (magic 0xABCD5432). The ESP-IDF bootloader refuses
 // apps without it, so such an image would leave the board in its bootloader;

@@ -175,6 +175,10 @@ type DeviceStatus struct {
 	// SSH is reported by firmware that has SSH keys built in (espcrypt lite
 	// from 0.1.14 on); the full espcrypt firmware always has them.
 	SSH bool `json:"ssh"`
+	// RSAKeys: the firmware keeps RSA keys (0.1.54 on).
+	RSAKeys bool `json:"rsaKeys"`
+	// Hardening: the firmware can turn on the chip key and secure boot itself.
+	Hardening bool `json:"hardening"`
 
 	Via   string       `json:"via"`
 	Radio *RadioStatus `json:"radio,omitempty"`
@@ -426,8 +430,14 @@ func replyTimeout(command string) time.Duration {
 		return 3 * time.Second
 	case "passkey_reset", "radio_pair", "radio_set":
 		return 40 * time.Second
+	case "chip_key_burn", "secure_boot_end":
+		// Waits up to 30 s for a BOOT press, then burns or writes.
+		return 90 * time.Second
 	case "unlock", "change_pin", "setup_pin":
 		return 95 * time.Second
+	case "rsa_generate":
+		// A 4096-bit key can take a few minutes on the slower chips.
+		return 6 * time.Minute
 	}
 
 	return 45 * time.Second

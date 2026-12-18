@@ -46,6 +46,12 @@ On the board
   keyfiles                        VeraCrypt keyfiles; new <name> [--size 64], import <file>,
                                   export <name> [file], rename <old> <new>, delete <name>
   ssh                             public SSH keys; new <name>, rename <old> <new>, delete <name>
+  secure-boot [status|chip-key|enable]  ESP32-S3 over USB: burn the chip key, then turn
+                                  on secure boot (each permanent, needs a BOOT press)
+  rsa                             RSA keys in the encrypted storage; generate <name> [--bits 2048|
+                                  3072|4096] (made by the chip), import <file|-> [--name]
+                                  [--passphrase], public <name> [--openssh] [--out f],
+                                  sign <name> <file> [--out f.sig], rename, delete <name>
   agent [status]                  run the SSH agent in this terminal until Ctrl+C
   ssh-config [on|off]             let ssh use the espcrypt agent (~/.ssh/config)
   passkeys                        passkeys; delete <site> [account], pin, touch on|off,
@@ -288,7 +294,7 @@ func run(cmd string, a []string) error {
 	withBoards := map[string]func(a []string, bs []*board) error{
 		"status": statusCmd, "info": infoCmd, "unlock": unlockCmd, "lock": lockCmd, "setup": setupCmd,
 		"passphrase": passphraseCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
-		"ssh": sshCmd, "passkeys": passkeysCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
+		"ssh": sshCmd, "rsa": rsaCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
 		"wifi": wifiCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
 		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1)) },
 		"sync":    func(_ []string, bs []*board) error { return mirrorCmd(true, bs) },
