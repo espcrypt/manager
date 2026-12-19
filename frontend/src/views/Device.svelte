@@ -54,7 +54,7 @@
 
     <h2 class="head">Manage</h2>
     <div class="group">
-      <Row icon="shield" title="Passphrase" sub={phase === 'setup' ? 'Not set yet' : 'Change it, storage details'} disabled={!connected} onclick={() => open('passphrase')} />
+      <Row icon="shield" title="Passphrase & safety" sub={phase === 'setup' ? 'Not set yet' : st.noPassphrase ? 'No passphrase' : 'Passphrase, BOOT confirmation, storage'} disabled={!connected} onclick={() => open('passphrase')} />
       <Row icon="chip" title="Firmware" sub="Update, or set up a new board" onclick={() => open('firmware')} />
       <Row icon="wifi" title="Wireless" sub={active?.transport === 'wifi' ? 'Connected over Wi-Fi' : 'Wi-Fi and paired computers'} disabled={!connected} onclick={() => open('wireless')} />
       <Row icon="sync" title="Backup and sync" sub="Backup file or a second espvault" onclick={() => open('backup')} />

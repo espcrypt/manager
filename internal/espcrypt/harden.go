@@ -15,6 +15,9 @@ type HardenState struct {
 	ChipKeyOn         bool   `json:"chipKeyOn"`
 	SecureBoot        bool   `json:"secureBoot"`
 	Unlocked          bool   `json:"unlocked"`
+	// Initialized: the board has a passphrase (or "no passphrase") set up.
+	// One that was never set up may be hardened without unlocking (0.1.62+).
+	Initialized       bool   `json:"initialized"`
 	ChipKeyBlocked    string `json:"chipKeyBlocked"`
 	SecureBootBlocked string `json:"secureBootBlocked"`
 	BootloaderMax     int    `json:"bootloaderMax"`
@@ -24,6 +27,27 @@ func (d *Device) HardenState() (HardenState, error) {
 	var out HardenState
 	err := d.call(request{Command: "harden_check"}, &out)
 	return out, err
+}
+
+// SetPassphrase turns the board's passphrase off (on=false; pin is the
+// current one, empty on a board that was never set up) or on again with
+// newPIN. Both ask for BOOT pressed and then held on the board.
+func (d *Device) SetPassphrase(on bool, pin, newPIN string) error {
+	mode := "off"
+	if on {
+		mode = "on"
+	}
+	return d.call(request{Command: "passphrase_mode", Label: mode, PIN: pin, NewPIN: newPIN}, nil)
+}
+
+// SetBoardConfirm turns the BOOT confirmation of dangerous steps on or off
+// (off asks for BOOT one last time). eFuse steps always ask.
+func (d *Device) SetBoardConfirm(on bool) error {
+	mode := "off"
+	if on {
+		mode = "on"
+	}
+	return d.call(request{Command: "confirm_mode", Label: mode}, nil)
 }
 
 // BurnChipKey burns a random secret into the chip's eFuses (after a BOOT

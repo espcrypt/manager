@@ -127,7 +127,7 @@
           <label class="flex cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 hover:bg-hover {t.available ? '' : 'opacity-50'}">
             <input type="radio" class="mt-1" name="sshtype" value={`${t.alg}:${t.bits}`} bind:group={choice} disabled={busy || !t.available} />
             <span class="min-w-0 flex-1">
-              <span class="block text-[12.5px] text-ink">{t.label}{#if t.alg === 'ed25519'} <span class="text-accent">recommended</span>{/if}{#if t.hardware} <span class="rounded-sm bg-raised px-1 text-[10.5px] text-ok">RSA accelerator</span>{/if}</span>
+              <span class="block text-[12.5px] text-ink">{t.label}{#if t.alg === 'ed25519'}<span class="ml-1.5 text-accent">recommended</span>{/if}{#if t.hardware}<span class="ml-1.5 rounded-sm bg-raised px-1 text-[10.5px] text-ok">RSA accelerator</span>{/if}</span>
               <span class="hint block">{t.available ? t.note : 'Update the firmware for this type'}</span>
             </span>
           </label>

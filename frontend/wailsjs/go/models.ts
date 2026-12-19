@@ -1430,6 +1430,9 @@ export namespace main {
 	    dangerConfirm: boolean;
 	    usage: boolean;
 	    passkeyRename: boolean;
+	    boardOptions: boolean;
+	    noPassphrase: boolean;
+	    skipConfirm: boolean;
 	    sshKeyTypes: string[];
 	    storage: espcrypt.Storage;
 	    firmwareVersion: string;
@@ -1469,6 +1472,9 @@ export namespace main {
 	        this.dangerConfirm = source["dangerConfirm"];
 	        this.usage = source["usage"];
 	        this.passkeyRename = source["passkeyRename"];
+	        this.boardOptions = source["boardOptions"];
+	        this.noPassphrase = source["noPassphrase"];
+	        this.skipConfirm = source["skipConfirm"];
 	        this.sshKeyTypes = source["sshKeyTypes"];
 	        this.storage = this.convertValues(source["storage"], espcrypt.Storage);
 	        this.firmwareVersion = source["firmwareVersion"];

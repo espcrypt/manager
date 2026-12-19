@@ -74,8 +74,13 @@ func (a *App) HardenState() (HardenView, error) {
 		v.Step, v.Reason = "unsupported", "This firmware build has no secure boot support."
 		return v, nil
 	}
-	if !hs.Unlocked {
+	// A board that was never set up (no passphrase yet, for instance one
+	// that is going to be sold) can be hardened as it is.
+	if !hs.Unlocked && (st.Initialized || !st.BoardOptions) {
 		v.Step, v.Reason = "unlock", "Unlock the board first."
+		if !st.Initialized {
+			v.Reason = "Update the firmware first: this version only does this once a passphrase is set."
+		}
 		return v, nil
 	}
 	switch {

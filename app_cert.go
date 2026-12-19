@@ -350,6 +350,9 @@ func (a *App) ConfirmOnBoard() (string, error) {
 	if !ok || !st.DangerConfirm {
 		return "unsupported", nil
 	}
+	if st.SkipConfirm {
+		return "confirmed", nil
+	}
 	a.logf("info", "Waiting for the board: press BOOT, then hold BOOT for 2 seconds")
 	if err := entry.Device.DangerConfirm(); err != nil {
 		if strings.Contains(err.Error(), "unknown command") {

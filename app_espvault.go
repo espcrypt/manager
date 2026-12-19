@@ -318,3 +318,80 @@ func (a *App) SetupVaultPIN(pin string) error {
 	runtime.EventsEmit(a.ctx, "device:changed", true)
 	return nil
 }
+
+func (a *App) optionsDevice() (*vaultDeviceConnection, error) {
+	a.mu.Lock()
+	entry := a.vaultdevs[a.activeVaultID]
+	a.mu.Unlock()
+	if entry == nil {
+		return nil, errors.New("select a connected espvault first")
+	}
+	st, err := entry.Device.Status()
+	if err != nil {
+		return nil, err
+	}
+	if !st.BoardOptions {
+		return nil, fmt.Errorf("firmware %s cannot do this yet; update the firmware first", st.Version)
+	}
+	if isRemotePort(entry.Info.Port) {
+		return nil, errors.New("connect the espvault with USB for this")
+	}
+	return entry, nil
+}
+
+// TurnOffPassphrase: the board is used without a passphrase from now on.
+// pin is the current passphrase (empty on a board that has none yet). The
+// board asks for BOOT pressed and then held.
+func (a *App) TurnOffPassphrase(pin string) error {
+	entry, err := a.optionsDevice()
+	if err != nil {
+		return err
+	}
+	a.logf("info", "Turning the passphrase of %s off: press BOOT, then hold BOOT for 2 seconds", entry.Info.Label)
+	if err := entry.Device.SetPassphrase(false, pin, ""); err != nil {
+		return err
+	}
+	a.forgetQuickUnlock(entry.Info.Serial)
+	a.logf("warn", "%s now works without a passphrase", entry.Info.Label)
+	runtime.EventsEmit(a.ctx, "device:changed", true)
+	return nil
+}
+
+// TurnOnPassphrase protects the board with a passphrase again.
+func (a *App) TurnOnPassphrase(newPIN string) error {
+	if len(newPIN) < 4 || len(newPIN) > 64 {
+		return errors.New("Vault PIN or passphrase must be 4 to 64 bytes")
+	}
+	entry, err := a.optionsDevice()
+	if err != nil {
+		return err
+	}
+	a.logf("info", "Setting a passphrase on %s: press BOOT, then hold BOOT for 2 seconds", entry.Info.Label)
+	if err := entry.Device.SetPassphrase(true, "", newPIN); err != nil {
+		return err
+	}
+	a.logf("info", "%s has a passphrase again", entry.Info.Label)
+	runtime.EventsEmit(a.ctx, "device:changed", true)
+	return nil
+}
+
+// SetBoardConfirm turns the BOOT confirmation of dangerous steps on or off.
+func (a *App) SetBoardConfirm(on bool) error {
+	entry, err := a.optionsDevice()
+	if err != nil {
+		return err
+	}
+	if !on {
+		a.logf("info", "Turning the BOOT confirmation of %s off: press BOOT, then hold BOOT for 2 seconds", entry.Info.Label)
+	}
+	if err := entry.Device.SetBoardConfirm(on); err != nil {
+		return err
+	}
+	if on {
+		a.logf("info", "%s asks for BOOT again before dangerous steps", entry.Info.Label)
+	} else {
+		a.logf("warn", "%s no longer asks for BOOT before dangerous steps", entry.Info.Label)
+	}
+	runtime.EventsEmit(a.ctx, "device:changed", true)
+	return nil
+}

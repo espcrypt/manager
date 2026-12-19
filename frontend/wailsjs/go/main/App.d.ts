@@ -276,6 +276,8 @@ export function SetActiveVaultDevice(arg1:string):Promise<void>;
 
 export function SetAgentEnvironment():Promise<void>;
 
+export function SetBoardConfirm(arg1:boolean):Promise<void>;
+
 export function SetLEDBrightness(arg1:Record<string, number>):Promise<espcrypt.LEDSettings>;
 
 export function SetPasskeyPIN(arg1:string,arg2:string):Promise<void>;
@@ -323,6 +325,10 @@ export function TakePendingVaultOpen():Promise<string>;
 export function TestNotification():Promise<void>;
 
 export function TimestampURL():Promise<string>;
+
+export function TurnOffPassphrase(arg1:string):Promise<void>;
+
+export function TurnOnPassphrase(arg1:string):Promise<void>;
 
 export function UnlockVault(arg1:string,arg2:string):Promise<vault.View>;
 

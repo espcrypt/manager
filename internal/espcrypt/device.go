@@ -189,6 +189,11 @@ type DeviceStatus struct {
 	// rename passkeys.
 	Usage         bool `json:"usage"`
 	PasskeyRename bool `json:"passkeyRename"`
+	// BoardOptions (0.1.62+): the passphrase and the BOOT confirmation can be
+	// turned off; NoPassphrase and SkipConfirm say whether they are.
+	BoardOptions bool `json:"boardOptions"`
+	NoPassphrase bool `json:"noPassphrase"`
+	SkipConfirm  bool `json:"skipConfirm"`
 	// SSHKeyTypes: the key types that can be SSH keys (0.1.59+); without it
 	// only the original ECDSA P-256 SSH keys.
 	SSHKeyTypes []string `json:"sshKeyTypes"`
@@ -456,7 +461,10 @@ func replyTimeout(command string) time.Duration {
 		return 3 * time.Second
 	case "passkey_reset", "radio_pair", "radio_set":
 		return 40 * time.Second
-	case "chip_key_burn", "secure_boot_end", "danger_confirm", "rsa_export":
+	case "passphrase_mode":
+		// A BOOT press, then re-encrypting with the new passphrase.
+		return 3 * time.Minute
+	case "chip_key_burn", "secure_boot_end", "danger_confirm", "rsa_export", "confirm_mode":
 		// Waits up to 30 s for a BOOT press, then burns or writes.
 		return 90 * time.Second
 	case "unlock", "change_pin", "setup_pin":

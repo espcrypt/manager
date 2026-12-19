@@ -37,7 +37,9 @@
   <Sheet title={app.dialog.title} z="z-50" onclose={() => { if (boardState !== 'waiting') close(false) }} onsubmit={submit}>
     {#if app.dialog.message}<p class="leading-relaxed whitespace-pre-line">{app.dialog.message}</p>{/if}
     {#if app.dialog.input !== undefined}<input class="input" type={app.dialog.secret ? 'password' : 'text'} bind:value={app.dialog.input} />{/if}
-    {#if app.dialog.board === 'confirm'}
+    {#if app.dialog.board && app.status.skipConfirm}
+      <p class="text-muted text-sm">The BOOT confirmation is off for this espvault (Device → Passphrase & safety).</p>
+    {:else if app.dialog.board === 'confirm'}
       {#if boardState === 'waiting'}
         <div class="flex items-center gap-2 rounded-lg border border-line px-3 py-2.5">
           <Spinner class="h-4 w-4" />
@@ -55,7 +57,7 @@
     {#snippet footer()}
       <button type="button" class="btn" disabled={boardState === 'waiting'} onclick={() => close(false)}>Cancel</button>
       <button type="submit" class="btn {app.dialog?.danger ? 'btn-danger' : 'btn-primary'}" disabled={boardState === 'waiting'}>
-        {#if boardState === 'waiting'}Waiting for the board…{:else if app.dialog?.board === 'confirm' && boardState !== 'screen'}Confirm on the board{:else}{app.dialog?.confirmText}{/if}
+        {#if boardState === 'waiting'}Waiting for the board…{:else if app.dialog?.board === 'confirm' && boardState !== 'screen' && !app.status.skipConfirm}Confirm on the board{:else}{app.dialog?.confirmText}{/if}
       </button>
     {/snippet}
   </Sheet>

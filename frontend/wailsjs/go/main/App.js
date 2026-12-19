@@ -530,6 +530,10 @@ export function SetAgentEnvironment() {
   return window['go']['main']['App']['SetAgentEnvironment']();
 }
 
+export function SetBoardConfirm(arg1) {
+  return window['go']['main']['App']['SetBoardConfirm'](arg1);
+}
+
 export function SetLEDBrightness(arg1) {
   return window['go']['main']['App']['SetLEDBrightness'](arg1);
 }
@@ -624,6 +628,14 @@ export function TestNotification() {
 
 export function TimestampURL() {
   return window['go']['main']['App']['TimestampURL']();
+}
+
+export function TurnOffPassphrase(arg1) {
+  return window['go']['main']['App']['TurnOffPassphrase'](arg1);
+}
+
+export function TurnOnPassphrase(arg1) {
+  return window['go']['main']['App']['TurnOnPassphrase'](arg1);
 }
 
 export function UnlockVault(arg1, arg2) {
