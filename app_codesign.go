@@ -84,7 +84,7 @@ func (a *App) SignPrograms(id int, timestampURL, description string) ([]SignedFi
 		return nil, err
 	}
 	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose programs to sign",
-		Filters: []runtime.FileFilter{{DisplayName: "Windows programs (*.exe, *.dll, *.sys, *.efi, *.ocx, *.scr, *.cpl)", Pattern: "*.exe;*.dll;*.sys;*.efi;*.ocx;*.scr;*.cpl;*.drv;*.mui"}, {DisplayName: "All files", Pattern: "*"}}})
+		Filters: []runtime.FileFilter{{DisplayName: "Windows programs (*.exe, *.dll, *.sys, *.efi, *.ocx, *.scr, *.cpl)", Pattern: "*.exe;*.dll;*.sys;*.efi;*.ocx;*.scr;*.cpl;*.drv;*.mui"}}})
 	if err != nil || len(paths) == 0 {
 		return nil, errors.New("cancelled")
 	}

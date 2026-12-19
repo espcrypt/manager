@@ -171,7 +171,7 @@
       <p class="hint">Sets in your global Git settings: gpg.format ssh, user.signingkey, commit.gpgsign and tag.gpgsign true, and an allowed signers file so <span class="font-mono">git log --show-signature</span> checks them.</p>
       {#if !git.envSet}
         <p class="note">Signing reaches the agent through SSH_AUTH_SOCK. {git.os === 'windows' ? 'Set it once for your account (new programs see it):' : 'Add this line to ~/.profile or ~/.zshrc:'}</p>
-        <button type="button" class="btn w-full justify-start font-mono text-[10.5px]" onclick={() => copy(git.envLine)}><Icon name="copy" />{git.envLine}</button>
+        <button type="button" class="btn btn-cmd" onclick={() => copy(git.envLine)}><Icon name="copy" />{git.envLine}</button>
         {#if git.os === 'windows'}<button type="button" class="btn" onclick={() => run(() => Go.SetAgentEnvironment(), 'SSH_AUTH_SOCK set; restart your terminal')}>Set it for me</button>{/if}
       {/if}
       <p class="hint">The app's SSH agent must be on (Device → SSH agent).</p>

@@ -40,7 +40,7 @@
       <div class="min-w-0 flex-1 space-y-1">
         <p class="text-[12.5px] text-ink">1. Install pam-u2f</p>
         {#if st.tool}<p class="hint">Installed ({st.toolPath}).</p>
-        {:else}<button type="button" class="btn w-full justify-start font-mono text-[11px]" onclick={() => copy(st.install)}><Icon name="copy" />{st.install}</button>
+        {:else}<button type="button" class="btn btn-cmd" onclick={() => copy(st.install)}><Icon name="copy" />{st.install}</button>
           <p class="hint">Run it in a terminal, then <button type="button" class="underline" onclick={load}>check again</button>.</p>{/if}
       </div>
     </div>
@@ -53,7 +53,7 @@
         <button type="button" class="btn" disabled={!st.tool || busy} onclick={register}>{#if busy}<Spinner class="h-3.5 w-3.5" />Press BOOT…{:else}<Icon name="plus" />{st.registered ? 'Add another key' : 'Add the espvault'}{/if}</button>
         {#if error}<p class="note note-warn break-words">{error}</p>
           <p class="hint">With a passkey PIN on the board, run this in a terminal instead (it asks the PIN):</p>
-          <button type="button" class="btn w-full justify-start font-mono text-[11px]" onclick={() => copy(st.terminal)}><Icon name="copy" />{st.terminal}</button>{/if}
+          <button type="button" class="btn btn-cmd" onclick={() => copy(st.terminal)}><Icon name="copy" />{st.terminal}</button>{/if}
       </div>
     </div>
 
@@ -62,7 +62,7 @@
       <div class="min-w-0 flex-1 space-y-1">
         <p class="text-[12.5px] text-ink">3. Turn it on (as root)</p>
         <p class="hint">Add this line to <span class="font-mono">{st.pamFile}</span>:</p>
-        <button type="button" class="btn w-full justify-start font-mono text-[11px]" onclick={() => copy(st.pamLine)}><Icon name="copy" />{st.pamLine}</button>
+        <button type="button" class="btn btn-cmd" onclick={() => copy(st.pamLine)}><Icon name="copy" />{st.pamLine}</button>
         <p class="hint">{st.note}</p>
         {#if st.loginFile}<p class="hint">For the login screen: the same line in {st.loginFile}.</p>{/if}
         <p class="note note-warn">Keep a root terminal open while you try <span class="font-mono">sudo -k; sudo true</span>, so a typo in the PAM file cannot lock you out. The app never changes files in /etc itself.</p>

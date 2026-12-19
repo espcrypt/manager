@@ -40,7 +40,7 @@
       <h2 class="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-ink">{title}</h2>
       {#if onclose}<button type="button" class="btn btn-icon" title="Close (Esc)" onclick={onclose}><Icon name="x" /></button>{/if}
     </header>
-    <div class="min-h-0 space-y-3 overflow-y-auto px-4 pb-4">{@render children()}</div>
+    <div class="min-h-0 space-y-3 overflow-x-hidden overflow-y-auto px-4 pb-4 [overflow-wrap:anywhere]">{@render children()}</div>
     {#if footer}<footer class="flex shrink-0 items-center gap-2 border-t border-line px-4 py-3 [&>button]:flex-1">{@render footer()}</footer>{/if}
   </form>
 </div>

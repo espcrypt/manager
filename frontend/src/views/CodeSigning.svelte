@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from 'svelte'
   import { app, Go, run, go, boardState, askUnlock } from '../lib/store.svelte.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
@@ -25,7 +26,7 @@
       if (!usable.some((k) => k.id === keyId)) keyId = usable[0]?.id ?? 0
     } catch (e) { keys = []; error = String(e?.message ?? e) }
   }
-  $effect(() => { if (phase === 'unlocked') { void app.reload; load() } })
+  $effect(() => { if (phase === 'unlocked') { void app.reload; untrack(load) } })
   $effect(() => { if (!tsa) Go.TimestampURL().then((u) => (tsa = u)) })
 
   async function sign() {

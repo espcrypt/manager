@@ -49,12 +49,13 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
   .btn-primary { @apply bg-accent text-on-accent hover:bg-accent-hi; }
   .btn-danger { @apply bg-bad text-white hover:bg-[#f26d6d]; }
   .btn-quiet { @apply bg-transparent text-mute hover:bg-raised hover:text-ink; }
+  .btn-cmd { @apply h-auto min-h-[28px] w-full justify-start gap-2 py-1.5 text-left font-mono text-[11px] leading-snug font-normal whitespace-normal break-all; }
   .btn-wide { @apply h-8 w-full; }
   .btn-icon { @apply h-7 w-7 bg-transparent px-0 text-mute hover:bg-raised hover:text-ink; }
 
   .input { @apply h-[30px] w-full rounded-sm border border-edge bg-bg px-2.5 text-[13px] text-ink placeholder-faint outline-none focus:border-accent disabled:opacity-50; }
   .input-lg { @apply h-9 text-[14px]; }
-  .field { @apply block; }
+  .field { @apply block min-w-0; }
   .field > span:first-child { @apply mb-1 block text-[12px] text-mute; }
   .hint { @apply text-[12px] text-mute; }
   .check { @apply flex items-center gap-2 text-[13px]; }
