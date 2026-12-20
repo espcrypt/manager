@@ -11,7 +11,7 @@
   let creating = $state(false)
   let busy = $state('')
   let editing = $state(null)
-  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'std', pci: [], arch: '' })
+  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
   let form = $state(blank())
 
   async function load() { ov = await Go.VMOverview().catch(() => null); if (ov && !form.arch) form.arch = ov.qemu.hostArch }
@@ -41,6 +41,7 @@
 
   $effect(() => { if (!autoOK) form.auto = false })
   $effect(() => { if (form.os !== 'windows') { form.win11 = false; form.bypass = false } })
+  $effect(() => { if (form.os !== 'linux' && form.gpu === 'virtio') form.gpu = 'std' })
   let looks11 = $derived(form.os === 'windows' && /win(dows)?[ _.-]?11|w11/i.test(form.iso))
   $effect(() => { if (looks11 && !form.win11) { form.win11 = true; form.bypass = true } })
   const fsLocal = $derived(ov?.hostOs === 'darwin' ? 'macOS Extended (Mac)' : ov?.hostOs === 'windows' ? 'NTFS (Windows)' : 'ext4 (Linux)')
@@ -171,7 +172,7 @@
           <label class="field"><span>Graphics</span>
             <select class="input" bind:value={form.gpu}>
               <option value="std">Standard</option>
-              <option value="virtio">Fast (virtio)</option>
+              <option value="virtio">Fast (virtio)</option><option value="vga">Compatible (VGA)</option>
               {#if ov.qemu.canGl}<option value="virtio-gl">Fast with 3D</option>{/if}
               <option value="passthrough" disabled={!ov.qemu.canPci}>Real graphics card (passthrough){ov.qemu.canPci ? '' : ' · Linux with IOMMU only'}</option>
               <option value="none">None (headless)</option>
@@ -251,7 +252,7 @@
             </div>
             <div class="grid grid-cols-2 gap-2">
               <label class="field"><span>Network</span><select class="input" bind:value={editing.network}><option value="nat">Internet only (NAT)</option>{#if ov.qemu.canBridge}<option value="bridged">On my network (bridged)</option>{/if}<option value="hostonly">Only this computer</option><option value="none">No network</option></select></label>
-              <label class="field"><span>Graphics</span><select class="input" bind:value={editing.gpu}><option value="std">Standard</option><option value="virtio">Fast (virtio)</option>{#if ov.qemu.canGl}<option value="virtio-gl">Fast with 3D</option>{/if}<option value="passthrough" disabled={!ov.qemu.canPci}>Real graphics card (passthrough)</option><option value="none">None (headless)</option></select></label>
+              <label class="field"><span>Graphics</span><select class="input" bind:value={editing.gpu}><option value="std">Standard</option><option value="virtio">Fast (virtio)</option><option value="vga">Compatible (VGA)</option>{#if ov.qemu.canGl}<option value="virtio-gl">Fast with 3D</option>{/if}<option value="passthrough" disabled={!ov.qemu.canPci}>Real graphics card (passthrough)</option><option value="none">None (headless)</option></select></label>
             </div>
             {#if editing.network === 'bridged'}<label class="field"><span>{ov.hostOs === 'darwin' ? 'Network interface' : 'Bridge'}</span><input class="input" bind:value={editing.bridge} placeholder={ov.hostOs === 'darwin' ? 'en0' : 'br0'} /></label>{/if}
             {#if editing.gpu === 'passthrough'}

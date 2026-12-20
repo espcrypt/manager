@@ -372,9 +372,11 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 		args = append(args, "-device", dev, "-display", display)
 	case "none":
 		args = append(args, "-display", "none", "-vga", "none")
+	case "vga":
+		args = append(args, "-device", "VGA", "-display", display)
 	default:
 		if arm {
-			args = append(args, "-device", "VGA", "-display", display)
+			args = append(args, "-device", "virtio-gpu-pci", "-display", display)
 		} else {
 			args = append(args, "-device", "VGA", "-display", display)
 		}
