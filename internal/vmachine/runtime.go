@@ -579,20 +579,23 @@ func yamlQuote(s string) string {
 
 func UserData(vm VM, port int) string {
 	var b strings.Builder
+	cmd := func(c string) { b.WriteString("  - " + yamlQuote(c) + "\n") }
 	b.WriteString("#cloud-config\n")
 	b.WriteString("hostname: " + hostname(vm.Name) + "\n")
 	b.WriteString("ssh_pwauth: true\n")
 	b.WriteString("users:\n  - name: " + yamlQuote(vm.User) + "\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    lock_passwd: false\n    plain_text_passwd: " + yamlQuote(vm.Password) + "\n")
 	b.WriteString("package_update: true\npackages:\n  - qemu-guest-agent\n")
-	b.WriteString("runcmd:\n  - systemctl enable --now qemu-guest-agent || true\n")
+	b.WriteString("runcmd:\n")
+	cmd("systemctl enable --now qemu-guest-agent || true")
 	if vm.Desktop {
 		pkg, dm := "ubuntu-desktop-minimal", "gdm3"
 		if vm.Distro == "debian" {
 			pkg = "task-gnome-desktop"
 		}
-		b.WriteString("  - echo 'espvault: installing the desktop, about 10 minutes. This screen restarts by itself.'\n")
-		b.WriteString("  - DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " > /var/log/espvault-desktop.log 2>&1 || (sleep 20; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " >> /var/log/espvault-desktop.log 2>&1)\n")
-		b.WriteString("  - systemctl enable " + dm + " || true\n  - systemctl set-default graphical.target\n")
+		cmd("echo 'espvault - installing the desktop, about 10 minutes' > /dev/console || true")
+		cmd("DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " > /var/log/espvault-desktop.log 2>&1 || (sleep 20; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " >> /var/log/espvault-desktop.log 2>&1)")
+		cmd("systemctl enable " + dm + " || true")
+		cmd("systemctl set-default graphical.target")
 	}
 	b.WriteString(fmt.Sprintf("phone_home:\n  url: http://10.0.2.2:%d/done\n  post: [instance_id]\n  tries: 10\n", port))
 	return b.String()
