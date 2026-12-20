@@ -435,7 +435,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		}
 		return err
 	}
-	cmd := exec.Command(launch.Binary, launch.Args...)
+	cmd := exec.Command(WindowBinary(launch.Binary, vm), WindowArgs(launch.Binary, launch.Args)...)
 	if err := cmd.Start(); err != nil {
 		if p.seed != nil {
 			_ = p.seed.Close()

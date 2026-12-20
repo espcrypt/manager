@@ -3,6 +3,9 @@
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, boardState, askUnlock } from '../lib/store.svelte.js'
   import Icon from '../lib/ui/Icon.svelte'
+  import Brand from '../lib/ui/Brand.svelte'
+  import { BRANDS } from '../lib/brands.js'
+  const osSlug = (m) => (m.os === 'windows' ? 'windows' : m.distro === 'mint' ? 'linuxmint' : m.distro === 'arch' ? 'archlinux' : m.distro === 'kali' ? 'kalilinux' : m.distro === 'alpine' ? 'alpinelinux' : BRANDS[m.distro] ? m.distro : m.os === 'linux' ? 'linux' : m.os === 'macos' ? 'apple' : '')
   import Spinner from '../lib/ui/Spinner.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
 
@@ -219,7 +222,7 @@
     {#each ov.machines as m (m.id)}
       <section class="space-y-2 rounded-lg bg-surface p-3">
         <div class="flex items-center gap-3">
-          <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {m.running ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}"><Icon name="chip" /></span>
+          <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {m.running ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" />{/if}</span>
           <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.running ? 'running' : m.unlocked ? 'drive open' : 'locked'}</p></div>
           {#if m.setup}
             <Spinner class="h-4 w-4" />
