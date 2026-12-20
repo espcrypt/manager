@@ -1,7 +1,11 @@
 package vmachine
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
+	_ "embed"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -108,6 +112,9 @@ func (m *Manager) StopForVault(ctx context.Context, vaultID string) error {
 	return nil
 }
 
+//go:embed edk2-i386-vars.fd.gz
+var x86Vars []byte
+
 func makeVars(arch, path string) error {
 	if arch == "aarch64" {
 		if tmpl := findFirmware("edk2-aarch64-vars.fd", "edk2-arm-vars.fd"); tmpl != "" {
@@ -122,17 +129,14 @@ func makeVars(arch, path string) error {
 			return os.WriteFile(path, data, 0o600)
 		}
 	}
-	code := findFirmware("edk2-x86_64-code.fd", "OVMF_CODE.fd", "OVMF_CODE_4M.fd")
-	if code == "" {
-		return os.ErrNotExist
+	zr, err := gzip.NewReader(bytes.NewReader(x86Vars))
+	if err != nil {
+		return err
 	}
-	st, err := os.Stat(code)
-	if err != nil || st.Size() >= 4<<20 {
-		return os.ErrNotExist
+	defer zr.Close()
+	data, err := io.ReadAll(zr)
+	if err != nil {
+		return err
 	}
-	blank := make([]byte, 4<<20-st.Size())
-	for i := range blank {
-		blank[i] = 0xff
-	}
-	return os.WriteFile(path, blank, 0o600)
+	return os.WriteFile(path, data, 0o600)
 }

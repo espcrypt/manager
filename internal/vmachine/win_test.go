@@ -44,8 +44,8 @@ func TestWindowsISOScreen(t *testing.T) {
 	done := make(chan struct{})
 	defer func() { close(done); _ = qmpCommand(port, "quit"); _ = cmd.Wait() }()
 	go pressAnyKey(port, done)
-	for i := 1; i <= 5; i++ {
-		time.Sleep(60 * time.Second)
+	for i := 1; i <= 4; i++ {
+		time.Sleep(45 * time.Second)
 		if err := qmpRaw(port, `{"execute":"screendump","arguments":{"filename":"`+shot+`-`+string(rune('0'+i))+`.ppm"}}`); err != nil {
 			t.Log(err)
 		}
