@@ -26,6 +26,9 @@ export const app = $state({
   unlocking: [],
   booted: false,
   reload: 0,
+  restartingUntil: 0,
+  setupRunning: false,
+  setupDone: false,
 })
 
 let toastId = 0
@@ -45,7 +48,8 @@ export async function act(fn, ok) {
   } catch (e) {
     const msg = String(e?.message ?? e)
     if (isLocked(msg)) refreshStatus()
-    if (msg !== 'cancelled') toast(cleanError(msg), 'err')
+    const restarting = Date.now() < app.restartingUntil && /not configured|reading ESP32|unplugged|did not respond|no such device|closed/i.test(msg)
+    if (msg !== 'cancelled' && !restarting) toast(cleanError(msg), 'err')
     throw e
   } finally {
     finishProgress()

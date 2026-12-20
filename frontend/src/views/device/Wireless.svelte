@@ -1,6 +1,5 @@
 <script>
   import { onMount } from 'svelte'
-  import { EventsOn } from '../../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, refreshStatus, activeDevice, transportLabel } from '../../lib/store.svelte.js'
   import Screen from '../../lib/ui/Screen.svelte'
   import Spinner from '../../lib/ui/Spinner.svelte'
@@ -8,17 +7,15 @@
   import Row from '../../lib/ui/Row.svelte'
   import { remember, remembered, forgetCached } from '../../lib/resource.svelte.js'
   let { back } = $props()
-  import Sheet from '../../lib/ui/Sheet.svelte'
   import Icon from '../../lib/ui/Icon.svelte'
 
   let dev = $derived(activeDevice())
   // Over Wi-Fi the settings can be read, but changing them,
-  // pairing and a new name need a press of BOOT, so the espvault on USB.
+  // pairing and a new name need the espvault on USB.
   let wireless = $derived(!!dev?.transport && dev.transport !== 'usb')
   let info = $state(null)
   let loading = $state(false)
   let busy = $state('')
-  let confirming = $state(false)
   let form = $state({ mode: 'off', ssid: '', password: '' })
   let dirtyPassword = $state(false)
   let loadedFor = ''
@@ -44,7 +41,6 @@
   }
   $effect(() => { if (dev?.id !== loadedFor) load(true) })
   onMount(() => { if (known) load(true) })
-  onMount(() => EventsOn('wireless:confirm', (v) => { confirming = v }))
 
   function modeOf(features) {
     if (features?.wifiMirror) return 'wifi'
@@ -60,6 +56,7 @@
   let needsNetwork = $derived(form.mode === 'wifi' && !form.ssid.trim())
 
   function reloadSoon() {
+    app.restartingUntil = Date.now() + 25000
     forgetCached('wireless')
     info = null
     loadedFor = ''
@@ -95,7 +92,7 @@
     busy = 'pair'
     const ok = await run(() => Go.PairWireless(dev.id), 'This computer is paired')
     busy = ''
-    if (ok) load(true)
+    if (ok) { app.restartingUntil = Date.now() + 25000; reloadSoon() }
   }
 
   async function unpair(c) {
@@ -149,12 +146,7 @@
         <p class="hint px-3 py-3">No computer is paired yet.</p>
       {/each}
     </div>
-    <div class="px-3 pt-2"><button type="button" class="btn btn-wide {info.paired ? '' : 'btn-primary'}" disabled={!!busy || wireless} onclick={pair}>{#if busy === 'pair'}<Spinner class="h-3.5 w-3.5" /> Press BOOT…{:else}{info.paired ? 'Pair this computer again' : 'Pair this computer'}{/if}</button></div>
+    <div class="px-3 pt-2"><button type="button" class="btn btn-wide {info.paired ? '' : 'btn-primary'}" disabled={!!busy || wireless} onclick={pair}>{#if busy === 'pair'}<Spinner class="h-3.5 w-3.5" /> Pairing…{:else}{info.paired ? 'Pair this computer again' : 'Pair this computer'}{/if}</button></div>
   {/if}
 </Screen>
 
-{#if confirming}
-  <Sheet title="Press BOOT on the espvault" z="z-40">
-    <div class="flex items-center gap-3"><Spinner class="h-5 w-5" /><p class="hint">Its LED flashes white while it waits (30 seconds).</p></div>
-  </Sheet>
-{/if}

@@ -106,7 +106,7 @@ func TestSmallerThanPlainText(t *testing.T) {
 func TestRandomBytesDoNotCrash(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	good, _ := Encode(sample())
-	for i := 0; i < 3000; i++ {
+	for i := 0; i < 12000; i++ {
 		b := append([]byte{}, good...)
 		for k := 0; k < 1+rng.Intn(4); k++ {
 			b[rng.Intn(len(b))] = byte(rng.Intn(256))
@@ -121,7 +121,7 @@ func TestRandomBytesDoNotCrash(t *testing.T) {
 func TestTooLarge(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))
 	db := &DB{}
-	for i := 0; i < 3000; i++ {
+	for i := 0; i < 12000; i++ {
 		db.Add(Account{Title: fmt.Sprint(rng.Uint64()), Password: fmt.Sprint(rng.Uint64(), rng.Uint64())}, 1800000000)
 	}
 	if _, err := Encode(db); err == nil {

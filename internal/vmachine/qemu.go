@@ -1,0 +1,388 @@
+package vmachine
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+type Info struct {
+	Installed bool     `json:"installed"`
+	Dir       string   `json:"dir"`
+	HostArch  string   `json:"hostArch"`
+	Arches    []string `json:"arches"`
+	Accel     string   `json:"accel"`
+	Install   string   `json:"install"`
+	CanBridge bool     `json:"canBridge"`
+	CanPCI    bool     `json:"canPci"`
+	CanGL     bool     `json:"canGl"`
+}
+
+func hostArch() string {
+	if runtime.GOARCH == "arm64" {
+		return "aarch64"
+	}
+	return "x86_64"
+}
+
+func binName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+func searchDirs() []string {
+	dirs := []string{}
+	if p, err := exec.LookPath(binName("qemu-img")); err == nil {
+		dirs = append(dirs, filepath.Dir(p))
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin")
+	case "windows":
+		for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
+			if base := os.Getenv(env); base != "" {
+				dirs = append(dirs, filepath.Join(base, "qemu"), filepath.Join(base, "Programs", "qemu"))
+			}
+		}
+	default:
+		dirs = append(dirs, "/usr/bin", "/usr/local/bin", "/snap/bin")
+	}
+	return dirs
+}
+
+func Locate(tool string) string {
+	name := binName(tool)
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	for _, d := range searchDirs() {
+		p := filepath.Join(d, name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+func installHint() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "brew install qemu"
+	case "windows":
+		return "winget install --id SoftwareFreedomConservancy.QEMU -e"
+	default:
+		if _, err := exec.LookPath("apt-get"); err == nil {
+			return "sudo apt-get install -y qemu-system qemu-utils ovmf"
+		}
+		if _, err := exec.LookPath("dnf"); err == nil {
+			return "sudo dnf install -y qemu-system-x86 qemu-img edk2-ovmf"
+		}
+		if _, err := exec.LookPath("pacman"); err == nil {
+			return "sudo pacman -S --noconfirm qemu-full edk2-ovmf"
+		}
+		return "install the qemu and qemu-img packages of your system"
+	}
+}
+
+func Detect() Info {
+	info := Info{HostArch: hostArch(), Install: installHint()}
+	img := Locate("qemu-img")
+	if img == "" {
+		return info
+	}
+	info.Dir = filepath.Dir(img)
+	for _, a := range []string{"x86_64", "aarch64"} {
+		if Locate("qemu-system-"+a) != "" {
+			info.Arches = append(info.Arches, a)
+		}
+	}
+	info.Installed = len(info.Arches) > 0
+	info.Accel = accelFor(info.HostArch)
+	info.CanBridge = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
+	info.CanPCI = runtime.GOOS == "linux" && vfioReady()
+	info.CanGL = runtime.GOOS != "windows"
+	return info
+}
+
+func accelFor(arch string) string {
+	if arch != hostArch() {
+		return "tcg"
+	}
+	switch runtime.GOOS {
+	case "linux":
+		if f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err == nil {
+			f.Close()
+			return "kvm"
+		}
+	case "darwin":
+		return "hvf"
+	case "windows":
+		return "whpx"
+	}
+	return "tcg"
+}
+
+func vfioReady() bool {
+	_, err := os.Stat("/sys/kernel/iommu_groups")
+	if err != nil {
+		return false
+	}
+	groups, _ := os.ReadDir("/sys/kernel/iommu_groups")
+	return len(groups) > 0
+}
+
+type PCIDevice struct {
+	Address string `json:"address"`
+	Name    string `json:"name"`
+	Class   string `json:"class"`
+	Driver  string `json:"driver"`
+}
+
+func ListPCI() []PCIDevice {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	entries, err := os.ReadDir("/sys/bus/pci/devices")
+	if err != nil {
+		return nil
+	}
+	var out []PCIDevice
+	for _, e := range entries {
+		base := filepath.Join("/sys/bus/pci/devices", e.Name())
+		class := strings.TrimSpace(readFile(filepath.Join(base, "class")))
+		kind := ""
+		switch {
+		case strings.HasPrefix(class, "0x03"):
+			kind = "GPU"
+		case strings.HasPrefix(class, "0x0403"):
+			kind = "Audio"
+		case strings.HasPrefix(class, "0x0c03"):
+			kind = "USB"
+		default:
+			continue
+		}
+		vendor := strings.TrimPrefix(strings.TrimSpace(readFile(filepath.Join(base, "vendor"))), "0x")
+		device := strings.TrimPrefix(strings.TrimSpace(readFile(filepath.Join(base, "device"))), "0x")
+		driver := ""
+		if l, err := os.Readlink(filepath.Join(base, "driver")); err == nil {
+			driver = filepath.Base(l)
+		}
+		out = append(out, PCIDevice{Address: e.Name(), Name: vendor + ":" + device, Class: kind, Driver: driver})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
+	return out
+}
+
+func readFile(p string) string {
+	b, _ := os.ReadFile(p)
+	return string(b)
+}
+
+func firmwareDirs() []string {
+	dirs := []string{}
+	if img := Locate("qemu-img"); img != "" {
+		d := filepath.Dir(img)
+		dirs = append(dirs, filepath.Join(d, "..", "share", "qemu"), filepath.Join(d, "share"), filepath.Join(d, "..", "share", "edk2"))
+	}
+	dirs = append(dirs, "/opt/homebrew/share/qemu", "/usr/local/share/qemu", "/usr/share/qemu", "/usr/share/edk2/aarch64", "/usr/share/edk2/ovmf", "/usr/share/OVMF", "/usr/share/AAVMF", "/usr/share/qemu-efi-aarch64")
+	return dirs
+}
+
+func findFirmware(names ...string) string {
+	for _, d := range firmwareDirs() {
+		for _, n := range names {
+			p := filepath.Join(d, n)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+type Paths struct {
+	Unattend string
+	Disk     string
+	Vars     string
+	ISO      string
+}
+
+type Launch struct {
+	Binary string
+	Args   []string
+	QMP    int
+	Seed   bool
+}
+
+func isWindows(vm VM) bool { return vm.OS == "windows" }
+
+func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool) (Launch, error) {
+	bin := Locate("qemu-system-" + vm.Arch)
+	if bin == "" {
+		return Launch{}, fmt.Errorf("qemu-system-%s is not installed", vm.Arch)
+	}
+	accel := accelFor(vm.Arch)
+	args := []string{"-name", vm.Name}
+	cpu := "max"
+	if accel != "tcg" {
+		cpu = "host"
+	}
+	arm := vm.Arch == "aarch64"
+	if arm {
+		args = append(args, "-machine", "virt,accel="+accel+",highmem=on", "-cpu", cpu)
+	} else if accel == "tcg" {
+		args = append(args, "-machine", "q35", "-cpu", cpu)
+	} else {
+		args = append(args, "-machine", "q35,accel="+accel, "-cpu", cpu)
+	}
+	cpus := vm.CPUs
+	if cpus < 1 {
+		cpus = 2
+	}
+	args = append(args, "-smp", fmt.Sprint(cpus), "-m", fmt.Sprint(max(vm.MemoryMB, 512)))
+
+	code := ""
+	if arm {
+		code = findFirmware("edk2-aarch64-code.fd", "QEMU_EFI-pflash.raw", "QEMU_EFI.fd", "AAVMF_CODE.fd")
+		if code == "" {
+			return Launch{}, errors.New("the UEFI firmware for ARM was not found (it ships with QEMU: edk2-aarch64-code.fd)")
+		}
+	} else {
+		code = findFirmware("edk2-x86_64-code.fd", "OVMF_CODE.fd", "OVMF_CODE_4M.fd")
+	}
+	if code != "" {
+		args = append(args, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+code)
+		if p.Vars != "" {
+			args = append(args, "-drive", "if=pflash,format=raw,unit=1,file="+p.Vars)
+		}
+	}
+
+	args = append(args, "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet")
+
+	win := isWindows(vm)
+	if win {
+		args = append(args, "-rtc", "base=localtime")
+		args = append(args, "-drive", "if=none,id=disk0,format=qcow2,file="+p.Disk)
+		if arm {
+			args = append(args, "-device", "nvme,drive=disk0,serial=espvault0,bootindex=1")
+		} else {
+			args = append(args, "-device", "ich9-ahci,id=ahci", "-device", "ide-hd,drive=disk0,bus=ahci.0,bootindex=1")
+		}
+	} else {
+		args = append(args, "-drive", "if=none,id=disk0,format=qcow2,file="+p.Disk, "-device", "virtio-blk-pci,drive=disk0,bootindex=1")
+	}
+	if p.ISO != "" {
+		args = append(args, "-drive", "if=none,id=cd0,media=cdrom,readonly=on,file="+p.ISO)
+		if arm || !win {
+			args = append(args, "-device", "usb-storage,drive=cd0,bootindex=0")
+		} else {
+			args = append(args, "-device", "ide-cd,drive=cd0,bus=ahci.1,bootindex=0")
+		}
+	}
+
+	if p.Unattend != "" {
+		args = append(args, "-drive", "if=none,id=unattend,format=raw,readonly=on,file=fat:ro:"+p.Unattend, "-device", "usb-storage,drive=unattend")
+	}
+	nic := "virtio-net-pci"
+	if win {
+		nic = "e1000e"
+	}
+	netMode := vm.Network
+	if firstBoot && vm.Auto {
+		netMode = "nat"
+	}
+	switch netMode {
+	case "none":
+		args = append(args, "-nic", "none")
+	case "bridged":
+		switch runtime.GOOS {
+		case "linux":
+			br := vm.Bridge
+			if br == "" {
+				br = "br0"
+			}
+			args = append(args, "-netdev", "bridge,id=n0,br="+br, "-device", nic+",netdev=n0")
+		case "darwin":
+			iface := vm.Bridge
+			if iface == "" {
+				iface = "en0"
+			}
+			args = append(args, "-netdev", "vmnet-bridged,id=n0,ifname="+iface, "-device", nic+",netdev=n0")
+		default:
+			return Launch{}, errors.New("bridged networking is not available on this system; use NAT")
+		}
+	case "hostonly":
+		if runtime.GOOS == "darwin" {
+			args = append(args, "-netdev", "vmnet-host,id=n0", "-device", nic+",netdev=n0")
+		} else {
+			args = append(args, "-netdev", "user,id=n0,restrict=on", "-device", nic+",netdev=n0")
+		}
+	default:
+		fwd := ""
+		if vm.SSHPort > 0 {
+			fwd = fmt.Sprintf(",hostfwd=tcp:127.0.0.1:%d-:22", vm.SSHPort)
+		}
+		args = append(args, "-netdev", "user,id=n0"+fwd, "-device", nic+",netdev=n0")
+	}
+
+	display := "gtk"
+	if runtime.GOOS == "darwin" {
+		display = "cocoa"
+	}
+	switch vm.GPU {
+	case "passthrough":
+		if runtime.GOOS != "linux" {
+			return Launch{}, errors.New("GPU passthrough only works on Linux")
+		}
+		if len(vm.PCI) == 0 {
+			return Launch{}, errors.New("choose the graphics card to pass through")
+		}
+		args = append(args, "-vga", "none", "-display", "none")
+		for _, a := range vm.PCI {
+			args = append(args, "-device", "vfio-pci,host="+a)
+		}
+	case "virtio-gl":
+		gl := "gl=on"
+		if runtime.GOOS == "darwin" {
+			gl = "gl=es"
+		}
+		dev := "virtio-vga-gl"
+		if arm {
+			dev = "virtio-gpu-gl-pci"
+		}
+		args = append(args, "-device", dev, "-display", display+","+gl)
+	case "virtio":
+		dev := "virtio-vga"
+		if arm {
+			dev = "virtio-gpu-pci"
+		}
+		args = append(args, "-device", dev, "-display", display)
+	case "none":
+		args = append(args, "-display", "none", "-vga", "none")
+	default:
+		if arm {
+			args = append(args, "-device", "virtio-gpu-pci", "-display", display)
+		} else {
+			args = append(args, "-device", "VGA", "-display", display)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		args = append(args, "-device", "virtio-balloon-pci")
+	}
+	args = append(args, "-qmp", fmt.Sprintf("tcp:127.0.0.1:%d,server=on,wait=off", qmpPort))
+	l := Launch{Binary: bin, QMP: qmpPort}
+	if firstBoot && vm.Auto && seedPort > 0 {
+		args = append(args, "-smbios", fmt.Sprintf("type=1,serial=ds=nocloud;s=http://10.0.2.2:%d/", seedPort))
+		l.Seed = true
+	}
+	l.Args = args
+	return l, nil
+}

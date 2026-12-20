@@ -14,9 +14,11 @@
   import Device from './views/Device.svelte'
   import Settings from './views/Settings.svelte'
   import CodeSigning from './views/CodeSigning.svelte'
+  import Setup from './views/Setup.svelte'
+  import Machines from './views/Machines.svelte'
 
   const mac = /Mac/.test(navigator.userAgent)
-  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'password', 'Passwords & 2FA'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing'], ['passkeys', 'key', 'Passkeys']]
+  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'password', 'Passwords & 2FA'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing'], ['machines', 'terminal', 'Virtual machines'], ['passkeys', 'key', 'Passkeys']]
   const bottom = [['device', 'chip', 'Device'], ['settings', 'sliders', 'Settings']]
 
   let update = $state(null)
@@ -28,6 +30,7 @@
   }
 
   let phase = $derived(boardState())
+  $effect(() => { if ((phase === 'storage' || phase === 'setup') && !app.setupDone) app.setupRunning = true })
   let active = $derived(app.devices.find((d) => d.active))
   let visible = $derived(top.filter(([id]) => (id !== 'ssh' || canSSH()) && (id !== 'passkeys' || app.status.passkey) && (id !== 'codesign' || app.status.certificates)))
   let all = $derived([...visible, ...bottom])
@@ -137,7 +140,7 @@
         </div>
       {/if}
 
-      {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else}<Secrets />{/if}
+      {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else if app.tab === 'machines'}<Machines />{:else}<Secrets />{/if}
 
       {#if app.progress}
         <div class="shrink-0 border-t border-line px-4 py-2" role="status" aria-live="polite">
@@ -153,6 +156,9 @@
   </div>
 </div>
 
+{#if (phase === 'storage' || phase === 'setup' || app.setupRunning) && !app.setupDone}
+  <Setup finish={() => { app.setupDone = true; app.setupRunning = false }} />
+{/if}
 <Sheets />
 <PinSheet />
 <DialogSheet />

@@ -1,0 +1,605 @@
+package vmachine
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"espcrypt/internal/vault"
+)
+
+type Vaults interface {
+	Create(ctx context.Context, r vault.CreateRequest) (vault.View, error)
+	Unlock(ctx context.Context, id, password string) (vault.View, error)
+	Lock(ctx context.Context, id string) error
+	Get(id string) (vault.View, error)
+	Forget(id string) error
+}
+
+type Manager struct {
+	Store    *Store
+	Vaults   Vaults
+	Progress func(stage string, done, total int64)
+	Log      func(level, format string, args ...any)
+	OnChange func()
+
+	mu      sync.Mutex
+	running map[string]*proc
+}
+
+type proc struct {
+	cmd  *exec.Cmd
+	qmp  int
+	seed *http.Server
+	done chan struct{}
+}
+
+type Status struct {
+	VM
+	Running   bool   `json:"running"`
+	Unlocked  bool   `json:"unlocked"`
+	DiskPath  string `json:"diskPath"`
+	VaultName string `json:"vaultName"`
+}
+
+func NewManager(v Vaults) *Manager {
+	return &Manager{Store: NewStore(), Vaults: v, running: map[string]*proc{}}
+}
+
+func (m *Manager) progress(stage string, done, total int64) {
+	if m.Progress != nil {
+		m.Progress(stage, done, total)
+	}
+}
+
+func (m *Manager) logf(level, format string, args ...any) {
+	if m.Log != nil {
+		m.Log(level, format, args...)
+	}
+}
+
+func (m *Manager) changed() {
+	if m.OnChange != nil {
+		m.OnChange()
+	}
+}
+
+func CacheDir() string {
+	d := filepath.Join(vault.ConfigDir(), "vm-cache")
+	_ = os.MkdirAll(d, 0o700)
+	return d
+}
+
+func newID() string {
+	b := make([]byte, 5)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (m *Manager) List() []Status {
+	list := m.Store.All()
+	out := make([]Status, 0, len(list))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, vm := range list {
+		st := Status{VM: vm}
+		_, st.Running = m.running[vm.ID]
+		if v, err := m.Vaults.Get(vm.VaultID); err == nil {
+			st.Unlocked, st.VaultName = v.Mounted, v.Name
+			if v.Mounted {
+				st.DiskPath = filepath.Join(v.MountPoint, "disk.qcow2")
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+func (m *Manager) Download(ctx context.Context, src Source) (string, error) {
+	dest := filepath.Join(CacheDir(), src.File)
+	if st, err := os.Stat(dest); err == nil && st.Size() > 0 && (src.SHA == "" || fileSHA(dest) == src.SHA) {
+		return dest, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
+	if err != nil {
+		return "", err
+	}
+	long := &http.Client{}
+	resp, err := long.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("download failed: %s", resp.Status)
+	}
+	tmp := dest + ".part"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return "", err
+	}
+	total := resp.ContentLength
+	var done int64
+	buf := make([]byte, 256<<10)
+	last := time.Now()
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := f.Write(buf[:n]); werr != nil {
+				f.Close()
+				_ = os.Remove(tmp)
+				return "", werr
+			}
+			done += int64(n)
+			if time.Since(last) > 300*time.Millisecond {
+				m.progress("Downloading "+src.File, done, total)
+				last = time.Now()
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			f.Close()
+			_ = os.Remove(tmp)
+			return "", rerr
+		}
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if src.SHA != "" {
+		m.progress("Checking the download", 0, 0)
+		if got := fileSHA(tmp); got != src.SHA {
+			_ = os.Remove(tmp)
+			return "", errors.New("the download is damaged (checksum differs); try again")
+		}
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+func fileSHA(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, bufio.NewReaderSize(f, 1<<20)); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func runTool(ctx context.Context, tool string, args ...string) (string, error) {
+	bin := Locate(tool)
+	if bin == "" {
+		return "", fmt.Errorf("%s is not installed", tool)
+	}
+	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%s: %s", tool, strings.TrimSpace(string(out)))
+	}
+	return string(out), nil
+}
+
+var nameRe = regexp.MustCompile(`[^A-Za-z0-9 ._-]+`)
+
+func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
+	info := Detect()
+	if !info.Installed {
+		return VM{}, errors.New("QEMU is not installed yet")
+	}
+	r.Name = strings.TrimSpace(nameRe.ReplaceAllString(r.Name, ""))
+	if r.Name == "" {
+		return VM{}, errors.New("give the machine a name")
+	}
+	for _, v := range m.Store.All() {
+		if strings.EqualFold(v.Name, r.Name) {
+			return VM{}, errors.New("a machine with this name exists already")
+		}
+	}
+	if r.Arch == "" {
+		r.Arch = info.HostArch
+	}
+	found := false
+	for _, a := range info.Arches {
+		found = found || a == r.Arch
+	}
+	if !found {
+		return VM{}, fmt.Errorf("qemu-system-%s is not installed", r.Arch)
+	}
+	if r.OS == "" {
+		r.OS = "linux"
+	}
+	r.DiskGB = min(max(r.DiskGB, 8), 2048)
+	r.MemoryMB = min(max(r.MemoryMB, 512), 1<<20)
+	r.CPUs = min(max(r.CPUs, 1), 256)
+	if r.Network == "" {
+		r.Network = "nat"
+	}
+	if r.GPU == "" {
+		r.GPU = "std"
+	}
+	if r.Auto {
+		if r.OS != "linux" || (r.Distro != "ubuntu" && r.Distro != "debian") {
+			return VM{}, errors.New("automatic install works for Ubuntu and Debian")
+		}
+		r.User = strings.TrimSpace(r.User)
+		if r.User == "" || r.Password == "" {
+			return VM{}, errors.New("choose a user name and password for the new system")
+		}
+	} else if r.ISO == "" && r.Distro == "" {
+		return VM{}, errors.New("choose a system to install: pick a Linux, or select an ISO file")
+	}
+	if r.ISO != "" {
+		if _, err := os.Stat(r.ISO); err != nil {
+			return VM{}, errors.New("the ISO file was not found")
+		}
+	}
+
+	var source Source
+	var err error
+	if r.Distro != "" && (r.ISO == "" || r.Auto) {
+		m.progress("Finding the latest "+r.Distro, 0, 0)
+		if source, err = Resolve(ctx, r.Distro, r.Arch, r.Auto); err != nil {
+			return VM{}, err
+		}
+	}
+	var download string
+	if source.URL != "" {
+		if download, err = m.Download(ctx, source); err != nil {
+			return VM{}, err
+		}
+	}
+
+	sizeMB := r.DiskGB*1024 + r.DiskGB*1024/20 + 256
+	m.progress("Creating the encrypted drive with keyfiles on your espvault", 0, 0)
+	view, err := m.Vaults.Create(ctx, vault.CreateRequest{Name: "VM " + r.Name, SizeMB: sizeMB, Filesystem: DriveFilesystem(r.Storage), Encryption: DriveCipher(r.Cipher)})
+	if err != nil {
+		return VM{}, err
+	}
+	cleanup := func() {
+		_ = m.Vaults.Lock(ctx, view.ID)
+		if v, e := m.Vaults.Get(view.ID); e == nil {
+			_ = os.Remove(v.Path)
+		}
+		_ = m.Vaults.Forget(view.ID)
+	}
+	disk := filepath.Join(view.MountPoint, "disk.qcow2")
+	m.progress("Preparing the virtual disk", 0, 0)
+	if r.Auto && download != "" {
+		if _, err := runTool(ctx, "qemu-img", "convert", "-O", "qcow2", download, disk); err != nil {
+			cleanup()
+			return VM{}, err
+		}
+		if _, err := runTool(ctx, "qemu-img", "resize", disk, fmt.Sprintf("%dG", r.DiskGB)); err != nil {
+			cleanup()
+			return VM{}, err
+		}
+	} else if _, err := runTool(ctx, "qemu-img", "create", "-f", "qcow2", disk, fmt.Sprintf("%dG", r.DiskGB)); err != nil {
+		cleanup()
+		return VM{}, err
+	}
+	iso := r.ISO
+	if iso == "" && !r.Auto {
+		iso = download
+	}
+	vm := VM{ID: newID(), Name: r.Name, OS: r.OS, Arch: r.Arch, VaultID: view.ID, DiskGB: r.DiskGB, MemoryMB: r.MemoryMB, CPUs: r.CPUs,
+		Network: r.Network, Bridge: r.Bridge, GPU: r.GPU, PCI: r.PCI, ISO: iso, Distro: r.Distro, Auto: r.Auto, User: r.User, Password: r.Password,
+		Desktop: r.Desktop, Win11: r.Win11, Bypass: r.Bypass, Storage: r.Storage, Cipher: r.Cipher, Created: time.Now().Format("2006-01-02 15:04:05"), LockAfter: true}
+	if port, err := freePort(); err == nil {
+		vm.SSHPort = port
+	}
+	if err := m.Store.Save(vm); err != nil {
+		cleanup()
+		return VM{}, err
+	}
+	m.logf("info", "[VM] %s created on its own encrypted drive", vm.Name)
+	m.changed()
+	return vm, nil
+}
+
+func (m *Manager) Start(ctx context.Context, id string) error {
+	vm, err := m.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if _, ok := m.running[vm.ID]; ok {
+		m.mu.Unlock()
+		return errors.New("this machine is running already")
+	}
+	m.mu.Unlock()
+	view, err := m.Vaults.Get(vm.VaultID)
+	if err != nil {
+		return errors.New("the encrypted drive of this machine is missing")
+	}
+	if !view.Mounted {
+		m.progress("Unlocking the drive with your espvault", 0, 0)
+		if view, err = m.Vaults.Unlock(ctx, vm.VaultID, ""); err != nil {
+			return err
+		}
+	}
+	disk := filepath.Join(view.MountPoint, "disk.qcow2")
+	if _, err := os.Stat(disk); err != nil {
+		return errors.New("the virtual disk is missing in the drive")
+	}
+	paths := Paths{Disk: disk}
+	if vm.ISO != "" {
+		if _, err := os.Stat(vm.ISO); err == nil {
+			paths.ISO = vm.ISO
+		}
+	}
+	if vm.OS == "windows" && vm.Bypass && !vm.Seeded {
+		dir := filepath.Join(CacheDir(), "unattend-"+vm.ID)
+		if err := os.MkdirAll(dir, 0o700); err == nil && os.WriteFile(filepath.Join(dir, "autounattend.xml"), []byte(Win11Unattend), 0o600) == nil {
+			paths.Unattend = dir
+		}
+	}
+	paths.Vars = filepath.Join(view.MountPoint, "vars.fd")
+	if _, err := os.Stat(paths.Vars); err != nil {
+		if tmpl := findFirmware("edk2-i386-vars.fd", "edk2-arm-vars.fd", "OVMF_VARS.fd", "OVMF_VARS_4M.fd"); tmpl != "" && vm.Arch == "x86_64" {
+			data, rerr := os.ReadFile(tmpl)
+			if rerr == nil {
+				_ = os.WriteFile(paths.Vars, data, 0o600)
+			}
+		} else if vm.Arch == "aarch64" {
+			_ = os.WriteFile(paths.Vars, make([]byte, 64<<20), 0o600)
+		} else {
+			paths.Vars = ""
+		}
+	}
+	qmp, err := freePort()
+	if err != nil {
+		return err
+	}
+	firstBoot := vm.Auto && !vm.Seeded
+	var seed *http.Server
+	seedPort := 0
+	if firstBoot {
+		if seedPort, err = freePort(); err != nil {
+			return err
+		}
+		seed = m.seedServer(vm, seedPort)
+		if seed == nil {
+			return errors.New("could not prepare the automatic install")
+		}
+	}
+	launch, err := BuildLaunch(vm, paths, qmp, seedPort, firstBoot)
+	if err != nil {
+		if seed != nil {
+			_ = seed.Close()
+		}
+		return err
+	}
+	cmd := exec.Command(launch.Binary, launch.Args...)
+	if err := cmd.Start(); err != nil {
+		if seed != nil {
+			_ = seed.Close()
+		}
+		return err
+	}
+	p := &proc{cmd: cmd, qmp: qmp, seed: seed, done: make(chan struct{})}
+	m.mu.Lock()
+	m.running[vm.ID] = p
+	m.mu.Unlock()
+	if firstBoot || paths.Unattend != "" {
+		vm.Seeded = true
+		_ = m.Store.Save(vm)
+	}
+	m.logf("info", "[VM] %s started", vm.Name)
+	m.changed()
+	go func() {
+		_ = cmd.Wait()
+		close(p.done)
+		if p.seed != nil {
+			_ = p.seed.Close()
+		}
+		m.mu.Lock()
+		delete(m.running, vm.ID)
+		m.mu.Unlock()
+		if vm.LockAfter {
+			if err := m.Vaults.Lock(context.Background(), vm.VaultID); err != nil {
+				m.logf("warn", "[VM] The drive of %s stays unlocked: %v", vm.Name, err)
+			}
+		}
+		m.logf("info", "[VM] %s stopped", vm.Name)
+		m.changed()
+	}()
+	return nil
+}
+
+func (m *Manager) seedServer(vm VM, port int) *http.Server {
+	ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", port))
+	if err != nil {
+		return nil
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/user-data", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, UserData(vm)) })
+	mux.HandleFunc("/meta-data", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "instance-id: "+vm.ID+"\nlocal-hostname: "+hostname(vm.Name)+"\n")
+	})
+	mux.HandleFunc("/vendor-data", func(w http.ResponseWriter, _ *http.Request) {})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	return srv
+}
+
+func hostname(name string) string {
+	h := strings.ToLower(regexp.MustCompile(`[^A-Za-z0-9]+`).ReplaceAllString(name, "-"))
+	h = strings.Trim(h, "-")
+	if h == "" {
+		return "espvault-vm"
+	}
+	if len(h) > 40 {
+		h = h[:40]
+	}
+	return h
+}
+
+func yamlQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+func UserData(vm VM) string {
+	var b strings.Builder
+	b.WriteString("#cloud-config\n")
+	b.WriteString("hostname: " + hostname(vm.Name) + "\n")
+	b.WriteString("ssh_pwauth: true\n")
+	b.WriteString("users:\n  - name: " + yamlQuote(vm.User) + "\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    lock_passwd: false\n    plain_text_passwd: " + yamlQuote(vm.Password) + "\n")
+	b.WriteString("package_update: true\npackages:\n  - qemu-guest-agent\n")
+	if vm.Desktop {
+		if vm.Distro == "debian" {
+			b.WriteString("  - task-gnome-desktop\n")
+		} else {
+			b.WriteString("  - ubuntu-desktop-minimal\n")
+		}
+	}
+	b.WriteString("runcmd:\n  - systemctl enable --now qemu-guest-agent || true\n")
+	if vm.Desktop {
+		b.WriteString("  - systemctl set-default graphical.target\n  - reboot\n")
+	}
+	return b.String()
+}
+
+func qmpCommand(port int, command string) error {
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	r := bufio.NewReader(conn)
+	if _, err := r.ReadString('\n'); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(conn, "{\"execute\":\"qmp_capabilities\"}\n"); err != nil {
+		return err
+	}
+	if _, err := r.ReadString('\n'); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(conn, "{\"execute\":%q}\n", command)
+	if err != nil {
+		return err
+	}
+	_, err = r.ReadString('\n')
+	return err
+}
+
+func (m *Manager) Stop(id string, force bool) error {
+	vm, err := m.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	p := m.running[vm.ID]
+	m.mu.Unlock()
+	if p == nil {
+		return errors.New("this machine is not running")
+	}
+	if force {
+		_ = qmpCommand(p.qmp, "quit")
+		select {
+		case <-p.done:
+		case <-time.After(3 * time.Second):
+			_ = p.cmd.Process.Kill()
+		}
+		return nil
+	}
+	return qmpCommand(p.qmp, "system_powerdown")
+}
+
+func (m *Manager) Delete(ctx context.Context, id string) error {
+	vm, err := m.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	_, running := m.running[vm.ID]
+	m.mu.Unlock()
+	if running {
+		return errors.New("stop the machine first")
+	}
+	var path string
+	if v, err := m.Vaults.Get(vm.VaultID); err == nil {
+		path = v.Path
+		if v.Mounted {
+			if err := m.Vaults.Lock(ctx, vm.VaultID); err != nil {
+				return err
+			}
+		}
+	}
+	_ = m.Vaults.Forget(vm.VaultID)
+	if path != "" {
+		_ = os.Remove(path)
+	}
+	if err := m.Store.Remove(vm.ID); err != nil {
+		return err
+	}
+	m.changed()
+	return nil
+}
+
+func (m *Manager) Update(vm VM) error {
+	cur, err := m.Store.Get(vm.ID)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	_, running := m.running[cur.ID]
+	m.mu.Unlock()
+	if running {
+		return errors.New("stop the machine to change it")
+	}
+	cur.MemoryMB = min(max(vm.MemoryMB, 512), 1<<20)
+	cur.CPUs = min(max(vm.CPUs, 1), 256)
+	cur.Bypass = vm.Bypass
+	cur.Network, cur.Bridge, cur.GPU, cur.PCI, cur.ISO, cur.LockAfter = vm.Network, vm.Bridge, vm.GPU, vm.PCI, vm.ISO, vm.LockAfter
+	if err := m.Store.Save(cur); err != nil {
+		return err
+	}
+	m.changed()
+	return nil
+}
+
+func (m *Manager) Wait(id string) {
+	vm, err := m.Store.Get(id)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	p := m.running[vm.ID]
+	m.mu.Unlock()
+	if p != nil {
+		<-p.done
+		time.Sleep(500 * time.Millisecond)
+	}
+}

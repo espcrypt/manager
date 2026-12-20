@@ -166,9 +166,7 @@ func (a *App) SetWireless(id string, cfg WirelessConfig) error {
 		body["newName"] = true
 	}
 	b, _ := json.Marshal(body)
-	runtime.EventsEmit(a.ctx, "wireless:confirm", true)
-	defer runtime.EventsEmit(a.ctx, "wireless:confirm", false)
-	a.logf("info", "[Wireless] Saving settings on %s; press BOOT on the board if it blinks twice", e.Info.Label)
+	a.logf("info", "[Wireless] Saving settings on %s", e.Info.Label)
 	if err := e.Device.Command("radio_set", "", string(b), "", "", nil); err != nil {
 		return err
 	}
@@ -195,8 +193,6 @@ func (a *App) PairWireless(id string) error {
 	if old, ok := a.pairing(e.Info.Serial); ok {
 		_ = e.Device.Command("radio_unpair", old.KeyID, "", "", "", nil)
 	}
-	runtime.EventsEmit(a.ctx, "wireless:confirm", true)
-	defer runtime.EventsEmit(a.ctx, "wireless:confirm", false)
 	var p espcrypt.Pairing
 	if err := e.Device.Command("radio_pair", label, "", "", "", &p); err != nil {
 		return err

@@ -1,0 +1,232 @@
+<script>
+  import { onMount } from 'svelte'
+  import { EventsOn } from '../../wailsjs/runtime/runtime.js'
+  import { app, Go, run, ask, boardState, askUnlock } from '../lib/store.svelte.js'
+  import Icon from '../lib/ui/Icon.svelte'
+  import Spinner from '../lib/ui/Spinner.svelte'
+  import PageHead from '../lib/ui/PageHead.svelte'
+
+  let phase = $derived(boardState())
+  let ov = $state(null)
+  let creating = $state(false)
+  let busy = $state('')
+  let editing = $state(null)
+  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'std', pci: [], arch: '' })
+  let form = $state(blank())
+
+  async function load() { ov = await Go.VMOverview().catch(() => null); if (ov && !form.arch) form.arch = ov.qemu.hostArch }
+  onMount(() => {
+    load()
+    const off = EventsOn('vms:changed', load)
+    const t = setInterval(load, 4000)
+    return () => { off(); clearInterval(t) }
+  })
+
+  let distro = $derived(ov?.distros.find((d) => d.id === form.distro))
+  let autoOK = $derived(form.os === 'linux' && !!distro?.auto && !form.iso)
+  let archs = $derived(ov?.qemu.arches ?? [])
+  let maxMem = $derived(Math.max(4, Math.min(64, 64)))
+  let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
+  let ready = $derived(phase === 'unlocked')
+  const gb = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
+
+  $effect(() => { if (!autoOK) form.auto = false })
+  $effect(() => { if (form.os !== 'windows') { form.win11 = false; form.bypass = false } })
+  let looks11 = $derived(form.os === 'windows' && /win(dows)?[ _.-]?11|w11/i.test(form.iso))
+  $effect(() => { if (looks11 && !form.win11) { form.win11 = true; form.bypass = true } })
+  const fsLocal = $derived(ov?.hostOs === 'darwin' ? 'APFS (macOS)' : ov?.hostOs === 'windows' ? 'NTFS (Windows)' : 'ext4 (Linux)')
+  $effect(() => { if (form.os !== 'linux') { form.distro = ''; form.auto = false } else if (!form.distro && !form.iso) form.distro = 'ubuntu' })
+
+  async function pickISO() {
+    const f = await run(() => Go.ChooseISO())
+    if (typeof f === 'string') form.iso = f
+  }
+  async function create(e) {
+    e.preventDefault()
+    busy = 'create'
+    const body = { ...$state.snapshot(form), pci: form.gpu === 'passthrough' ? [...form.pci] : [] }
+    const ok = await run(() => Go.CreateMachine(body), 'Machine ready')
+    busy = ''
+    if (ok) { creating = false; form = blank(); form.arch = ov?.qemu.hostArch ?? ''; load() }
+  }
+  async function start(m) {
+    busy = m.id
+    await run(() => Go.StartMachine(m.id))
+    busy = ''
+    load()
+  }
+  async function stop(m, force) {
+    await run(() => Go.StopMachine(m.id, force), force ? 'Stopped' : 'Shutting down')
+    load()
+  }
+  async function remove(m) {
+    if (!(await ask({ title: `Delete ${m.name}?`, danger: true, confirmText: 'Delete', board: 'confirm', message: 'The machine, its disk and its encrypted drive are deleted for good, and its keyfile can no longer be used.' }))) return
+    busy = m.id
+    await run(() => Go.DeleteMachine(m.id), 'Deleted')
+    busy = ''
+    load()
+  }
+  async function saveEdit() {
+    if (await run(() => Go.UpdateMachine($state.snapshot(editing)), 'Saved')) { editing = null; load() }
+  }
+  async function installQemu() {
+    busy = 'qemu'
+    await run(() => Go.InstallQEMU(), 'QEMU installed')
+    busy = ''
+    load()
+  }
+</script>
+
+<PageHead title="Virtual machines" sub="Whole computers inside a window, each on its own encrypted drive">
+  {#if ov?.qemu.installed && !creating}<button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
+</PageHead>
+
+<div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4">
+  {#if !ov}
+    <p class="text-mute flex items-center gap-2 text-sm"><Spinner class="h-3.5 w-3.5" /> Looking…</p>
+  {:else if !ov.qemu.installed}
+    <section class="space-y-2.5 rounded-lg bg-surface p-4">
+      <h2 class="font-semibold">One thing first: QEMU</h2>
+      <p class="text-mute text-sm">QEMU is the free, open source program that runs the machines. It works on Mac, Windows and Linux.</p>
+      {#if ov.hostOs !== 'linux'}<button type="button" class="btn btn-primary" disabled={!!busy} onclick={installQemu}>{#if busy === 'qemu'}<Spinner class="h-3.5 w-3.5" />{/if}Install QEMU</button>{/if}
+      <button type="button" class="btn btn-cmd" onclick={() => navigator.clipboard.writeText(ov.qemu.install)} title="Click to copy">{ov.qemu.install}</button>
+    </section>
+  {:else}
+    {#if !ready}
+      <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">Unlock your espvault: it holds the keyfiles of your machines' drives.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={askUnlock}>Unlock</button>{/if}</div>
+    {/if}
+
+    {#if creating}
+      <form class="space-y-3 rounded-lg bg-surface p-3" onsubmit={create}>
+        <label class="field"><span>Name</span><input class="input" bind:value={form.name} placeholder="e.g. Work Ubuntu" disabled={!!busy} /></label>
+
+        <div class="field"><span>System</span>
+          <div class="grid grid-cols-3 gap-1.5">
+            {#each [['linux', 'Linux'], ['windows', 'Windows'], ['other', 'Other']] as [id, label]}
+              <button type="button" class="btn {form.os === id ? 'btn-primary' : ''}" onclick={() => (form.os = id)}>{label}</button>
+            {/each}
+          </div>
+        </div>
+
+        {#if form.os === 'linux'}
+          <div class="field"><span>Which Linux</span>
+            <div class="grid grid-cols-2 gap-1.5">
+              {#each ov.distros.filter((d) => d.arches.includes(form.arch || ov.qemu.hostArch)) as d (d.id)}
+                <button type="button" class="rounded-lg border px-2.5 py-2 text-left {form.distro === d.id && !form.iso ? 'border-accent bg-accent/10' : 'border-line hover:bg-raised'}" onclick={() => { form.distro = d.id; form.iso = '' }}>
+                  <span class="block text-[13px] font-medium">{d.name}</span><span class="block text-[11.5px] text-mute">{d.note}{d.auto ? ' · automatic' : ''}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        <div class="field"><span>{form.os === 'linux' ? 'Or your own ISO file' : 'ISO file (the installer)'}</span>
+          <div class="flex items-center gap-2"><button type="button" class="btn" onclick={pickISO}><Icon name="file" /> Select ISO…</button><span class="hint min-w-0 flex-1 truncate">{form.iso || (form.os === 'linux' ? 'Not needed when you pick a Linux above' : 'Required')}</span>{#if form.iso}<button type="button" class="btn btn-icon" onclick={() => (form.iso = '')} aria-label="Remove"><Icon name="x" /></button>{/if}</div>
+        </div>
+
+        {#if form.os === 'windows'}
+          <label class="flex items-start gap-2 rounded-lg bg-raised px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.win11} /><span><b>This is Windows 11</b>{#if looks11} <span class="text-ok">(detected)</span>{/if}</span></label>
+          {#if form.win11}
+            <label class="flex items-start gap-2 rounded-lg bg-raised px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.bypass} /><span><b>Skip the TPM and Secure Boot checks</b><br /><span class="text-mute">Windows 11 refuses to install without them. This turns those checks off, so setup just continues.</span></span></label>
+          {/if}
+        {/if}
+
+        {#if autoOK}
+          <label class="flex items-start gap-2 rounded-lg bg-raised px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.auto} /><span><b>Install automatically</b><br /><span class="text-mute">No installer to click through: the system sets itself up, with the user you choose.</span></span></label>
+          {#if form.auto}
+            <div class="grid grid-cols-2 gap-2"><label class="field"><span>User name</span><input class="input" bind:value={form.user} autocapitalize="off" /></label><label class="field"><span>Password</span><input class="input" type="password" bind:value={form.password} autocomplete="new-password" /></label></div>
+            <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={form.desktop} /> With a desktop (takes a few more minutes the first time)</label>
+          {/if}
+        {/if}
+
+        <div class="grid grid-cols-3 gap-2">
+          <label class="field"><span>Processors: {form.cpus}</span><input type="range" min="1" max={ov.cpus} bind:value={form.cpus} /></label>
+          <label class="field"><span>Memory: {gb(form.memoryMb)}</span><input type="range" min="1024" max={maxMem * 1024} step="512" bind:value={form.memoryMb} /></label>
+          <label class="field"><span>Drive: {form.diskGb} GB</span><input type="range" min="8" max="512" step="4" bind:value={form.diskGb} /></label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <label class="field"><span>Network</span>
+            <select class="input" bind:value={form.network}>
+              <option value="nat">Internet only (NAT)</option>
+              {#if ov.qemu.canBridge}<option value="bridged">On my network (bridged)</option>{/if}
+              <option value="hostonly">Only this computer</option>
+              <option value="none">No network</option>
+            </select>
+          </label>
+          <label class="field"><span>Graphics</span>
+            <select class="input" bind:value={form.gpu}>
+              <option value="std">Standard</option>
+              <option value="virtio">Fast (virtio)</option>
+              {#if ov.qemu.canGl}<option value="virtio-gl">Fast with 3D</option>{/if}
+              <option value="passthrough" disabled={!ov.qemu.canPci}>Real graphics card (passthrough){ov.qemu.canPci ? '' : ' · Linux with IOMMU only'}</option>
+              <option value="none">None (headless)</option>
+            </select>
+          </label>
+        </div>
+        {#if form.network === 'bridged'}<label class="field"><span>{ov.hostOs === 'darwin' ? 'Network interface' : 'Bridge'}</span><input class="input" bind:value={form.bridge} placeholder={ov.hostOs === 'darwin' ? 'en0' : 'br0'} /></label>{/if}
+        {#if form.gpu === 'passthrough'}
+          <div class="space-y-1 rounded-lg bg-raised p-2.5 text-sm">
+            <p class="hint">Choose the card and its audio. They must use the vfio-pci driver and sit in their own IOMMU group.</p>
+            {#each gpus as d (d.address)}<label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={form.pci.includes(d.address)} onchange={(e) => (form.pci = e.currentTarget.checked ? [...form.pci, d.address] : form.pci.filter((x) => x !== d.address))} /> <span class="font-mono text-[12px]">{d.address}</span> {d.class} {d.name} <span class="text-mute">({d.driver || 'no driver'})</span></label>{/each}
+          </div>
+        {/if}
+        {#if archs.length > 1}
+          <label class="field"><span>Processor type</span><select class="input" bind:value={form.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>
+        {/if}
+
+        <div class="grid grid-cols-2 gap-2">
+          <label class="field"><span>Use this machine on</span>
+            <select class="input" bind:value={form.storage}><option value="any">This and other computers (exFAT)</option><option value="local">Only this computer ({fsLocal})</option></select>
+          </label>
+          <label class="field"><span>Drive encryption</span>
+            <select class="input" bind:value={form.cipher}><option value="fast">AES-256 · fast (recommended)</option><option value="max">AES + Twofish + Serpent · strongest, slower</option></select>
+          </label>
+        </div>
+        <p class="hint">{form.storage === 'local' ? `The drive uses ${fsLocal}: faster and with full file permissions, but only this kind of computer can open it.` : 'exFAT opens on Mac, Windows and Linux, so you can take the machine along.'} {form.cipher === 'fast' ? 'AES-256 in XTS mode runs on special hardware in your processor, so the machine does not slow down.' : 'Three ciphers in a row: more protection against a future break, but noticeably slower disk access.'}</p>
+        <p class="hint">The drive is a VeraCrypt vault with a keyfile on your espvault, so the machine only starts while your espvault is unlocked. Speed: {ov.qemu.accel === 'tcg' ? 'no hardware acceleration found, it will be slow' : ov.qemu.accel.toUpperCase() + ' hardware acceleration'}.</p>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" class="btn" disabled={!!busy} onclick={() => (creating = false)}>Cancel</button>
+          <button class="btn btn-primary" disabled={!!busy || !ready || !form.name.trim() || (form.os !== 'linux' && !form.iso) || (form.auto && (!form.user || !form.password))}>{#if busy === 'create'}<Spinner class="h-3.5 w-3.5" />{/if}Create machine</button>
+        </div>
+      </form>
+    {/if}
+
+    {#if !ov.machines.length && !creating}
+      <div class="rounded-lg bg-surface p-6 text-center"><p class="font-medium">No machines yet</p><p class="text-mute mt-1 text-sm">Run Linux, Windows or anything else, safely locked away on an encrypted drive.</p><button type="button" class="btn btn-primary mt-3" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button></div>
+    {/if}
+
+    {#each ov.machines as m (m.id)}
+      <section class="space-y-2 rounded-lg bg-surface p-3">
+        <div class="flex items-center gap-3">
+          <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {m.running ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}"><Icon name="chip" /></span>
+          <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.running ? 'running' : m.unlocked ? 'drive open' : 'locked'}</p></div>
+          {#if m.running}
+            <button type="button" class="btn" onclick={() => stop(m, false)}>Shut down</button>
+            <button type="button" class="btn btn-icon" title="Force stop" onclick={() => stop(m, true)}><Icon name="power" /></button>
+          {:else}
+            <button type="button" class="btn btn-primary" disabled={!!busy || !ready} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
+            <button type="button" class="btn btn-icon" title="Settings" onclick={() => (editing = editing?.id === m.id ? null : { ...m })}><Icon name="sliders" /></button>
+            <button type="button" class="btn btn-icon" title="Delete" disabled={!!busy} onclick={() => remove(m)}><Icon name="trash" /></button>
+          {/if}
+        </div>
+        {#if m.running && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
+        {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself; it takes a few minutes before you can log in.</p>{/if}
+        {#if editing?.id === m.id}
+          <div class="space-y-2 border-t border-line pt-2">
+            <div class="grid grid-cols-3 gap-2">
+              <label class="field"><span>Processors: {editing.cpus}</span><input type="range" min="1" max={ov.cpus} bind:value={editing.cpus} /></label>
+              <label class="field"><span>Memory: {gb(editing.memoryMb)}</span><input type="range" min="512" max={maxMem * 1024} step="512" bind:value={editing.memoryMb} /></label>
+              <label class="field"><span>Network</span><select class="input" bind:value={editing.network}><option value="nat">NAT</option>{#if ov.qemu.canBridge}<option value="bridged">Bridged</option>{/if}<option value="hostonly">This computer</option><option value="none">None</option></select></label>
+            </div>
+            <label class="field"><span>Graphics</span><select class="input" bind:value={editing.gpu}><option value="std">Standard</option><option value="virtio">Fast (virtio)</option>{#if ov.qemu.canGl}<option value="virtio-gl">Fast with 3D</option>{/if}<option value="passthrough" disabled={!ov.qemu.canPci}>Real graphics card</option><option value="none">None</option></select></label>
+            {#if editing.iso}<div class="flex items-center gap-2 text-sm"><span class="hint min-w-0 flex-1 truncate">Installer disc: {editing.iso}</span><button type="button" class="btn" onclick={() => (editing.iso = '')}>Remove disc</button></div>{/if}
+            <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>
+            <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks.</p>
+            <button type="button" class="btn btn-primary btn-wide" onclick={saveEdit}>Save</button>
+          </div>
+        {/if}
+      </section>
+    {/each}
+  {/if}
+</div>

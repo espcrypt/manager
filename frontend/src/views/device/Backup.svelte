@@ -25,13 +25,31 @@
   let mainDev = $derived(app.devices.find((d) => d.id === mainId))
   const short = (d) => (d ? `${d.chip} · ${d.serial ? d.serial.slice(-6) : d.port}` : '')
 
+  let auto = $state(null)
+  async function loadAuto() { auto = await Go.GetAutoBackup().catch(() => null) }
+  async function saveAuto(patch) {
+    const next = { ...auto, ...patch }
+    if (await run(() => Go.SetAutoBackup(next.enabled, next.folder, Number(next.keep)), patch.enabled === undefined ? 'Saved' : next.enabled ? 'Daily backup is on' : 'Daily backup is off')) await loadAuto()
+  }
+  async function pickFolder() {
+    const f = await run(() => Go.ChooseBackupFolder())
+    if (typeof f === 'string') await saveAuto({ folder: f })
+  }
+  async function backupNow() {
+    busy = 'now'
+    await run(() => Go.BackupNow(), 'Backup saved')
+    busy = ''
+    await loadAuto()
+  }
+
   async function load() {
     ms = remember('mirror', (await Go.GetMirrorStatus().catch(() => null)) ?? { configured: false })
     loaded = true
   }
   onMount(() => {
     load()
-    const offs = [EventsOn('mirror:changed', load), EventsOn('devices:changed', load)]
+    loadAuto()
+    const offs = [EventsOn('mirror:changed', load), EventsOn('devices:changed', load), EventsOn('backup:done', loadAuto)]
     const t = setInterval(load, 3000)
     return () => { offs.forEach((o) => o()); clearInterval(t) }
   })
@@ -172,6 +190,25 @@
       <button type="button" class="btn btn-primary" disabled={!backupTarget || !!busy} onclick={backupFile}>{#if busy === 'file'}<Spinner class="h-3.5 w-3.5" />{/if}Back up…</button>
       <button type="button" class="btn" disabled={!backupTarget || !!busy} onclick={restoreFile}>{#if busy === 'restore'}<Spinner class="h-3.5 w-3.5" />{/if}Restore…</button>
     </div>
+  </div>
+
+  <h2 class="head">Daily backup</h2>
+  <div class="space-y-2 px-3">
+    {#if auto}
+      <label class="flex items-center justify-between gap-3 rounded-lg bg-surface px-3 py-2.5">
+        <span class="min-w-0"><span class="block text-sm font-medium">Back up every day</span><span class="hint block">While the app is open and the espvault is unlocked, a backup file is saved by itself.</span></span>
+        <input type="checkbox" class="toggle" checked={auto.enabled} onchange={(e) => saveAuto({ enabled: e.currentTarget.checked })} />
+      </label>
+      {#if auto.enabled}
+        <button type="button" class="btn btn-wide" onclick={pickFolder}>Folder: {auto.folder}</button>
+        <label class="flex items-center justify-between gap-3 px-1 text-sm"><span>Keep the last</span><input class="input w-20 text-center" type="number" min="1" max="365" value={auto.keep} onchange={(e) => saveAuto({ keep: e.currentTarget.value })} /></label>
+        <p class="hint">{auto.last ? `Last backup ${auto.last}` : 'No backup yet'}{auto.next ? ` · next ${auto.next}` : ''} · {auto.files} file{auto.files === 1 ? '' : 's'} in the folder</p>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" class="btn" disabled={!!busy} onclick={backupNow}>{#if busy === 'now'}<Spinner class="h-3.5 w-3.5" />{/if}Back up now</button>
+          <button type="button" class="btn" onclick={() => Go.ShowBackupFolder()}>Show folder</button>
+        </div>
+      {/if}
+    {/if}
   </div>
 
   <h2 class="head">Second espvault</h2>

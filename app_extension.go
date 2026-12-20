@@ -2,9 +2,12 @@ package main
 
 import (
 	"embed"
+	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 
 	"espcrypt/internal/vault"
 )
@@ -49,4 +52,39 @@ func (a *App) ShowExtensionFolder() error {
 	}
 	a.OpenPath(dir)
 	return nil
+}
+
+func (a *App) InstallExtensionInBrowser() (string, error) {
+	dir, err := a.writeExtension()
+	if err != nil {
+		return "", err
+	}
+	const page = "chrome://extensions"
+	var browser *exec.Cmd
+	switch goruntime.GOOS {
+	case "darwin":
+		for _, name := range []string{"Google Chrome", "Brave Browser", "Microsoft Edge", "Chromium"} {
+			if _, statErr := os.Stat("/Applications/" + name + ".app"); statErr == nil {
+				browser = exec.Command("open", "-a", name, page)
+				break
+			}
+		}
+	case "windows":
+		browser = exec.Command("cmd", "/c", "start", "", "chrome", page)
+	default:
+		for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"} {
+			if path, lookErr := exec.LookPath(name); lookErr == nil {
+				browser = exec.Command(path, page)
+				break
+			}
+		}
+	}
+	a.RevealPath(dir)
+	if browser == nil {
+		return dir, errors.New("no Chrome, Brave or Edge found; open the extensions page in your browser and add the folder")
+	}
+	if err := browser.Start(); err != nil {
+		return dir, err
+	}
+	return dir, nil
 }

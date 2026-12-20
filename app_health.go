@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -115,6 +116,9 @@ func (a *App) Health() (HealthView, error) {
 				item.Value = fmt.Sprintf("%d%% full", flash)
 				item.Detail += fmt.Sprintf(" · flash %d%% used", flash)
 			}
+			if s.TotalEntries > 0 {
+				item.Detail += fmt.Sprintf(" · passwords and passkeys use the flash: %d KB free", s.FreeEntries*32/1024)
+			}
 		}
 		if item.Level != "ok" {
 			item.Detail += " · delete what you no longer use"
@@ -126,14 +130,15 @@ func (a *App) Health() (HealthView, error) {
 
 	// Flash wear: NVS takes pages into use in turn, so the pages used
 	// divided by the pages there are is about the erases of each sector.
-	if s.PagesUsed > 0 && s.PageBytes > 0 && s.PartitionBytes > 0 && s.EraseCycles > 0 {
+	if s.PageBytes > 0 && s.PartitionBytes > 0 && s.EraseCycles > 0 {
 		pages := max(1, s.PartitionBytes/s.PageBytes)
-		cycles := s.PagesUsed / pages
-		worn := pct(cycles, s.EraseCycles)
-		item := HealthItem{Key: "wear", Title: "Flash wear", Percent: worn, Level: levelFor(worn, 50, 80),
-			Value:  fmt.Sprintf("%d%%", worn),
-			Detail: fmt.Sprintf("each sector erased about %d of %d times", cycles, s.EraseCycles)}
-		if worn == 0 {
+		cycles := float64(s.PagesUsed) / float64(pages)
+		wornF := cycles / float64(s.EraseCycles) * 100
+		worn := int(math.Ceil(wornF))
+		item := HealthItem{Key: "wear", Title: "Flash wear", Percent: worn, Level: levelFor(int(wornF), 50, 80),
+			Value:  fmt.Sprintf("%.3f%% worn", wornF),
+			Detail: fmt.Sprintf("each sector erased about %.1f of %d times · %d page erases so far", cycles, s.EraseCycles, s.PagesUsed)}
+		if wornF < 0.001 {
 			item.Value = "like new"
 		}
 		if item.Level != "ok" {

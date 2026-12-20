@@ -18,6 +18,7 @@ import (
 	"espcrypt/internal/sshagent"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
+	"espcrypt/internal/vmachine"
 )
 
 type Settings struct {
@@ -49,6 +50,10 @@ type Settings struct {
 
 	// Backups: when each espvault (by serial) was last saved to a backup file.
 	Backups map[string]string `json:"backups,omitempty"`
+
+	AutoBackup   bool   `json:"autoBackup"`
+	BackupFolder string `json:"backupFolder"`
+	BackupKeep   int    `json:"backupKeep"`
 }
 
 type LogEntry struct {
@@ -148,6 +153,7 @@ type App struct {
 	logs  []LogEntry
 
 	vm          *vault.Manager
+	vmm         *vmachine.Manager
 	pendingOpen string
 	agent       *sshagent.Server
 
@@ -201,6 +207,8 @@ func (a *App) startup(ctx context.Context) {
 	go a.initNotifications()
 	go a.autoConnectLoop()
 	go a.remoteLoop()
+	go a.autoBackupLoop()
+	a.machines()
 	go a.linkLoop()
 	go a.statusLoop()
 	go a.updateLoop()

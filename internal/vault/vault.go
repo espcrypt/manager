@@ -156,8 +156,9 @@ type Manager struct {
 	Step func(done, total int, text string)
 	Log  func(level, format string, args ...any)
 
-	SameData func(a, b string) bool
-	OnChange func()
+	SameData   func(a, b string) bool
+	OnChange   func()
+	BeforeLock func(ctx context.Context, id string) error
 
 	mu   sync.Mutex
 	file string
@@ -786,6 +787,11 @@ func (m *Manager) lock(ctx context.Context, id string, force bool) error {
 	}
 	if !vv.Mounted {
 		return nil
+	}
+	if m.BeforeLock != nil {
+		if err := m.BeforeLock(ctx, id); err != nil {
+			return err
+		}
 	}
 	target := vv.MountPoint
 

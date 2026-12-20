@@ -1,0 +1,166 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"espcrypt/internal/vmachine"
+)
+
+const vmUsage = `usage: espcrypt vm <command>
+
+  vm list                          your virtual machines
+  vm distros                       Linux systems that can be installed
+  vm check                         QEMU, accelerator and GPU passthrough support
+  vm install-qemu                  install QEMU
+  vm new <name> [options]          make a machine on its own encrypted drive
+      --distro ubuntu|debian|fedora|mint|arch|opensuse|kali|alpine
+      --iso <file.iso>             install from your own ISO instead
+      --auto --user <u> --password <p> [--desktop]
+                                   fully automatic Ubuntu or Debian
+      --os linux|windows|other     (default linux)
+      --disk 40GB --memory 4GB --cpus 4
+      --network nat|bridged|hostonly|none  [--bridge br0]
+      --gpu std|virtio|virtio-gl|passthrough|none  [--pci 0000:01:00.0,0000:01:00.1]
+      --arch x86_64|aarch64
+      --storage any|local          other computers too (exFAT) or only this one (APFS, Ext4, NTFS)
+      --cipher fast|max            AES (hardware fast, default) or AES-Twofish-Serpent
+      --win11                      Windows 11: skip the TPM, Secure Boot, RAM and CPU checks
+  vm start <name>                  unlock its drive and start it
+  vm stop <name> [--force]         shut it down
+  vm delete <name>                 delete the machine and its encrypted drive`
+
+func vmCmd(a []string, bs []*board) error {
+	cmd, rest := sub(a, "list distros check install-qemu new start stop delete")
+	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher", "auto desktop force win11")
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	switch cmd {
+	case "":
+		fmt.Println(vmUsage)
+		return nil
+	case "distros":
+		for _, d := range vmachine.Distros {
+			auto := ""
+			if d.Auto {
+				auto = " (automatic install)"
+			}
+			fmt.Printf("%-9s %-24s %s%s\n", d.ID, d.Name, strings.Join(d.Arches, ", "), auto)
+		}
+		return nil
+	case "check":
+		in := vmachine.Detect()
+		fmt.Println("QEMU installed:", in.Installed)
+		fmt.Println("Architectures: ", strings.Join(in.Arches, ", "))
+		fmt.Println("Accelerator:   ", in.Accel)
+		fmt.Println("GPU passthrough:", in.CanPCI)
+		for _, d := range vmachine.ListPCI() {
+			fmt.Printf("  %s  %-5s  %s  (driver %s)\n", d.Address, d.Class, d.Name, d.Driver)
+		}
+		if !in.Installed {
+			fmt.Println("Install with:", in.Install)
+		}
+		return nil
+	case "install-qemu":
+		line := strings.Fields(vmachine.Detect().Install)
+		if len(line) == 0 || line[0] == "install" {
+			return errors.New("install QEMU with your package manager")
+		}
+		c := exec.Command(line[0], line[1:]...)
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+		return c.Run()
+	}
+	m := manager(bs)
+	vmm := vmachine.NewManager(m)
+	m.BeforeLock = vmm.StopForVault
+	vmm.Progress = func(stage string, done, total int64) { report(stage, int(done>>10), int(total>>10)) }
+	switch cmd {
+	case "list":
+		list := vmm.List()
+		if len(list) == 0 {
+			fmt.Println("No virtual machines yet (espcrypt vm new <name> --distro ubuntu)")
+		}
+		for _, v := range list {
+			state := "stopped"
+			if v.Running {
+				state = "running"
+			}
+			fmt.Printf("%-20s %-8s %-8s %2d CPU  %5d MB  %4d GB  net %s  gpu %s\n", v.Name, v.OS, state, v.CPUs, v.MemoryMB, v.DiskGB, v.Network, v.GPU)
+		}
+		return nil
+	case "new":
+		return vmNew(ctx, vmm, f, bs)
+	}
+	name := strings.Join(f.args, " ")
+	if name == "" {
+		return errors.New("usage: espcrypt vm " + cmd + " <name>")
+	}
+	switch cmd {
+	case "start":
+		if _, err := unlockedBoard(bs, ""); err != nil {
+			return err
+		}
+		if err := vmm.Start(ctx, name); err != nil {
+			return err
+		}
+		fmt.Println(name, "is running; close its window or press Ctrl+C to stop")
+		vmm.Wait(name)
+	case "stop":
+		return vmm.Stop(name, f.has("force"))
+	case "delete":
+		if _, err := unlockedBoard(bs, ""); err != nil {
+			return err
+		}
+		if err := vmm.Delete(ctx, name); err != nil {
+			return err
+		}
+		fmt.Println(name, "deleted")
+	}
+	return nil
+}
+
+func vmNew(ctx context.Context, vmm *vmachine.Manager, f *flagSet, bs []*board) error {
+	name := strings.Join(f.args, " ")
+	if name == "" {
+		return errors.New("usage: espcrypt vm new <name> --distro ubuntu [--disk 40GB --memory 4GB --cpus 4]")
+	}
+	if _, err := unlockedBoard(bs, ""); err != nil {
+		return err
+	}
+	gb := func(key, def string) (int, error) {
+		mb, err := parseSize(f.get(key, def))
+		return mb / 1024, err
+	}
+	disk, err := gb("disk", "40GB")
+	if err != nil {
+		return err
+	}
+	mem, err := parseSize(f.get("memory", "4GB"))
+	if err != nil {
+		return err
+	}
+	cpus, err := f.number("cpus", 2)
+	if err != nil {
+		return err
+	}
+	var pci []string
+	if p := f.val["pci"]; p != "" {
+		pci = strings.Split(p, ",")
+	}
+	vm, err := vmm.Create(ctx, vmachine.Request{
+		Name: name, OS: f.get("os", "linux"), Distro: f.val["distro"], ISO: f.val["iso"], Auto: f.has("auto"), User: f.val["user"], Password: f.val["password"],
+		Desktop: f.has("desktop"), DiskGB: disk, MemoryMB: mem, CPUs: cpus, Network: f.get("network", "nat"), Bridge: f.val["bridge"],
+		GPU: f.get("gpu", "std"), PCI: pci, Arch: f.val["arch"], Storage: f.get("storage", "any"), Cipher: f.get("cipher", "fast"), Win11: f.has("win11"), Bypass: f.has("win11"),
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s is ready on its own encrypted drive; start it with: espcrypt vm start %q\n", vm.Name, vm.Name)
+	return nil
+}
