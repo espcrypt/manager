@@ -11,7 +11,7 @@
   let creating = $state(false)
   let busy = $state('')
   let editing = $state(null)
-  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'std', pci: [], arch: '' })
+  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'std', pci: [], arch: '' })
   let form = $state(blank())
 
   async function load() { ov = await Go.VMOverview().catch(() => null); if (ov && !form.arch) form.arch = ov.qemu.hostArch }
@@ -25,7 +25,14 @@
   let distro = $derived(ov?.distros.find((d) => d.id === form.distro))
   let autoOK = $derived(form.os === 'linux' && !!distro?.auto && !form.iso)
   let archs = $derived(ov?.qemu.arches ?? [])
-  let maxDisk = $derived(ov?.freeGb >= 0 ? Math.max(8, Math.min(512, Math.floor((ov.freeGb - 2) / 1.07 / 4) * 4)) : 512)
+  let freeHere = $state(null)
+  let free = $derived(freeHere ?? ov?.freeGb ?? -1)
+  let maxDisk = $derived(free >= 0 ? Math.max(8, Math.min(4096, Math.floor((free - 2) / 1.07 / 4) * 4)) : 512)
+  async function pickFolder() {
+    const f = await run(() => Go.ChooseDriveFolder())
+    if (typeof f === 'string') { form.folder = f; freeHere = await Go.FreeSpaceGB(f) }
+  }
+  function defaultFolder() { form.folder = ''; freeHere = null }
   $effect(() => { if (form.diskGb > maxDisk) form.diskGb = maxDisk })
   let maxMem = $derived(Math.max(4, Math.min(64, 64)))
   let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
@@ -186,7 +193,10 @@
             <select class="input" bind:value={form.cipher}><option value="fast">AES-256 · fast (recommended)</option><option value="max">AES + Twofish + Serpent · strongest, slower</option></select>
           </label>
         </div>
-        <p class="hint">{ov.freeGb >= 0 ? `${ov.freeGb} GB free on this computer: the drive takes its full size right away.` : ''}</p>
+        <div class="field"><span>Store the drive on</span>
+          <div class="flex items-center gap-2"><button type="button" class="btn" onclick={pickFolder}><Icon name="folder" /> {form.folder ? 'Change…' : 'Another disk or folder…'}</button><span class="hint min-w-0 flex-1 truncate">{form.folder || 'This computer (default)'}</span>{#if form.folder}<button type="button" class="btn btn-icon" onclick={defaultFolder} aria-label="Default"><Icon name="x" /></button>{/if}</div>
+        </div>
+        <p class="hint">{free >= 0 ? `${free} GB free there: the drive takes its full size right away, so ${maxDisk} GB is the most you can choose.` : ''}</p>
         <p class="hint">{form.storage === 'local' ? `The drive uses ${fsLocal}: faster and with full file permissions, but only this kind of computer can open it.` : 'exFAT opens on Mac, Windows and Linux, so you can take the machine along.'} {form.cipher === 'fast' ? 'AES-256 in XTS mode runs on special hardware in your processor, so the machine does not slow down.' : 'Three ciphers in a row: more protection against a future break, but noticeably slower disk access.'}</p>
         <p class="hint">The drive is a VeraCrypt vault with a keyfile on your espvault, so the machine only starts while your espvault is unlocked. Speed: {ov.qemu.accel === 'tcg' ? 'no hardware acceleration found, it will be slow' : ov.qemu.accel.toUpperCase() + ' hardware acceleration'}.</p>
         <div class="grid grid-cols-2 gap-1.5">

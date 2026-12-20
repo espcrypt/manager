@@ -61,6 +61,7 @@ type Request struct {
 	Bypass   bool     `json:"bypass"`
 	Storage  string   `json:"storage"`
 	Cipher   string   `json:"cipher"`
+	Folder   string   `json:"folder"`
 }
 
 type Store struct {

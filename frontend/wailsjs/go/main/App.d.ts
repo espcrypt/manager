@@ -41,6 +41,8 @@ export function CheckProgram():Promise<main.SignedFile>;
 
 export function ChooseBackupFolder():Promise<string>;
 
+export function ChooseDriveFolder():Promise<string>;
+
 export function ChooseISO():Promise<string>;
 
 export function ClearLogs():Promise<void>;
@@ -124,6 +126,8 @@ export function ForceLockVault(arg1:string):Promise<void>;
 export function ForgetPickedRSAKey():Promise<void>;
 
 export function ForgetVault(arg1:string):Promise<void>;
+
+export function FreeSpaceGB(arg1:string):Promise<number>;
 
 export function GenerateKey(arg1:string,arg2:string,arg3:number):Promise<main.RSAKeyView>;
 

@@ -58,6 +58,10 @@ export function ChooseBackupFolder() {
   return window['go']['main']['App']['ChooseBackupFolder']();
 }
 
+export function ChooseDriveFolder() {
+  return window['go']['main']['App']['ChooseDriveFolder']();
+}
+
 export function ChooseISO() {
   return window['go']['main']['App']['ChooseISO']();
 }
@@ -224,6 +228,10 @@ export function ForgetPickedRSAKey() {
 
 export function ForgetVault(arg1) {
   return window['go']['main']['App']['ForgetVault'](arg1);
+}
+
+export function FreeSpaceGB(arg1) {
+  return window['go']['main']['App']['FreeSpaceGB'](arg1);
 }
 
 export function GenerateKey(arg1, arg2, arg3) {

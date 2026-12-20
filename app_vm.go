@@ -43,7 +43,7 @@ func (a *App) machines() *vmachine.Manager {
 }
 
 func (a *App) VMOverview() VMOverview {
-	return VMOverview{Qemu: vmachine.Detect(), Machines: a.machines().List(), Distros: vmachine.Distros, PCI: vmachine.ListPCI(), HostOS: goruntime.GOOS, CPUs: goruntime.NumCPU(), FreeGB: vmachine.FreeGB()}
+	return VMOverview{Qemu: vmachine.Detect(), Machines: a.machines().List(), Distros: vmachine.Distros, PCI: vmachine.ListPCI(), HostOS: goruntime.GOOS, CPUs: goruntime.NumCPU(), FreeGB: vmachine.FreeGB("")}
 }
 
 func (a *App) CreateMachine(r vmachine.Request) (vmachine.VM, error) {
@@ -127,3 +127,13 @@ func (a *App) VMKeyfiles() []VMKeyfile {
 	}
 	return out
 }
+
+func (a *App) ChooseDriveFolder() (string, error) {
+	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Where should the machine's drive be stored?", CanCreateDirectories: true})
+	if err != nil || path == "" {
+		return "", errors.New("cancelled")
+	}
+	return path, nil
+}
+
+func (a *App) FreeSpaceGB(folder string) int { return vmachine.FreeGB(folder) }

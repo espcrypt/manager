@@ -2366,6 +2366,7 @@ export namespace vmachine {
 	    bypass: boolean;
 	    storage: string;
 	    cipher: string;
+	    folder: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Request(source);
@@ -2393,6 +2394,7 @@ export namespace vmachine {
 	        this.bypass = source["bypass"];
 	        this.storage = source["storage"];
 	        this.cipher = source["cipher"];
+	        this.folder = source["folder"];
 	    }
 	}
 	export class Status {

@@ -36,8 +36,11 @@ func DriveFilesystems(storage string) []string {
 	return []string{"Ext4", "exFAT"}
 }
 
-func FreeGB() int {
-	dir := filepath.Dir(vault.DefaultPath("x"))
+func FreeGB(folder string) int {
+	dir := folder
+	if dir == "" {
+		dir = filepath.Dir(vault.DefaultPath("x"))
+	}
 	_ = os.MkdirAll(dir, 0o700)
 	if b := freeBytes(dir); b >= 0 {
 		return int(b >> 30)
