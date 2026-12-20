@@ -1605,6 +1605,20 @@ export namespace main {
 	        this.asset = source["asset"];
 	    }
 	}
+	export class VMKeyfile {
+	    fid: string;
+	    machine: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VMKeyfile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.fid = source["fid"];
+	        this.machine = source["machine"];
+	    }
+	}
 	export class VMOverview {
 	    qemu: vmachine.Info;
 	    machines: vmachine.Status[];

@@ -105,3 +105,25 @@ func lastLines(s string, n int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+type VMKeyfile struct {
+	FID     string `json:"fid"`
+	Machine string `json:"machine"`
+}
+
+func (a *App) VMKeyfiles() []VMKeyfile {
+	hidden := map[string]string{}
+	for _, m := range a.machines().Store.All() {
+		hidden[m.VaultID] = m.Name
+	}
+	var out []VMKeyfile
+	if len(hidden) == 0 {
+		return out
+	}
+	for _, v := range a.vm.List() {
+		if name, ok := hidden[v.ID]; ok && v.KeyfileFID != "" {
+			out = append(out, VMKeyfile{FID: v.KeyfileFID, Machine: name})
+		}
+	}
+	return out
+}

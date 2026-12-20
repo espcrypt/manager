@@ -377,6 +377,8 @@ export function VCInfo():Promise<veracrypt.Info>;
 
 export function VCInstall():Promise<void>;
 
+export function VMKeyfiles():Promise<Array<main.VMKeyfile>>;
+
 export function VMOverview():Promise<main.VMOverview>;
 
 export function VerifyCertificateFile():Promise<certs.Check>;

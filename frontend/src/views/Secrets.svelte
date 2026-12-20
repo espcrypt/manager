@@ -39,6 +39,7 @@
   const keys = resource('keys', () => Go.ListStaticKeys(), { stamp: contentStamp, ready: () => unlocked && wants('keys') })
   const ssh = resource('ssh', () => Go.ListSSHKeys(), { stamp: () => phase + contentStamp(), ready: () => reachable && actions.canSSH() && wants('ssh') })
   const rsa = resource('rsa', () => Go.ListRSAKeys(), { stamp: contentStamp, ready: () => unlocked && !!app.status.rsaKeys && wants('rsa') })
+  const vmKeys = resource('vmkeys', () => Go.VMKeyfiles(), { stamp: contentStamp, ready: () => unlocked && wants('keyfiles') })
   const files = resource('keyfiles', () => Go.ListDataObjects(), { stamp: contentStamp, ready: () => unlocked && wants('keyfiles') })
   const passkeys = resource('passkeys', async () => {
     const devices = (await Go.ListPasskeyDevices()) ?? []
@@ -283,9 +284,12 @@
     }
   }
   function fileRow(o) {
+    const vmOwner = (vmKeys.data ?? []).find((k) => k.fid === o.fid)
     const usedBy = (vaults.data ?? []).filter((v) => v.keyfileFid === o.fid).map((v) => v.name)
+    if (vmOwner) usedBy.push(`virtual machine ${vmOwner.machine}`)
     return {
-      id: 'f' + o.fid, icon: 'file', title: o.label, sub: withUsage(`${o.size} bytes${usedBy.length ? ` · opens ${usedBy.join(', ')}` : ''}`, o.usage), press: null,
+      button: vmOwner ? { label: 'Go to VMs', run: () => go('machines') } : undefined,
+      id: 'f' + o.fid, icon: 'file', title: o.label, sub: withUsage(`${o.size} bytes${vmOwner ? ` · used by virtual machine ${vmOwner.machine}` : usedBy.length ? ` · opens ${usedBy.join(', ')}` : ''}`, o.usage), press: null,
       menu: [{ icon: 'edit', label: 'Rename', run: () => actions.renameObject(o, 'Rename keyfile') }, { icon: 'download', label: 'Export', run: () => actions.exportKeyfile(o) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeKeyfile(o, usedBy) }],
     }
   }

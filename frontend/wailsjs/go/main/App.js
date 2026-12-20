@@ -730,6 +730,10 @@ export function VCInstall() {
   return window['go']['main']['App']['VCInstall']();
 }
 
+export function VMKeyfiles() {
+  return window['go']['main']['App']['VMKeyfiles']();
+}
+
 export function VMOverview() {
   return window['go']['main']['App']['VMOverview']();
 }
