@@ -335,9 +335,9 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 		args = append(args, "-netdev", "user,id=n0"+fwd, "-device", nic+",netdev=n0")
 	}
 
-	display := "gtk"
+	display := "gtk,zoom-to-fit=on"
 	if runtime.GOOS == "darwin" {
-		display = "cocoa"
+		display = "cocoa,zoom-to-fit=on"
 	}
 	switch vm.GPU {
 	case "passthrough":
