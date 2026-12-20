@@ -29,6 +29,7 @@ type Vaults interface {
 	Get(id string) (vault.View, error)
 	Forget(id string) error
 	Rename(id, name string) error
+	Destroy(ctx context.Context, id string) error
 }
 
 type Manager struct {
@@ -38,15 +39,20 @@ type Manager struct {
 	Log      func(level, format string, args ...any)
 	OnChange func()
 
-	mu      sync.Mutex
-	running map[string]*proc
+	mu         sync.Mutex
+	running    map[string]*proc
+	restarting map[string]bool
 }
 
 type proc struct {
-	cmd  *exec.Cmd
-	qmp  int
-	seed *http.Server
-	done chan struct{}
+	once   sync.Once
+	setup  bool
+	serial string
+	since  time.Time
+	cmd    *exec.Cmd
+	qmp    int
+	seed   *http.Server
+	done   chan struct{}
 }
 
 type Status struct {
@@ -55,10 +61,12 @@ type Status struct {
 	Unlocked  bool   `json:"unlocked"`
 	DiskPath  string `json:"diskPath"`
 	VaultName string `json:"vaultName"`
+	Setup     bool   `json:"setup"`
+	SetupText string `json:"setupText"`
 }
 
 func NewManager(v Vaults) *Manager {
-	return &Manager{Store: NewStore(), Vaults: v, running: map[string]*proc{}}
+	return &Manager{Store: NewStore(), Vaults: v, running: map[string]*proc{}, restarting: map[string]bool{}}
 }
 
 func (m *Manager) progress(stage string, done, total int64) {
@@ -98,7 +106,11 @@ func (m *Manager) List() []Status {
 	defer m.mu.Unlock()
 	for _, vm := range list {
 		st := Status{VM: vm}
-		_, st.Running = m.running[vm.ID]
+		p, ok := m.running[vm.ID]
+		st.Running = ok
+		if ok && p.setup {
+			st.Setup, st.SetupText = true, setupText(p)
+		}
 		if v, err := m.Vaults.Get(vm.VaultID); err == nil {
 			st.Unlocked, st.VaultName = v.Mounted, v.Name
 			if v.Mounted {
@@ -394,36 +406,45 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		return err
 	}
 	firstBoot := vm.Auto && !vm.Seeded
-	var seed *http.Server
+	p := &proc{done: make(chan struct{}), qmp: qmp, since: time.Now()}
+	launchVM := vm
+	serial := ""
 	seedPort := 0
 	if firstBoot {
 		if seedPort, err = freePort(); err != nil {
 			return err
 		}
-		seed = m.seedServer(vm, seedPort)
-		if seed == nil {
+		p.seed = m.seedServer(vm, seedPort, func() { p.once.Do(func() { go m.finishSetup(vm.ID, p) }) })
+		if p.seed == nil {
 			return errors.New("could not prepare the automatic install")
 		}
+		if vm.GPU != "passthrough" {
+			p.setup = true
+			launchVM.GPU = "none"
+			serial = filepath.Join(CacheDir(), "serial-"+vm.ID+".log")
+			_ = os.Remove(serial)
+			p.serial = serial
+		}
 	}
-	launch, err := BuildLaunch(vm, paths, qmp, seedPort, firstBoot)
+	launch, err := BuildLaunch(launchVM, paths, qmp, seedPort, firstBoot, serial)
 	if err != nil {
-		if seed != nil {
-			_ = seed.Close()
+		if p.seed != nil {
+			_ = p.seed.Close()
 		}
 		return err
 	}
 	cmd := exec.Command(launch.Binary, launch.Args...)
 	if err := cmd.Start(); err != nil {
-		if seed != nil {
-			_ = seed.Close()
+		if p.seed != nil {
+			_ = p.seed.Close()
 		}
 		return err
 	}
-	p := &proc{cmd: cmd, qmp: qmp, seed: seed, done: make(chan struct{})}
+	p.cmd = cmd
 	m.mu.Lock()
 	m.running[vm.ID] = p
 	m.mu.Unlock()
-	if firstBoot || paths.Unattend != "" {
+	if paths.Unattend != "" {
 		vm.Seeded = true
 		_ = m.Store.Save(vm)
 	}
@@ -437,8 +458,9 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		}
 		m.mu.Lock()
 		delete(m.running, vm.ID)
+		restarting := m.restarting[vm.ID]
 		m.mu.Unlock()
-		if vm.LockAfter {
+		if vm.LockAfter && !restarting {
 			if err := m.Vaults.Lock(context.Background(), vm.VaultID); err != nil {
 				m.logf("warn", "[VM] The drive of %s stays unlocked: %v", vm.Name, err)
 			}
@@ -449,15 +471,89 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	return nil
 }
 
-func (m *Manager) seedServer(vm VM, port int) *http.Server {
+func (m *Manager) finishSetup(id string, p *proc) {
+	vm, err := m.Store.Get(id)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	m.restarting[id] = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.restarting, id)
+		m.mu.Unlock()
+	}()
+	vm.Seeded = true
+	_ = m.Store.Save(vm)
+	m.logf("info", "[VM] %s is set up; opening its window", vm.Name)
+	_ = qmpCommand(p.qmp, "system_powerdown")
+	select {
+	case <-p.done:
+	case <-time.After(90 * time.Second):
+		_ = qmpCommand(p.qmp, "quit")
+		select {
+		case <-p.done:
+		case <-time.After(5 * time.Second):
+			_ = p.cmd.Process.Kill()
+			<-p.done
+		}
+	}
+	for i := 0; i < 30; i++ {
+		m.mu.Lock()
+		_, still := m.running[id]
+		m.mu.Unlock()
+		if !still {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := m.Start(context.Background(), id); err != nil {
+		m.logf("warn", "[VM] %s is ready but did not open: %v", vm.Name, err)
+	}
+}
+
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\r`)
+
+func setupText(p *proc) string {
+	mins := int(time.Since(p.since).Minutes())
+	line := ""
+	if p.serial != "" {
+		if f, err := os.Open(p.serial); err == nil {
+			if st, err := f.Stat(); err == nil {
+				off := max(st.Size()-4096, 0)
+				buf := make([]byte, st.Size()-off)
+				n, _ := f.ReadAt(buf, off)
+				lines := strings.Split(ansi.ReplaceAllString(string(buf[:n]), ""), "\n")
+				for i := len(lines) - 1; i >= 0 && line == ""; i-- {
+					if t := strings.TrimSpace(lines[i]); len(t) > 6 {
+						line = t
+					}
+				}
+			}
+			f.Close()
+		}
+	}
+	if len(line) > 90 {
+		line = line[:90]
+	}
+	text := fmt.Sprintf("Setting up · %d min", mins)
+	if line != "" {
+		text += " · " + line
+	}
+	return text
+}
+
+func (m *Manager) seedServer(vm VM, port int, onDone func()) *http.Server {
 	ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", port))
 	if err != nil {
 		return nil
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/user-data", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, UserData(vm)) })
+	mux.HandleFunc("/user-data", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, UserData(vm, port)) })
+	mux.HandleFunc("/done", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200); onDone() })
 	mux.HandleFunc("/meta-data", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "instance-id: "+vm.ID+"\nlocal-hostname: "+hostname(vm.Name)+"\n")
+		_, _ = io.WriteString(w, "instance-id: "+vm.ID+"-"+fmt.Sprint(time.Now().Unix())+"\nlocal-hostname: "+hostname(vm.Name)+"\n")
 	})
 	mux.HandleFunc("/vendor-data", func(w http.ResponseWriter, _ *http.Request) {})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -481,7 +577,7 @@ func yamlQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-func UserData(vm VM) string {
+func UserData(vm VM, port int) string {
 	var b strings.Builder
 	b.WriteString("#cloud-config\n")
 	b.WriteString("hostname: " + hostname(vm.Name) + "\n")
@@ -494,10 +590,11 @@ func UserData(vm VM) string {
 		if vm.Distro == "debian" {
 			pkg = "task-gnome-desktop"
 		}
-		b.WriteString("  - echo 'espvault: installing the desktop, about 10 minutes. This screen restarts by itself.' | tee /dev/tty1 /dev/console || true\n")
+		b.WriteString("  - echo 'espvault: installing the desktop, about 10 minutes. This screen restarts by itself.'\n")
 		b.WriteString("  - DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " > /var/log/espvault-desktop.log 2>&1 || (sleep 20; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " >> /var/log/espvault-desktop.log 2>&1)\n")
-		b.WriteString("  - systemctl enable " + dm + " || true\n  - systemctl set-default graphical.target\n  - reboot\n")
+		b.WriteString("  - systemctl enable " + dm + " || true\n  - systemctl set-default graphical.target\n")
 	}
+	b.WriteString(fmt.Sprintf("phone_home:\n  url: http://10.0.2.2:%d/done\n  post: [instance_id]\n  tries: 10\n", port))
 	return b.String()
 }
 
@@ -549,7 +646,7 @@ func (m *Manager) Stop(id string, force bool) error {
 	return qmpCommand(p.qmp, "system_powerdown")
 }
 
-func (m *Manager) Delete(ctx context.Context, id string) error {
+func (m *Manager) Delete(ctx context.Context, id string, removeDrive bool) error {
 	vm, err := m.Store.Get(id)
 	if err != nil {
 		return err
@@ -560,18 +657,14 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	if running {
 		return errors.New("stop the machine first")
 	}
-	var path string
-	if v, err := m.Vaults.Get(vm.VaultID); err == nil {
-		path = v.Path
-		if v.Mounted {
-			if err := m.Vaults.Lock(ctx, vm.VaultID); err != nil {
-				return err
-			}
+	if removeDrive {
+		if err := m.Vaults.Destroy(ctx, vm.VaultID); err != nil {
+			return err
 		}
-	}
-	_ = m.Vaults.Forget(vm.VaultID)
-	if path != "" {
-		_ = os.Remove(path)
+	} else if v, err := m.Vaults.Get(vm.VaultID); err == nil && v.Mounted {
+		if err := m.Vaults.Lock(ctx, vm.VaultID); err != nil {
+			return err
+		}
 	}
 	if err := m.Store.Remove(vm.ID); err != nil {
 		return err

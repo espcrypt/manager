@@ -32,11 +32,11 @@ const vmUsage = `usage: espcrypt vm <command>
       --win11                      Windows 11: skip the TPM, Secure Boot, RAM and CPU checks
   vm start <name>                  unlock its drive and start it
   vm stop <name> [--force]         shut it down
-  vm delete <name>                 delete the machine and its encrypted drive`
+  vm delete <name> [--keep-drive]  delete the machine, its encrypted drive and the keyfile on your espvault`
 
 func vmCmd(a []string, bs []*board) error {
 	cmd, rest := sub(a, "list distros check install-qemu new start stop delete")
-	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher", "auto desktop force win11")
+	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher", "auto desktop force win11 keep-drive")
 	if err != nil {
 		return err
 	}
@@ -117,7 +117,7 @@ func vmCmd(a []string, bs []*board) error {
 		if _, err := unlockedBoard(bs, ""); err != nil {
 			return err
 		}
-		if err := vmm.Delete(ctx, name); err != nil {
+		if err := vmm.Delete(ctx, name, !f.has("keep-drive")); err != nil {
 			return err
 		}
 		fmt.Println(name, "deleted")

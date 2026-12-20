@@ -29,7 +29,7 @@ func TestLaunchAndQuit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars}, port, 0, false)
+	l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars}, port, 0, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -61,11 +61,12 @@
     await run(() => Go.StopMachine(m.id, force), force ? 'Stopped' : 'Shutting down')
     load()
   }
-  async function remove(m) {
-    if (!(await ask({ title: `Delete ${m.name}?`, danger: true, confirmText: 'Delete', board: 'confirm', message: 'The machine, its disk and its encrypted drive are deleted for good, and its keyfile can no longer be used.' }))) return
+  let removing = $state(null)
+  async function remove(m, removeDrive) {
     busy = m.id
-    await run(() => Go.DeleteMachine(m.id), 'Deleted')
+    const ok = await run(() => Go.DeleteMachine(m.id, removeDrive), removeDrive ? 'Deleted, with its drive and keyfile' : 'Deleted; the drive stays as a vault')
     busy = ''
+    if (ok) removing = null
     load()
   }
   async function saveEdit() {
@@ -204,18 +205,28 @@
         <div class="flex items-center gap-3">
           <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {m.running ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}"><Icon name="chip" /></span>
           <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.running ? 'running' : m.unlocked ? 'drive open' : 'locked'}</p></div>
-          {#if m.running}
+          {#if m.setup}
+            <Spinner class="h-4 w-4" />
+          {:else if m.running}
             <button type="button" class="btn" onclick={() => stop(m, false)}>Shut down</button>
             <span class="hint">Shut down to edit</span>
             <button type="button" class="btn btn-icon" title="Force stop" onclick={() => stop(m, true)}><Icon name="power" /></button>
           {:else}
             <button type="button" class="btn btn-primary" disabled={!!busy || !ready} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
             <button type="button" class="btn" onclick={() => (editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])] })}><Icon name="edit" /> Edit</button>
-            <button type="button" class="btn btn-icon" title="Delete" disabled={!!busy} onclick={() => remove(m)}><Icon name="trash" /></button>
+            <button type="button" class="btn btn-icon" title="Delete" disabled={!!busy} onclick={() => (removing = removing === m.id ? null : m.id)}><Icon name="trash" /></button>
           {/if}
         </div>
-        {#if m.running && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
+        {#if m.setup}<div class="rounded-lg bg-raised px-3 py-2 text-sm"><p class="font-medium">Setting up {m.distro || 'the system'}{m.desktop ? ' with its desktop' : ''}…</p><p class="hint truncate">{m.setupText}</p><p class="hint">The window opens by itself when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p></div>{/if}
+        {#if m.running && !m.setup && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; the window shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
+        {#if removing === m.id}
+          <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
+            <p><b>Delete {m.name}?</b></p>
+            <p class="text-mute">Also delete its encrypted drive and the keyfile on your espvault? Then everything inside is gone for good. Keep the drive and it stays in Vaults, so you can still open its files.</p>
+            <div class="grid grid-cols-3 gap-1.5"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn" disabled={!!busy} onclick={() => remove(m, false)}>Keep the drive</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Delete everything</button></div>
+          </div>
+        {/if}
         {#if editing?.id === m.id}
           <div class="space-y-2 border-t border-line pt-2">
             <label class="field"><span>Name</span><input class="input" bind:value={editing.name} /></label>

@@ -54,7 +54,9 @@ func (a *App) StartMachine(id string) error { return a.machines().Start(a.ctxOrB
 
 func (a *App) StopMachine(id string, force bool) error { return a.machines().Stop(id, force) }
 
-func (a *App) DeleteMachine(id string) error { return a.machines().Delete(a.ctxOrBg(), id) }
+func (a *App) DeleteMachine(id string, removeDrive bool) error {
+	return a.machines().Delete(a.ctxOrBg(), id, removeDrive)
+}
 
 func (a *App) UpdateMachine(vm vmachine.VM) error { return a.machines().Update(vm) }
 

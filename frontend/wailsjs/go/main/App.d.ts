@@ -79,7 +79,7 @@ export function DeleteAccount(arg1:number):Promise<void>;
 
 export function DeleteDataObject(arg1:number):Promise<void>;
 
-export function DeleteMachine(arg1:string):Promise<void>;
+export function DeleteMachine(arg1:string,arg2:boolean):Promise<void>;
 
 export function DeletePasskey(arg1:string,arg2:string):Promise<void>;
 

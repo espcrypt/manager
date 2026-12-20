@@ -1029,3 +1029,29 @@ func freeMountDir(name string) string {
 	}
 	return ""
 }
+
+func (m *Manager) Destroy(ctx context.Context, id string) error {
+	v, err := m.Find(id)
+	if err != nil {
+		return err
+	}
+	d, err := m.keyDevice(v)
+	if err != nil {
+		return err
+	}
+	if view, gerr := m.Get(id); gerr == nil && view.Mounted {
+		if err := m.lock(ctx, id, false); err != nil {
+			return err
+		}
+	}
+	if kid, kerr := m.keyfileIDOn(d, v); kerr == nil {
+		if err := d.DeleteDataObject(byte(kid)); err != nil {
+			return fmt.Errorf("removing the keyfile from your espvault failed: %w", err)
+		}
+	}
+	if err := os.Remove(v.Path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	m.log("info", "[Vault] %q and its keyfile were deleted", v.Name)
+	return m.Forget(id)
+}

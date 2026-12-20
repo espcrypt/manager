@@ -134,8 +134,8 @@ export function DeleteDataObject(arg1) {
   return window['go']['main']['App']['DeleteDataObject'](arg1);
 }
 
-export function DeleteMachine(arg1) {
-  return window['go']['main']['App']['DeleteMachine'](arg1);
+export function DeleteMachine(arg1, arg2) {
+  return window['go']['main']['App']['DeleteMachine'](arg1, arg2);
 }
 
 export function DeletePasskey(arg1, arg2) {

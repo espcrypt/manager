@@ -2412,6 +2412,8 @@ export namespace vmachine {
 	    unlocked: boolean;
 	    diskPath: string;
 	    vaultName: string;
+	    setup: boolean;
+	    setupText: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Status(source);
@@ -2449,6 +2451,8 @@ export namespace vmachine {
 	        this.unlocked = source["unlocked"];
 	        this.diskPath = source["diskPath"];
 	        this.vaultName = source["vaultName"];
+	        this.setup = source["setup"];
+	        this.setupText = source["setupText"];
 	    }
 	}
 	export class VM {

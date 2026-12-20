@@ -223,7 +223,7 @@ type Launch struct {
 
 func isWindows(vm VM) bool { return vm.OS == "windows" }
 
-func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool) (Launch, error) {
+func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial string) (Launch, error) {
 	bin := Locate("qemu-system-" + vm.Arch)
 	if bin == "" {
 		return Launch{}, fmt.Errorf("qemu-system-%s is not installed", vm.Arch)
@@ -376,6 +376,9 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool) (Launch,
 
 	if runtime.GOOS != "windows" {
 		args = append(args, "-device", "virtio-balloon-pci")
+	}
+	if serial != "" {
+		args = append(args, "-serial", "file:"+serial)
 	}
 	args = append(args, "-qmp", fmt.Sprintf("tcp:127.0.0.1:%d,server=on,wait=off", qmpPort))
 	l := Launch{Binary: bin, QMP: qmpPort}
