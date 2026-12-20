@@ -17,6 +17,7 @@ func (s stubVaults) Create(context.Context, vault.CreateRequest) (vault.View, er
 	return vault.View{}, nil
 }
 func (s stubVaults) Unlock(context.Context, string, string) (vault.View, error) { return s.view(), nil }
+func (s stubVaults) List() []vault.View                                         { return nil }
 func (s stubVaults) Lock(context.Context, string) error                         { return nil }
 func (s stubVaults) Get(string) (vault.View, error)                             { return s.view(), nil }
 func (s stubVaults) Forget(string) error                                        { return nil }

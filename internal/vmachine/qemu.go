@@ -212,7 +212,10 @@ type Paths struct {
 	Disk     string
 	Vars     string
 	ISO      string
+	Shares   []Share
 }
+
+type Share struct{ Tag, Path string }
 
 type Launch struct {
 	Binary string
@@ -382,6 +385,12 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 		}
 	}
 
+	if vm.OS == "linux" && runtime.GOOS != "windows" {
+		for i, sh := range p.Shares {
+			id := fmt.Sprintf("vaultfs%d", i)
+			args = append(args, "-fsdev", "local,id="+id+",path="+sh.Path+",security_model=none", "-device", "virtio-9p-pci,fsdev="+id+",mount_tag="+sh.Tag)
+		}
+	}
 	if runtime.GOOS != "windows" {
 		args = append(args, "-device", "virtio-balloon-pci")
 	}

@@ -27,6 +27,7 @@ type Vaults interface {
 	Unlock(ctx context.Context, id, password string) (vault.View, error)
 	Lock(ctx context.Context, id string) error
 	Get(id string) (vault.View, error)
+	List() []vault.View
 	Forget(id string) error
 	Rename(id, name string) error
 	Destroy(ctx context.Context, id string) error
@@ -428,6 +429,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 			p.serial = serial
 		}
 	}
+	paths.Shares = m.shares()
 	launch, err := BuildLaunch(launchVM, paths, qmp, seedPort, firstBoot, serial)
 	if err != nil {
 		if p.seed != nil {
@@ -592,6 +594,24 @@ func UserData(vm VM, port int) string {
 	b.WriteString("package_update: true\npackages:\n  - qemu-guest-agent\n")
 	b.WriteString("runcmd:\n")
 	cmd("systemctl enable --now qemu-guest-agent || true")
+	if vm.OS == "linux" {
+		for i, line := range strings.Split(shareScript, "\n") {
+			op := ">>"
+			if i == 0 {
+				op = ">"
+			}
+			cmd("echo " + shellQuote(line) + " " + op + " /usr/local/bin/espvault-shares")
+		}
+		cmd("chmod +x /usr/local/bin/espvault-shares")
+		for i, line := range strings.Split(shareUnit, "\n") {
+			op := ">>"
+			if i == 0 {
+				op = ">"
+			}
+			cmd("echo " + shellQuote(line) + " " + op + " /etc/systemd/system/espvault-shares.service")
+		}
+		cmd("systemctl daemon-reload && systemctl enable --now espvault-shares.service || true")
+	}
 	if vm.Desktop {
 		pkg, dm := "ubuntu-desktop-minimal", "gdm3"
 		if vm.Distro == "debian" {
@@ -803,4 +823,47 @@ func qmpRaw(port int, request string) error {
 	}
 	_, err = r.ReadString('\n')
 	return err
+}
+
+const shareScript = `#!/bin/sh
+for f in /sys/bus/virtio/drivers/9pnet_virtio/virtio*/mount_tag; do
+  [ -r "$f" ] || continue
+  tag=$(cat "$f" | tr -d '[:cntrl:]')
+  dir=/mnt/vault/${tag#vault-}
+  mkdir -p "$dir"
+  mountpoint -q "$dir" || mount -t 9p -o trans=virtio,version=9p2000.L,msize=524288 "$tag" "$dir"
+done`
+
+const shareUnit = `[Unit]
+Description=Open vaults from espcrypt
+After=local-fs.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/sbin/modprobe 9pnet_virtio
+ExecStart=/usr/local/bin/espvault-shares
+[Install]
+WantedBy=multi-user.target`
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+func (m *Manager) shares() []Share {
+	hidden := map[string]bool{}
+	for _, v := range m.Store.All() {
+		hidden[v.VaultID] = true
+	}
+	var out []Share
+	for _, v := range m.Vaults.List() {
+		if hidden[v.ID] || !v.Mounted || v.MountPoint == "" {
+			continue
+		}
+		tag := "vault-" + strings.Trim(regexp.MustCompile(`[^A-Za-z0-9]+`).ReplaceAllString(v.Name, "-"), "-")
+		if len(tag) > 30 {
+			tag = tag[:30]
+		}
+		out = append(out, Share{Tag: tag, Path: v.MountPoint})
+	}
+	return out
 }
