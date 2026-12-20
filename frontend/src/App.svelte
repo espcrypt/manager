@@ -18,7 +18,7 @@
   import Machines from './views/Machines.svelte'
 
   const mac = /Mac/.test(navigator.userAgent)
-  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'password', 'Passwords & 2FA'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing'], ['machines', 'terminal', 'Virtual machines'], ['passkeys', 'key', 'Passkeys']]
+  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'password', 'Passwords & 2FA'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing'], ['machines', 'vm', 'Virtual machines'], ['passkeys', 'key', 'Passkeys']]
   const bottom = [['device', 'chip', 'Device'], ['settings', 'sliders', 'Settings']]
 
   let update = $state(null)
