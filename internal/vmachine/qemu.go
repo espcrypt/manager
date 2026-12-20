@@ -107,7 +107,7 @@ func Detect() Info {
 	info.Accel = accelFor(info.HostArch)
 	info.CanBridge = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 	info.CanPCI = runtime.GOOS == "linux" && vfioReady()
-	info.CanGL = runtime.GOOS != "windows"
+	info.CanGL = glSupported(info.Arches[0])
 	return info
 }
 
@@ -352,6 +352,9 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 			args = append(args, "-device", "vfio-pci,host="+a)
 		}
 	case "virtio-gl":
+		if !glSupported(vm.Arch) {
+			return Launch{}, errors.New("this QEMU was built without 3D graphics (OpenGL). Choose Standard or Fast graphics")
+		}
 		gl := "gl=on"
 		if runtime.GOOS == "darwin" {
 			gl = "gl=es"
@@ -371,7 +374,7 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 		args = append(args, "-display", "none", "-vga", "none")
 	default:
 		if arm {
-			args = append(args, "-device", "virtio-gpu-pci", "-display", display)
+			args = append(args, "-device", "VGA", "-display", display)
 		} else {
 			args = append(args, "-device", "VGA", "-display", display)
 		}
@@ -391,4 +394,26 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	}
 	l.Args = args
 	return l, nil
+}
+
+var glCache = map[string]bool{}
+
+func glSupported(arch string) bool {
+	if v, ok := glCache[arch]; ok {
+		return v
+	}
+	ok := false
+	if bin := Locate("qemu-system-" + arch); bin != "" && runtime.GOOS != "windows" {
+		display := "cocoa,gl=es"
+		if runtime.GOOS != "darwin" {
+			display = "gtk,gl=on"
+		}
+		out, _ := exec.Command(bin, "-machine", "none", "-S", "-display", display, "-qmp", "unix:/dev/null,server=on,wait=off").CombinedOutput()
+		ok = !strings.Contains(string(out), "OpenGL support") && !strings.Contains(string(out), "Parameter 'gl'")
+		if strings.Contains(string(out), "Invalid parameter") || strings.Contains(string(out), "failed") {
+			ok = false
+		}
+	}
+	glCache[arch] = ok
+	return ok
 }
