@@ -488,16 +488,15 @@ func UserData(vm VM) string {
 	b.WriteString("ssh_pwauth: true\n")
 	b.WriteString("users:\n  - name: " + yamlQuote(vm.User) + "\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    lock_passwd: false\n    plain_text_passwd: " + yamlQuote(vm.Password) + "\n")
 	b.WriteString("package_update: true\npackages:\n  - qemu-guest-agent\n")
-	if vm.Desktop {
-		if vm.Distro == "debian" {
-			b.WriteString("  - task-gnome-desktop\n")
-		} else {
-			b.WriteString("  - ubuntu-desktop-minimal\n")
-		}
-	}
 	b.WriteString("runcmd:\n  - systemctl enable --now qemu-guest-agent || true\n")
 	if vm.Desktop {
-		b.WriteString("  - systemctl set-default graphical.target\n  - reboot\n")
+		pkg, dm := "ubuntu-desktop-minimal", "gdm3"
+		if vm.Distro == "debian" {
+			pkg = "task-gnome-desktop"
+		}
+		b.WriteString("  - echo 'espvault: installing the desktop, about 10 minutes. This screen restarts by itself.' | tee /dev/tty1 /dev/console || true\n")
+		b.WriteString("  - DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " > /var/log/espvault-desktop.log 2>&1 || (sleep 20; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " >> /var/log/espvault-desktop.log 2>&1)\n")
+		b.WriteString("  - systemctl enable " + dm + " || true\n  - systemctl set-default graphical.target\n  - reboot\n")
 	}
 	return b.String()
 }

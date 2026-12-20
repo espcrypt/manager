@@ -215,7 +215,7 @@
           {/if}
         </div>
         {#if m.running && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
-        {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself; it takes a few minutes before you can log in.</p>{/if}
+        {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; the window shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
         {#if editing?.id === m.id}
           <div class="space-y-2 border-t border-line pt-2">
             <label class="field"><span>Name</span><input class="input" bind:value={editing.name} /></label>
