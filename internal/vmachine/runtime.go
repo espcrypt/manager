@@ -275,6 +275,9 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 		if _, err := os.Stat(r.ISO); err != nil {
 			return VM{}, errors.New("the ISO file was not found")
 		}
+		if a := ISOArch(r.ISO); a != "" && a != r.Arch {
+			return VM{}, fmt.Errorf("this ISO is for %s but the machine would be %s. Choose processor type %s (emulated, slower) or use an ISO for %s", archLabel(a), archLabel(r.Arch), a, archLabel(r.Arch))
+		}
 	}
 
 	var source Source
@@ -380,6 +383,9 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	if vm.ISO != "" {
 		if _, err := os.Stat(vm.ISO); err == nil {
 			paths.ISO = vm.ISO
+			if a := ISOArch(vm.ISO); a != "" && a != vm.Arch {
+				return fmt.Errorf("this installer disc is for %s but the machine is %s. Edit the machine: set the processor type to %s (emulated, slower), or choose another disc", archLabel(a), archLabel(vm.Arch), a)
+			}
 		}
 	}
 	if vm.OS == "windows" && vm.Bypass && !vm.Seeded {
@@ -389,15 +395,11 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		}
 	}
 	paths.Vars = filepath.Join(view.MountPoint, "vars.fd")
+	if st, err := os.Stat(paths.Vars); err == nil && ((vm.Arch == "x86_64") == (st.Size() == 64<<20)) {
+		_ = os.Remove(paths.Vars)
+	}
 	if _, err := os.Stat(paths.Vars); err != nil {
-		if tmpl := findFirmware("edk2-i386-vars.fd", "edk2-arm-vars.fd", "OVMF_VARS.fd", "OVMF_VARS_4M.fd"); tmpl != "" && vm.Arch == "x86_64" {
-			data, rerr := os.ReadFile(tmpl)
-			if rerr == nil {
-				_ = os.WriteFile(paths.Vars, data, 0o600)
-			}
-		} else if vm.Arch == "aarch64" {
-			_ = os.WriteFile(paths.Vars, make([]byte, 64<<20), 0o600)
-		} else {
+		if err := makeVars(vm.Arch, paths.Vars); err != nil {
 			paths.Vars = ""
 		}
 	}
@@ -715,6 +717,12 @@ func (m *Manager) Update(vm VM) error {
 	cur.MemoryMB = min(max(vm.MemoryMB, 512), 1<<20)
 	cur.CPUs = min(max(vm.CPUs, 1), 256)
 	cur.Bypass = vm.Bypass
+	if vm.Arch != "" && vm.Arch != cur.Arch {
+		if cur.Seeded && cur.Auto {
+			return errors.New("the processor type of an installed machine cannot change")
+		}
+		cur.Arch = vm.Arch
+	}
 	if name := strings.TrimSpace(nameRe.ReplaceAllString(vm.Name, "")); name != "" && name != cur.Name {
 		for _, other := range m.Store.All() {
 			if other.ID != cur.ID && strings.EqualFold(other.Name, name) {

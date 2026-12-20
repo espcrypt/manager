@@ -46,9 +46,13 @@
   const fsLocal = $derived(ov?.hostOs === 'darwin' ? 'macOS Extended (Mac)' : ov?.hostOs === 'windows' ? 'NTFS (Windows)' : 'ext4 (Linux)')
   $effect(() => { if (form.os !== 'linux') { form.distro = ''; form.auto = false } else if (!form.distro && !form.iso) form.distro = 'ubuntu' })
 
+  const isoArch = (p) => { const n = p.split(/[\\/]/).pop().toLowerCase(); return /arm64|aarch64/.test(n) ? 'aarch64' : /x64|amd64|x86[_-]64|64-?bit/.test(n) ? 'x86_64' : '' }
   async function pickISO() {
     const f = await run(() => Go.ChooseISO())
-    if (typeof f === 'string') form.iso = f
+    if (typeof f !== 'string') return
+    form.iso = f
+    const a = isoArch(f)
+    if (a && archs.includes(a)) form.arch = a
   }
   async function create(e) {
     e.preventDefault()
@@ -181,6 +185,7 @@
             {#each gpus as d (d.address)}<label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={form.pci.includes(d.address)} onchange={(e) => (form.pci = e.currentTarget.checked ? [...form.pci, d.address] : form.pci.filter((x) => x !== d.address))} /> <span class="font-mono text-[12px]">{d.address}</span> {d.class} {d.name} <span class="text-mute">({d.driver || 'no driver'})</span></label>{/each}
           </div>
         {/if}
+        {#if form.iso && isoArch(form.iso) && isoArch(form.iso) !== form.arch}<p class="note note-warn">This ISO is for {isoArch(form.iso) === 'aarch64' ? 'ARM' : 'Intel/AMD'}, the machine is not. Change the processor type.</p>{/if}
         {#if archs.length > 1}
           <label class="field"><span>Processor type</span><select class="input" bind:value={form.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>
         {/if}
@@ -220,7 +225,7 @@
           {:else if m.running}
             <button type="button" class="btn" onclick={() => stop(m, false)}>Shut down</button>
             <span class="hint">Shut down to edit</span>
-            <button type="button" class="btn btn-icon" title="Force stop" onclick={() => stop(m, true)}><Icon name="power" /></button>
+            <button type="button" class="btn btn-danger" onclick={() => stop(m, true)}><Icon name="power" /> Force stop</button>
           {:else}
             <button type="button" class="btn btn-primary" disabled={!!busy || !ready} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
             <button type="button" class="btn" onclick={() => (editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])] })}><Icon name="edit" /> Edit</button>
@@ -257,6 +262,7 @@
             <div class="field"><span>Installer disc (ISO)</span>
               <div class="flex items-center gap-2"><button type="button" class="btn" onclick={async () => { const f = await run(() => Go.ChooseISO()); if (typeof f === 'string') editing.iso = f }}><Icon name="file" /> {editing.iso ? 'Change…' : 'Select ISO…'}</button><span class="hint min-w-0 flex-1 truncate">{editing.iso || 'No disc inserted'}</span>{#if editing.iso}<button type="button" class="btn btn-icon" onclick={() => (editing.iso = '')} aria-label="Eject"><Icon name="x" /></button>{/if}</div>
             </div>
+            {#if archs.length > 1 && !(m.auto && m.seeded)}<label class="field"><span>Processor type</span><select class="input" bind:value={editing.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>{#if editing.iso && isoArch(editing.iso) && isoArch(editing.iso) !== editing.arch}<p class="note note-warn">This disc is for {isoArch(editing.iso) === 'aarch64' ? 'ARM' : 'Intel/AMD'}: choose {isoArch(editing.iso)}.</p>{/if}{/if}
             {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11 (next start)</label>{/if}
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>
             {#if m.auto || m.bypass}<button type="button" class="btn btn-wide" onclick={async () => { if (await run(() => Go.RedoMachineSetup(m.id), 'The next start sets the system up again')) { editing = null; load() } }}>{m.os === 'windows' ? 'Apply the Windows 11 check bypass again' : 'Set up again (installs the desktop again)'}</button>{/if}

@@ -107,3 +107,32 @@ func (m *Manager) StopForVault(ctx context.Context, vaultID string) error {
 	time.Sleep(700 * time.Millisecond)
 	return nil
 }
+
+func makeVars(arch, path string) error {
+	if arch == "aarch64" {
+		if tmpl := findFirmware("edk2-aarch64-vars.fd", "edk2-arm-vars.fd"); tmpl != "" {
+			if data, err := os.ReadFile(tmpl); err == nil && len(data) == 64<<20 {
+				return os.WriteFile(path, data, 0o600)
+			}
+		}
+		return os.WriteFile(path, make([]byte, 64<<20), 0o600)
+	}
+	if tmpl := findFirmware("edk2-i386-vars.fd", "OVMF_VARS.fd", "OVMF_VARS_4M.fd"); tmpl != "" {
+		if data, err := os.ReadFile(tmpl); err == nil && len(data) > 0 {
+			return os.WriteFile(path, data, 0o600)
+		}
+	}
+	code := findFirmware("edk2-x86_64-code.fd", "OVMF_CODE.fd", "OVMF_CODE_4M.fd")
+	if code == "" {
+		return os.ErrNotExist
+	}
+	st, err := os.Stat(code)
+	if err != nil || st.Size() >= 4<<20 {
+		return os.ErrNotExist
+	}
+	blank := make([]byte, 4<<20-st.Size())
+	for i := range blank {
+		blank[i] = 0xff
+	}
+	return os.WriteFile(path, blank, 0o600)
+}
