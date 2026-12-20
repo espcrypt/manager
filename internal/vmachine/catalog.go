@@ -23,7 +23,7 @@ type Distro struct {
 
 var Distros = []Distro{
 	{ID: "ubuntu", Name: "Ubuntu 24.04 LTS", Note: "Friendly and popular", Arches: []string{"x86_64", "aarch64"}, Auto: true},
-	{ID: "debian", Name: "Debian 12", Note: "Rock solid", Arches: []string{"x86_64", "aarch64"}, Auto: true},
+	{ID: "debian", Name: "Debian", Note: "Rock solid", Arches: []string{"x86_64", "aarch64"}, Auto: true},
 	{ID: "fedora", Name: "Fedora Workstation", Note: "Latest software", Arches: []string{"x86_64", "aarch64"}},
 	{ID: "mint", Name: "Linux Mint", Note: "Easy, like Windows", Arches: []string{"x86_64"}},
 	{ID: "arch", Name: "Arch Linux", Note: "For experts", Arches: []string{"x86_64"}},
