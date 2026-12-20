@@ -249,6 +249,7 @@
             </div>
             {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11 (next start)</label>{/if}
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>
+            {#if m.auto}<button type="button" class="btn btn-wide" onclick={async () => { if (await run(() => Go.RedoMachineSetup(m.id), 'The next start sets the system up again')) { editing = null; load() } }}>Set up again (installs the desktop again)</button>{/if}
             <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks. The drive size is fixed once it is made.</p>
             <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>
           </div>

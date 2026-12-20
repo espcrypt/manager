@@ -676,6 +676,28 @@ func (m *Manager) Delete(ctx context.Context, id string, removeDrive bool) error
 	return nil
 }
 
+func (m *Manager) Resetup(id string) error {
+	vm, err := m.Store.Get(id)
+	if err != nil {
+		return err
+	}
+	if !vm.Auto {
+		return errors.New("only automatically installed machines can be set up again")
+	}
+	m.mu.Lock()
+	_, running := m.running[vm.ID]
+	m.mu.Unlock()
+	if running {
+		return errors.New("shut the machine down first")
+	}
+	vm.Seeded = false
+	if err := m.Store.Save(vm); err != nil {
+		return err
+	}
+	m.changed()
+	return nil
+}
+
 func (m *Manager) Update(vm VM) error {
 	cur, err := m.Store.Get(vm.ID)
 	if err != nil {

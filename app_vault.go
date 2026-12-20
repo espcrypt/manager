@@ -43,7 +43,24 @@ func (a *App) reveal(v vault.View) {
 	}
 }
 
-func (a *App) ListVaults() []vault.View { return a.vm.List() }
+func (a *App) ListVaults() []vault.View {
+	all := a.vm.List()
+	machines := a.machines().Store.All()
+	if len(machines) == 0 {
+		return all
+	}
+	hidden := map[string]bool{}
+	for _, m := range machines {
+		hidden[m.VaultID] = true
+	}
+	out := make([]vault.View, 0, len(all))
+	for _, v := range all {
+		if !hidden[v.ID] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
 
 func (a *App) CreateVault(r vault.CreateRequest) (vault.View, error) {
 	v, err := a.vm.Create(a.ctxOrBg(), r)

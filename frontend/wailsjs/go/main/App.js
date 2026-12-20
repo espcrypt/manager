@@ -482,6 +482,10 @@ export function RSAKeySizes() {
   return window['go']['main']['App']['RSAKeySizes']();
 }
 
+export function RedoMachineSetup(arg1) {
+  return window['go']['main']['App']['RedoMachineSetup'](arg1);
+}
+
 export function RemoveCertificate(arg1) {
   return window['go']['main']['App']['RemoveCertificate'](arg1);
 }

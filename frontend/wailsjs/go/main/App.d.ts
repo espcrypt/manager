@@ -253,6 +253,8 @@ export function QuitApp():Promise<void>;
 
 export function RSAKeySizes():Promise<Array<number>>;
 
+export function RedoMachineSetup(arg1:string):Promise<void>;
+
 export function RemoveCertificate(arg1:number):Promise<void>;
 
 export function RenameDataObject(arg1:number,arg2:string):Promise<void>;

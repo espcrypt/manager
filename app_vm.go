@@ -58,6 +58,8 @@ func (a *App) DeleteMachine(id string, removeDrive bool) error {
 	return a.machines().Delete(a.ctxOrBg(), id, removeDrive)
 }
 
+func (a *App) RedoMachineSetup(id string) error { return a.machines().Resetup(id) }
+
 func (a *App) UpdateMachine(vm vmachine.VM) error { return a.machines().Update(vm) }
 
 func (a *App) ChooseISO() (string, error) {
