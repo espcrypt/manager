@@ -34,7 +34,7 @@
   $effect(() => { if (form.os !== 'windows') { form.win11 = false; form.bypass = false } })
   let looks11 = $derived(form.os === 'windows' && /win(dows)?[ _.-]?11|w11/i.test(form.iso))
   $effect(() => { if (looks11 && !form.win11) { form.win11 = true; form.bypass = true } })
-  const fsLocal = $derived(ov?.hostOs === 'darwin' ? 'APFS (macOS)' : ov?.hostOs === 'windows' ? 'NTFS (Windows)' : 'ext4 (Linux)')
+  const fsLocal = $derived(ov?.hostOs === 'darwin' ? 'macOS Extended (Mac)' : ov?.hostOs === 'windows' ? 'NTFS (Windows)' : 'ext4 (Linux)')
   $effect(() => { if (form.os !== 'linux') { form.distro = ''; form.auto = false } else if (!form.distro && !form.iso) form.distro = 'ubuntu' })
 
   async function pickISO() {

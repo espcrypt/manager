@@ -27,7 +27,7 @@ const vmUsage = `usage: espcrypt vm <command>
       --network nat|bridged|hostonly|none  [--bridge br0]
       --gpu std|virtio|virtio-gl|passthrough|none  [--pci 0000:01:00.0,0000:01:00.1]
       --arch x86_64|aarch64
-      --storage any|local          other computers too (exFAT) or only this one (APFS, Ext4, NTFS)
+      --storage any|local          other computers too (exFAT) or only this one (macOS Extended, Ext4, NTFS)
       --cipher fast|max            AES (hardware fast, default) or AES-Twofish-Serpent
       --win11                      Windows 11: skip the TPM, Secure Boot, RAM and CPU checks
   vm start <name>                  unlock its drive and start it

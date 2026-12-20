@@ -281,9 +281,18 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 
 	sizeMB := r.DiskGB*1024 + r.DiskGB*1024/20 + 256
 	m.progress("Creating the encrypted drive with keyfiles on your espvault", 0, 0)
-	view, err := m.Vaults.Create(ctx, vault.CreateRequest{Name: "VM " + r.Name, SizeMB: sizeMB, Filesystem: DriveFilesystem(r.Storage), Encryption: DriveCipher(r.Cipher)})
-	if err != nil {
-		return VM{}, err
+	sizeMB = (sizeMB + 127) / 128 * 128
+	var view vault.View
+	for i, fs := range DriveFilesystems(r.Storage) {
+		view, err = m.Vaults.Create(ctx, vault.CreateRequest{Name: "VM " + r.Name, SizeMB: sizeMB, Filesystem: fs, Encryption: DriveCipher(r.Cipher)})
+		if err == nil {
+			break
+		}
+		low := strings.ToLower(err.Error())
+		if i == len(DriveFilesystems(r.Storage))-1 || !(strings.Contains(low, "size") || strings.Contains(low, "format") || strings.Contains(low, "filesystem")) {
+			return VM{}, err
+		}
+		m.logf("warn", "[VM] %s did not work (%v), trying the next drive type", fs, err)
 	}
 	cleanup := func() {
 		_ = m.Vaults.Lock(ctx, view.ID)

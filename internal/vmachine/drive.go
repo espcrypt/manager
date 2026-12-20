@@ -19,6 +19,19 @@ func DriveFilesystem(storage string) string {
 	return "Ext4"
 }
 
+func DriveFilesystems(storage string) []string {
+	if storage != "local" {
+		return []string{"exFAT"}
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{"MacOsExt", "APFS", "exFAT"}
+	case "windows":
+		return []string{"NTFS", "exFAT"}
+	}
+	return []string{"Ext4", "exFAT"}
+}
+
 func DriveCipher(cipher string) string {
 	if cipher == "max" {
 		return "AES(Twofish(Serpent))"
