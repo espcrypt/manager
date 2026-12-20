@@ -282,6 +282,9 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 	sizeMB := r.DiskGB*1024 + r.DiskGB*1024/20 + 256
 	m.progress("Creating the encrypted drive with keyfiles on your espvault", 0, 0)
 	sizeMB = (sizeMB + 127) / 128 * 128
+	if free := FreeGB(); free >= 0 && int64(sizeMB) > int64(free)*1024-1024 {
+		return VM{}, fmt.Errorf("not enough free space: this drive needs about %d GB and only %d GB is free on this computer. Choose a smaller drive", sizeMB/1024+1, free)
+	}
 	var view vault.View
 	for i, fs := range DriveFilesystems(r.Storage) {
 		view, err = m.Vaults.Create(ctx, vault.CreateRequest{Name: "VM " + r.Name, SizeMB: sizeMB, Filesystem: fs, Encryption: DriveCipher(r.Cipher)})

@@ -25,6 +25,8 @@
   let distro = $derived(ov?.distros.find((d) => d.id === form.distro))
   let autoOK = $derived(form.os === 'linux' && !!distro?.auto && !form.iso)
   let archs = $derived(ov?.qemu.arches ?? [])
+  let maxDisk = $derived(ov?.freeGb >= 0 ? Math.max(8, Math.min(512, Math.floor((ov.freeGb - 2) / 1.07 / 4) * 4)) : 512)
+  $effect(() => { if (form.diskGb > maxDisk) form.diskGb = maxDisk })
   let maxMem = $derived(Math.max(4, Math.min(64, 64)))
   let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
   let ready = $derived(phase === 'unlocked')
@@ -142,7 +144,7 @@
         <div class="grid grid-cols-3 gap-2">
           <label class="field"><span>Processors: {form.cpus}</span><input type="range" min="1" max={ov.cpus} bind:value={form.cpus} /></label>
           <label class="field"><span>Memory: {gb(form.memoryMb)}</span><input type="range" min="1024" max={maxMem * 1024} step="512" bind:value={form.memoryMb} /></label>
-          <label class="field"><span>Drive: {form.diskGb} GB</span><input type="range" min="8" max="512" step="4" bind:value={form.diskGb} /></label>
+          <label class="field"><span>Drive: {form.diskGb} GB</span><input type="range" min="8" max={maxDisk} step="4" bind:value={form.diskGb} /></label>
         </div>
 
         <div class="grid grid-cols-2 gap-2">
@@ -183,6 +185,7 @@
             <select class="input" bind:value={form.cipher}><option value="fast">AES-256 · fast (recommended)</option><option value="max">AES + Twofish + Serpent · strongest, slower</option></select>
           </label>
         </div>
+        <p class="hint">{ov.freeGb >= 0 ? `${ov.freeGb} GB free on this computer: the drive takes its full size right away.` : ''}</p>
         <p class="hint">{form.storage === 'local' ? `The drive uses ${fsLocal}: faster and with full file permissions, but only this kind of computer can open it.` : 'exFAT opens on Mac, Windows and Linux, so you can take the machine along.'} {form.cipher === 'fast' ? 'AES-256 in XTS mode runs on special hardware in your processor, so the machine does not slow down.' : 'Three ciphers in a row: more protection against a future break, but noticeably slower disk access.'}</p>
         <p class="hint">The drive is a VeraCrypt vault with a keyfile on your espvault, so the machine only starts while your espvault is unlocked. Speed: {ov.qemu.accel === 'tcg' ? 'no hardware acceleration found, it will be slow' : ov.qemu.accel.toUpperCase() + ' hardware acceleration'}.</p>
         <div class="grid grid-cols-2 gap-1.5">

@@ -1612,6 +1612,7 @@ export namespace main {
 	    pci: vmachine.PCIDevice[];
 	    hostOs: string;
 	    cpus: number;
+	    freeGb: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new VMOverview(source);
@@ -1625,6 +1626,7 @@ export namespace main {
 	        this.pci = this.convertValues(source["pci"], vmachine.PCIDevice);
 	        this.hostOs = source["hostOs"];
 	        this.cpus = source["cpus"];
+	        this.freeGb = source["freeGb"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

@@ -2,8 +2,12 @@ package vmachine
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"runtime"
 	"time"
+
+	"espcrypt/internal/vault"
 )
 
 func DriveFilesystem(storage string) string {
@@ -30,6 +34,15 @@ func DriveFilesystems(storage string) []string {
 		return []string{"NTFS", "exFAT"}
 	}
 	return []string{"Ext4", "exFAT"}
+}
+
+func FreeGB() int {
+	dir := filepath.Dir(vault.DefaultPath("x"))
+	_ = os.MkdirAll(dir, 0o700)
+	if b := freeBytes(dir); b >= 0 {
+		return int(b >> 30)
+	}
+	return -1
 }
 
 func DriveCipher(cipher string) string {
