@@ -28,6 +28,7 @@ type Vaults interface {
 	Lock(ctx context.Context, id string) error
 	Get(id string) (vault.View, error)
 	Forget(id string) error
+	Rename(id, name string) error
 }
 
 type Manager struct {
@@ -594,6 +595,23 @@ func (m *Manager) Update(vm VM) error {
 	cur.MemoryMB = min(max(vm.MemoryMB, 512), 1<<20)
 	cur.CPUs = min(max(vm.CPUs, 1), 256)
 	cur.Bypass = vm.Bypass
+	if name := strings.TrimSpace(nameRe.ReplaceAllString(vm.Name, "")); name != "" && name != cur.Name {
+		for _, other := range m.Store.All() {
+			if other.ID != cur.ID && strings.EqualFold(other.Name, name) {
+				return errors.New("a machine with this name exists already")
+			}
+		}
+		cur.Name = name
+		_ = m.Vaults.Rename(cur.VaultID, "VM "+name)
+	}
+	if cur.GPU == "passthrough" && len(vm.PCI) == 0 && vm.GPU == "passthrough" {
+		return errors.New("choose the graphics card to pass through")
+	}
+	if vm.ISO != "" {
+		if _, err := os.Stat(vm.ISO); err != nil {
+			return errors.New("the ISO file was not found")
+		}
+	}
 	cur.Network, cur.Bridge, cur.GPU, cur.PCI, cur.ISO, cur.LockAfter = vm.Network, vm.Bridge, vm.GPU, vm.PCI, vm.ISO, vm.LockAfter
 	if err := m.Store.Save(cur); err != nil {
 		return err

@@ -206,10 +206,11 @@
           <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.running ? 'running' : m.unlocked ? 'drive open' : 'locked'}</p></div>
           {#if m.running}
             <button type="button" class="btn" onclick={() => stop(m, false)}>Shut down</button>
+            <span class="hint">Shut down to edit</span>
             <button type="button" class="btn btn-icon" title="Force stop" onclick={() => stop(m, true)}><Icon name="power" /></button>
           {:else}
             <button type="button" class="btn btn-primary" disabled={!!busy || !ready} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
-            <button type="button" class="btn btn-icon" title="Settings" onclick={() => (editing = editing?.id === m.id ? null : { ...m })}><Icon name="sliders" /></button>
+            <button type="button" class="btn" onclick={() => (editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])] })}><Icon name="edit" /> Edit</button>
             <button type="button" class="btn btn-icon" title="Delete" disabled={!!busy} onclick={() => remove(m)}><Icon name="trash" /></button>
           {/if}
         </div>
@@ -217,16 +218,28 @@
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself; it takes a few minutes before you can log in.</p>{/if}
         {#if editing?.id === m.id}
           <div class="space-y-2 border-t border-line pt-2">
-            <div class="grid grid-cols-3 gap-2">
+            <label class="field"><span>Name</span><input class="input" bind:value={editing.name} /></label>
+            <div class="grid grid-cols-2 gap-2">
               <label class="field"><span>Processors: {editing.cpus}</span><input type="range" min="1" max={ov.cpus} bind:value={editing.cpus} /></label>
               <label class="field"><span>Memory: {gb(editing.memoryMb)}</span><input type="range" min="512" max={maxMem * 1024} step="512" bind:value={editing.memoryMb} /></label>
-              <label class="field"><span>Network</span><select class="input" bind:value={editing.network}><option value="nat">NAT</option>{#if ov.qemu.canBridge}<option value="bridged">Bridged</option>{/if}<option value="hostonly">This computer</option><option value="none">None</option></select></label>
             </div>
-            <label class="field"><span>Graphics</span><select class="input" bind:value={editing.gpu}><option value="std">Standard</option><option value="virtio">Fast (virtio)</option>{#if ov.qemu.canGl}<option value="virtio-gl">Fast with 3D</option>{/if}<option value="passthrough" disabled={!ov.qemu.canPci}>Real graphics card</option><option value="none">None</option></select></label>
-            {#if editing.iso}<div class="flex items-center gap-2 text-sm"><span class="hint min-w-0 flex-1 truncate">Installer disc: {editing.iso}</span><button type="button" class="btn" onclick={() => (editing.iso = '')}>Remove disc</button></div>{/if}
+            <div class="grid grid-cols-2 gap-2">
+              <label class="field"><span>Network</span><select class="input" bind:value={editing.network}><option value="nat">Internet only (NAT)</option>{#if ov.qemu.canBridge}<option value="bridged">On my network (bridged)</option>{/if}<option value="hostonly">Only this computer</option><option value="none">No network</option></select></label>
+              <label class="field"><span>Graphics</span><select class="input" bind:value={editing.gpu}><option value="std">Standard</option><option value="virtio">Fast (virtio)</option>{#if ov.qemu.canGl}<option value="virtio-gl">Fast with 3D</option>{/if}<option value="passthrough" disabled={!ov.qemu.canPci}>Real graphics card (passthrough)</option><option value="none">None (headless)</option></select></label>
+            </div>
+            {#if editing.network === 'bridged'}<label class="field"><span>{ov.hostOs === 'darwin' ? 'Network interface' : 'Bridge'}</span><input class="input" bind:value={editing.bridge} placeholder={ov.hostOs === 'darwin' ? 'en0' : 'br0'} /></label>{/if}
+            {#if editing.gpu === 'passthrough'}
+              <div class="space-y-1 rounded-lg bg-raised p-2.5 text-sm">
+                {#each gpus as d (d.address)}<label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.pci ?? []).includes(d.address)} onchange={(e) => (editing.pci = e.currentTarget.checked ? [...(editing.pci ?? []), d.address] : (editing.pci ?? []).filter((x) => x !== d.address))} /> <span class="font-mono text-[12px]">{d.address}</span> {d.class} {d.name}</label>{/each}
+              </div>
+            {/if}
+            <div class="field"><span>Installer disc (ISO)</span>
+              <div class="flex items-center gap-2"><button type="button" class="btn" onclick={async () => { const f = await run(() => Go.ChooseISO()); if (typeof f === 'string') editing.iso = f }}><Icon name="file" /> {editing.iso ? 'Change…' : 'Select ISO…'}</button><span class="hint min-w-0 flex-1 truncate">{editing.iso || 'No disc inserted'}</span>{#if editing.iso}<button type="button" class="btn btn-icon" onclick={() => (editing.iso = '')} aria-label="Eject"><Icon name="x" /></button>{/if}</div>
+            </div>
+            {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11 (next start)</label>{/if}
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>
-            <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks.</p>
-            <button type="button" class="btn btn-primary btn-wide" onclick={saveEdit}>Save</button>
+            <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks. The drive size is fixed once it is made.</p>
+            <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>
           </div>
         {/if}
       </section>
