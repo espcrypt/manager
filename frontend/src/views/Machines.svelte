@@ -228,7 +228,7 @@
           {/if}
         </div>
         {#if m.setup}<div class="rounded-lg bg-raised px-3 py-2 text-sm"><p class="font-medium">Setting up {m.distro || 'the system'}{m.desktop ? ' with its desktop' : ''}…</p><p class="hint truncate">{m.setupText}</p><p class="hint">The window opens by itself when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p></div>{/if}
-        {#if m.running && !m.setup && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
+        {#if m.running && !m.setup && m.os === 'linux' && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; the window shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
         {#if removing === m.id}
           <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
@@ -259,7 +259,7 @@
             </div>
             {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11 (next start)</label>{/if}
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>
-            {#if m.auto}<button type="button" class="btn btn-wide" onclick={async () => { if (await run(() => Go.RedoMachineSetup(m.id), 'The next start sets the system up again')) { editing = null; load() } }}>Set up again (installs the desktop again)</button>{/if}
+            {#if m.auto || m.bypass}<button type="button" class="btn btn-wide" onclick={async () => { if (await run(() => Go.RedoMachineSetup(m.id), 'The next start sets the system up again')) { editing = null; load() } }}>{m.os === 'windows' ? 'Apply the Windows 11 check bypass again' : 'Set up again (installs the desktop again)'}</button>{/if}
             <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks. The drive size is fixed once it is made.</p>
             <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>
           </div>

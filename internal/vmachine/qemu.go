@@ -280,10 +280,13 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	}
 	if p.ISO != "" {
 		args = append(args, "-drive", "if=none,id=cd0,media=cdrom,readonly=on,file="+p.ISO)
-		if arm || !win {
+		switch {
+		case win && arm:
 			args = append(args, "-device", "usb-storage,drive=cd0,bootindex=0")
-		} else {
+		case win:
 			args = append(args, "-device", "ide-cd,drive=cd0,bus=ahci.1,bootindex=0")
+		default:
+			args = append(args, "-device", "virtio-scsi-pci,id=scsi0", "-device", "scsi-cd,drive=cd0,bus=scsi0.0,bootindex=0")
 		}
 	}
 

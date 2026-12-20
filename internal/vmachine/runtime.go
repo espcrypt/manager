@@ -384,7 +384,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	}
 	if vm.OS == "windows" && vm.Bypass && !vm.Seeded {
 		dir := filepath.Join(CacheDir(), "unattend-"+vm.ID)
-		if err := os.MkdirAll(dir, 0o700); err == nil && os.WriteFile(filepath.Join(dir, "autounattend.xml"), []byte(Win11Unattend), 0o600) == nil {
+		if err := os.MkdirAll(dir, 0o700); err == nil && os.WriteFile(filepath.Join(dir, "autounattend.xml"), []byte(Win11Unattend(vm.Arch)), 0o600) == nil {
 			paths.Unattend = dir
 		}
 	}
@@ -450,6 +450,9 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	}
 	m.logf("info", "[VM] %s started", vm.Name)
 	m.changed()
+	if vm.OS == "windows" && paths.ISO != "" {
+		go pressAnyKey(qmp, p.done)
+	}
 	go func() {
 		_ = cmd.Wait()
 		close(p.done)
@@ -681,7 +684,7 @@ func (m *Manager) Resetup(id string) error {
 	if err != nil {
 		return err
 	}
-	if !vm.Auto {
+	if !vm.Auto && !vm.Bypass {
 		return errors.New("only automatically installed machines can be set up again")
 	}
 	m.mu.Lock()
@@ -756,4 +759,40 @@ func drivePath(r Request) string {
 		return ""
 	}
 	return filepath.Join(r.Folder, vault.SafeName("VM "+r.Name)+vault.Ext)
+}
+
+func pressAnyKey(port int, done chan struct{}) {
+	deadline := time.Now().Add(40 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-done:
+			return
+		case <-time.After(600 * time.Millisecond):
+		}
+		_ = qmpRaw(port, `{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"spc"}]}}`)
+	}
+}
+
+func qmpRaw(port int, request string) error {
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	r := bufio.NewReader(conn)
+	if _, err := r.ReadString('\n'); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(conn, "{\"execute\":\"qmp_capabilities\"}\n"); err != nil {
+		return err
+	}
+	if _, err := r.ReadString('\n'); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(conn, "%s\n", request); err != nil {
+		return err
+	}
+	_, err = r.ReadString('\n')
+	return err
 }
