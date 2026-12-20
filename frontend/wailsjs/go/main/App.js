@@ -22,6 +22,10 @@ export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }
 
+export function BackupNow() {
+  return window['go']['main']['App']['BackupNow']();
+}
+
 export function BackupToFile(arg1) {
   return window['go']['main']['App']['BackupToFile'](arg1);
 }
@@ -48,6 +52,14 @@ export function CheckForUpdate() {
 
 export function CheckProgram() {
   return window['go']['main']['App']['CheckProgram']();
+}
+
+export function ChooseBackupFolder() {
+  return window['go']['main']['App']['ChooseBackupFolder']();
+}
+
+export function ChooseISO() {
+  return window['go']['main']['App']['ChooseISO']();
 }
 
 export function ClearLogs() {
@@ -98,6 +110,10 @@ export function CreateKeyfile(arg1, arg2) {
   return window['go']['main']['App']['CreateKeyfile'](arg1, arg2);
 }
 
+export function CreateMachine(arg1) {
+  return window['go']['main']['App']['CreateMachine'](arg1);
+}
+
 export function CreateSelfSigned(arg1, arg2) {
   return window['go']['main']['App']['CreateSelfSigned'](arg1, arg2);
 }
@@ -116,6 +132,10 @@ export function DeleteAccount(arg1) {
 
 export function DeleteDataObject(arg1) {
   return window['go']['main']['App']['DeleteDataObject'](arg1);
+}
+
+export function DeleteMachine(arg1) {
+  return window['go']['main']['App']['DeleteMachine'](arg1);
 }
 
 export function DeletePasskey(arg1, arg2) {
@@ -226,6 +246,10 @@ export function GetAccount(arg1) {
   return window['go']['main']['App']['GetAccount'](arg1);
 }
 
+export function GetAutoBackup() {
+  return window['go']['main']['App']['GetAutoBackup']();
+}
+
 export function GetExtensionInfo() {
   return window['go']['main']['App']['GetExtensionInfo']();
 }
@@ -304,6 +328,14 @@ export function ImportRSAKeyText(arg1, arg2, arg3) {
 
 export function InitializeVaultStorage() {
   return window['go']['main']['App']['InitializeVaultStorage']();
+}
+
+export function InstallExtensionInBrowser() {
+  return window['go']['main']['App']['InstallExtensionInBrowser']();
+}
+
+export function InstallQEMU() {
+  return window['go']['main']['App']['InstallQEMU']();
 }
 
 export function InstallUpdate() {
@@ -530,6 +562,10 @@ export function SetAgentEnvironment() {
   return window['go']['main']['App']['SetAgentEnvironment']();
 }
 
+export function SetAutoBackup(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetAutoBackup'](arg1, arg2, arg3);
+}
+
 export function SetBoardConfirm(arg1) {
   return window['go']['main']['App']['SetBoardConfirm'](arg1);
 }
@@ -560,6 +596,10 @@ export function SetupGitSigning(arg1, arg2, arg3) {
 
 export function SetupVaultPIN(arg1) {
   return window['go']['main']['App']['SetupVaultPIN'](arg1);
+}
+
+export function ShowBackupFolder() {
+  return window['go']['main']['App']['ShowBackupFolder']();
 }
 
 export function ShowExtensionFolder() {
@@ -594,6 +634,10 @@ export function StartAgent() {
   return window['go']['main']['App']['StartAgent']();
 }
 
+export function StartMachine(arg1) {
+  return window['go']['main']['App']['StartMachine'](arg1);
+}
+
 export function StartMirror(arg1, arg2) {
   return window['go']['main']['App']['StartMirror'](arg1, arg2);
 }
@@ -604,6 +648,10 @@ export function StopAgent() {
 
 export function StopGitSigning() {
   return window['go']['main']['App']['StopGitSigning']();
+}
+
+export function StopMachine(arg1, arg2) {
+  return window['go']['main']['App']['StopMachine'](arg1, arg2);
 }
 
 export function StopMirror() {
@@ -650,6 +698,10 @@ export function UnpairWireless(arg1, arg2) {
   return window['go']['main']['App']['UnpairWireless'](arg1, arg2);
 }
 
+export function UpdateMachine(arg1) {
+  return window['go']['main']['App']['UpdateMachine'](arg1);
+}
+
 export function UpdatePasskeyFirmware(arg1) {
   return window['go']['main']['App']['UpdatePasskeyFirmware'](arg1);
 }
@@ -672,6 +724,10 @@ export function VCInfo() {
 
 export function VCInstall() {
   return window['go']['main']['App']['VCInstall']();
+}
+
+export function VMOverview() {
+  return window['go']['main']['App']['VMOverview']();
 }
 
 export function VerifyCertificateFile() {
