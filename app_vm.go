@@ -82,6 +82,9 @@ func (a *App) DeleteMachine(id string, removeDrive bool) (string, error) {
 
 func (a *App) RedoMachineSetup(id string) error { return a.machines().Resetup(id) }
 
+// ListUSBDevices lists the USB devices that can be handed to a machine.
+func (a *App) ListUSBDevices() []vmachine.USBDevice { return vmachine.ListUSB() }
+
 func (a *App) UpdateMachine(vm vmachine.VM) error { return a.machines().Update(vm) }
 
 func (a *App) ChooseISO() (string, error) {

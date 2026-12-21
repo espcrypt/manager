@@ -244,6 +244,9 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	if accel == "kvm" || accel == "hvf" {
 		cpu = "host"
 	}
+	if vm.CPUModel != "" {
+		cpu = vm.CPUModel
+	}
 	if accel == "whpx" {
 		accel = "whpx:tcg"
 	}
@@ -259,7 +262,11 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	if cpus < 1 {
 		cpus = 2
 	}
-	args = append(args, "-smp", fmt.Sprint(cpus), "-m", fmt.Sprint(max(vm.MemoryMB, 512)))
+	smp := fmt.Sprint(cpus)
+	if vm.Threads == 2 && cpus%2 == 0 {
+		smp = fmt.Sprintf("%d,sockets=1,cores=%d,threads=2", cpus, cpus/2)
+	}
+	args = append(args, "-smp", smp, "-m", fmt.Sprint(max(vm.MemoryMB, 512)))
 
 	if p.UEFI.Code == "" {
 		fw, err := findUEFI(vm.Arch)
@@ -280,6 +287,11 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	}
 
 	args = append(args, "-device", "qemu-xhci,p2=8,p3=8", "-device", "usb-kbd", "-device", "usb-tablet")
+	for _, id := range vm.USB {
+		if vid, pid, ok := splitUSB(id); ok {
+			args = append(args, "-device", "usb-host,vendorid=0x"+vid+",productid=0x"+pid)
+		}
+	}
 
 	win := isWindows(vm)
 	if win {
@@ -316,6 +328,10 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	if win && !arm {
 		nic = "e1000e"
 	}
+	nicOpt := nic + ",netdev=n0"
+	if vm.MAC != "" {
+		nicOpt += ",mac=" + vm.MAC
+	}
 	netMode := vm.Network
 	if firstBoot && vm.Auto {
 		netMode = "nat"
@@ -330,28 +346,33 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 			if br == "" {
 				br = "br0"
 			}
-			args = append(args, "-netdev", "bridge,id=n0,br="+br, "-device", nic+",netdev=n0")
+			args = append(args, "-netdev", "bridge,id=n0,br="+br, "-device", nicOpt)
 		case "darwin":
 			iface := vm.Bridge
 			if iface == "" {
 				iface = "en0"
 			}
-			args = append(args, "-netdev", "vmnet-bridged,id=n0,ifname="+iface, "-device", nic+",netdev=n0")
+			args = append(args, "-netdev", "vmnet-bridged,id=n0,ifname="+iface, "-device", nicOpt)
 		default:
 			return Launch{}, errors.New("bridged networking is not available on this system; use NAT")
 		}
 	case "hostonly":
 		if runtime.GOOS == "darwin" {
-			args = append(args, "-netdev", "vmnet-host,id=n0", "-device", nic+",netdev=n0")
+			args = append(args, "-netdev", "vmnet-host,id=n0", "-device", nicOpt)
 		} else {
-			args = append(args, "-netdev", "user,id=n0,restrict=on", "-device", nic+",netdev=n0")
+			args = append(args, "-netdev", "user,id=n0,restrict=on", "-device", nicOpt)
 		}
 	default:
 		fwd := ""
 		if vm.SSHPort > 0 {
 			fwd = fmt.Sprintf(",hostfwd=tcp:127.0.0.1:%d-:22", vm.SSHPort)
 		}
-		args = append(args, "-netdev", "user,id=n0"+fwd, "-device", nic+",netdev=n0")
+		for _, f := range vm.Forwards {
+			if proto, host, guest, ok := splitForward(f); ok {
+				fwd += fmt.Sprintf(",hostfwd=%s:127.0.0.1:%s-:%s", proto, host, guest)
+			}
+		}
+		args = append(args, "-netdev", "user,id=n0"+fwd, "-device", nicOpt)
 	}
 
 	display := "gtk,zoom-to-fit=on,show-menubar=off"
@@ -420,6 +441,7 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 		args = append(args, "-serial", "file:"+serial)
 	}
 	args = append(args, "-qmp", fmt.Sprintf("tcp:127.0.0.1:%d,server=on,wait=off", qmpPort))
+	args = append(args, SplitArgs(vm.Extra)...)
 	l := Launch{Binary: bin, QMP: qmpPort}
 	if firstBoot && vm.Auto && seedPort > 0 {
 		args = append(args, "-smbios", fmt.Sprintf("type=1,serial=ds=nocloud;s=http://10.0.2.2:%d/", seedPort))

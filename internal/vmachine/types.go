@@ -39,6 +39,13 @@ type VM struct {
 	Storage   string   `json:"storage"`
 	Cipher    string   `json:"cipher"`
 	BootDisc  bool     `json:"bootDisc"`
+	// Expert options.
+	USB      []string `json:"usb"`      // host USB devices, "vid:pid"
+	Forwards []string `json:"forwards"` // NAT port forwards, "tcp:8080:80" (host:guest)
+	CPUModel string   `json:"cpuModel"` // QEMU -cpu model; empty = best for this computer
+	Threads  int      `json:"threads"`  // threads per core: 1 or 2
+	MAC      string   `json:"mac"`      // network card address; empty = QEMU picks
+	Extra    string   `json:"extra"`    // extra QEMU arguments, as typed
 	Rev       int      `json:"rev"`
 	Changed   int64    `json:"changed"`
 }

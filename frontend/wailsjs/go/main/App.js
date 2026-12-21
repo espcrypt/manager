@@ -478,6 +478,10 @@ export function ListTransfers() {
   return window['go']['main']['App']['ListTransfers']();
 }
 
+export function ListUSBDevices() {
+  return window['go']['main']['App']['ListUSBDevices']();
+}
+
 export function ListVaultDevices() {
   return window['go']['main']['App']['ListVaultDevices']();
 }

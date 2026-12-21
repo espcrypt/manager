@@ -821,6 +821,9 @@ func (r *Remote) Update(ctx context.Context, serverID string, vm VM) error {
 	}
 	cur.MemoryMB, cur.CPUs, cur.Bypass = min(max(vm.MemoryMB, 512), 1<<20), min(max(vm.CPUs, 1), 256), vm.Bypass
 	cur.Network, cur.Bridge, cur.GPU, cur.PCI, cur.ISO = vm.Network, vm.Bridge, vm.GPU, vm.PCI, vm.ISO
+	if err := applyExpert(&cur, vm); err != nil {
+		return err
+	}
 	if err := r.commit(ctx, rec, conn, &cur); err != nil {
 		return err
 	}

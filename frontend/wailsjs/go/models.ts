@@ -2155,6 +2155,7 @@ export namespace server {
 	    since: number;
 	    quiet: number;
 	    mine: boolean;
+	    here: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Owner(source);
@@ -2167,6 +2168,7 @@ export namespace server {
 	        this.since = source["since"];
 	        this.quiet = source["quiet"];
 	        this.mine = source["mine"];
+	        this.here = source["here"];
 	    }
 	}
 	export class DriveView {
@@ -2903,6 +2905,12 @@ export namespace vmachine {
 	    storage: string;
 	    cipher: string;
 	    bootDisc: boolean;
+	    usb: string[];
+	    forwards: string[];
+	    cpuModel: string;
+	    threads: number;
+	    mac: string;
+	    extra: string;
 	    rev: number;
 	    changed: number;
 	
@@ -2939,6 +2947,12 @@ export namespace vmachine {
 	        this.storage = source["storage"];
 	        this.cipher = source["cipher"];
 	        this.bootDisc = source["bootDisc"];
+	        this.usb = source["usb"];
+	        this.forwards = source["forwards"];
+	        this.cpuModel = source["cpuModel"];
+	        this.threads = source["threads"];
+	        this.mac = source["mac"];
+	        this.extra = source["extra"];
 	        this.rev = source["rev"];
 	        this.changed = source["changed"];
 	    }
@@ -3075,6 +3089,12 @@ export namespace vmachine {
 	    storage: string;
 	    cipher: string;
 	    bootDisc: boolean;
+	    usb: string[];
+	    forwards: string[];
+	    cpuModel: string;
+	    threads: number;
+	    mac: string;
+	    extra: string;
 	    rev: number;
 	    changed: number;
 	    running: boolean;
@@ -3132,6 +3152,12 @@ export namespace vmachine {
 	        this.storage = source["storage"];
 	        this.cipher = source["cipher"];
 	        this.bootDisc = source["bootDisc"];
+	        this.usb = source["usb"];
+	        this.forwards = source["forwards"];
+	        this.cpuModel = source["cpuModel"];
+	        this.threads = source["threads"];
+	        this.mac = source["mac"];
+	        this.extra = source["extra"];
 	        this.rev = source["rev"];
 	        this.changed = source["changed"];
 	        this.running = source["running"];
@@ -3203,6 +3229,12 @@ export namespace vmachine {
 	    storage: string;
 	    cipher: string;
 	    bootDisc: boolean;
+	    usb: string[];
+	    forwards: string[];
+	    cpuModel: string;
+	    threads: number;
+	    mac: string;
+	    extra: string;
 	    rev: number;
 	    changed: number;
 	    running: boolean;
@@ -3252,6 +3284,12 @@ export namespace vmachine {
 	        this.storage = source["storage"];
 	        this.cipher = source["cipher"];
 	        this.bootDisc = source["bootDisc"];
+	        this.usb = source["usb"];
+	        this.forwards = source["forwards"];
+	        this.cpuModel = source["cpuModel"];
+	        this.threads = source["threads"];
+	        this.mac = source["mac"];
+	        this.extra = source["extra"];
 	        this.rev = source["rev"];
 	        this.changed = source["changed"];
 	        this.running = source["running"];
@@ -3267,6 +3305,20 @@ export namespace vmachine {
 	        this.keyReady = source["keyReady"];
 	        this.board = source["board"];
 	        this.notes = source["notes"];
+	    }
+	}
+	export class USBDevice {
+	    id: string;
+	    name: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new USBDevice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
 	    }
 	}
 

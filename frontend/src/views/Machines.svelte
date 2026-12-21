@@ -16,6 +16,11 @@
   let creating = $state(false)
   let busy = $state('')
   let editing = $state(null)
+  let usbList = $state(null)
+  async function loadUSB() {
+    usbList = null
+    usbList = (await Go.ListUSBDevices().catch(() => [])) ?? []
+  }
   const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', place: '', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
   let form = $state(blank())
 
@@ -152,6 +157,9 @@
   }
   async function saveEdit() {
     const vm = $state.snapshot(editing)
+    vm.forwards = (vm._forwards ?? '').split(/\n/).map((x) => x.trim()).filter(Boolean)
+    delete vm._forwards
+    vm.threads = Number(vm.threads) || 1
     if (await run(() => (vm.server ? Go.UpdateServerMachine(vm.server, vm) : Go.UpdateMachine(vm)), 'Saved')) { editing = null; reload() }
   }
   async function installQemu() {
@@ -311,7 +319,7 @@
             {:else if m.error}<span class="hint">{m.error}</span>
             {:else if m.exists}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
             {:else}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={openFile}><Icon name="search" /> Find file</button>{/if}
-            <button type="button" class="btn" onclick={() => (editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])] })}><Icon name="edit" /> Edit</button>
+            <button type="button" class="btn" onclick={() => { editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])], usb: [...(m.usb ?? [])], _forwards: (m.forwards ?? []).join('\n') }; if (editing) loadUSB() }}><Icon name="edit" /> Edit</button>
             <button type="button" class="btn btn-icon" title="Delete" disabled={!!busy || elsewhere} onclick={() => (removing = removing === m.id ? null : m.id)}><Icon name="trash" /></button>
             {#if m.server}<Menu items={[{ icon: 'download', label: 'Move to this computer', run: () => moveHome(m) }]} />{:else if m.exists}<Menu items={[{ icon: 'upload', label: 'Move to a server', run: () => moveToServer(m) }]} />{/if}
           {/if}
@@ -362,6 +370,32 @@
             <div class="field"><span>Installer disc (ISO)</span>
               <div class="flex items-center gap-2"><button type="button" class="btn" onclick={async () => { const f = await run(() => Go.ChooseISO()); if (typeof f === 'string') editing.iso = f }}><Icon name="file" /> {editing.iso ? 'Change…' : 'Select ISO…'}</button><span class="hint min-w-0 flex-1 truncate">{editing.iso || 'No disc inserted'}</span>{#if editing.iso}<button type="button" class="btn btn-icon" onclick={() => (editing.iso = '')} aria-label="Eject"><Icon name="x" /></button>{/if}</div>
             </div>
+            <details class="rounded-lg bg-raised p-2.5">
+              <summary class="cursor-pointer text-sm font-medium">Expert settings</summary>
+              <div class="mt-2 space-y-2">
+                <div class="field"><span>USB devices passed through</span>
+                  <div class="space-y-1 rounded-lg bg-surface p-2 text-sm">
+                    {#if usbList === null}<span class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Looking for USB devices…</span>
+                    {:else if !usbList.length && !(editing.usb ?? []).length}<span class="hint">No USB devices found.</span>{/if}
+                    {#each [...(usbList ?? []), ...(editing.usb ?? []).filter((id) => !(usbList ?? []).some((d) => d.id === id)).map((id) => ({ id, name: 'Not connected now' }))] as d (d.id)}
+                      <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.usb ?? []).includes(d.id)} onchange={(e) => (editing.usb = e.currentTarget.checked ? [...(editing.usb ?? []), d.id] : (editing.usb ?? []).filter((x) => x !== d.id))} /> <span class="font-mono text-[12px]">{d.id}</span> <span class="min-w-0 flex-1 truncate">{d.name}</span></label>
+                    {/each}
+                    <button type="button" class="btn" onclick={loadUSB}><Icon name="refresh" /> Refresh</button>
+                  </div>
+                  <p class="hint">The machine takes the device over while it runs; this computer cannot use it then. On Windows the device needs a WinUSB driver (for example with Zadig); on Linux you may need access rights to /dev/bus/usb.</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="field"><span>Processor model</span><input class="input font-mono" bind:value={editing.cpuModel} placeholder="automatic (host)" /></label>
+                  <label class="field"><span>Threads per core</span><select class="input" bind:value={editing.threads}><option value={0}>Automatic</option><option value={1}>1</option><option value={2}>2 (hyper-threading)</option></select></label>
+                </div>
+                <label class="field"><span>Network card address (MAC)</span><input class="input font-mono" bind:value={editing.mac} placeholder="automatic, e.g. 52:54:00:12:34:56" /></label>
+                {#if editing.network === 'nat'}
+                  <label class="field"><span>Port forwards (one per line: tcp:8080:80 = this computer's port 8080 to the machine's port 80)</span><textarea class="input h-16 font-mono text-[12px]" bind:value={editing._forwards} placeholder="tcp:8080:80"></textarea></label>
+                {/if}
+                <label class="field"><span>Extra QEMU arguments</span><textarea class="input h-16 font-mono text-[12px]" bind:value={editing.extra} placeholder="-device usb-audio -boot menu=on"></textarea></label>
+                <p class="hint">Added at the end of the QEMU command, so you can add devices or override settings. A wrong argument can stop the machine from starting.</p>
+              </div>
+            </details>
             {#if archs.length > 1 && !(m.auto && m.seeded)}<label class="field"><span>Processor type</span><select class="input" bind:value={editing.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>{#if editing.iso && isoArch(editing.iso) && isoArch(editing.iso) !== editing.arch}<p class="note note-warn">This disc is for {isoArch(editing.iso) === 'aarch64' ? 'ARM' : 'Intel/AMD'}: choose {isoArch(editing.iso)}.</p>{/if}{/if}
             {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11</label>{/if}
             {#if !m.server}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>{/if}

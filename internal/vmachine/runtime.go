@@ -838,6 +838,9 @@ func (m *Manager) Update(vm VM) error {
 		cur.BootDisc = true
 	}
 	cur.Network, cur.Bridge, cur.GPU, cur.PCI, cur.ISO, cur.LockAfter = vm.Network, vm.Bridge, vm.GPU, vm.PCI, vm.ISO, vm.LockAfter
+	if err := applyExpert(&cur, vm); err != nil {
+		return err
+	}
 	if err := m.commit(&cur); err != nil {
 		return err
 	}

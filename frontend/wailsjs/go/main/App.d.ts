@@ -252,6 +252,8 @@ export function ListTOTPSlots():Promise<Array<main.TOTPSlot>>;
 
 export function ListTransfers():Promise<Array<server.Transfer>>;
 
+export function ListUSBDevices():Promise<Array<vmachine.USBDevice>>;
+
 export function ListVaultDevices():Promise<Array<main.VaultDeviceInfo>>;
 
 export function ListVaults():Promise<Array<vault.View>>;
