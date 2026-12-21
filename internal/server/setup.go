@@ -378,7 +378,12 @@ func (s *Setup) firstAuth() ([]ssh.AuthMethod, error) {
 		if err != nil {
 			return nil, err
 		}
-		signer, err := Record{Name: s.req.Host, Key: s.req.UseKey, board: board}.signer()
+		line, err := chosenKey(board, s.req.UseKey)
+		if err != nil {
+			return nil, err
+		}
+		s.req.UseKey = line
+		signer, err := Record{Name: s.req.Host, Key: line, board: board}.signer()
 		if err != nil {
 			return nil, err
 		}
@@ -637,7 +642,11 @@ func (s *Setup) makeKey(ctx context.Context) (string, error) {
 		s.record.Key = ""
 	}
 	if s.req.UseKey != "" {
-		s.record.Key = s.req.UseKey
+		line, err := chosenKey(s.record.board, s.req.UseKey)
+		if err != nil {
+			return "", err
+		}
+		s.record.Key = line
 		if _, err := s.record.sshKey(); err != nil {
 			s.record.Key = ""
 			return "", err
@@ -1153,4 +1162,24 @@ func (s *same) Write(p []byte) (int, error) {
 		s.at = (s.at + n) % len(s.want)
 	}
 	return len(p), nil
+}
+
+func chosenKey(b Board, want string) (string, error) {
+	if _, err := parseKey(want); err == nil {
+		return want, nil
+	}
+	keys, err := b.ListSSHKeys()
+	if err != nil {
+		return "", err
+	}
+	for _, k := range keys {
+		if k.Label == want {
+			pub, err := ssh.NewPublicKey(k.Public)
+			if err != nil {
+				return "", err
+			}
+			return keyLine(pub), nil
+		}
+	}
+	return "", need("password", "the SSH key %q is not on your espvault; choose another one", want)
 }

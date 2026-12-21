@@ -205,7 +205,7 @@
           ]} />
         </div>
         {#if busy === s.id}<p class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> {app.progress?.text || 'Working…'}</p>{/if}
-        <p class="hint">Host key {s.fingerprint} · folder {s.folder} · key “{s.key}” on {s.board || 'your espvault'}</p>
+        <p class="hint truncate" title={s.fingerprint}>Folder {s.folder} · signs in with a key on {s.board || 'your espvault'} · host key {s.fingerprint}</p>
 
         {#if removing?.server.id === s.id}
           <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">

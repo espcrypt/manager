@@ -102,7 +102,7 @@
         <label class="field"><span>Passphrase of the key file, if it has one</span><input class="input" type="password" bind:value={form.keyPassphrase} autocomplete="off" /></label>
       {:else}
         <label class="field"><span>SSH key on your espvault that this server already knows</span>
-          <select class="input" bind:value={form.useKey}><option value="">Choose…</option>{#each boardKeys as k}<option value={k.label}>{k.label} · {k.type}</option>{/each}</select>
+          <select class="input" bind:value={form.useKey}><option value="">Choose…</option>{#each boardKeys as k}<option value={k.line}>{k.label} · {k.type}</option>{/each}</select>
         </label>
       {/if}
 
