@@ -339,13 +339,15 @@
             {:else if m.exists}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
             {:else}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={openFile}><Icon name="search" /> Find file</button>{/if}
             <button type="button" class="btn" onclick={() => { editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])], usb: [...(m.usb ?? [])], _forwards: (m.forwards ?? []).join('\n') }; if (editing) loadUSB() }}><Icon name="edit" /> Edit</button>
-            <button type="button" class="btn btn-icon" title="Delete" disabled={!!busy || elsewhere} onclick={() => (removing = removing === m.id ? null : m.id)}><Icon name="trash" /></button>
-            {#if m.server}<Menu items={[{ icon: 'download', label: 'Move to this computer', run: () => moveHome(m) }]} />{:else if m.exists}<Menu items={[{ icon: 'upload', label: 'Move to a server', run: () => moveToServer(m) }]} />{/if}
+            <Menu items={[
+              ...(m.server ? [{ icon: 'download', label: 'Move to this computer', run: () => moveHome(m) }] : m.exists ? [{ icon: 'upload', label: 'Move to a server', run: () => moveToServer(m) }, { icon: 'file', label: 'Show file', run: () => run(() => Go.RevealVault(m.vaultId)) }] : []),
+              ...(!busy && !elsewhere ? [{ icon: 'trash', label: 'Delete…', danger: true, run: () => (removing = removing === m.id ? null : m.id) }] : []),
+            ]} />
           {/if}
         </div>
         {#if m.server && busy === m.id && app.progress}<p class="hint truncate">{app.progress.text}</p>{/if}
         {#if m.file && !m.server}
-          <div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.file}>{fileName(m.file)}{m.exists ? ` · ${fmtBytes(m.size)}` : ' was moved or its disk is not connected'}</p>{#if m.exists}<button type="button" class="btn h-7" onclick={() => run(() => Go.RevealVault(m.vaultId))}><Icon name="file" /> Show file</button>{/if}</div>
+          <div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.file}>{fileName(m.file)}{m.exists ? ` · ${fmtBytes(m.size)}` : ' was moved or its disk is not connected'}</p></div>
         {/if}
         {#if m.server}
         {:else if m.exists && m.storage === 'local' && !m.running}
