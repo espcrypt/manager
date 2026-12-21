@@ -669,8 +669,10 @@ func UserData(vm VM, port int) string {
 		if vm.Distro == "debian" {
 			pkg = "task-gnome-desktop"
 		}
-		cmd("echo 'espvault - installing the desktop, about 10 minutes' > /dev/console || true")
-		cmd("DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " > /var/log/espvault-desktop.log 2>&1 || (sleep 20; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y " + pkg + " >> /var/log/espvault-desktop.log 2>&1)")
+		// The window shows the first console (tty1), so the progress goes
+		// there too: otherwise it looks as if the machine hung.
+		cmd("echo 'espvault - installing the desktop, about 10 to 20 minutes. The machine restarts by itself when it is done.' | tee /dev/tty1 > /dev/console || true")
+		cmd("(DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Progress-Fancy=0 install -y " + pkg + " || (sleep 20; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Progress-Fancy=0 install -y " + pkg + ")) 2>&1 | tee -a /var/log/espvault-desktop.log > /dev/tty1 || true")
 		cmd("systemctl enable " + dm + " || true")
 		cmd("systemctl set-default graphical.target")
 	}
