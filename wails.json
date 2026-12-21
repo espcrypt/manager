@@ -26,6 +26,13 @@
         "description": "Encrypted vault protected by custom ESP32 firmware",
         "iconName": "vaulticon",
         "role": "Editor"
+      },
+      {
+        "ext": "vm32",
+        "name": "espcrypt machine",
+        "description": "Encrypted virtual machine protected by custom ESP32 firmware",
+        "iconName": "vmicon",
+        "role": "Editor"
       }
     ]
   }

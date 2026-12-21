@@ -198,6 +198,8 @@ func Describe(raw json.RawMessage) (kind, label string) {
 		kind = "slot"
 	case strings.EqualFold(e.App, "APIKEY"):
 		kind = "key"
+	case strings.EqualFold(e.App, "SERVER"):
+		kind = "server"
 	case e.Kind == "" && e.ID > 0:
 		kind = "keyfile"
 	default:

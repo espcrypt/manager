@@ -16,9 +16,10 @@
   import CodeSigning from './views/CodeSigning.svelte'
   import Setup from './views/Setup.svelte'
   import Machines from './views/Machines.svelte'
+  import Servers from './views/Servers.svelte'
 
   const mac = /Mac/.test(navigator.userAgent)
-  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'password', 'Passwords & 2FA'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing'], ['machines', 'vm', 'Virtual machines'], ['passkeys', 'key', 'Passkeys']]
+  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'password', 'Passwords & 2FA'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing'], ['machines', 'vm', 'Virtual machines'], ['servers', 'server', 'Servers'], ['passkeys', 'key', 'Passkeys']]
   const bottom = [['device', 'chip', 'Device'], ['settings', 'sliders', 'Settings']]
 
   let update = $state(null)
@@ -140,7 +141,7 @@
         </div>
       {/if}
 
-      {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else if app.tab === 'machines'}<Machines />{:else}<Secrets />{/if}
+      {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else if app.tab === 'machines'}<Machines />{:else if app.tab === 'servers'}<Servers />{:else}<Secrets />{/if}
 
       {#if app.progress}
         <div class="shrink-0 border-t border-line px-4 py-2" role="status" aria-live="polite">

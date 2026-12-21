@@ -9,6 +9,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"espcrypt/internal/vault"
 	"espcrypt/internal/vmachine"
 )
 
@@ -54,7 +55,28 @@ func (a *App) StartMachine(id string) error { return a.machines().Start(a.ctxOrB
 
 func (a *App) StopMachine(id string, force bool) error { return a.machines().Stop(id, force) }
 
-func (a *App) DeleteMachine(id string, removeDrive bool) error {
+func (a *App) OpenMachineFile(path string, keyfileID int) (vmachine.OpenResult, error) {
+	return a.machines().OpenFile(a.ctxOrBg(), path, keyfileID)
+}
+
+func (a *App) MakeMachinePortable(id string) (vmachine.VM, error) {
+	return a.machines().MakePortable(a.ctxOrBg(), id)
+}
+
+func (a *App) PickMachineFile() (string, error) {
+	_ = os.MkdirAll(vault.DefaultDir(), 0o700)
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Open a virtual machine", DefaultDirectory: vault.DefaultDir(),
+		Filters: []runtime.FileFilter{{DisplayName: "Virtual machine (*" + vmachine.Ext + ")", Pattern: "*" + vmachine.Ext}}})
+	if err != nil {
+		return "", err
+	}
+	if path == "" {
+		return "", errors.New("cancelled")
+	}
+	return path, nil
+}
+
+func (a *App) DeleteMachine(id string, removeDrive bool) (string, error) {
 	return a.machines().Delete(a.ctxOrBg(), id, removeDrive)
 }
 

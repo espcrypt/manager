@@ -19,6 +19,7 @@ export const app = $state({
   dialog: null,
   pinPrompt: null,
   openRequest: null,
+  machineRequest: null,
   ports: [],
   flashPort: '',
   flashFirmware: '',
@@ -101,6 +102,12 @@ export function ask({ title, message, confirmText = 'Confirm', danger = false, b
   })
 }
 
+export function choose(title, choices, message = '', confirmText = 'Continue') {
+  return new Promise((resolve) => {
+    app.dialog = { title, message, confirmText, input: choices[0]?.[0] ?? '', choices, resolve }
+  })
+}
+
 export function promptText(title, value = '', message = '', { secret = false, confirmText = 'Save' } = {}) {
   return new Promise((resolve) => {
     app.dialog = { title, message, confirmText, input: value, secret, resolve }
@@ -135,6 +142,12 @@ export function fmtBytes(n) {
   return (n / 1024 ** 3).toFixed(1) + ' GB'
 }
 
+export const isMachineFile = (path) => /\.vm32$/i.test(path ?? '')
+function openFromComputer(path) {
+  if (isMachineFile(path)) { go('machines'); app.machineRequest = path }
+  else { go('vaults'); app.openRequest = path }
+}
+
 let started = false
 export function startEvents() {
   if (started) return
@@ -153,9 +166,10 @@ export function startEvents() {
   EventsOn('quickunlock:saved', (text) => toast(text))
   EventsOn('quickunlock:failed', (text) => toast(text, 'err'))
   EventsOn('app:unlock', () => { if (!app.status.pin?.verified) app.pinPrompt = { reason: '' } })
-  EventsOn('vault:open-file', (path) => { go('vaults'); app.openRequest = path })
+  EventsOn('vault:open-file', openFromComputer)
+  EventsOn('machine:note', (text) => toast(text, 'err'))
   EventsOn('app:navigate', (page) => { if (page) go(page) })
-  Go.TakePendingVaultOpen().then((p) => { if (p) { go('vaults'); app.openRequest = p } })
+  Go.TakePendingVaultOpen().then((p) => { if (p) openFromComputer(p) })
   EventsOn('agent:needpin', (k) => {
     app.pinPrompt = { reason: `SSH wants to use key ${k}. Unlock your espvault.` }
   })
@@ -176,7 +190,7 @@ function requireDeviceUnlock(dev, reason = '') {
 }
 
 export function cleanError(msg) {
-  return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_IN_USE|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '')
+  return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_IN_USE|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '').replace(/^SERVER_[A-Z_]+: /, '')
 }
 
 export async function withVaultPIN(fn, ok, reason = 'Unlock your espvault to continue.', attempts = 3) {
@@ -241,7 +255,7 @@ export async function copyVia(fn, message) {
 }
 
 const places = {
-  machines: ['machines'],
+  machines: ['machines'], servers: ['servers'],
   dashboard: ['home'], vaults: ['vaults'], keyfiles: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], codesign: ['codesign'], passkeys: ['passkeys'],
   esp32: ['device', 'firmware'], security: ['device', 'passphrase'], mirror: ['device', 'backup'], wireless: ['device', 'wireless'], agent: ['device', 'agent'],
   settings: ['settings'], log: ['settings', 'activity'],

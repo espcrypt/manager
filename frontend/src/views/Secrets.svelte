@@ -3,7 +3,7 @@
   import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
-  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile } from '../lib/vaults.js'
+  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile, moveVaultToServer } from '../lib/vaults.js'
   import * as actions from '../lib/actions.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
@@ -82,15 +82,18 @@
     const opened = app.status.usage && keyfile?.usage?.lastUsed ? ` · opened ${fmtAgo(keyfile.usage.lastUsed)}` : ''
     return {
       id, icon: v.mounted ? 'unlock' : 'disk', title: v.name, busy: app.busy[v.id],
-      sub: app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
+      sub: v.server && !app.busy[v.id] ? (v.mounted ? `Open from the server · ${fmtBytes(v.size)}` : 'On a server') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
       tone: !v.exists ? 'text-warn' : v.mounted ? 'text-ok' : '',
       button: v.mounted ? { label: 'Lock', run: () => lockVault(v) } : { label: 'Unlock', run: () => unlockVault(v), primary: true, disabled: !v.exists || !app.status.connected || isUnlocking() },
       press: v.mounted ? () => Go.OpenPath(v.mountPoint) : v.exists && app.status.connected ? () => unlockVault(v) : null,
       menu: [
         ...(v.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => Go.OpenPath(v.mountPoint) }, { icon: 'key', label: v.hasPassword ? 'Change password' : 'Add password', run: () => changeVaultPassword(v) }] : []),
-        { icon: 'file', label: 'Show file', run: () => Go.RevealVault(v.id) },
-        { icon: 'edit', label: 'Rename', run: () => renameVault(v) },
-        { icon: 'x', label: 'Remove from list', run: () => forgetVault(v) },
+        ...(v.server ? [{ icon: 'server', label: 'Show on Servers page', run: () => go('servers') }] : [
+          { icon: 'file', label: 'Show file', run: () => Go.RevealVault(v.id) },
+          { icon: 'edit', label: 'Rename', run: () => renameVault(v) },
+          ...(!v.mounted && v.exists ? [{ icon: 'upload', label: 'Move to server', run: () => moveVaultToServer(v) }] : []),
+          { icon: 'x', label: 'Remove from list', run: () => forgetVault(v) },
+        ]),
       ],
     }
   }
@@ -310,7 +313,7 @@
       { id: 'ssh', label: 'SSH keys', source: ssh, open: reachable && actions.canSSH(), make: () => (ssh.data ?? []).map(sshRow) },
       { id: 'rsa', label: 'Keys & certificates', source: rsa, open: unlocked && !!app.status.rsaKeys, make: () => (rsa.data ?? []).map(rsaRow) },
       { id: 'passkeys', label: 'Passkeys', source: passkeys, open: reachable, make: () => (passkeys.data ?? []).map(passkeyRow) },
-      { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => o.app !== 'TOTP' && o.app !== 'APIKEY').map(fileRow) },
+      { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => !['TOTP', 'APIKEY', 'SERVER'].includes(o.app)).map(fileRow) },
     ]
     return all
       .filter((s) => s.open && wants(s.id))

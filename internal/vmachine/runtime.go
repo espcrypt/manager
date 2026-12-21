@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,7 +31,9 @@ type Vaults interface {
 	List() []vault.View
 	Forget(id string) error
 	Rename(id, name string) error
-	Destroy(ctx context.Context, id string) error
+	Destroy(ctx context.Context, id string) (string, error)
+	OpenFile(ctx context.Context, path, password string, keyfileID int, hasPassword bool) (vault.OpenResult, error)
+	MoveFile(id, path string) error
 }
 
 type Manager struct {
@@ -58,12 +61,19 @@ type proc struct {
 
 type Status struct {
 	VM
-	Running   bool   `json:"running"`
-	Unlocked  bool   `json:"unlocked"`
-	DiskPath  string `json:"diskPath"`
-	VaultName string `json:"vaultName"`
-	Setup     bool   `json:"setup"`
-	SetupText string `json:"setupText"`
+	Running   bool     `json:"running"`
+	Unlocked  bool     `json:"unlocked"`
+	DiskPath  string   `json:"diskPath"`
+	VaultName string   `json:"vaultName"`
+	Setup     bool     `json:"setup"`
+	SetupText string   `json:"setupText"`
+	File      string   `json:"file"`
+	Exists    bool     `json:"exists"`
+	Size      int64    `json:"size"`
+	Portable  bool     `json:"portable"`
+	KeyReady  bool     `json:"keyReady"`
+	Board     string   `json:"board"`
+	Notes     []string `json:"notes"`
 }
 
 func NewManager(v Vaults) *Manager {
@@ -103,6 +113,14 @@ func newID() string {
 func (m *Manager) List() []Status {
 	list := m.Store.All()
 	out := make([]Status, 0, len(list))
+	if len(list) == 0 {
+		return out
+	}
+	views := map[string]vault.View{}
+	for _, v := range m.Vaults.List() {
+		views[v.ID] = v
+	}
+	host := thisHost(Detect())
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, vm := range list {
@@ -112,10 +130,14 @@ func (m *Manager) List() []Status {
 		if ok && p.setup {
 			st.Setup, st.SetupText = true, setupText(p)
 		}
-		if v, err := m.Vaults.Get(vm.VaultID); err == nil {
+		_, st.Notes = host.fit(vm)
+		if v, ok := views[vm.VaultID]; ok {
 			st.Unlocked, st.VaultName = v.Mounted, v.Name
+			st.File, st.Exists, st.Size = v.Path, v.Exists, v.Size
+			st.KeyReady, st.Board = v.KeyReady, vault.ChipLabel(v.DeviceSerial)
+			st.Portable = vm.Rev > 0 && vm.Storage != "local" && strings.EqualFold(filepath.Ext(v.Path), Ext)
 			if v.Mounted {
-				st.DiskPath = filepath.Join(v.MountPoint, "disk.qcow2")
+				st.DiskPath = inDrive(v.MountPoint, diskName)
 			}
 		}
 		out = append(out, st)
@@ -216,7 +238,7 @@ func runTool(ctx context.Context, tool string, args ...string) (string, error) {
 	if bin == "" {
 		return "", fmt.Errorf("%s is not installed", tool)
 	}
-	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+	out, err := noConsole(exec.CommandContext(ctx, bin, args...)).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("%s: %s", tool, strings.TrimSpace(string(out)))
 	}
@@ -296,11 +318,10 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 		}
 	}
 
-	sizeMB := r.DiskGB*1024 + r.DiskGB*1024/20 + 256
+	sizeMB := driveSizeMB(r.DiskGB)
 	m.progress("Creating the encrypted drive with keyfiles on your espvault", 0, 0)
-	sizeMB = (sizeMB + 127) / 128 * 128
-	if free := FreeGB(r.Folder); free >= 0 && int64(sizeMB) > int64(free)*1024-1024 {
-		return VM{}, fmt.Errorf("not enough free space: this drive needs about %d GB and only %d GB is free there. Choose a smaller drive or another location", sizeMB/1024+1, free)
+	if err := roomFor(r.Folder, sizeMB); err != nil {
+		return VM{}, err
 	}
 	var view vault.View
 	for i, fs := range DriveFilesystems(r.Storage) {
@@ -321,7 +342,7 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 		}
 		_ = m.Vaults.Forget(view.ID)
 	}
-	disk := filepath.Join(view.MountPoint, "disk.qcow2")
+	disk := inDrive(view.MountPoint, diskName)
 	m.progress("Preparing the virtual disk", 0, 0)
 	if r.Auto && download != "" {
 		if _, err := runTool(ctx, "qemu-img", "convert", "-O", "qcow2", download, disk); err != nil {
@@ -346,7 +367,7 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 	if port, err := freePort(); err == nil {
 		vm.SSHPort = port
 	}
-	if err := m.Store.Save(vm); err != nil {
+	if err := m.commit(&vm); err != nil {
 		cleanup()
 		return VM{}, err
 	}
@@ -370,17 +391,44 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	if err != nil {
 		return errors.New("the encrypted drive of this machine is missing")
 	}
+	info := Detect()
+	if !info.Installed {
+		return errors.New("QEMU is not installed yet")
+	}
+	if !info.has(vm.Arch) {
+		return fmt.Errorf("this machine needs qemu-system-%s, which is not installed on this computer (%s)", vm.Arch, info.Install)
+	}
 	if !view.Mounted {
+		if !view.Exists {
+			return fmt.Errorf("the file of this machine was not found: %s. If you moved it, open it from its new place", view.Path)
+		}
+		view = m.giveExt(vm, view)
 		m.progress("Unlocking the drive with your espvault", 0, 0)
 		if view, err = m.Vaults.Unlock(ctx, vm.VaultID, ""); err != nil {
 			return err
 		}
 	}
-	disk := filepath.Join(view.MountPoint, "disk.qcow2")
+	started := false
+	defer func() {
+		if !started && vm.LockAfter && !m.isRunning(vm.ID) {
+			if err := m.Vaults.Lock(context.Background(), vm.VaultID); err != nil {
+				m.logf("warn", "[VM] The drive of %s stays unlocked: %v", vm.Name, err)
+			}
+		}
+	}()
+	disk := inDrive(view.MountPoint, diskName)
 	if _, err := os.Stat(disk); err != nil {
 		return errors.New("the virtual disk is missing in the drive")
 	}
-	paths := Paths{Disk: disk}
+	if vm, err = m.sync(vm, view); err != nil {
+		return err
+	}
+	if !info.has(vm.Arch) {
+		return fmt.Errorf("this machine needs qemu-system-%s, which is not installed on this computer (%s)", vm.Arch, info.Install)
+	}
+	vm = m.freeSSHPort(vm)
+	blank := fileSize(disk) < 1<<30
+	paths := Paths{Disk: disk, DiscFirst: blank || vm.BootDisc}
 	if vm.ISO != "" {
 		if _, err := os.Stat(vm.ISO); err == nil {
 			paths.ISO = vm.ISO
@@ -389,28 +437,31 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 			}
 		}
 	}
-	if vm.OS == "windows" && vm.Bypass && !vm.Seeded {
+	stick, err := windowsStick(vm, paths.DiscFirst)
+	if err != nil {
+		return err
+	}
+	if len(stick) > 0 && paths.ISO != "" {
 		dir := filepath.Join(CacheDir(), "unattend-"+vm.ID)
-		if err := os.MkdirAll(dir, 0o700); err == nil && os.WriteFile(filepath.Join(dir, "autounattend.xml"), []byte(Win11Unattend(vm.Arch)), 0o600) == nil {
-			paths.Unattend = dir
+		if err := writeStick(dir, stick); err != nil {
+			return fmt.Errorf("could not prepare the Windows setup files: %w", err)
 		}
+		paths.Unattend = dir
 	}
-	paths.Vars = filepath.Join(view.MountPoint, "vars.fd")
-	if st, err := os.Stat(paths.Vars); err == nil && ((vm.Arch == "x86_64") == (st.Size() == 64<<20)) {
-		_ = os.Remove(paths.Vars)
+	if paths.UEFI, err = findUEFI(vm.Arch); err != nil {
+		return err
 	}
-	if _, err := os.Stat(paths.Vars); err != nil {
-		if err := makeVars(vm.Arch, paths.Vars); err != nil {
-			paths.Vars = ""
-		}
-	}
+	paths.Vars = prepareVars(view.MountPoint, vm.Arch, paths.UEFI)
 	qmp, err := freePort()
 	if err != nil {
 		return err
 	}
 	firstBoot := vm.Auto && !vm.Seeded
 	p := &proc{done: make(chan struct{}), qmp: qmp, since: time.Now()}
-	launchVM := vm
+	launchVM, notes := thisHost(info).fit(vm)
+	for _, n := range notes {
+		m.logf("info", "[VM] %s: %s", vm.Name, n)
+	}
 	serial := ""
 	seedPort := 0
 	if firstBoot {
@@ -421,7 +472,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		if p.seed == nil {
 			return errors.New("could not prepare the automatic install")
 		}
-		if vm.GPU != "passthrough" {
+		if launchVM.GPU != "passthrough" {
 			p.setup = true
 			launchVM.GPU = "none"
 			serial = filepath.Join(CacheDir(), "serial-"+vm.ID+".log")
@@ -437,7 +488,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		}
 		return err
 	}
-	cmd := exec.Command(WindowBinary(launch.Binary, vm), WindowArgs(launch.Binary, launch.Args)...)
+	cmd := noConsole(exec.Command(WindowBinary(launch.Binary, vm), WindowArgs(launch.Binary, launch.Args)...))
 	if err := cmd.Start(); err != nil {
 		if p.seed != nil {
 			_ = p.seed.Close()
@@ -445,16 +496,17 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		return err
 	}
 	p.cmd = cmd
+	started = true
 	m.mu.Lock()
 	m.running[vm.ID] = p
 	m.mu.Unlock()
-	if paths.Unattend != "" {
-		vm.Seeded = true
+	if vm.BootDisc {
+		vm.BootDisc = false
 		_ = m.Store.Save(vm)
 	}
 	m.logf("info", "[VM] %s started", vm.Name)
 	m.changed()
-	if vm.OS == "windows" && paths.ISO != "" {
+	if vm.OS == "windows" && paths.ISO != "" && paths.DiscFirst {
 		go pressAnyKey(qmp, p.done)
 	}
 	go func() {
@@ -492,7 +544,7 @@ func (m *Manager) finishSetup(id string, p *proc) {
 		m.mu.Unlock()
 	}()
 	vm.Seeded = true
-	_ = m.Store.Save(vm)
+	_ = m.commit(&vm)
 	m.logf("info", "[VM] %s is set up; opening its window", vm.Name)
 	_ = qmpCommand(p.qmp, "system_powerdown")
 	select {
@@ -674,31 +726,49 @@ func (m *Manager) Stop(id string, force bool) error {
 	return qmpCommand(p.qmp, "system_powerdown")
 }
 
-func (m *Manager) Delete(ctx context.Context, id string, removeDrive bool) error {
+func (m *Manager) isRunning(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.running[id]
+	return ok
+}
+
+func (m *Manager) Delete(ctx context.Context, id string, removeDrive bool) (string, error) {
 	vm, err := m.Store.Get(id)
 	if err != nil {
-		return err
+		return "", err
 	}
-	m.mu.Lock()
-	_, running := m.running[vm.ID]
-	m.mu.Unlock()
-	if running {
-		return errors.New("stop the machine first")
+	if m.isRunning(vm.ID) {
+		return "", errors.New("stop the machine first")
 	}
-	if removeDrive {
-		if err := m.Vaults.Destroy(ctx, vm.VaultID); err != nil {
-			return err
-		}
-	} else if v, err := m.Vaults.Get(vm.VaultID); err == nil && v.Mounted {
-		if err := m.Vaults.Lock(ctx, vm.VaultID); err != nil {
-			return err
+	left := ""
+	if v, verr := m.Vaults.Get(vm.VaultID); verr == nil {
+		if removeDrive {
+			if left, err = m.Vaults.Destroy(ctx, vm.VaultID); err != nil {
+				return "", err
+			}
+		} else {
+			if v.Mounted {
+				if err := m.Vaults.Lock(ctx, vm.VaultID); err != nil {
+					return "", err
+				}
+			}
+			if vm.Rev > 0 && strings.EqualFold(filepath.Ext(v.Path), Ext) {
+				if err := m.Vaults.Forget(vm.VaultID); err != nil {
+					return "", err
+				}
+			}
 		}
 	}
 	if err := m.Store.Remove(vm.ID); err != nil {
-		return err
+		return "", err
+	}
+	if idRe.MatchString(vm.ID) {
+		_ = os.Remove(filepath.Join(CacheDir(), "serial-"+vm.ID+".log"))
+		_ = os.RemoveAll(filepath.Join(CacheDir(), "unattend-"+vm.ID))
 	}
 	m.changed()
-	return nil
+	return left, nil
 }
 
 func (m *Manager) Resetup(id string) error {
@@ -706,8 +776,8 @@ func (m *Manager) Resetup(id string) error {
 	if err != nil {
 		return err
 	}
-	if !vm.Auto && !vm.Bypass {
-		return errors.New("only automatically installed machines can be set up again")
+	if !vm.Auto && vm.ISO == "" {
+		return errors.New("choose an installer disc first")
 	}
 	m.mu.Lock()
 	_, running := m.running[vm.ID]
@@ -715,8 +785,12 @@ func (m *Manager) Resetup(id string) error {
 	if running {
 		return errors.New("shut the machine down first")
 	}
-	vm.Seeded = false
-	if err := m.Store.Save(vm); err != nil {
+	if vm.Auto {
+		vm.Seeded = false
+	} else {
+		vm.BootDisc = true
+	}
+	if err := m.commit(&vm); err != nil {
 		return err
 	}
 	m.changed()
@@ -760,8 +834,11 @@ func (m *Manager) Update(vm VM) error {
 			return errors.New("the ISO file was not found")
 		}
 	}
+	if vm.ISO != "" && vm.ISO != cur.ISO {
+		cur.BootDisc = true
+	}
 	cur.Network, cur.Bridge, cur.GPU, cur.PCI, cur.ISO, cur.LockAfter = vm.Network, vm.Bridge, vm.GPU, vm.PCI, vm.ISO, vm.LockAfter
-	if err := m.Store.Save(cur); err != nil {
+	if err := m.commit(&cur); err != nil {
 		return err
 	}
 	m.changed()
@@ -783,11 +860,14 @@ func (m *Manager) Wait(id string) {
 }
 
 func drivePath(r Request) string {
-	if r.Folder == "" {
-		return ""
+	dir := r.Folder
+	if dir == "" {
+		dir = vault.DefaultDir()
 	}
-	return filepath.Join(r.Folder, vault.SafeName("VM "+r.Name)+vault.Ext)
+	return filepath.Join(dir, vault.SafeName(r.Name)+Ext)
 }
+
+const discLoading = 32 << 20
 
 func pressAnyKey(port int, done chan struct{}) {
 	deadline := time.Now().Add(40 * time.Second)
@@ -797,32 +877,66 @@ func pressAnyKey(port int, done chan struct{}) {
 			return
 		case <-time.After(600 * time.Millisecond):
 		}
-		_ = qmpRaw(port, `{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"spc"}]}}`)
+		if discRead(port) > discLoading {
+			return
+		}
+		_, _ = qmpRaw(port, `{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"spc"}]}}`)
 	}
 }
 
-func qmpRaw(port int, request string) error {
+func discRead(port int) int64 {
+	answer, err := qmpRaw(port, `{"execute":"query-blockstats"}`)
+	if err != nil {
+		return 0
+	}
+	var r struct {
+		Return []struct {
+			Device string `json:"device"`
+			Stats  struct {
+				Read int64 `json:"rd_bytes"`
+			} `json:"stats"`
+		} `json:"return"`
+	}
+	if json.Unmarshal([]byte(answer), &r) != nil {
+		return 0
+	}
+	for _, b := range r.Return {
+		if b.Device == "cd0" {
+			return b.Stats.Read
+		}
+	}
+	return 0
+}
+
+func qmpRaw(port int, request string) (string, error) {
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
 	r := bufio.NewReader(conn)
 	if _, err := r.ReadString('\n'); err != nil {
-		return err
+		return "", err
 	}
-	if _, err := fmt.Fprintf(conn, "{\"execute\":\"qmp_capabilities\"}\n"); err != nil {
-		return err
+	for _, q := range []string{`{"execute":"qmp_capabilities"}`, request} {
+		if _, err := fmt.Fprintln(conn, q); err != nil {
+			return "", err
+		}
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return "", err
+			}
+			if strings.HasPrefix(line, `{"return"`) || strings.HasPrefix(line, `{"error"`) {
+				if q == request {
+					return line, nil
+				}
+				break
+			}
+		}
 	}
-	if _, err := r.ReadString('\n'); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(conn, "%s\n", request); err != nil {
-		return err
-	}
-	_, err = r.ReadString('\n')
-	return err
+	return "", nil
 }
 
 const shareScript = `#!/bin/sh

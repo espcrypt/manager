@@ -607,6 +607,10 @@ func (m *model) openVaultFile() tea.Cmd {
 				{label: "Password (if any)", input: newInput("leave empty for keyfile only", true)}},
 			submit: func(m *model, v []string) tea.Cmd {
 				path := cleanPath(v[0])
+				if strings.EqualFold(filepath.Ext(path), vault.MachineExt) {
+					m.notify("This is a virtual machine: close this screen and run: espcrypt open \""+path+"\"", false)
+					return nil
+				}
 				return m.start("Opening vault…", func() tea.Msg {
 					r, err := m.s.vm.OpenFile(context.Background(), path, v[1], -1, v[1] != "")
 					if err != nil {

@@ -64,6 +64,7 @@ else
   $sudo install -m 755 "$tmp/espcrypt" "$BIN_DIR/espcrypt"
 fi
 ok "espcrypt installed in $BIN_DIR"
+"$BIN_DIR/espcrypt" filetypes on >/dev/null 2>&1 || true
 
 if [ "${ESPCRYPT_NO_DEPS:-0}" != "1" ]; then
   say "Setting up the smart card service, serial access and VeraCrypt"

@@ -58,6 +58,19 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 
 - **Vaults:** VeraCrypt containers that only open while your board is plugged
   in and unlocked. Unplug the board and they lock.
+- **Virtual machines:** run in QEMU from an encrypted drive. One `.vm32` file
+  holds the disk and the settings; copy it to another Windows, Mac or Linux
+  computer, open it with your board and it runs there too.
+- **Servers:** keep vaults and virtual machine disks on your own Linux server
+  and reach them from every computer with espcrypt and your board. A wizard
+  signs in once, puts a key from the board on the server, installs `qemu-nbd`
+  and the SFTP server (apt, dnf, pacman, apk or zypper) and tests the speed;
+  the password is never stored. Shared vaults use the gocryptfs format and
+  work on several computers at once; a VeraCrypt vault or a machine runs on
+  one computer at a time, and the others see where. A machine always computes
+  on your computer; only its disk is on the server, encrypted before it
+  leaves. The server only ever sees encrypted data. From outside your home,
+  reach it through WireGuard; use a network cable for machines.
 - **SSH keys:** made on the board and used for ssh, git and VS Code Remote. The
   private key never leaves the board. Works with both firmwares.
 - **Passkeys:** an ESP32-S3 with the `espcrypt` firmware also works as a
@@ -120,3 +133,7 @@ early, under **Device → Backup and sync**.
 ## License
 
 GNU Lesser General Public License v3.0 or later. See [LICENSE](LICENSE).
+
+Windows on ARM machines get the NetKVM network driver from the
+[virtio-win](https://github.com/virtio-win) project, signed by Microsoft and
+under its own [BSD license](internal/vmachine/netkvm-arm64/LICENSE.txt).

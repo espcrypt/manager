@@ -17,8 +17,13 @@
   let valid = $derived(!!info?.installed && !!form.name && sizeMB >= 5 && (!usePassword || !!form.password))
   let percent = $derived(app.progress?.total > 0 ? Math.min(100, Math.round((app.progress.done / app.progress.total) * 100)) : null)
 
+  let servers = $state([])
+  let where = $state(app.sheet?.server ?? '')
   const load = async () => (info = await Go.VCInfo())
-  onMount(load)
+  onMount(() => {
+    load()
+    Go.ListServers().then((l) => (servers = l ?? [])).catch(() => {})
+  })
 
   function close() {
     if (creating) toast(`Still creating “${creating}”. You get a message when it is done.`)
@@ -40,9 +45,11 @@
     const request = { name: form.name, path: form.path, sizeMb: sizeMB, password: usePassword ? form.password : '',
       encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat }
     creating = form.name
-    const done = await withVaultPIN(() => Go.CreateVault(request), `Vault “${request.name}” is ready and open`).catch(() => {})
+    const done = where
+      ? await withVaultPIN(() => Go.CreateServerContainer(where, request), `Vault “${request.name}” is on the server. Open it from the Servers page.`).catch(() => {})
+      : await withVaultPIN(() => Go.CreateVault(request), `Vault “${request.name}” is ready and open`).catch(() => {})
     creating = ''
-    if (done && app.sheet?.type === 'vault') { app.sheet = null; go('vaults') }
+    if (done && app.sheet?.type === 'vault') { app.sheet = null; go(where ? 'servers' : 'vaults') }
     changed()
   }
 </script>
@@ -64,10 +71,16 @@
       <input class="input" type="password" placeholder="Password" autocomplete="new-password" bind:value={form.password} />
       <input class="input" type="password" placeholder="Repeat password" autocomplete="new-password" bind:value={form.password2} />
     {/if}
-    <div class="flex items-center gap-2">
+    {#if servers.length}
+      <label class="field"><span>Keep it on</span>
+        <select class="input" bind:value={where} disabled={!!creating}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>Server {x.name}</option>{/each}</select>
+      </label>
+      {#if where}<p class="hint">It opens as a drive on one computer at a time; others see who has it. For a folder that several computers use at once, make a shared vault on the Servers page.</p>{/if}
+    {/if}
+    {#if !where}<div class="flex items-center gap-2">
       <span class="hint min-w-0 flex-1 truncate">{form.path || `Documents/Vaults/${(form.name || 'Vault').replace(/[\\/:*?"<>|]/g, '_')}.hc32`}</span>
       <button type="button" class="btn h-7" onclick={pick}>Change…</button>
-    </div>
+    </div>{/if}
     <Disclosure label="Advanced options" bind:open={advanced} />
     {#if advanced}
       <div class="grid grid-cols-2 gap-2">

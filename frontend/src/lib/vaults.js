@@ -1,4 +1,4 @@
-import { app, Go, run, ask, promptText, withVaultPIN, toast, changed } from './store.svelte.js'
+import { app, Go, run, ask, choose, promptText, withVaultPIN, toast, changed, go, isMachineFile } from './store.svelte.js'
 
 async function during(id, work) {
   app.busy[id] = true
@@ -58,6 +58,7 @@ export async function changeVaultPassword(v) {
 }
 
 export async function openVaultPath(path) {
+  if (isMachineFile(path)) { go('machines'); app.machineRequest = path; return }
   const list = (await Go.ListVaults()) ?? []
   const known = list.find((v) => v.path === path)
   if (known?.mounted) return Go.OpenPath(known.mountPoint)
@@ -81,4 +82,36 @@ export async function tryOpen(path, password, keyfileId) {
     const again = await promptText('Does this vault have a password?', '', 'The keyfile alone did not open it. Enter its password to try again.', { secret: true, confirmText: 'Unlock' })
     if (again) await tryOpen(path, again, keyfileId)
   }
+}
+
+export async function openMachine(path, keyfileId = -1) {
+  if (app.busy.machine) return
+  app.busy.machine = true
+  try {
+    const result = await withVaultPIN(() => Go.OpenMachineFile(path, keyfileId), null, 'Unlock your espvault to open the machine.')
+    if (result?.choices?.length) { app.sheet = { type: 'chooser', path, machine: true, choices: result.choices }; return }
+    if (!result?.machine) return
+    changed()
+    const status = (await Go.VMOverview().catch(() => null))?.machines?.find((m) => m.id === result.machine.id)
+    if (status?.running) { toast(`${result.machine.name} is running already`); return }
+    await withVaultPIN(() => Go.StartMachine(result.machine.id), `${result.machine.name} is starting`, 'Unlock your espvault to start the machine.')
+  } finally {
+    delete app.busy.machine
+    changed()
+  }
+}
+
+export async function openMachineFile() {
+  const path = await run(() => Go.PickMachineFile())
+  if (typeof path === 'string') await openMachine(path)
+}
+
+export async function moveVaultToServer(v) {
+  const servers = (await Go.ListServers().catch(() => [])) ?? []
+  if (!servers.length) { toast('Add a server first'); go('servers'); return }
+  const to = await choose(`Move ${v.name} to a server`, servers.map((s) => [s.id, s.name]),
+    'The vault file is copied to the server and checked, then it opens from there: on one computer at a time, from every computer with this espvault. It must be locked first.', 'Move')
+  if (!to) return
+  const keep = await ask({ title: 'Keep the file on this computer too?', confirmText: 'Keep it', message: 'Choose Cancel to delete it here once it is safe on the server.' })
+  await during(v.id, () => run(() => Go.MoveVaultToServer(v.id, to, keep), `${v.name} is on the server now`))
 }

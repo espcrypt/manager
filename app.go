@@ -15,6 +15,7 @@ import (
 
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/quickunlock"
+	"espcrypt/internal/server"
 	"espcrypt/internal/sshagent"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
@@ -154,6 +155,12 @@ type App struct {
 
 	vm          *vault.Manager
 	vmm         *vmachine.Manager
+	serverOnce  sync.Once
+	srv         *server.Manager
+	remote      *vmachine.Remote
+	drives      *server.Drives
+	setup       *server.Setup
+	recovered   map[string]bool
 	pendingOpen string
 	agent       *sshagent.Server
 
@@ -209,6 +216,7 @@ func (a *App) startup(ctx context.Context) {
 	go a.remoteLoop()
 	go a.autoBackupLoop()
 	a.machines()
+	go a.machineNotesLoop()
 	go a.linkLoop()
 	go a.statusLoop()
 	go a.updateLoop()
@@ -224,9 +232,11 @@ func (a *App) startup(ctx context.Context) {
 func (a *App) shutdown(context.Context) {
 	a.stopBridge()
 	a.stopTray()
-	if err := a.LockAllVaults(); err != nil {
+	a.CloseServerSetup()
+	if _, err := a.vm.LockAll(a.ctxOrBg()); err != nil {
 		a.logf("error", "Could not lock open vaults during shutdown: %v", err)
 	}
+	a.closeServers("", false)
 	a.StopAgent()
 	a.mu.Lock()
 	devices := make([]*espcrypt.Device, 0, len(a.vaultdevs))

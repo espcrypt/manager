@@ -43,6 +43,7 @@
     info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-10v5m0-8h.01',
     password: 'M3 7h18v10H3zM7 12h.01M11 12h.01M15 12h.01',
     disk: 'M4 5h16v14H4zM4 14h16M8 17h.01',
+    server: 'M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01M12 7.5h5M12 16.5h5',
   }
 </script>
 

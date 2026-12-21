@@ -99,7 +99,7 @@
   // (an ESP32-C3) only takes what fits; the list does not let you pick more.
   let rs = $state(null)
   const kb = (n) => `${(n / 1024).toFixed(1)} KB`
-  const kindLabel = { keyfile: 'Keyfile', ssh: 'SSH key', slot: 'Slot (old)', other: 'Entry' }
+  const kindLabel = { keyfile: 'Keyfile', ssh: 'SSH key', slot: 'Slot (old)', key: 'Static key', server: 'Server', other: 'Entry' }
 
   async function restoreFile() {
     const target = backupTarget

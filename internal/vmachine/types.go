@@ -38,6 +38,9 @@ type VM struct {
 	Bypass    bool     `json:"bypass"`
 	Storage   string   `json:"storage"`
 	Cipher    string   `json:"cipher"`
+	BootDisc  bool     `json:"bootDisc"`
+	Rev       int      `json:"rev"`
+	Changed   int64    `json:"changed"`
 }
 
 type Request struct {

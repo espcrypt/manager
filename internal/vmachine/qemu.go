@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 )
 
 type Info struct {
@@ -79,13 +80,13 @@ func installHint() string {
 		return "winget install --id SoftwareFreedomConservancy.QEMU -e"
 	default:
 		if _, err := exec.LookPath("apt-get"); err == nil {
-			return "sudo apt-get install -y qemu-system qemu-utils ovmf"
+			return "sudo apt-get install -y qemu-system qemu-system-gui qemu-utils ovmf qemu-efi-aarch64"
 		}
 		if _, err := exec.LookPath("dnf"); err == nil {
-			return "sudo dnf install -y qemu-system-x86 qemu-img edk2-ovmf"
+			return "sudo dnf install -y qemu-system-x86 qemu-system-aarch64 qemu-img edk2-ovmf edk2-aarch64"
 		}
 		if _, err := exec.LookPath("pacman"); err == nil {
-			return "sudo pacman -S --noconfirm qemu-full edk2-ovmf"
+			return "sudo pacman -S --noconfirm qemu-full edk2-ovmf edk2-aarch64"
 		}
 		return "install the qemu and qemu-img packages of your system"
 	}
@@ -107,7 +108,9 @@ func Detect() Info {
 	info.Accel = accelFor(info.HostArch)
 	info.CanBridge = runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 	info.CanPCI = runtime.GOOS == "linux" && vfioReady()
-	info.CanGL = glSupported(info.Arches[0])
+	if info.Installed {
+		info.CanGL = glSupported(info.Arches[0])
+	}
 	return info
 }
 
@@ -191,13 +194,13 @@ func firmwareDirs() []string {
 		d := filepath.Dir(img)
 		dirs = append(dirs, filepath.Join(d, "..", "share", "qemu"), filepath.Join(d, "share"), filepath.Join(d, "..", "share", "edk2"))
 	}
-	dirs = append(dirs, "/opt/homebrew/share/qemu", "/usr/local/share/qemu", "/usr/share/qemu", "/usr/share/edk2/aarch64", "/usr/share/edk2/ovmf", "/usr/share/OVMF", "/usr/share/AAVMF", "/usr/share/qemu-efi-aarch64")
+	dirs = append(dirs, "/opt/homebrew/share/qemu", "/usr/local/share/qemu", "/usr/share/qemu", "/usr/share/edk2/aarch64", "/usr/share/edk2/ovmf", "/usr/share/edk2/x64", "/usr/share/OVMF", "/usr/share/AAVMF", "/usr/share/qemu-efi-aarch64")
 	return dirs
 }
 
 func findFirmware(names ...string) string {
-	for _, d := range firmwareDirs() {
-		for _, n := range names {
+	for _, n := range names {
+		for _, d := range firmwareDirs() {
 			p := filepath.Join(d, n)
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
 				return p
@@ -208,11 +211,13 @@ func findFirmware(names ...string) string {
 }
 
 type Paths struct {
-	Unattend string
-	Disk     string
-	Vars     string
-	ISO      string
-	Shares   []Share
+	DiscFirst bool
+	UEFI      uefi
+	Unattend  string
+	Disk      string
+	Vars      string
+	ISO       string
+	Shares    []Share
 }
 
 type Share struct{ Tag, Path string }
@@ -226,16 +231,21 @@ type Launch struct {
 
 func isWindows(vm VM) bool { return vm.OS == "windows" }
 
+func inOption(path string) string { return strings.ReplaceAll(path, ",", ",,") }
+
 func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial string) (Launch, error) {
 	bin := Locate("qemu-system-" + vm.Arch)
 	if bin == "" {
 		return Launch{}, fmt.Errorf("qemu-system-%s is not installed", vm.Arch)
 	}
 	accel := accelFor(vm.Arch)
-	args := []string{"-name", vm.Name}
+	args := []string{"-name", "guest=" + inOption(vm.Name)}
 	cpu := "max"
-	if accel != "tcg" {
+	if accel == "kvm" || accel == "hvf" {
 		cpu = "host"
+	}
+	if accel == "whpx" {
+		accel = "whpx:tcg"
 	}
 	arm := vm.Arch == "aarch64"
 	if arm {
@@ -251,53 +261,59 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	}
 	args = append(args, "-smp", fmt.Sprint(cpus), "-m", fmt.Sprint(max(vm.MemoryMB, 512)))
 
-	code := ""
-	if arm {
-		code = findFirmware("edk2-aarch64-code.fd", "QEMU_EFI-pflash.raw", "QEMU_EFI.fd", "AAVMF_CODE.fd")
-		if code == "" {
-			return Launch{}, errors.New("the UEFI firmware for ARM was not found (it ships with QEMU: edk2-aarch64-code.fd)")
+	if p.UEFI.Code == "" {
+		fw, err := findUEFI(vm.Arch)
+		if err != nil {
+			return Launch{}, err
 		}
-	} else {
-		code = findFirmware("edk2-x86_64-code.fd", "OVMF_CODE.fd", "OVMF_CODE_4M.fd")
+		p.UEFI = fw
 	}
-	if code != "" {
-		args = append(args, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+code)
+	if p.UEFI.Code != "" {
+		args = append(args, "-drive", "if=pflash,format="+p.UEFI.Format+",unit=0,readonly=on,file="+inOption(p.UEFI.Code))
 		if p.Vars != "" {
-			args = append(args, "-drive", "if=pflash,format=raw,unit=1,file="+p.Vars)
+			args = append(args, "-drive", "if=pflash,format=raw,unit=1,file="+inOption(p.Vars))
 		}
+	}
+	diskBoot, discBoot := ",bootindex=0", ",bootindex=1"
+	if p.DiscFirst {
+		diskBoot, discBoot = discBoot, diskBoot
 	}
 
-	args = append(args, "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet")
+	args = append(args, "-device", "qemu-xhci,p2=8,p3=8", "-device", "usb-kbd", "-device", "usb-tablet")
 
 	win := isWindows(vm)
 	if win {
 		args = append(args, "-rtc", "base=localtime")
-		args = append(args, "-drive", "if=none,id=disk0,format=qcow2,file="+p.Disk)
+		args = append(args, "-drive", "if=none,id=disk0,format=qcow2,file="+inOption(p.Disk))
 		if arm {
-			args = append(args, "-device", "nvme,drive=disk0,serial=espvault0,bootindex=1")
+			args = append(args, "-device", "nvme,drive=disk0,serial=espvault0"+diskBoot)
 		} else {
-			args = append(args, "-device", "ich9-ahci,id=ahci", "-device", "ide-hd,drive=disk0,bus=ahci.0,bootindex=1")
+			args = append(args, "-device", "ich9-ahci,id=ahci", "-device", "ide-hd,drive=disk0,bus=ahci.0"+diskBoot)
 		}
 	} else {
-		args = append(args, "-drive", "if=none,id=disk0,format=qcow2,file="+p.Disk, "-device", "virtio-blk-pci,drive=disk0,bootindex=1")
+		args = append(args, "-drive", "if=none,id=disk0,format=qcow2,file="+inOption(p.Disk), "-device", "virtio-blk-pci,drive=disk0"+diskBoot)
 	}
 	if p.ISO != "" {
-		args = append(args, "-drive", "if=none,id=cd0,media=cdrom,readonly=on,file="+p.ISO)
+		shareDisc := ""
+		if runtime.GOOS != "windows" {
+			shareDisc = ",file.locking=off"
+		}
+		args = append(args, "-drive", "if=none,id=cd0,media=cdrom,readonly=on"+shareDisc+",file="+inOption(p.ISO))
 		switch {
 		case win && arm:
-			args = append(args, "-device", "usb-storage,drive=cd0,bootindex=0")
+			args = append(args, "-device", "usb-storage,drive=cd0"+discBoot)
 		case win:
-			args = append(args, "-device", "ide-cd,drive=cd0,bus=ahci.1,bootindex=0")
+			args = append(args, "-device", "ide-cd,drive=cd0,bus=ahci.1"+discBoot)
 		default:
-			args = append(args, "-device", "virtio-scsi-pci,id=scsi0", "-device", "scsi-cd,drive=cd0,bus=scsi0.0,bootindex=0")
+			args = append(args, "-device", "virtio-scsi-pci,id=scsi0", "-device", "scsi-cd,drive=cd0,bus=scsi0.0"+discBoot)
 		}
 	}
 
 	if p.Unattend != "" {
-		args = append(args, "-drive", "if=none,id=unattend,format=raw,readonly=on,file=fat:ro:"+p.Unattend, "-device", "usb-storage,drive=unattend")
+		args = append(args, "-drive", "if=none,id=unattend,format=raw,readonly=on,file=fat:ro:"+inOption(p.Unattend), "-device", "usb-storage,drive=unattend,removable=on")
 	}
 	nic := "virtio-net-pci"
-	if win {
+	if win && !arm {
 		nic = "e1000e"
 	}
 	netMode := vm.Network
@@ -342,7 +358,13 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	if runtime.GOOS == "darwin" {
 		display = "cocoa,zoom-to-fit=on,full-grab=on"
 	}
-	switch vm.GPU {
+	gpu := vm.GPU
+	if arm && win && gpu != "passthrough" && gpu != "none" && gpu != "vga" {
+		gpu = "ramfb"
+	}
+	switch gpu {
+	case "ramfb":
+		args = append(args, "-device", "ramfb", "-display", display)
 	case "passthrough":
 		if runtime.GOOS != "linux" {
 			return Launch{}, errors.New("GPU passthrough only works on Linux")
@@ -388,7 +410,7 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	if vm.OS == "linux" && runtime.GOOS != "windows" {
 		for i, sh := range p.Shares {
 			id := fmt.Sprintf("vaultfs%d", i)
-			args = append(args, "-fsdev", "local,id="+id+",path="+sh.Path+",security_model=none", "-device", "virtio-9p-pci,fsdev="+id+",mount_tag="+sh.Tag)
+			args = append(args, "-fsdev", "local,id="+id+",path="+inOption(sh.Path)+",security_model=none", "-device", "virtio-9p-pci,fsdev="+id+",mount_tag="+sh.Tag)
 		}
 	}
 	if runtime.GOOS != "windows" {
@@ -407,9 +429,14 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	return l, nil
 }
 
-var glCache = map[string]bool{}
+var (
+	probeMu sync.Mutex
+	glCache = map[string]bool{}
+)
 
 func glSupported(arch string) bool {
+	probeMu.Lock()
+	defer probeMu.Unlock()
 	if v, ok := glCache[arch]; ok {
 		return v
 	}

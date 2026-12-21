@@ -1,14 +1,15 @@
 <script>
   import { app } from '../store.svelte.js'
-  import { tryOpen } from '../vaults.js'
+  import { tryOpen, openMachine } from '../vaults.js'
   import Sheet from '../ui/Sheet.svelte'
 
-  const { path, password, choices } = app.sheet
+  const { path, password, choices, machine } = app.sheet
   let pick = $state(choices[0].id)
   const close = () => (app.sheet = null)
   function open() {
     close()
-    tryOpen(path, password, +pick)
+    if (machine) openMachine(path, +pick)
+    else tryOpen(path, password, +pick)
   }
 </script>
 
@@ -21,6 +22,6 @@
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={close}>Cancel</button>
-    <button type="submit" class="btn btn-primary">Open vault</button>
+    <button type="submit" class="btn btn-primary">{machine ? 'Open machine' : 'Open vault'}</button>
   {/snippet}
 </Sheet>

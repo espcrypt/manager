@@ -10,6 +10,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
+
+	"espcrypt/internal/vmachine"
 )
 
 //go:embed all:frontend/dist
@@ -30,6 +32,9 @@ func main() {
 	if isNativeHostLaunch(os.Args[1:]) {
 		runNativeHost(os.Args[1:])
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == vmachine.RunnerArg {
+		os.Exit(vmachine.RunRunner())
 	}
 	app := NewApp()
 	app.loadSettings()
@@ -53,6 +58,8 @@ func main() {
 		BackgroundColour: &options.RGBA{R: 14, G: 14, B: 17, A: 1},
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
+
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 
 		HideWindowOnClose: app.GetSettings().RunInBackground,
 		// Started at sign-in: run without a window so espvault gets its clock

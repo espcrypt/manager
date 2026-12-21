@@ -1,0 +1,605 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/pkg/sftp"
+)
+
+const chunkSize = 1 << 20
+
+type ContainerConfig struct {
+	Name    string          `json:"name"`
+	Size    int64           `json:"size"`
+	Created int64           `json:"created"`
+	Meta    json.RawMessage `json:"meta"`
+}
+
+type ContainerView struct {
+	ID         string `json:"id"`
+	Server     string `json:"server"`
+	ServerName string `json:"serverName"`
+	Name       string `json:"name"`
+	Size       int64  `json:"size"`
+	Used       int64  `json:"used"`
+	Created    int64  `json:"created"`
+	Owner      *Owner `json:"owner"`
+	Open       bool   `json:"open"`
+	Path       string `json:"path"`
+	Error      string `json:"error"`
+
+	Meta json.RawMessage `json:"-"`
+}
+
+type checkout struct {
+	Session string          `json:"session"`
+	Config  ContainerConfig `json:"config"`
+	Hashes  []byte          `json:"hashes"`
+	File    string          `json:"file"`
+	Ready   bool            `json:"ready"`
+}
+
+type Progress func(done, total int64)
+
+func (m *Manager) checkoutDir(r Record, id string) string {
+	return filepath.Join(m.WorkDir, "containers", r.ID+"-"+id)
+}
+
+func (m *Manager) loadCheckout(r Record, id string) (*checkout, error) {
+	data, err := os.ReadFile(filepath.Join(m.checkoutDir(r, id), "state"))
+	if err != nil {
+		return nil, err
+	}
+	plain, err := Open(r.Derive("checkout", id), id, data)
+	if err != nil {
+		return nil, err
+	}
+	var c checkout
+	return &c, json.Unmarshal(plain, &c)
+}
+
+func (m *Manager) saveCheckout(r Record, id string, c *checkout) error {
+	plain, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	sealed, err := Seal(r.Derive("checkout", id), id, plain)
+	if err != nil {
+		return err
+	}
+	dir := m.checkoutDir(r, id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp := filepath.Join(dir, "state.new")
+	if err := os.WriteFile(tmp, sealed, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(dir, "state"))
+}
+
+func (m *Manager) Containers(ctx context.Context, server string) ([]ContainerView, error) {
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return nil, err
+	}
+	items, err := m.Items(ctx, r, conn, Containers)
+	if err != nil {
+		return nil, err
+	}
+	found := make([]*ContainerView, len(items))
+	index := make([]int, len(items))
+	for i := range items {
+		index[i] = i
+	}
+	each(index, 8, func(i int) {
+		it := items[i]
+		if it.Version == ExpectNone {
+			return
+		}
+		v := &ContainerView{ID: it.ID, Server: r.ID, ServerName: r.Name, Owner: it.Owner, Used: it.Used}
+		var c ContainerConfig
+		if err := m.ReadConfig(ctx, r, conn, Containers, it.ID, &c); err != nil {
+			v.Name, v.Error = "Vault "+it.ID, err.Error()
+		} else {
+			v.Name, v.Size, v.Created, v.Meta = c.Name, c.Size, c.Created, c.Meta
+		}
+		if out, err := m.loadCheckout(r, it.ID); err == nil && it.Owner != nil && it.Owner.Session == out.Session {
+			it.Owner.Mine, v.Open = true, out.Ready
+			v.Path = filepath.Join(m.checkoutDir(r, it.ID), out.File)
+		}
+		found[i] = v
+	})
+	out := []ContainerView{}
+	for _, v := range found {
+		if v != nil {
+			out = append(out, *v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out, nil
+}
+
+var zeroChunk = sha256.Sum256(make([]byte, chunkSize))
+
+func chunks(size int64) int { return int((size + chunkSize - 1) / chunkSize) }
+
+func hashChunks(ctx context.Context, f io.ReaderAt, size int64) ([]byte, error) {
+	out := make([]byte, chunks(size)*sha256.Size)
+	var failed atomic.Pointer[error]
+	index := make([]int, chunks(size))
+	for i := range index {
+		index[i] = i
+	}
+	each(index, 6, func(i int) {
+		if ctx.Err() != nil || failed.Load() != nil {
+			return
+		}
+		buf := make([]byte, min(chunkSize, size-int64(i)*chunkSize))
+		if _, err := f.ReadAt(buf, int64(i)*chunkSize); err != nil && !errors.Is(err, io.EOF) {
+			failed.Store(&err)
+			return
+		}
+		sum := sha256.Sum256(buf)
+		copy(out[i*sha256.Size:], sum[:])
+	})
+	if p := failed.Load(); p != nil {
+		return nil, *p
+	}
+	return out, ctx.Err()
+}
+
+func emptyHashes(size int64) []byte {
+	out := bytes.Repeat(zeroChunk[:], chunks(size))
+	if rest := size % chunkSize; rest != 0 {
+		sum := sha256.Sum256(make([]byte, rest))
+		copy(out[len(out)-sha256.Size:], sum[:])
+	}
+	return out
+}
+
+func sendChunks(ctx context.Context, files *sftp.Client, target string, f io.ReaderAt, size int64, before, after []byte, progress Progress) error {
+	remote, err := files.OpenFile(target, os.O_RDWR)
+	if err != nil {
+		return err
+	}
+	defer remote.Close()
+	var changed []int
+	for i := range chunks(size) {
+		if !bytes.Equal(before[i*sha256.Size:(i+1)*sha256.Size], after[i*sha256.Size:(i+1)*sha256.Size]) {
+			changed = append(changed, i)
+		}
+	}
+	var done atomic.Int64
+	var failed atomic.Pointer[error]
+	total := int64(len(changed)) * chunkSize
+	each(changed, 4, func(i int) {
+		if ctx.Err() != nil || failed.Load() != nil {
+			return
+		}
+		at := int64(i) * chunkSize
+		buf := make([]byte, min(chunkSize, size-at))
+		_, err := f.ReadAt(buf, at)
+		if err == nil || errors.Is(err, io.EOF) {
+			_, err = remote.WriteAt(buf, at)
+		}
+		if err != nil {
+			failed.Store(&err)
+			return
+		}
+		if n := done.Add(chunkSize); progress != nil {
+			progress(n, total)
+		}
+	})
+	if p := failed.Load(); p != nil {
+		return *p
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	syncFile(files, remote)
+	return nil
+}
+
+func (m *Manager) AddContainer(ctx context.Context, server, file string, c ContainerConfig, progress Progress) (string, error) {
+	name, err := cleanName(c.Name)
+	if err != nil {
+		return "", err
+	}
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	c.Name, c.Size = name, info.Size()
+	if c.Created == 0 {
+		c.Created = time.Now().Unix()
+	}
+	out, err := conn.Helper(ctx, "check")
+	if err != nil {
+		return "", err
+	}
+	if free, _ := parseFree(out); free < c.Size {
+		return "", fmt.Errorf("the server has %s free, and this vault needs %s", human(free), human(c.Size))
+	}
+	files, err := conn.SFTP(ctx)
+	if err != nil {
+		return "", err
+	}
+	after, err := hashChunks(ctx, f, c.Size)
+	if err != nil {
+		return "", err
+	}
+	id := newID()
+	if err := m.MakeImage(ctx, conn, Containers, id, "disk", c.Size); err != nil {
+		return "", err
+	}
+	err = sendChunks(ctx, files, r.Path(Containers, id, "disk.img"), f, c.Size, emptyHashes(c.Size), after, progress)
+	if err == nil {
+		err = m.WriteConfig(ctx, r, conn, Containers, id, "0", c)
+	}
+	if err != nil {
+		_, _ = conn.Helper(context.WithoutCancel(ctx), "drop", Containers, id, "0")
+		return "", err
+	}
+	m.logf("info", "[Server] The vault %s is now on %s", c.Name, r.Name)
+	m.changed()
+	return id, nil
+}
+
+func human(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%d MB", n>>20)
+	}
+	return fmt.Sprintf("%d KB", n>>10)
+}
+
+func (m *Manager) CheckOut(ctx context.Context, server, id string, take bool, progress Progress) (string, ContainerConfig, error) {
+	var c ContainerConfig
+	if m.WorkDir == "" {
+		return "", c, errors.New("no folder for working copies")
+	}
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return "", c, err
+	}
+	dir := m.checkoutDir(r, id)
+	if have, err := m.loadCheckout(r, id); err == nil && have.Ready {
+		file := filepath.Join(dir, have.File)
+		if _, err := os.Stat(file); err == nil {
+			lease := &Lease{Kind: Containers, ID: id, Session: have.Session, record: r, conn: conn}
+			if err := lease.Beat(ctx); err == nil {
+				m.keepLease(r, lease)
+				return file, have.Config, nil
+			} else if !errors.Is(err, ErrLost) {
+				return "", c, err
+			}
+			if _, err := m.CheckIn(ctx, server, id, progress); err != nil {
+				return "", c, err
+			}
+		}
+	}
+	if err := m.ReadConfig(ctx, r, conn, Containers, id, &c); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			err = errors.New("this vault is no longer on the server")
+		}
+		return "", c, err
+	}
+	if free, ok := freeSpace(m.WorkDir); ok && free < c.Size+(64<<20) {
+		return "", c, fmt.Errorf("this computer has %s free, and a working copy of this vault needs %s", human(free), human(c.Size))
+	}
+	session := NewSession()
+	lease, err := m.Acquire(ctx, r, conn, Containers, id, session, "", take)
+	if err != nil {
+		return "", c, err
+	}
+	state := &checkout{Session: session, Config: c, File: SafeLocalName(c.Name, "windows") + ".hc32"}
+	target := filepath.Join(dir, state.File)
+	err = func() error {
+		_ = os.RemoveAll(dir)
+		if err := m.saveCheckout(r, id, state); err != nil {
+			return err
+		}
+		m.keepLease(r, lease)
+		if err := fetch(ctx, conn, r.Path(Containers, id, "disk.img"), target, progress); err != nil {
+			return err
+		}
+		f, err := os.Open(target)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if state.Hashes, err = hashChunks(ctx, f, c.Size); err != nil {
+			return err
+		}
+		state.Ready = true
+		return m.saveCheckout(r, id, state)
+	}()
+	if err != nil {
+		m.stopLease(r, id)
+		_ = lease.Release(context.WithoutCancel(ctx))
+		_ = os.RemoveAll(dir)
+		return "", c, err
+	}
+	m.changed()
+	return target, c, nil
+}
+
+func fetch(ctx context.Context, conn *Conn, from, to string, progress Progress) error {
+	files, err := conn.SFTP(ctx)
+	if err != nil {
+		return err
+	}
+	src, err := files.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	dst, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = src.Close() })
+	defer stop()
+	var got int64
+	n, err := src.WriteTo(writerFunc(func(p []byte) (int, error) {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		n, err := dst.Write(p)
+		got += int64(n)
+		if progress != nil {
+			progress(got, info.Size())
+		}
+		return n, err
+	}))
+	if cerr := dst.Close(); err == nil {
+		err = cerr
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil && n != info.Size() {
+		err = fmt.Errorf("received %d of %d bytes", n, info.Size())
+	}
+	return err
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func (m *Manager) keepLease(r Record, l *Lease) {
+	ctx, cancel := context.WithCancel(context.Background())
+	key := r.ID + "/" + l.ID
+	m.mu.Lock()
+	if old := m.leases[key]; old != nil {
+		old()
+	}
+	m.leases[key] = cancel
+	m.mu.Unlock()
+	go l.keep(ctx, func(error) {
+		m.logf("warn", "[Server] A vault that was open here was taken over by another computer")
+		if m.OnTaken != nil {
+			m.OnTaken(r.ID, l.ID)
+		}
+	})
+}
+
+func (m *Manager) stopLease(r Record, id string) {
+	key := r.ID + "/" + id
+	m.mu.Lock()
+	if stop := m.leases[key]; stop != nil {
+		stop()
+		delete(m.leases, key)
+	}
+	m.mu.Unlock()
+}
+
+func (m *Manager) CheckIn(ctx context.Context, server, id string, progress Progress) (string, error) {
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return "", err
+	}
+	state, err := m.loadCheckout(r, id)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	dir := m.checkoutDir(r, id)
+	lease := &Lease{Kind: Containers, ID: id, Session: state.Session, record: r, conn: conn}
+	finish := func() error {
+		m.stopLease(r, id)
+		if err := lease.Release(ctx); err != nil {
+			return err
+		}
+		m.changed()
+		return os.RemoveAll(dir)
+	}
+	if !state.Ready {
+		return "", finish()
+	}
+	f, err := os.Open(filepath.Join(dir, state.File))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", finish()
+	}
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	after, err := hashChunks(ctx, f, state.Config.Size)
+	if err != nil {
+		return "", err
+	}
+	same := bytes.Equal(after, state.Hashes)
+	err = lease.Beat(ctx)
+	if err == nil && !same {
+		err = m.sendBack(ctx, r, conn, lease, f, state, after, progress)
+	}
+	if errors.Is(err, ErrLost) {
+		_ = f.Close()
+		m.stopLease(r, id)
+		if same {
+			return "", os.RemoveAll(dir)
+		}
+		copied := state.Config
+		copied.Name = conflictName(copied.Name, m.pc(), time.Now(), 0)
+		if _, err := m.AddContainer(ctx, server, filepath.Join(dir, state.File), copied, progress); err != nil {
+			return "", err
+		}
+		m.logf("warn", "[Server] %s was taken over by another computer; your version is saved as %s", state.Config.Name, copied.Name)
+		return copied.Name, os.RemoveAll(dir)
+	}
+	if err != nil {
+		return "", err
+	}
+	_ = f.Close()
+	return "", finish()
+}
+
+func (m *Manager) sendBack(ctx context.Context, r Record, conn *Conn, lease *Lease, f *os.File, state *checkout, after []byte, progress Progress) error {
+	files, err := conn.SFTP(ctx)
+	if err != nil {
+		return err
+	}
+	tmp := r.Path(".espcrypt", "tmp", randomToken(12))
+	if _, err := conn.Helper(ctx, "copy", r.Path(Containers, lease.ID, "disk.img"), tmp); err != nil {
+		return err
+	}
+	err = sendChunks(ctx, files, tmp, f, state.Config.Size, state.Hashes, after, progress)
+	if err == nil {
+		err = lease.Swap(ctx, tmp)
+	}
+	if err != nil {
+		_, _ = conn.Helper(context.WithoutCancel(ctx), "rm", tmp)
+	}
+	return err
+}
+
+func (m *Manager) RenameContainer(ctx context.Context, server, id, name string) error {
+	name, err := cleanName(name)
+	if err != nil {
+		return err
+	}
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return err
+	}
+	var c ContainerConfig
+	if err := m.ReadConfig(ctx, r, conn, Containers, id, &c); err != nil {
+		return err
+	}
+	c.Name = name
+	session := "0"
+	if have, err := m.loadCheckout(r, id); err == nil {
+		session = have.Session
+	}
+	if err := m.WriteConfig(ctx, r, conn, Containers, id, session, c); err != nil {
+		if errors.Is(err, ErrLost) {
+			return errors.New("this vault is open on another computer; close it there first")
+		}
+		return err
+	}
+	m.changed()
+	return nil
+}
+
+func (m *Manager) DropContainer(ctx context.Context, server, id string) error {
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return err
+	}
+	out, err := conn.Helper(ctx, "drop", Containers, id, "0")
+	if exitCode(err) == 3 {
+		return r.busy(id, out)
+	}
+	if err != nil {
+		return err
+	}
+	m.changed()
+	return nil
+}
+
+func (m *Manager) FreeContainer(ctx context.Context, server, id string) error {
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return err
+	}
+	state, err := m.loadCheckout(r, id)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	m.stopLease(r, id)
+	lease := &Lease{Kind: Containers, ID: id, Session: state.Session, record: r, conn: conn}
+	if err := lease.Release(ctx); err != nil && !errors.Is(err, ErrLost) {
+		return err
+	}
+	m.changed()
+	return os.RemoveAll(m.checkoutDir(r, id))
+}
+
+func (m *Manager) ContainerConfig(ctx context.Context, server, id string) (ContainerConfig, error) {
+	var c ContainerConfig
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return c, err
+	}
+	return c, m.ReadConfig(ctx, r, conn, Containers, id, &c)
+}
+
+type Pending struct {
+	Server string `json:"server"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	File   string `json:"file"`
+}
+
+func (m *Manager) PendingContainers(server string) []Pending {
+	r, err := m.record(server)
+	if err != nil {
+		return nil
+	}
+	dirs, _ := filepath.Glob(filepath.Join(m.WorkDir, "containers", r.ID+"-*"))
+	var out []Pending
+	for _, d := range dirs {
+		id := strings.TrimPrefix(filepath.Base(d), r.ID+"-")
+		c, err := m.loadCheckout(r, id)
+		if err != nil {
+			continue
+		}
+		out = append(out, Pending{Server: r.ID, ID: id, Name: c.Config.Name, File: filepath.Join(d, c.File)})
+	}
+	return out
+}

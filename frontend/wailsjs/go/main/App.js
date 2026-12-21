@@ -34,6 +34,10 @@ export function CancelPasswordImport() {
   return window['go']['main']['App']['CancelPasswordImport']();
 }
 
+export function CancelTransfer(arg1) {
+  return window['go']['main']['App']['CancelTransfer'](arg1);
+}
+
 export function ChangePIN(arg1, arg2) {
   return window['go']['main']['App']['ChangePIN'](arg1, arg2);
 }
@@ -54,8 +58,16 @@ export function CheckProgram() {
   return window['go']['main']['App']['CheckProgram']();
 }
 
+export function CheckServer(arg1) {
+  return window['go']['main']['App']['CheckServer'](arg1);
+}
+
 export function ChooseBackupFolder() {
   return window['go']['main']['App']['ChooseBackupFolder']();
+}
+
+export function ChooseDownloadFolder() {
+  return window['go']['main']['App']['ChooseDownloadFolder']();
 }
 
 export function ChooseDriveFolder() {
@@ -66,12 +78,40 @@ export function ChooseISO() {
   return window['go']['main']['App']['ChooseISO']();
 }
 
+export function ChooseServerKey() {
+  return window['go']['main']['App']['ChooseServerKey']();
+}
+
+export function ChooseUploads(arg1) {
+  return window['go']['main']['App']['ChooseUploads'](arg1);
+}
+
 export function ClearLogs() {
   return window['go']['main']['App']['ClearLogs']();
 }
 
+export function ClearTransfers() {
+  return window['go']['main']['App']['ClearTransfers']();
+}
+
+export function ClipboardFiles() {
+  return window['go']['main']['App']['ClipboardFiles']();
+}
+
 export function CloseBackup() {
   return window['go']['main']['App']['CloseBackup']();
+}
+
+export function CloseServerFile(arg1, arg2) {
+  return window['go']['main']['App']['CloseServerFile'](arg1, arg2);
+}
+
+export function CloseServerSetup() {
+  return window['go']['main']['App']['CloseServerSetup']();
+}
+
+export function CloseServerVault(arg1, arg2) {
+  return window['go']['main']['App']['CloseServerVault'](arg1, arg2);
 }
 
 export function CodeSigningKeys() {
@@ -122,6 +162,18 @@ export function CreateSelfSigned(arg1, arg2) {
   return window['go']['main']['App']['CreateSelfSigned'](arg1, arg2);
 }
 
+export function CreateServerContainer(arg1, arg2) {
+  return window['go']['main']['App']['CreateServerContainer'](arg1, arg2);
+}
+
+export function CreateServerMachine(arg1, arg2) {
+  return window['go']['main']['App']['CreateServerMachine'](arg1, arg2);
+}
+
+export function CreateServerVault(arg1, arg2) {
+  return window['go']['main']['App']['CreateServerVault'](arg1, arg2);
+}
+
 export function CreateVault(arg1) {
   return window['go']['main']['App']['CreateVault'](arg1);
 }
@@ -152,6 +204,18 @@ export function DeleteRSAKey(arg1) {
 
 export function DeleteSSHKey(arg1, arg2) {
   return window['go']['main']['App']['DeleteSSHKey'](arg1, arg2);
+}
+
+export function DeleteServerContainer(arg1, arg2) {
+  return window['go']['main']['App']['DeleteServerContainer'](arg1, arg2);
+}
+
+export function DeleteServerMachine(arg1, arg2) {
+  return window['go']['main']['App']['DeleteServerMachine'](arg1, arg2);
+}
+
+export function DeleteServerVault(arg1, arg2) {
+  return window['go']['main']['App']['DeleteServerVault'](arg1, arg2);
 }
 
 export function DeleteStaticKey(arg1) {
@@ -390,12 +454,24 @@ export function ListSerialPorts() {
   return window['go']['main']['App']['ListSerialPorts']();
 }
 
+export function ListServerFolder(arg1, arg2) {
+  return window['go']['main']['App']['ListServerFolder'](arg1, arg2);
+}
+
+export function ListServers() {
+  return window['go']['main']['App']['ListServers']();
+}
+
 export function ListStaticKeys() {
   return window['go']['main']['App']['ListStaticKeys']();
 }
 
 export function ListTOTPSlots() {
   return window['go']['main']['App']['ListTOTPSlots']();
+}
+
+export function ListTransfers() {
+  return window['go']['main']['App']['ListTransfers']();
 }
 
 export function ListVaultDevices() {
@@ -426,6 +502,38 @@ export function Logout() {
   return window['go']['main']['App']['Logout']();
 }
 
+export function MakeMachinePortable(arg1) {
+  return window['go']['main']['App']['MakeMachinePortable'](arg1);
+}
+
+export function MakeServerFolder(arg1, arg2, arg3) {
+  return window['go']['main']['App']['MakeServerFolder'](arg1, arg2, arg3);
+}
+
+export function MeasureServer(arg1) {
+  return window['go']['main']['App']['MeasureServer'](arg1);
+}
+
+export function MoveMachineToComputer(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['MoveMachineToComputer'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function MoveMachineToServer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['MoveMachineToServer'](arg1, arg2, arg3);
+}
+
+export function MoveServer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['MoveServer'](arg1, arg2, arg3);
+}
+
+export function MoveVaultToComputer(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['MoveVaultToComputer'](arg1, arg2, arg3, arg4);
+}
+
+export function MoveVaultToServer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['MoveVaultToServer'](arg1, arg2, arg3);
+}
+
 export function NewSSHKey(arg1, arg2, arg3) {
   return window['go']['main']['App']['NewSSHKey'](arg1, arg2, arg3);
 }
@@ -438,8 +546,24 @@ export function OpenBackup() {
   return window['go']['main']['App']['OpenBackup']();
 }
 
+export function OpenMachineFile(arg1, arg2) {
+  return window['go']['main']['App']['OpenMachineFile'](arg1, arg2);
+}
+
 export function OpenPath(arg1) {
   return window['go']['main']['App']['OpenPath'](arg1);
+}
+
+export function OpenServerContainer(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['OpenServerContainer'](arg1, arg2, arg3, arg4);
+}
+
+export function OpenServerFile(arg1, arg2) {
+  return window['go']['main']['App']['OpenServerFile'](arg1, arg2);
+}
+
+export function OpenServerVault(arg1, arg2) {
+  return window['go']['main']['App']['OpenServerVault'](arg1, arg2);
 }
 
 export function OpenVaultFile(arg1, arg2, arg3, arg4) {
@@ -466,12 +590,20 @@ export function PickFirmwareFile() {
   return window['go']['main']['App']['PickFirmwareFile']();
 }
 
+export function PickMachineFile() {
+  return window['go']['main']['App']['PickMachineFile']();
+}
+
 export function PickRSAKeyFile() {
   return window['go']['main']['App']['PickRSAKeyFile']();
 }
 
 export function PickVaultFile(arg1, arg2) {
   return window['go']['main']['App']['PickVaultFile'](arg1, arg2);
+}
+
+export function ProbeServer(arg1) {
+  return window['go']['main']['App']['ProbeServer'](arg1);
 }
 
 export function QuickUnlock(arg1) {
@@ -494,8 +626,16 @@ export function RedoMachineSetup(arg1) {
   return window['go']['main']['App']['RedoMachineSetup'](arg1);
 }
 
+export function RedoServerMachineSetup(arg1, arg2) {
+  return window['go']['main']['App']['RedoServerMachineSetup'](arg1, arg2);
+}
+
 export function RemoveCertificate(arg1) {
   return window['go']['main']['App']['RemoveCertificate'](arg1);
+}
+
+export function RemoveServer(arg1, arg2) {
+  return window['go']['main']['App']['RemoveServer'](arg1, arg2);
 }
 
 export function RenameDataObject(arg1, arg2) {
@@ -512,6 +652,22 @@ export function RenameRSAKey(arg1, arg2) {
 
 export function RenameSSHKey(arg1, arg2, arg3) {
   return window['go']['main']['App']['RenameSSHKey'](arg1, arg2, arg3);
+}
+
+export function RenameServer(arg1, arg2) {
+  return window['go']['main']['App']['RenameServer'](arg1, arg2);
+}
+
+export function RenameServerContainer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RenameServerContainer'](arg1, arg2, arg3);
+}
+
+export function RenameServerEntry(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RenameServerEntry'](arg1, arg2, arg3);
+}
+
+export function RenameServerVault(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RenameServerVault'](arg1, arg2, arg3);
 }
 
 export function RenameVault(arg1, arg2) {
@@ -534,6 +690,10 @@ export function RestoreFromFile(arg1) {
   return window['go']['main']['App']['RestoreFromFile'](arg1);
 }
 
+export function RetryServerSetup(arg1) {
+  return window['go']['main']['App']['RetryServerSetup'](arg1);
+}
+
 export function RevealPath(arg1) {
   return window['go']['main']['App']['RevealPath'](arg1);
 }
@@ -554,6 +714,10 @@ export function SaveSSHCertificate(arg1) {
   return window['go']['main']['App']['SaveSSHCertificate'](arg1);
 }
 
+export function SaveServerFile(arg1) {
+  return window['go']['main']['App']['SaveServerFile'](arg1);
+}
+
 export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
 }
@@ -564,6 +728,34 @@ export function SelectPasswordImportFile() {
 
 export function SelectTOTPImportFile() {
   return window['go']['main']['App']['SelectTOTPImportFile']();
+}
+
+export function ServerBoardKeys() {
+  return window['go']['main']['App']['ServerBoardKeys']();
+}
+
+export function ServerContents(arg1) {
+  return window['go']['main']['App']['ServerContents'](arg1);
+}
+
+export function ServerHome(arg1) {
+  return window['go']['main']['App']['ServerHome'](arg1);
+}
+
+export function ServerMachines(arg1) {
+  return window['go']['main']['App']['ServerMachines'](arg1);
+}
+
+export function ServerOpenFiles() {
+  return window['go']['main']['App']['ServerOpenFiles']();
+}
+
+export function ServerVaultKey(arg1, arg2) {
+  return window['go']['main']['App']['ServerVaultKey'](arg1, arg2);
+}
+
+export function ServerVaults(arg1) {
+  return window['go']['main']['App']['ServerVaults'](arg1);
 }
 
 export function SetActiveVaultDevice(arg1) {
@@ -654,6 +846,18 @@ export function StartMirror(arg1, arg2) {
   return window['go']['main']['App']['StartMirror'](arg1, arg2);
 }
 
+export function StartServerMachine(arg1, arg2, arg3) {
+  return window['go']['main']['App']['StartServerMachine'](arg1, arg2, arg3);
+}
+
+export function StartServerSetup(arg1) {
+  return window['go']['main']['App']['StartServerSetup'](arg1);
+}
+
+export function StartTransfer(arg1) {
+  return window['go']['main']['App']['StartTransfer'](arg1);
+}
+
 export function StopAgent() {
   return window['go']['main']['App']['StopAgent']();
 }
@@ -668,6 +872,10 @@ export function StopMachine(arg1, arg2) {
 
 export function StopMirror() {
   return window['go']['main']['App']['StopMirror']();
+}
+
+export function StopServerMachine(arg1, arg2) {
+  return window['go']['main']['App']['StopServerMachine'](arg1, arg2);
 }
 
 export function SwapMirror() {
@@ -688,6 +896,10 @@ export function TestNotification() {
 
 export function TimestampURL() {
   return window['go']['main']['App']['TimestampURL']();
+}
+
+export function TransferConflicts(arg1) {
+  return window['go']['main']['App']['TransferConflicts'](arg1);
 }
 
 export function TurnOffPassphrase(arg1) {
@@ -716,6 +928,10 @@ export function UpdateMachine(arg1) {
 
 export function UpdatePasskeyFirmware(arg1) {
   return window['go']['main']['App']['UpdatePasskeyFirmware'](arg1);
+}
+
+export function UpdateServerMachine(arg1, arg2) {
+  return window['go']['main']['App']['UpdateServerMachine'](arg1, arg2);
 }
 
 export function UpdateSlot(arg1, arg2, arg3, arg4, arg5, arg6) {

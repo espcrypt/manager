@@ -22,6 +22,7 @@ func (a *App) newVaultManager() *vault.Manager {
 	m.Step = func(done, total int, s string) { a.progress("vault", done, total, s) }
 	m.Log = a.logf
 	m.SameData = a.mirrorPartners
+	m.AfterLock = a.vaultLocked
 	m.OnChange = func() {
 		if a.ctx != nil {
 			runtime.EventsEmit(a.ctx, "vaults:changed", nil)
@@ -71,6 +72,9 @@ func (a *App) CreateVault(r vault.CreateRequest) (vault.View, error) {
 }
 
 func (a *App) UnlockVault(id, password string) (vault.View, error) {
+	if v, err := a.vm.Find(id); err == nil && v.Server != "" {
+		return a.OpenServerContainer(v.Server, v.ServerItem, false, password)
+	}
 	v, err := a.vm.Unlock(a.ctxOrBg(), id, password)
 	if err == nil {
 		a.reveal(v)
@@ -89,8 +93,11 @@ func (a *App) LockVault(id string) error {
 func (a *App) ForceLockVault(id string) error { return a.vm.ForceLock(a.ctxOrBg(), id) }
 
 func (a *App) LockAllVaults() error {
-	_, err := a.vm.LockAll(a.ctxOrBg())
-	return err
+	if _, err := a.vm.LockAll(a.ctxOrBg()); err != nil {
+		return err
+	}
+	a.closeServers("", true)
+	return nil
 }
 
 func (a *App) RenameVault(id, name string) error { return a.vm.Rename(id, name) }
@@ -142,7 +149,7 @@ func (a *App) PickVaultFile(create bool, name string) (string, error) {
 
 func (a *App) handleArgs(args []string) {
 	for _, arg := range args {
-		if strings.EqualFold(filepath.Ext(arg), VaultExt) || strings.EqualFold(filepath.Ext(arg), ".hc") {
+		if ext := strings.ToLower(filepath.Ext(arg)); ext == VaultExt || ext == vault.MachineExt || ext == ".hc" {
 			a.openVaultFromOS(arg)
 			return
 		}
@@ -156,7 +163,7 @@ func (a *App) openVaultFromOS(path string) {
 	a.mu.Lock()
 	ready := a.ctx != nil
 	a.mu.Unlock()
-	if ready {
+	if ready && !strings.EqualFold(filepath.Ext(path), vault.MachineExt) {
 		if v, ok := a.vm.FindByPath(path); ok {
 			if vv, err := a.vm.Get(v.ID); err == nil && vv.Mounted {
 				a.OpenPath(vv.MountPoint)

@@ -163,6 +163,9 @@ func (a *App) InstallUpdate() error {
 	if err := a.LockAllVaults(); err != nil {
 		return fmt.Errorf("close the open vaults first: %w", err)
 	}
+	if err := a.checkUpdatePossible(); err != nil {
+		return err
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return a.installMac(dir, file)

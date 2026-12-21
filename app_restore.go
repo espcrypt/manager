@@ -309,7 +309,7 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 			return "", err
 		}
 	}
-	if _, err := a.vm.LockForDevice(a.ctxOrBg(), e.Info.serialKey()); err != nil {
+	if err := a.lockDevice(e.Info.serialKey()); err != nil {
 		return "", err
 	}
 	if err := a.LockAllVaults(); err != nil {

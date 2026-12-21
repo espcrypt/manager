@@ -13,6 +13,7 @@ import (
 	"espcrypt/internal/passkey"
 	"espcrypt/internal/slots"
 	"espcrypt/internal/statickeys"
+	"espcrypt/internal/vault"
 )
 
 // ago is "3 h ago" for a Unix time, "-" for none.
@@ -69,6 +70,8 @@ func usageCmd(a []string, bs []*board) error {
 			continue
 		case o.App == statickeys.App:
 			rows = append(rows, row{"static key", o.Label, o.Usage})
+		case o.App == vault.ServerApp:
+			rows = append(rows, row{"server", o.Label, o.Usage})
 		default:
 			rows = append(rows, row{"keyfile", o.Label, o.Usage})
 		}

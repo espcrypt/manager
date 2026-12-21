@@ -299,7 +299,7 @@ func (a *App) copyContainer(src, dst *vaultDeviceConnection, closeVaults bool) (
 		a.logf("info", "[Mirror] Vault data copied from %s to %s (revision %d)", src.Info.Label, dst.Info.Label, rev)
 		return rev, nil
 	}
-	if _, err := a.vm.LockForDevice(a.ctxOrBg(), dst.Info.serialKey()); err != nil {
+	if err := a.lockDevice(dst.Info.serialKey()); err != nil {
 		return 0, fmt.Errorf("close the vaults that use %s first: %w", dst.Info.Label, err)
 	}
 	a.mu.Lock()
@@ -649,7 +649,7 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 			return "", err
 		}
 	}
-	if _, err := a.vm.LockForDevice(a.ctxOrBg(), e.Info.serialKey()); err != nil {
+	if err := a.lockDevice(e.Info.serialKey()); err != nil {
 		return "", err
 	}
 	if err := a.LockAllVaults(); err != nil {

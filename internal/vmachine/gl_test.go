@@ -19,7 +19,7 @@ func TestGPUModes(t *testing.T) {
 		disk := filepath.Join(dir, "d.qcow2")
 		_ = exec.Command(Locate("qemu-img"), "create", "-f", "qcow2", disk, "1G").Run()
 		vars := filepath.Join(dir, "vars.fd")
-		_ = makeVars(info.HostArch, vars)
+		_ = makeVars(info.HostArch, vars, map[string]int64{"aarch64": armFlash, "x86_64": 540672}[info.HostArch])
 		port, _ := freePort()
 		vm := VM{Name: "g", OS: "linux", Arch: info.HostArch, MemoryMB: 1024, CPUs: 2, Network: "nat", GPU: gpu}
 		l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars}, port, 0, false, "")

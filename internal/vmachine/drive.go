@@ -1,11 +1,8 @@
 package vmachine
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	_ "embed"
-	"io"
+	"embed"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,17 +57,71 @@ func DriveCipher(cipher string) string {
 	return "AES"
 }
 
-func Win11Unattend(arch string) string {
-	cpu := "amd64"
-	if arch == "aarch64" {
-		cpu = "arm64"
+func windowsStick(vm VM, discFirst bool) (map[string][]byte, error) {
+	arm := vm.Arch == "aarch64"
+	if !isWindows(vm) || !(arm || discFirst) {
+		return nil, nil
 	}
-	return strings.Replace(win11Unattend, "ARCH", cpu, 1)
+	files := map[string][]byte{}
+	cpu, passes := "amd64", ""
+	if vm.Bypass {
+		passes += skipChecks
+	}
+	if arm {
+		cpu = "arm64"
+		passes += addNetwork
+		if vm.Network == "none" {
+			passes += withoutInternet
+		}
+		names, err := netkvm.ReadDir(netkvmDir)
+		if err != nil {
+			return nil, err
+		}
+		for _, n := range names {
+			if files["netkvm/"+n.Name()], err = netkvm.ReadFile(netkvmDir + "/" + n.Name()); err != nil {
+				return nil, err
+			}
+		}
+		files["Internet.cmd"] = dosText(networkByHand)
+	}
+	if discFirst && passes != "" {
+		files["autounattend.xml"] = dosText(strings.ReplaceAll(unattendHead+passes+"</unattend>\n", "ARCH", cpu))
+	}
+	return files, nil
 }
 
-const win11Unattend = `<?xml version="1.0" encoding="utf-8"?>
+func dosText(s string) []byte { return []byte(strings.ReplaceAll(s, "\n", "\r\n")) }
+
+func writeStick(dir string, files map[string][]byte) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	for name, data := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const netkvmDir = "netkvm-arm64"
+
+//go:embed netkvm-arm64
+var netkvm embed.FS
+
+const networkByHand = `@echo off
+powershell -NoProfile -Command "Start-Process pnputil -Verb RunAs -ArgumentList '/add-driver','%~dp0netkvm\netkvm.inf','/install'"
+`
+
+const unattendHead = `<?xml version="1.0" encoding="utf-8"?>
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
-  <settings pass="windowsPE">
+`
+
+const skipChecks = `  <settings pass="windowsPE">
     <component name="Microsoft-Windows-Setup" processorArchitecture="ARCH" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
       <RunSynchronous>
         <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
@@ -80,7 +131,26 @@ const win11Unattend = `<?xml version="1.0" encoding="utf-8"?>
       </RunSynchronous>
     </component>
   </settings>
-</unattend>
+`
+
+const addNetwork = `  <settings pass="specialize">
+    <component name="Microsoft-Windows-Deployment" processorArchitecture="ARCH" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>cmd /c (for %i in (C D E F G H I J K) do if exist %i:\netkvm\netkvm.inf pnputil /add-driver %i:\netkvm\netkvm.inf /install &gt; %windir%\Temp\espcrypt-net.log) &amp; exit 0</Path></RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+  </settings>
+`
+
+const withoutInternet = `  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="ARCH" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+      <OOBE>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+      </OOBE>
+    </component>
+  </settings>
 `
 
 func (m *Manager) StopForVault(ctx context.Context, vaultID string) error {
@@ -114,29 +184,3 @@ func (m *Manager) StopForVault(ctx context.Context, vaultID string) error {
 
 //go:embed edk2-i386-vars.fd.gz
 var x86Vars []byte
-
-func makeVars(arch, path string) error {
-	if arch == "aarch64" {
-		if tmpl := findFirmware("edk2-aarch64-vars.fd", "edk2-arm-vars.fd"); tmpl != "" {
-			if data, err := os.ReadFile(tmpl); err == nil && len(data) == 64<<20 {
-				return os.WriteFile(path, data, 0o600)
-			}
-		}
-		return os.WriteFile(path, make([]byte, 64<<20), 0o600)
-	}
-	if tmpl := findFirmware("edk2-i386-vars.fd", "OVMF_VARS.fd", "OVMF_VARS_4M.fd"); tmpl != "" {
-		if data, err := os.ReadFile(tmpl); err == nil && len(data) > 0 {
-			return os.WriteFile(path, data, 0o600)
-		}
-	}
-	zr, err := gzip.NewReader(bytes.NewReader(x86Vars))
-	if err != nil {
-		return err
-	}
-	defer zr.Close()
-	data, err := io.ReadAll(zr)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o600)
-}

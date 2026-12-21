@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"espcrypt/internal/firmware"
 	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/vault"
+	"espcrypt/internal/vmachine"
 )
 
 var version = "dev"
@@ -35,7 +38,13 @@ Board
   led [state=percent ...|reset]   show or change how bright the LED is
 
 Virtual machines
-  vm list|new|start|stop|delete    machines on encrypted drives (QEMU); espcrypt vm for details
+  vm list|new|open|start|stop|delete|move  machines on encrypted drives (QEMU), here or on a server;
+                                  espcrypt vm for details
+  open <file.vm32>                open and start a machine from its file
+
+Servers
+  server list|add|test|remove     your own Linux servers: files, vaults and disks of machines
+                                  over SSH; espcrypt server for details
 
 On the board
   codes                           2FA codes and passwords; show|copy|delete <name>
@@ -91,6 +100,7 @@ Vaults
                                   --filesystem --pim --full
   vault rename|remove|password|show <vault>
   veracrypt [install]             the VeraCrypt on this computer
+  filetypes [on|off]              Linux: open .hc32 and .vm32 files from the file manager
 
 Wi-Fi
   wifi [board]                    wireless settings and paired computers
@@ -247,6 +257,9 @@ func ensureUnlocked(b *board) error {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == vmachine.RunnerArg {
+		os.Exit(vmachine.RunRunner())
+	}
 	if len(os.Args) < 2 {
 		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
 			fmt.Println(usage)
@@ -264,6 +277,10 @@ func main() {
 	}
 	if err := run(args[0], args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
+		if slices.Contains(args, "--pause") && interactive() {
+			fmt.Fprint(os.Stderr, "Press Enter to close this window ")
+			_, _ = fmt.Scanln()
+		}
 		os.Exit(1)
 	}
 }
@@ -299,6 +316,8 @@ func run(cmd string, a []string) error {
 		return sshConfigCmd(a)
 	case "veracrypt":
 		return veracryptCmd(a)
+	case "filetypes":
+		return fileTypesCmd(a)
 	case "ports":
 		return portsCmd()
 	case "chip":
@@ -322,7 +341,7 @@ func run(cmd string, a []string) error {
 		"status": statusCmd, "info": infoCmd, "unlock": unlockCmd, "lock": lockCmd, "setup": setupCmd,
 		"passphrase": passphraseCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
 		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "codesign": codesignCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "usage": usageCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
-		"wifi": wifiCmd, "vm": vmCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
+		"wifi": wifiCmd, "vm": vmCmd, "server": serverCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
 		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1), "") },
 		"sync":    func(_ []string, bs []*board) error { return mirrorCmd(true, bs) },
 		"pair":    func(a []string, bs []*board) error { return pairCmd(bs, arg(a, 0)) },
@@ -472,13 +491,16 @@ func closeCmd(a []string, bs []*board) error {
 }
 
 func openCmd(a []string, bs []*board) error {
-	f, err := parseFlags(a, "keyfile", "password")
+	f, err := parseFlags(a, "keyfile", "password no-start pause")
 	if err != nil {
 		return err
 	}
 	name := arg(f.args, 0)
 	if name == "" {
-		return errors.New("usage: espcrypt open <vault|file.hc32>")
+		return errors.New("usage: espcrypt open <vault|file.hc32|file.vm32>")
+	}
+	if strings.EqualFold(filepath.Ext(cleanPath(name)), vault.MachineExt) {
+		return vmOpen(context.Background(), name, f, bs)
 	}
 	v, err := findVault(manager(bs), name)
 	if err != nil {

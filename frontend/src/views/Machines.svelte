@@ -1,29 +1,62 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, ask, boardState, askUnlock } from '../lib/store.svelte.js'
+  import { app, Go, run, ask, choose, boardState, askUnlock, toast, fmtBytes, fmtAgo, go } from '../lib/store.svelte.js'
+  import { openMachine, openMachineFile } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
   import { BRANDS } from '../lib/brands.js'
   const osSlug = (m) => (m.os === 'windows' ? 'windows' : m.distro === 'mint' ? 'linuxmint' : m.distro === 'arch' ? 'archlinux' : m.distro === 'kali' ? 'kalilinux' : m.distro === 'alpine' ? 'alpinelinux' : BRANDS[m.distro] ? m.distro : m.os === 'linux' ? 'linux' : m.os === 'macos' ? 'apple' : '')
   import Spinner from '../lib/ui/Spinner.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
+  import Menu from '../lib/ui/Menu.svelte'
 
   let phase = $derived(boardState())
   let ov = $state(null)
   let creating = $state(false)
   let busy = $state('')
   let editing = $state(null)
-  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
+  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', place: '', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
   let form = $state(blank())
 
-  async function load() { ov = await Go.VMOverview().catch(() => null); if (ov && !form.arch) form.arch = ov.qemu.hostArch }
+  let servers = $state([])
+  let remote = $state([])
+  let remoteErr = $state({})
+  async function loadRemote() {
+    servers = (await Go.ListServers().catch(() => [])) ?? []
+    const got = await Promise.all(servers.map((sv) => Go.ServerMachines(sv.id).then((l) => { delete remoteErr[sv.id]; return l ?? [] }).catch((e) => { remoteErr[sv.id] = String(e?.message ?? e).replace(/^SERVER_[A-Z_]+: /, ''); return remote.filter((m) => m.server === sv.id) })))
+    remote = got.flat()
+  }
+  let remoteTimer = 0
+  async function load() {
+    ov = await Go.VMOverview().catch(() => null)
+    if (ov && !form.arch) form.arch = ov.qemu.hostArch
+    if (Date.now() - remoteTimer > 12000) { remoteTimer = Date.now(); loadRemote() }
+  }
+  const reload = () => { remoteTimer = 0; return load() }
+  let all = $derived([...(ov?.machines ?? []), ...remote])
   onMount(() => {
     load()
-    const off = EventsOn('vms:changed', load)
+    const off = EventsOn('vms:changed', reload)
     const t = setInterval(load, 4000)
     return () => { off(); clearInterval(t) }
   })
+
+  $effect(() => {
+    const path = app.machineRequest
+    if (!path) return
+    app.machineRequest = null
+    openMachine(path).then(load)
+  })
+  async function openFile() { await openMachineFile(); load() }
+  async function makePortable(m) {
+    busy = m.id
+    const ok = await run(() => Go.MakeMachinePortable(m.id))
+    busy = ''
+    if (ok) toast(`${m.name} now works on every computer. Its old drive stays in Vaults until you delete it.`)
+    load()
+  }
+  const fileName = (p) => (p ?? '').split(/[\\/]/).pop()
 
   let distro = $derived(ov?.distros.find((d) => d.id === form.distro))
   let autoOK = $derived(form.os === 'linux' && !!distro?.auto && !form.iso)
@@ -62,30 +95,64 @@
     e.preventDefault()
     busy = 'create'
     const body = { ...$state.snapshot(form), pci: form.gpu === 'passthrough' ? [...form.pci] : [] }
-    const ok = await run(() => Go.CreateMachine(body), 'Machine ready')
+    const ok = body.place
+      ? await run(() => Go.CreateServerMachine(body.place, body), 'Machine ready on the server')
+      : await run(() => Go.CreateMachine(body), 'Machine ready')
     busy = ''
-    if (ok) { creating = false; form = blank(); form.arch = ov?.qemu.hostArch ?? ''; load() }
+    if (ok) { creating = false; form = blank(); form.arch = ov?.qemu.hostArch ?? ''; reload() }
   }
-  async function start(m) {
+  async function start(m, take = false) {
+    if (take && !(await ask({ title: `Take ${m.name} over from ${m.owner?.pc}?`, danger: true, confirmText: 'Take over',
+      message: `Only do this when ${m.owner?.pc} crashed, lost its network or is off. If it still runs there, it stops at once and what it did not write to the disk yet is lost. Last heard from it ${fmtAgo(Math.floor(Date.now() / 1000) - (m.owner?.quiet ?? 0))}.` }))) return
     busy = m.id
-    await run(() => Go.StartMachine(m.id))
+    await run(() => (m.server ? Go.StartServerMachine(m.server, m.id, take) : Go.StartMachine(m.id)))
     busy = ''
-    load()
+    reload()
   }
   async function stop(m, force) {
-    await run(() => Go.StopMachine(m.id, force), force ? 'Stopped' : 'Shutting down')
-    load()
+    await run(() => (m.server ? Go.StopServerMachine(m.id, force) : Go.StopMachine(m.id, force)), force ? 'Stopped' : 'Shutting down')
+    reload()
+  }
+  async function moveToServer(m) {
+    if (!servers.length) { toast('Add a server first'); go('servers'); return }
+    const to = await choose(`Move ${m.name} to a server`, servers.map((x) => [x.id, x.name]), `Its disk (${m.diskGb} GB at most) is copied to the server, encrypted. It then runs on any computer with this espvault, on one at a time. Large disks take a while.`, 'Move')
+    if (!to) return
+    const keep = await ask({ title: 'Keep it on this computer too?', confirmText: 'Keep it', message: 'Choose Cancel to delete it here once it is safe on the server.' })
+    busy = m.id
+    await run(() => Go.MoveMachineToServer(m.id, to, keep), `${m.name} is on the server now`)
+    busy = ''
+    reload()
+  }
+  async function moveHome(m) {
+    const folder = await run(() => Go.ChooseDriveFolder())
+    if (folder === undefined) return
+    const keep = await ask({ title: `Also keep ${m.name} on ${m.serverName}?`, confirmText: 'Keep a copy there', message: 'Choose Cancel to delete it from the server once it is on this computer.' })
+    busy = m.id
+    await run(() => Go.MoveMachineToComputer(m.server, m.id, typeof folder === 'string' ? folder : '', 'any', keep), `${m.name} is on this computer now`)
+    busy = ''
+    reload()
   }
   let removing = $state(null)
   async function remove(m, removeDrive) {
+    if (m.server) {
+      busy = m.id
+      const ok = await run(() => Go.DeleteServerMachine(m.server, m.id), `${m.name} is deleted`)
+      busy = ''
+      if (ok) removing = null
+      return reload()
+    }
     busy = m.id
-    const ok = await run(() => Go.DeleteMachine(m.id, removeDrive), removeDrive ? 'Deleted, with its drive and keyfile' : 'Deleted; the drive stays as a vault')
+    const left = await run(async () => (await Go.DeleteMachine(m.id, removeDrive)) || 'none')
     busy = ''
-    if (ok) removing = null
+    if (left) {
+      removing = null
+      toast(!removeDrive ? (m.portable ? `Removed; ${fileName(m.file)} stays` : 'Removed; the drive stays in Vaults') : left === 'none' ? 'Deleted, with its drive and keyfile' : `${m.name} is deleted; ${left}`)
+    }
     load()
   }
   async function saveEdit() {
-    if (await run(() => Go.UpdateMachine($state.snapshot(editing)), 'Saved')) { editing = null; load() }
+    const vm = $state.snapshot(editing)
+    if (await run(() => (vm.server ? Go.UpdateServerMachine(vm.server, vm) : Go.UpdateMachine(vm)), 'Saved')) { editing = null; reload() }
   }
   async function installQemu() {
     busy = 'qemu'
@@ -96,7 +163,7 @@
 </script>
 
 <PageHead title="Virtual machines" sub="Whole computers inside a window, each on its own encrypted drive">
-  {#if ov?.qemu.installed && !creating}<button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
+  {#if ov?.qemu.installed && !creating}<button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}>{#if app.busy.machine}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="folder" />{/if} Open file</button><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
 </PageHead>
 
 <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4">
@@ -194,6 +261,13 @@
           <label class="field"><span>Processor type</span><select class="input" bind:value={form.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>
         {/if}
 
+        {#if servers.length}
+          <label class="field"><span>Keep the disk on</span>
+            <select class="input" bind:value={form.place}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>Server {x.name}{remoteErr[x.id] ? ' (not reachable)' : ''}</option>{/each}</select>
+          </label>
+          {#if form.place}<p class="hint">The machine runs on this computer; only its disk lives on the server, encrypted here before it leaves. It runs on one computer at a time. Use a network cable for the best speed.</p>{/if}
+        {/if}
+        {#if !form.place}
         <div class="grid grid-cols-2 gap-2">
           <label class="field"><span>Use this machine on</span>
             <select class="input" bind:value={form.storage}><option value="any">This and other computers (exFAT)</option><option value="local">Only this computer ({fsLocal})</option></select>
@@ -205,9 +279,10 @@
         <div class="field"><span>Store the drive on</span>
           <div class="flex items-center gap-2"><button type="button" class="btn" onclick={pickFolder}><Icon name="folder" /> {form.folder ? 'Change…' : 'Another disk or folder…'}</button><span class="hint min-w-0 flex-1 truncate">{form.folder || 'This computer (default)'}</span>{#if form.folder}<button type="button" class="btn btn-icon" onclick={defaultFolder} aria-label="Default"><Icon name="x" /></button>{/if}</div>
         </div>
-        <p class="hint">{free >= 0 ? `${free} GB free there: the drive takes its full size right away, so ${maxDisk} GB is the most you can choose.` : ''}</p>
+        {/if}
+        <p class="hint">{form.place ? '' : free >= 0 ? `${free} GB free there: the drive takes its full size right away, so ${maxDisk} GB is the most you can choose.` : ''}</p>
         <p class="hint">{form.storage === 'local' ? `The drive uses ${fsLocal}: faster and with full file permissions, but only this kind of computer can open it.` : 'exFAT opens on Mac, Windows and Linux, so you can take the machine along.'} {form.cipher === 'fast' ? 'AES-256 in XTS mode runs on special hardware in your processor, so the machine does not slow down.' : 'Three ciphers in a row: more protection against a future break, but noticeably slower disk access.'}</p>
-        <p class="hint">The drive is a VeraCrypt vault with a keyfile on your espvault, so the machine only starts while your espvault is unlocked. Speed: {ov.qemu.accel === 'tcg' ? 'no hardware acceleration found, it will be slow' : ov.qemu.accel.toUpperCase() + ' hardware acceleration'}.</p>
+        <p class="hint">Disk and settings go into one encrypted .vm32 file with its keyfile on your espvault, so the machine only starts while your espvault is unlocked. Speed: {ov.qemu.accel === 'tcg' ? 'no hardware acceleration found, it will be slow' : ov.qemu.accel.toUpperCase() + ' hardware acceleration'}.</p>
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" class="btn" disabled={!!busy} onclick={() => (creating = false)}>Cancel</button>
           <button class="btn btn-primary" disabled={!!busy || !ready || !form.name.trim() || (form.os !== 'linux' && !form.iso) || (form.auto && (!form.user || !form.password))}>{#if busy === 'create'}<Spinner class="h-3.5 w-3.5" />{/if}Create machine</button>
@@ -215,15 +290,17 @@
       </form>
     {/if}
 
-    {#if !ov.machines.length && !creating}
-      <div class="rounded-lg bg-surface p-6 text-center"><p class="font-medium">No machines yet</p><p class="text-mute mt-1 text-sm">Run Linux, Windows or anything else, safely locked away on an encrypted drive.</p><button type="button" class="btn btn-primary mt-3" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button></div>
+    {#each servers.filter((x) => remoteErr[x.id]) as x (x.id)}<p class="note note-warn">Machines on {x.name} cannot be shown: {remoteErr[x.id]}</p>{/each}
+    {#if !all.length && !creating}
+      <div class="rounded-lg bg-surface p-6 text-center"><p class="font-medium">No machines yet</p><p class="text-mute mt-1 text-sm">Run Linux, Windows or anything else, safely locked away on an encrypted drive.</p><div class="mt-3 flex justify-center gap-1.5"><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button><button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}><Icon name="folder" /> Open a .vm32 file</button></div></div>
     {/if}
 
-    {#each ov.machines as m (m.id)}
+    {#each all as m ((m.server || '') + m.id)}
+      {@const elsewhere = !!m.server && !!m.owner && !m.owner.mine && !m.here}
       <section class="space-y-2 rounded-lg bg-surface p-3">
         <div class="flex items-center gap-3">
           <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {m.running ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" />{/if}</span>
-          <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.running ? 'running' : m.unlocked ? 'drive open' : 'locked'}</p></div>
+          <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · running on ${m.owner.pc}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
           {#if m.setup}
             <Spinner class="h-4 w-4" />
           {:else if m.running}
@@ -231,19 +308,39 @@
             <span class="hint">Shut down to edit</span>
             <button type="button" class="btn btn-danger" onclick={() => stop(m, true)}><Icon name="power" /> Force stop</button>
           {:else}
-            <button type="button" class="btn btn-primary" disabled={!!busy || !ready} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
+            {#if elsewhere}<button type="button" class="btn btn-primary" disabled title="Running on {m.owner.pc}"><Icon name="play" /> Running on {m.owner.pc}</button><button type="button" class="btn" disabled={!!busy || !ready} onclick={() => start(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Take over</button>
+            {:else if m.error}<span class="hint">{m.error}</span>
+            {:else if m.exists}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
+            {:else}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={openFile}><Icon name="search" /> Find file</button>{/if}
             <button type="button" class="btn" onclick={() => (editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])] })}><Icon name="edit" /> Edit</button>
-            <button type="button" class="btn btn-icon" title="Delete" disabled={!!busy} onclick={() => (removing = removing === m.id ? null : m.id)}><Icon name="trash" /></button>
+            <button type="button" class="btn btn-icon" title="Delete" disabled={!!busy || elsewhere} onclick={() => (removing = removing === m.id ? null : m.id)}><Icon name="trash" /></button>
+            {#if m.server}<Menu items={[{ icon: 'download', label: 'Move to this computer', run: () => moveHome(m) }]} />{:else if m.exists}<Menu items={[{ icon: 'upload', label: 'Move to a server', run: () => moveToServer(m) }]} />{/if}
           {/if}
         </div>
+        {#if m.server && busy === m.id && app.progress}<p class="hint truncate">{app.progress.text}</p>{/if}
+        {#if m.file && !m.server}
+          <div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.file}>{fileName(m.file)}{m.exists ? ` · ${fmtBytes(m.size)}` : ' was moved or its disk is not connected'}</p>{#if m.exists}<button type="button" class="btn h-7" onclick={() => run(() => Go.RevealVault(m.vaultId))}><Icon name="file" /> Show file</button>{/if}</div>
+        {/if}
+        {#if m.server}
+        {:else if m.exists && m.storage === 'local' && !m.running}
+          <div class="flex items-center gap-2 rounded-lg bg-raised px-3 py-2 text-sm"><span class="min-w-0 flex-1">This drive only opens on {ov.hostOs === 'darwin' ? 'a Mac' : ov.hostOs === 'windows' ? 'Windows' : 'Linux'}. Making it portable copies it to a new file, which needs about {Math.ceil(m.diskGb * 1.05 + 1)} GB.</span><button type="button" class="btn h-7" disabled={!!busy || !ready} onclick={() => makePortable(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Make portable</button></div>
+        {:else if m.exists && !m.portable && !m.running}<p class="hint">Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux.</p>{/if}
+        {#each m.notes ?? [] as note}<p class="hint">On this computer: {note.charAt(0).toLowerCase() + note.slice(1)}.</p>{/each}
         {#if m.setup}<div class="rounded-lg bg-raised px-3 py-2 text-sm"><p class="font-medium">Setting up {m.distro || 'the system'}{m.desktop ? ' with its desktop' : ''}…</p><p class="hint truncate">{m.setupText}</p><p class="hint">The window opens by itself when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p></div>{/if}
         {#if m.running && !m.setup && m.os === 'linux' && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; the window shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
-        {#if removing === m.id}
+        {#if removing === m.id && m.server}
           <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
             <p><b>Delete {m.name}?</b></p>
-            <p class="text-mute">Also delete its encrypted drive and the keyfile on your espvault? Then everything inside is gone for good. Keep the drive and it stays in Vaults, so you can still open its files.</p>
-            <div class="grid grid-cols-3 gap-1.5"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn" disabled={!!busy} onclick={() => remove(m, false)}>Keep the drive</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Delete everything</button></div>
+            <p class="text-mute">Its disk is deleted from {m.serverName} for every computer. Everything inside is gone for good.</p>
+            <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Delete</button></div>
+          </div>
+        {:else if removing === m.id}
+          <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
+            <p><b>Delete {m.name}?</b></p>
+            <p class="text-mute">Also delete its encrypted drive and the keyfile on your espvault? Then everything inside is gone for good, and copies of the file on other computers no longer open. {m.portable ? 'Keep the file and you can open it again any time.' : 'Keep the drive and it stays in Vaults, so you can still open its files.'}</p>
+            {#if !m.keyReady}<p class="note note-warn">{m.board || 'The espvault of this machine'} is not connected or not unlocked. You can still delete the machine and its drive; only the keyfile stays behind on that espvault.</p>{/if}
+            <div class="grid grid-cols-3 gap-1.5"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn" disabled={!!busy} onclick={() => remove(m, false)}>{m.portable ? 'Keep the file' : 'Keep the drive'}</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Delete everything</button></div>
           </div>
         {/if}
         {#if editing?.id === m.id}
@@ -267,10 +364,11 @@
               <div class="flex items-center gap-2"><button type="button" class="btn" onclick={async () => { const f = await run(() => Go.ChooseISO()); if (typeof f === 'string') editing.iso = f }}><Icon name="file" /> {editing.iso ? 'Change…' : 'Select ISO…'}</button><span class="hint min-w-0 flex-1 truncate">{editing.iso || 'No disc inserted'}</span>{#if editing.iso}<button type="button" class="btn btn-icon" onclick={() => (editing.iso = '')} aria-label="Eject"><Icon name="x" /></button>{/if}</div>
             </div>
             {#if archs.length > 1 && !(m.auto && m.seeded)}<label class="field"><span>Processor type</span><select class="input" bind:value={editing.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>{#if editing.iso && isoArch(editing.iso) && isoArch(editing.iso) !== editing.arch}<p class="note note-warn">This disc is for {isoArch(editing.iso) === 'aarch64' ? 'ARM' : 'Intel/AMD'}: choose {isoArch(editing.iso)}.</p>{/if}{/if}
-            {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11 (next start)</label>{/if}
-            <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>
-            {#if m.auto || m.bypass}<button type="button" class="btn btn-wide" onclick={async () => { if (await run(() => Go.RedoMachineSetup(m.id), 'The next start sets the system up again')) { editing = null; load() } }}>{m.os === 'windows' ? 'Apply the Windows 11 check bypass again' : 'Set up again (installs the desktop again)'}</button>{/if}
+            {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11</label>{/if}
+            {#if !m.server}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>{/if}
+            {#if m.auto || m.iso}<button type="button" class="btn btn-wide" onclick={async () => { if (await run(() => (m.server ? Go.RedoServerMachineSetup(m.server, m.id) : Go.RedoMachineSetup(m.id)), m.auto ? 'The next start sets the system up again' : 'The next start begins from the disc')) { editing = null; reload() } }}>{m.auto ? 'Set up again (installs the desktop again)' : 'Start from the installer disc next time'}</button>{/if}
             <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks. The drive size is fixed once it is made.</p>
+            {#if m.server}<p class="hint">These settings travel along with the machine, encrypted, so every computer starts it the same way.</p>{/if}
             <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>
           </div>
         {/if}

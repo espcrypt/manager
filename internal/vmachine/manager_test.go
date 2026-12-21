@@ -22,9 +22,13 @@ func (s stubVaults) Lock(context.Context, string) error                         
 func (s stubVaults) Get(string) (vault.View, error)                             { return s.view(), nil }
 func (s stubVaults) Forget(string) error                                        { return nil }
 func (s stubVaults) Rename(string, string) error                                { return nil }
-func (s stubVaults) Destroy(context.Context, string) error                      { return nil }
+func (s stubVaults) Destroy(context.Context, string) (string, error)            { return "", nil }
+func (s stubVaults) MoveFile(string, string) error                              { return nil }
+func (s stubVaults) OpenFile(context.Context, string, string, int, bool) (vault.OpenResult, error) {
+	return vault.OpenResult{}, nil
+}
 func (s stubVaults) view() vault.View {
-	return vault.View{Mounted: true, MountPoint: s.dir}
+	return vault.View{Mounted: true, MountPoint: s.dir, Exists: true}
 }
 
 func TestStopForce(t *testing.T) {

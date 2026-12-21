@@ -30,13 +30,27 @@ const vmUsage = `usage: espcrypt vm <command>
       --storage any|local          other computers too (exFAT) or only this one (macOS Extended, Ext4, NTFS)
       --cipher fast|max            AES (hardware fast, default) or AES-Twofish-Serpent
       --win11                      Windows 11: skip the TPM, Secure Boot, RAM and CPU checks
-  vm start <name>                  unlock its drive and start it
+      --server <server>            keep the disk on a server (espcrypt server add); it runs here
+  vm open <file.vm32>              add a machine from its file and start it, also when it was
+                                   made on another computer; [--keyfile <id>] [--no-start]
+  vm portable <name>               make a machine of "--storage local" work on every computer
+  vm start <name> [--take-over]    unlock its drive and start it; --take-over starts a server machine
+                                   that another computer still holds (only after it crashed)
   vm stop <name> [--force]         shut it down
-  vm delete <name> [--keep-drive]  delete the machine, its encrypted drive and the keyfile on your espvault`
+  vm delete <name> [--keep-drive]  delete the machine, its encrypted drive and the keyfile on your espvault
+                                   (without that espvault the keyfile stays behind on it)
+  vm move <name> --to <server>     put a machine of this computer on a server
+  vm move <name> --to local        and back; [--folder <dir>] [--storage any|local]
+      --keep                       keep the old copy too
+
+A machine is one .vm32 file with its disk and its settings, encrypted. Shut it
+down, copy the file to another computer (Mac, Windows or Linux), and open it there.
+A machine on a server runs on this computer with its disk on the server, on one
+computer at a time.`
 
 func vmCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "list distros check install-qemu new start stop delete")
-	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher", "auto desktop force win11 keep-drive")
+	cmd, rest := sub(a, "list distros check install-qemu new open portable start stop delete move")
+	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher keyfile server to folder", "auto desktop force win11 keep-drive no-start take-over keep yes")
 	if err != nil {
 		return err
 	}
@@ -92,9 +106,22 @@ func vmCmd(a []string, bs []*board) error {
 				state = "running"
 			}
 			fmt.Printf("%-20s %-8s %-8s %2d CPU  %5d MB  %4d GB  net %s  gpu %s\n", v.Name, v.OS, state, v.CPUs, v.MemoryMB, v.DiskGB, v.Network, v.GPU)
+			if v.File != "" {
+				missing := ""
+				if !v.Exists {
+					missing = "  (not found)"
+				}
+				fmt.Printf("  %s%s\n", v.File, missing)
+			}
+			for _, n := range v.Notes {
+				fmt.Println("  " + n)
+			}
 		}
-		return nil
+		return listServerMachines(ctx, bs)
 	case "new":
+		if f.val["server"] != "" {
+			return vmNewOnServer(ctx, f, bs)
+		}
 		return vmNew(ctx, vmm, f, bs)
 	}
 	name := strings.Join(f.args, " ")
@@ -102,8 +129,27 @@ func vmCmd(a []string, bs []*board) error {
 		return errors.New("usage: espcrypt vm " + cmd + " <name>")
 	}
 	switch cmd {
+	case "open":
+		return vmOpen(ctx, name, f, bs)
+	case "portable":
+		if err := machineBoard(vmm, name, bs); err != nil {
+			return err
+		}
+		vm, err := vmm.MakePortable(ctx, name)
+		endReport()
+		if err != nil {
+			return err
+		}
+		fmt.Println(vm.Name, "now works on every computer. Its old drive stays in your vaults (espcrypt vaults) until you delete it.")
+	case "move":
+		return vmMove(ctx, name, f, bs)
+	}
+	if _, err := vmm.Store.Get(name); err != nil && len(bs) > 0 {
+		return serverMachineCmd(ctx, cmd, name, f, bs)
+	}
+	switch cmd {
 	case "start":
-		if _, err := unlockedBoard(bs, ""); err != nil {
+		if err := machineBoard(vmm, name, bs); err != nil {
 			return err
 		}
 		if err := vmm.Start(ctx, name); err != nil {
@@ -114,14 +160,89 @@ func vmCmd(a []string, bs []*board) error {
 	case "stop":
 		return vmm.Stop(name, f.has("force"))
 	case "delete":
-		if _, err := unlockedBoard(bs, ""); err != nil {
+		_ = machineBoard(vmm, name, bs)
+		left, err := vmm.Delete(ctx, name, !f.has("keep-drive"))
+		if err != nil {
 			return err
 		}
-		if err := vmm.Delete(ctx, name, !f.has("keep-drive")); err != nil {
-			return err
+		if left != "" {
+			left = "; " + left
 		}
-		fmt.Println(name, "deleted")
+		fmt.Println(name, "deleted"+left)
 	}
+	return nil
+}
+
+func machineBoard(vmm *vmachine.Manager, name string, bs []*board) error {
+	vm, err := vmm.Store.Get(name)
+	if err != nil {
+		return err
+	}
+	view, err := vmm.Vaults.Get(vm.VaultID)
+	if err != nil {
+		return nil
+	}
+	_, err = unlockFor(view, bs)
+	return err
+}
+
+func vmOpen(ctx context.Context, path string, f *flagSet, bs []*board) error {
+	path = absPath(path)
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		return fmt.Errorf("file not found: %s", path)
+	}
+	id, err := f.number("keyfile", -1)
+	if err != nil {
+		return err
+	}
+	m := manager(bs)
+	if v, ok := m.FindByPath(path); ok {
+		if view, gerr := m.Get(v.ID); gerr == nil {
+			if bs, err = unlockFor(view, bs); err != nil {
+				return err
+			}
+		}
+	} else {
+		b, err := unlockedBoard(bs, "")
+		if err != nil {
+			return err
+		}
+		bs = []*board{b}
+	}
+	m = manager(bs)
+	vmm := vmachine.NewManager(m)
+	m.BeforeLock = vmm.StopForVault
+	vmm.Progress = func(stage string, done, total int64) { report(stage, int(done>>10), int(total>>10)) }
+	vmm.Log = func(level, format string, args ...any) {
+		if level != "info" {
+			fmt.Fprintf(os.Stderr, format+"\n", args...)
+		}
+	}
+	r, err := vmm.OpenFile(ctx, path, id)
+	endReport()
+	if err != nil {
+		return err
+	}
+	if r.Machine == nil {
+		fmt.Println("More than one keyfile can belong to this machine. Choose one with --keyfile:")
+		for _, c := range r.Choices {
+			fmt.Printf("  %d  %s\n", c.ID, c.Label)
+		}
+		return nil
+	}
+	if r.Added {
+		fmt.Println(r.Machine.Name, "is added to your machines")
+	}
+	if f.has("no-start") {
+		return m.Lock(ctx, r.Machine.VaultID)
+	}
+	err = vmm.Start(ctx, r.Machine.ID)
+	endReport()
+	if err != nil {
+		return err
+	}
+	fmt.Println(r.Machine.Name, "is running; close its window or press Ctrl+C to stop")
+	vmm.Wait(r.Machine.ID)
 	return nil
 }
 
@@ -133,34 +254,42 @@ func vmNew(ctx context.Context, vmm *vmachine.Manager, f *flagSet, bs []*board) 
 	if _, err := unlockedBoard(bs, ""); err != nil {
 		return err
 	}
+	req, err := machineRequest(name, f)
+	if err != nil {
+		return err
+	}
+	vm, err := vmm.Create(ctx, req)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s is ready on its own encrypted drive; start it with: espcrypt vm start %q\n", vm.Name, vm.Name)
+	return nil
+}
+
+func machineRequest(name string, f *flagSet) (vmachine.Request, error) {
 	gb := func(key, def string) (int, error) {
 		mb, err := parseSize(f.get(key, def))
 		return mb / 1024, err
 	}
 	disk, err := gb("disk", "40GB")
 	if err != nil {
-		return err
+		return vmachine.Request{}, err
 	}
 	mem, err := parseSize(f.get("memory", "4GB"))
 	if err != nil {
-		return err
+		return vmachine.Request{}, err
 	}
 	cpus, err := f.number("cpus", 2)
 	if err != nil {
-		return err
+		return vmachine.Request{}, err
 	}
 	var pci []string
 	if p := f.val["pci"]; p != "" {
 		pci = strings.Split(p, ",")
 	}
-	vm, err := vmm.Create(ctx, vmachine.Request{
+	return vmachine.Request{
 		Name: name, OS: f.get("os", "linux"), Distro: f.val["distro"], ISO: f.val["iso"], Auto: f.has("auto"), User: f.val["user"], Password: f.val["password"],
 		Desktop: f.has("desktop"), DiskGB: disk, MemoryMB: mem, CPUs: cpus, Network: f.get("network", "nat"), Bridge: f.val["bridge"],
 		GPU: f.get("gpu", "std"), PCI: pci, Arch: f.val["arch"], Storage: f.get("storage", "any"), Cipher: f.get("cipher", "fast"), Win11: f.has("win11"), Bypass: f.has("win11"),
-	})
-	if err != nil {
-		return err
-	}
-	fmt.Printf("%s is ready on its own encrypted drive; start it with: espcrypt vm start %q\n", vm.Name, vm.Name)
-	return nil
+	}, nil
 }

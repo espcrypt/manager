@@ -246,7 +246,7 @@ func (a *App) disconnectVaultDevice(id string) error {
 		if err := a.LockAllVaults(); err != nil {
 			return fmt.Errorf("close mounted vaults before disconnecting: %w", err)
 		}
-	} else if _, err := a.vm.LockForDevice(a.ctxOrBg(), entry.Info.serialKey()); err != nil {
+	} else if err := a.lockDevice(entry.Info.serialKey()); err != nil {
 		return fmt.Errorf("close the vaults that use %s before disconnecting: %w", entry.Info.Label, err)
 	}
 	if err := entry.Device.Lock(); err != nil {

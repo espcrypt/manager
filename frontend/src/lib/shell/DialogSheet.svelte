@@ -36,7 +36,8 @@
 {#if app.dialog}
   <Sheet title={app.dialog.title} z="z-50" onclose={() => { if (boardState !== 'waiting') close(false) }} onsubmit={submit}>
     {#if app.dialog.message}<p class="leading-relaxed whitespace-pre-line">{app.dialog.message}</p>{/if}
-    {#if app.dialog.input !== undefined}<input class="input" type={app.dialog.secret ? 'password' : 'text'} bind:value={app.dialog.input} />{/if}
+    {#if app.dialog.choices}<select class="input" bind:value={app.dialog.input}>{#each app.dialog.choices as [value, label]}<option {value}>{label}</option>{/each}</select>
+    {:else if app.dialog.input !== undefined}<input class="input" type={app.dialog.secret ? 'password' : 'text'} bind:value={app.dialog.input} />{/if}
     {#if app.dialog.board && app.status.skipConfirm}
       <p class="text-muted text-sm">The BOOT confirmation is off for this espvault (Device → Passphrase & safety).</p>
     {:else if app.dialog.board === 'confirm'}

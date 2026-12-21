@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -19,6 +20,12 @@ import (
 )
 
 const Ext = ".hc32"
+
+const MachineExt = ".vm32"
+
+const labelPrefix = "Vault: "
+
+const ServerApp = "SERVER"
 
 const (
 	ErrDeviceMissing  = "VAULT_DEVICE_MISSING"
@@ -42,6 +49,17 @@ type Vault struct {
 
 	Letter   string `json:"letter,omitempty"`
 	MountDir string `json:"mountDir,omitempty"`
+	KeyLabel string `json:"keyLabel,omitempty"`
+
+	Server     string `json:"server,omitempty"`
+	ServerItem string `json:"serverItem,omitempty"`
+}
+
+func (v Vault) keyLabel() string {
+	if v.KeyLabel != "" {
+		return v.KeyLabel
+	}
+	return labelPrefix + v.Name
 }
 
 func (v Vault) UsesDevice(serial string) bool {
@@ -55,6 +73,7 @@ type View struct {
 	MountPoint      string `json:"mountPoint"`
 	KeyfileOnDevice bool   `json:"keyfileOnDevice"`
 	KeyfileChecked  bool   `json:"keyfileChecked"`
+	KeyReady        bool   `json:"keyReady"`
 	Size            int64  `json:"size"`
 }
 
@@ -68,6 +87,7 @@ type CreateRequest struct {
 	Filesystem string `json:"filesystem"`
 	PIM        int    `json:"pim"`
 	FullFormat bool   `json:"fullFormat"`
+	KeyfileOf  string `json:"-"`
 }
 
 type KeyfileChoice struct {
@@ -159,6 +179,7 @@ type Manager struct {
 	SameData   func(a, b string) bool
 	OnChange   func()
 	BeforeLock func(ctx context.Context, id string) error
+	AfterLock  func(ctx context.Context, v Vault) error
 
 	mu   sync.Mutex
 	file string
@@ -465,14 +486,14 @@ func (m *Manager) keyfileIDOn(d KeyStore, v Vault) (int, error) {
 	if err != nil {
 		return v.KeyfileID, nil
 	}
-	want := "Vault: " + v.Name
+	want := v.keyLabel()
 	var atID *espcrypt.DataObject
 	for _, o := range objs {
 		if o != nil && o.ID == v.KeyfileID {
 			atID = o
 		}
 	}
-	if atID != nil && (atID.Label == want || !strings.HasPrefix(atID.Label, "Vault: ")) {
+	if atID != nil && (atID.Label == want || !strings.HasPrefix(atID.Label, labelPrefix)) {
 		return v.KeyfileID, nil
 	}
 	for _, o := range objs {
@@ -559,6 +580,9 @@ func (m *Manager) List() []View {
 	for _, v := range registered {
 		matchesActive := v.DeviceSerial == "" || (activeDevice != nil && (v.DeviceSerial == activeSerial || v.DeviceSerial == legacySerial || m.matches(activeDevice, v.DeviceSerial) || (listed && onDevice[v.KeyfileFID])))
 		vv := View{Vault: v, KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], KeyfileChecked: matchesActive && listed}
+		if d := m.ownBoard(v); d != nil {
+			vv.KeyReady = d.PinVerified()
+		}
 		if st, err := os.Stat(v.Path); err == nil {
 			vv.Exists, vv.Size = true, st.Size()
 		}
@@ -611,7 +635,19 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 	if !info.Installed {
 		return View{}, errors.New("VeraCrypt is not installed yet")
 	}
-	d, err := m.unlockedDevice()
+	var source *Vault
+	var d KeyStore
+	var err error
+	if r.KeyfileOf != "" {
+		v, ferr := m.Find(r.KeyfileOf)
+		if ferr != nil {
+			return View{}, ferr
+		}
+		source = &v
+		d, err = m.keyDevice(v)
+	} else {
+		d, err = m.unlockedDevice()
+	}
 	if err != nil {
 		return View{}, err
 	}
@@ -644,18 +680,17 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 	if err := veracrypt.CanFormat(r.Filesystem); err != nil {
 		return View{}, err
 	}
-	m.progress("Generating a keyfile on your espvault…")
-	kf, err := d.NewKeyfileBytes(64)
+	key, err := m.keyfileFor(d, r.Name, source)
 	if err != nil {
 		return View{}, err
 	}
-	kfs := [][]byte{kf}
+	kfs := [][]byte{key.data}
 	defer func() { clearKeyBytes(kfs...) }()
-	kfID, err := d.CreateDataObject("Vault: "+r.Name, "VeraCrypt", true, kf)
-	if err != nil {
-		return View{}, fmt.Errorf("storing the keyfile on your espvault failed: %w", err)
+	removeKeyfiles := func() {
+		if source == nil {
+			_ = d.DeleteDataObject(byte(key.id))
+		}
 	}
-	removeKeyfiles := func() { _ = d.DeleteDataObject(byte(kfID)) }
 	paths, cleanup, err := veracrypt.TempKeyfiles(kfs)
 	if err != nil {
 		removeKeyfiles()
@@ -676,24 +711,89 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		m.log("error", "[Vault] Create failed: %v", err)
 		return View{}, err
 	}
-	v := Vault{ID: idFor(r.Path), Name: r.Name, Path: r.Path, KeyfileID: kfID, KeyfileFID: fidOf(d, kfID), Hash: r.Hash,
-		HasPassword: r.Password != "", Created: time.Now().Format("2006-01-02 15:04"), DeviceSerial: d.Serial()}
-	if err := m.save(append(m.Registry(), v)); err != nil {
+	v := Vault{ID: m.freshID(r.Path), Name: r.Name, Path: r.Path, KeyfileID: key.id, KeyfileFID: key.fid, KeyLabel: key.label, Hash: r.Hash,
+		HasPassword: r.Password != "", Created: time.Now().Format("2006-01-02 15:04"), DeviceSerial: key.serial}
+	if err := m.save(append(without(m.Registry(), v), v)); err != nil {
 		return View{}, err
 	}
 	m.log("info", "[Vault] %q created at %s (keyfile %s on the espvault)", r.Name, r.Path, v.KeyfileFID)
 	return m.Unlock(ctx, v.ID, r.Password)
 }
 
-func fidOf(d KeyStore, id int) string {
-	if objs, err := d.ListDataObjects(); err == nil {
-		for _, o := range objs {
-			if o.ID == id {
-				return o.FID
-			}
+type keyfile struct {
+	id     int
+	fid    string
+	label  string
+	serial string
+	data   []byte
+}
+
+func (m *Manager) keyfileFor(d KeyStore, name string, source *Vault) (keyfile, error) {
+	if source != nil {
+		id, err := m.keyfileIDOn(d, *source)
+		if err != nil {
+			return keyfile{}, err
+		}
+		data, err := d.ReadDataObject(byte(id))
+		if err != nil {
+			return keyfile{}, fmt.Errorf("reading the keyfile from your espvault failed: %w", err)
+		}
+		return keyfile{id: source.KeyfileID, fid: source.KeyfileFID, label: source.keyLabel(), serial: source.DeviceSerial, data: data}, nil
+	}
+	m.progress("Generating a keyfile on your espvault…")
+	data, err := d.NewKeyfileBytes(64)
+	if err != nil {
+		return keyfile{}, err
+	}
+	id, err := d.CreateDataObject(labelPrefix+name, "VeraCrypt", true, data)
+	if err != nil {
+		clearKeyBytes(data)
+		return keyfile{}, fmt.Errorf("storing the keyfile on your espvault failed: %w", err)
+	}
+	k := keyfile{id: id, label: labelPrefix + name, serial: d.Serial(), data: data}
+	if o := objectAt(d, id); o != nil {
+		k.fid, k.label = o.FID, o.Label
+	}
+	return k, nil
+}
+
+func objectAt(d KeyStore, id int) *espcrypt.DataObject {
+	objs, err := d.ListDataObjects()
+	if err != nil {
+		return nil
+	}
+	for _, o := range objs {
+		if o != nil && o.ID == id {
+			return o
 		}
 	}
-	return ""
+	return nil
+}
+
+func samePath(a, b string) bool { return filepath.Clean(a) == filepath.Clean(b) }
+
+func without(vs []Vault, gone Vault) []Vault {
+	out := make([]Vault, 0, len(vs))
+	for _, v := range vs {
+		if v.ID != gone.ID && !samePath(v.Path, gone.Path) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (m *Manager) freshID(path string) string {
+	id, vs := idFor(path), m.Registry()
+	for n := 2; ; n++ {
+		taken := false
+		for _, v := range vs {
+			taken = taken || (v.ID == id && !samePath(v.Path, path))
+		}
+		if !taken {
+			return id
+		}
+		id = idFor(fmt.Sprintf("%s#%d", filepath.Clean(path), n))
+	}
 }
 
 func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error) {
@@ -814,8 +914,33 @@ func (m *Manager) lock(ctx context.Context, id string, force bool) error {
 		_ = m.update(id, func(x *Vault) { x.Letter, x.MountDir = "", "" })
 	}
 	m.log("info", "[Vault] %q locked", vv.Name)
+	if m.AfterLock != nil {
+		return m.AfterLock(ctx, vv.Vault)
+	}
 	return nil
 }
+
+func (m *Manager) Adopt(v Vault) (Vault, error) {
+	v.ID, v.Letter, v.MountDir = m.freshID(v.Path), "", ""
+	return v, m.save(append(without(m.Registry(), v), v))
+}
+
+func (v Vault) Portable() Vault {
+	v.KeyLabel = v.keyLabel()
+	v.ID, v.Path, v.Letter, v.MountDir, v.Server, v.ServerItem = "", "", "", "", "", ""
+	return v
+}
+
+func (v Vault) SameKeyfile(o Vault) bool {
+	return o.DeviceSerial == v.DeviceSerial && o.KeyfileID == v.KeyfileID && o.keyLabel() == v.keyLabel()
+}
+
+func (m *Manager) Ready(v Vault) error {
+	_, err := m.keyDevice(v)
+	return err
+}
+
+func (m *Manager) DropKeyfile(v Vault) string { return m.dropKeyfile(v) }
 
 func (m *Manager) LockAll(ctx context.Context) (int, error) {
 	var errs []string
@@ -834,42 +959,43 @@ func (m *Manager) LockAll(ctx context.Context) (int, error) {
 	return open, nil
 }
 
-func (m *Manager) AddExisting(path string, keyfileID int, hasPassword bool) (View, error) {
-	if _, err := os.Stat(path); err != nil {
-		return View{}, fmt.Errorf("file not found: %s", path)
-	}
-	d, err := m.device()
-	if err != nil {
-		return View{}, err
-	}
-	fid := ""
-	if objs, err := d.ListDataObjects(); err == nil {
-		for _, o := range objs {
-			if o.ID == keyfileID {
-				fid = o.FID
-			}
-		}
-	}
-	if fid == "" {
+func (m *Manager) addOn(d KeyStore, path string, keyfileID int, hasPassword bool) (View, error) {
+	o := objectAt(d, keyfileID)
+	if o == nil {
 		return View{}, errors.New("that keyfile is not on the espvault")
 	}
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	v := Vault{ID: idFor(path), Name: name, Path: path, KeyfileID: keyfileID, KeyfileFID: fid, HasPassword: hasPassword,
+	v := Vault{ID: m.freshID(path), Name: name, Path: path, KeyfileID: keyfileID, KeyfileFID: o.FID, KeyLabel: o.Label, HasPassword: hasPassword,
 		Created: time.Now().Format("2006-01-02 15:04"), DeviceSerial: d.Serial()}
-	vs := []Vault{}
-	for _, x := range m.Registry() {
-		if x.ID != v.ID {
-			vs = append(vs, x)
-		}
-	}
-	if err := m.save(append(vs, v)); err != nil {
+	if err := m.save(append(without(m.Registry(), v), v)); err != nil {
 		return View{}, err
 	}
 	return m.Get(v.ID)
 }
 
 func (m *Manager) Rename(id, name string) error {
-	return m.update(id, func(v *Vault) { v.Name = strings.TrimSpace(name) })
+	return m.update(id, func(v *Vault) { v.KeyLabel, v.Name = v.keyLabel(), strings.TrimSpace(name) })
+}
+
+func (m *Manager) MoveFile(id, path string) error {
+	v, err := m.Get(id)
+	if err != nil {
+		return err
+	}
+	if v.Mounted {
+		return fmt.Errorf("lock %s first", v.Name)
+	}
+	if _, err := os.Lstat(path); err == nil {
+		return fmt.Errorf("%s already exists", filepath.Base(path))
+	}
+	if err := os.Rename(v.Path, path); err != nil {
+		return err
+	}
+	if err := m.update(id, func(x *Vault) { x.Path = path }); err != nil {
+		_ = os.Rename(path, v.Path)
+		return err
+	}
+	return nil
 }
 
 func (m *Manager) Forget(id string) error {
@@ -937,39 +1063,34 @@ func (m *Manager) OpenFile(ctx context.Context, path, password string, keyfileID
 		}
 		return OpenResult{Vault: &vv}, nil
 	}
-	d, err := m.unlockedDevice()
+	boards, err := m.unlockedBoards()
 	if err != nil {
 		return OpenResult{}, err
 	}
-	objs, err := d.ListDataObjects()
-	if err != nil {
+	if keyfileID >= 0 {
+		return m.openWith(ctx, boards[0], path, password, keyfileID, hasPassword)
+	}
+	matches, choices := keyfilesFor(boards, path)
+	for _, k := range matches {
+		var r OpenResult
+		if r, err = m.openWith(ctx, k.board, path, password, k.id, hasPassword); err == nil || ctx.Err() != nil || veracrypt.IsNeedsPassword(err) {
+			return r, err
+		}
+	}
+	if len(matches) > 0 {
 		return OpenResult{}, err
 	}
-	if keyfileID < 0 {
-		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-		var candidates []KeyfileChoice
-		for _, o := range objs {
-			if !o.Private || o.App == "TOTP" || o.App == "APIKEY" { // slots and static keys are not keyfiles
-				continue
-			}
-			if strings.EqualFold(o.Label, "Vault: "+name) || strings.EqualFold(o.Label, name) || strings.EqualFold(o.Label, filepath.Base(path)) {
-				keyfileID = o.ID
-				break
-			}
-			candidates = append(candidates, KeyfileChoice{ID: o.ID, Label: o.Label})
-		}
-		if keyfileID < 0 {
-			switch len(candidates) {
-			case 0:
-				return OpenResult{}, errors.New("there is no keyfile on this espvault that could open this vault")
-			case 1:
-				keyfileID = candidates[0].ID
-			default:
-				return OpenResult{Choices: candidates}, nil
-			}
-		}
+	switch len(choices) {
+	case 0:
+		return OpenResult{}, errors.New("there is no keyfile on this espvault that could open this file")
+	case 1:
+		return m.openWith(ctx, boards[0], path, password, choices[0].ID, hasPassword)
 	}
-	vv, err := m.AddExisting(path, keyfileID, hasPassword || password != "")
+	return OpenResult{Choices: choices}, nil
+}
+
+func (m *Manager) openWith(ctx context.Context, d KeyStore, path, password string, keyfileID int, hasPassword bool) (OpenResult, error) {
+	vv, err := m.addOn(d, path, keyfileID, hasPassword || password != "")
 	if err != nil {
 		return OpenResult{}, err
 	}
@@ -979,6 +1100,89 @@ func (m *Manager) OpenFile(ctx context.Context, path, password string, keyfileID
 		return OpenResult{}, err
 	}
 	return OpenResult{Vault: &out}, nil
+}
+
+func (m *Manager) unlockedBoards() ([]KeyStore, error) {
+	var out []KeyStore
+	active, err := m.unlockedDevice()
+	if err == nil {
+		out = append(out, active)
+	}
+	if m.Devices != nil {
+		for _, d := range m.Devices() {
+			if d != nil && d.PinVerified() && (active == nil || d.Serial() != active.Serial()) {
+				out = append(out, d)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, err
+	}
+	return out, nil
+}
+
+type boardKeyfile struct {
+	board KeyStore
+	id    int
+}
+
+var copySuffix = regexp.MustCompile(`(?i)([ _-]*\(\d+\)|[ _-]+(copy|kopie)([ _-]*\(?\d+\)?)?|[ _-]+\d+)$`)
+
+func keyfilesFor(boards []KeyStore, path string) ([]boardKeyfile, []KeyfileChoice) {
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	names := []string{base, copySuffix.ReplaceAllString(base, "")}
+	machine := strings.EqualFold(filepath.Ext(path), MachineExt)
+	var matches []boardKeyfile
+	var choices, machines []KeyfileChoice
+	for i, d := range boards {
+		objs, err := d.ListDataObjects()
+		if err != nil {
+			continue
+		}
+		for _, o := range objs {
+			if !maybeKeyfile(o) {
+				continue
+			}
+			if i == 0 {
+				c := KeyfileChoice{ID: o.ID, Label: o.Label}
+				choices = append(choices, c)
+				if strings.HasPrefix(o.Label, labelPrefix+"VM ") {
+					machines = append(machines, c)
+				}
+			}
+		}
+	}
+	for n, name := range names {
+		if n > 0 && name == names[0] {
+			break
+		}
+		for _, d := range boards {
+			objs, _ := d.ListDataObjects()
+			for _, o := range objs {
+				if maybeKeyfile(o) && labelFits(o.Label, name, filepath.Base(path), machine) {
+					matches = append(matches, boardKeyfile{board: d, id: o.ID})
+				}
+			}
+		}
+	}
+	if machine && len(machines) > 0 {
+		choices = machines
+	}
+	return matches, choices
+}
+
+func maybeKeyfile(o *espcrypt.DataObject) bool {
+	return o != nil && o.Private && o.App != "TOTP" && o.App != "APIKEY" && o.App != ServerApp
+}
+
+func labelFits(label, name, file string, machine bool) bool {
+	title := strings.TrimPrefix(label, labelPrefix)
+	for _, l := range []string{label, title, SafeName(title)} {
+		if strings.EqualFold(l, name) || strings.EqualFold(l, file) {
+			return true
+		}
+	}
+	return machine && strings.EqualFold(SafeName(title), "VM "+name)
 }
 
 func FreeDriveLetters() []string {
@@ -1030,28 +1234,68 @@ func freeMountDir(name string) string {
 	return ""
 }
 
-func (m *Manager) Destroy(ctx context.Context, id string) error {
+func (m *Manager) Destroy(ctx context.Context, id string) (string, error) {
 	v, err := m.Find(id)
 	if err != nil {
-		return err
+		return "", err
 	}
-	d, err := m.keyDevice(v)
-	if err != nil {
-		return err
-	}
-	if view, gerr := m.Get(id); gerr == nil && view.Mounted {
-		if err := m.lock(ctx, id, false); err != nil {
-			return err
-		}
-	}
-	if kid, kerr := m.keyfileIDOn(d, v); kerr == nil {
-		if err := d.DeleteDataObject(byte(kid)); err != nil {
-			return fmt.Errorf("removing the keyfile from your espvault failed: %w", err)
-		}
+	if err := m.lock(ctx, id, false); err != nil {
+		return "", err
 	}
 	if err := os.Remove(v.Path); err != nil && !os.IsNotExist(err) {
-		return err
+		return "", err
 	}
-	m.log("info", "[Vault] %q and its keyfile were deleted", v.Name)
-	return m.Forget(id)
+	left := m.dropKeyfile(v)
+	if left == "" {
+		m.log("info", "[Vault] %q and its keyfile were deleted", v.Name)
+	} else {
+		m.log("info", "[Vault] %q was deleted; %s", v.Name, left)
+	}
+	return left, m.Forget(id)
+}
+
+func (m *Manager) ownBoard(v Vault) KeyStore {
+	if d := m.ownDevice(v.DeviceSerial); d != nil {
+		return d
+	}
+	if d, err := m.device(); err == nil && v.DeviceSerial != "" && m.matches(d, v.DeviceSerial) {
+		return d
+	}
+	return nil
+}
+
+func (m *Manager) dropKeyfile(v Vault) string {
+	for _, o := range m.Registry() {
+		if o.ID != v.ID && v.SameKeyfile(o) {
+			return fmt.Sprintf("its keyfile stays, because %q uses it too", o.Name)
+		}
+	}
+	board := "its espvault"
+	if v.DeviceSerial != "" {
+		board = ChipLabel(v.DeviceSerial)
+	}
+	d := m.ownBoard(v)
+	if d == nil {
+		return "its keyfile stays on " + board + ", which is not connected"
+	}
+	if !d.PinVerified() {
+		return "its keyfile stays on " + board + ", which is locked"
+	}
+	objs, err := d.ListDataObjects()
+	if err != nil {
+		return "its keyfile stays on " + board + ", which did not answer"
+	}
+	target := -1
+	for _, o := range objs {
+		if o != nil && o.Label == v.keyLabel() && (target < 0 || o.ID == v.KeyfileID) {
+			target = o.ID
+		}
+	}
+	if target < 0 {
+		return "its keyfile was not found on " + board
+	}
+	if err := d.DeleteDataObject(byte(target)); err != nil {
+		return "its keyfile could not be removed from " + board
+	}
+	return ""
 }

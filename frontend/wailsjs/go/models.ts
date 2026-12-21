@@ -1273,6 +1273,72 @@ export namespace main {
 	        this.available = source["available"];
 	    }
 	}
+	export class ServerProbe {
+	    request: server.SetupRequest;
+	    fingerprint: string;
+	    known: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ServerProbe(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.request = this.convertValues(source["request"], server.SetupRequest);
+	        this.fingerprint = source["fingerprint"];
+	        this.known = source["known"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ServerVaultList {
+	    folders: server.VaultInfo[];
+	    containers: server.DriveView[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ServerVaultList(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.folders = this.convertValues(source["folders"], server.VaultInfo);
+	        this.containers = this.convertValues(source["containers"], server.DriveView);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class WirelessPairing {
 	    kid: string;
 	    key: string;
@@ -2027,6 +2093,456 @@ export namespace pwdb {
 
 }
 
+export namespace server {
+	
+	export class BoardKey {
+	    label: string;
+	    type: string;
+	    line: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BoardKey(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.type = source["type"];
+	        this.line = source["line"];
+	    }
+	}
+	export class Contents {
+	    machines: number;
+	    vaults: number;
+	    containers: number;
+	    reachable: boolean;
+	    busy: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Contents(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.machines = source["machines"];
+	        this.vaults = source["vaults"];
+	        this.containers = source["containers"];
+	        this.reachable = source["reachable"];
+	        this.busy = source["busy"];
+	    }
+	}
+	export class Owner {
+	    session: string;
+	    pc: string;
+	    since: number;
+	    quiet: number;
+	    mine: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Owner(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.session = source["session"];
+	        this.pc = source["pc"];
+	        this.since = source["since"];
+	        this.quiet = source["quiet"];
+	        this.mine = source["mine"];
+	    }
+	}
+	export class DriveView {
+	    id: string;
+	    server: string;
+	    serverName: string;
+	    name: string;
+	    size: number;
+	    used: number;
+	    created: number;
+	    owner?: Owner;
+	    open: boolean;
+	    path: string;
+	    error: string;
+	    hasPassword: boolean;
+	    mounted: boolean;
+	    mountPoint: string;
+	    vaultId: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DriveView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.server = source["server"];
+	        this.serverName = source["serverName"];
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.used = source["used"];
+	        this.created = source["created"];
+	        this.owner = this.convertValues(source["owner"], Owner);
+	        this.open = source["open"];
+	        this.path = source["path"];
+	        this.error = source["error"];
+	        this.hasPassword = source["hasPassword"];
+	        this.mounted = source["mounted"];
+	        this.mountPoint = source["mountPoint"];
+	        this.vaultId = source["vaultId"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Entry {
+	    name: string;
+	    size: number;
+	    modified: number;
+	    dir: boolean;
+	    link: boolean;
+	    protected: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Entry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.modified = source["modified"];
+	        this.dir = source["dir"];
+	        this.link = source["link"];
+	        this.protected = source["protected"];
+	    }
+	}
+	export class OpenFile {
+	    id: string;
+	    place: string;
+	    path: string;
+	    name: string;
+	    local: string;
+	    state: string;
+	    message: string;
+	    saved: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new OpenFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.place = source["place"];
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.local = source["local"];
+	        this.state = source["state"];
+	        this.message = source["message"];
+	        this.saved = source["saved"];
+	    }
+	}
+	
+	export class RemoveOptions {
+	    serverKey: boolean;
+	    boardKey: boolean;
+	    data: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new RemoveOptions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.serverKey = source["serverKey"];
+	        this.boardKey = source["boardKey"];
+	        this.data = source["data"];
+	    }
+	}
+	export class SetupRequest {
+	    name: string;
+	    host: string;
+	    port: number;
+	    user: string;
+	    folder: string;
+	    hostKey: string;
+	    method: string;
+	    password: string;
+	    keyPath: string;
+	    keyPassphrase: string;
+	    sudoPassword: string;
+	    useKey: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SetupRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.user = source["user"];
+	        this.folder = source["folder"];
+	        this.hostKey = source["hostKey"];
+	        this.method = source["method"];
+	        this.password = source["password"];
+	        this.keyPath = source["keyPath"];
+	        this.keyPassphrase = source["keyPassphrase"];
+	        this.sudoPassword = source["sudoPassword"];
+	        this.useKey = source["useKey"];
+	    }
+	}
+	export class Speed {
+	    upload: number;
+	    download: number;
+	    diskWrite: number;
+	    diskRead: number;
+	    latency: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Speed(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.upload = source["upload"];
+	        this.download = source["download"];
+	        this.diskWrite = source["diskWrite"];
+	        this.diskRead = source["diskRead"];
+	        this.latency = source["latency"];
+	    }
+	}
+	export class Step {
+	    id: string;
+	    title: string;
+	    state: string;
+	    detail: string;
+	    error: string;
+	    need: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Step(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.state = source["state"];
+	        this.detail = source["detail"];
+	        this.error = source["error"];
+	        this.need = source["need"];
+	    }
+	}
+	export class SetupState {
+	    steps: Step[];
+	    running: boolean;
+	    done: boolean;
+	    failed: boolean;
+	    serverId: string;
+	    speed?: Speed;
+	
+	    static createFrom(source: any = {}) {
+	        return new SetupState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.steps = this.convertValues(source["steps"], Step);
+	        this.running = source["running"];
+	        this.done = source["done"];
+	        this.failed = source["failed"];
+	        this.serverId = source["serverId"];
+	        this.speed = this.convertValues(source["speed"], Speed);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+	export class Transfer {
+	    id: string;
+	    kind: string;
+	    from: string;
+	    to: string;
+	    dir: string;
+	    title: string;
+	    state: string;
+	    current: string;
+	    note: string;
+	    done: number;
+	    total: number;
+	    filesDone: number;
+	    files: number;
+	    skipped: number;
+	    speed: number;
+	    errors: string[];
+	    names: string[];
+	    started: number;
+	    ended: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Transfer(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.kind = source["kind"];
+	        this.from = source["from"];
+	        this.to = source["to"];
+	        this.dir = source["dir"];
+	        this.title = source["title"];
+	        this.state = source["state"];
+	        this.current = source["current"];
+	        this.note = source["note"];
+	        this.done = source["done"];
+	        this.total = source["total"];
+	        this.filesDone = source["filesDone"];
+	        this.files = source["files"];
+	        this.skipped = source["skipped"];
+	        this.speed = source["speed"];
+	        this.errors = source["errors"];
+	        this.names = source["names"];
+	        this.started = source["started"];
+	        this.ended = source["ended"];
+	    }
+	}
+	export class TransferRequest {
+	    kind: string;
+	    from: string;
+	    paths: string[];
+	    to: string;
+	    dir: string;
+	    policy: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TransferRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.from = source["from"];
+	        this.paths = source["paths"];
+	        this.to = source["to"];
+	        this.dir = source["dir"];
+	        this.policy = source["policy"];
+	    }
+	}
+	export class VaultInfo {
+	    id: string;
+	    server: string;
+	    serverName: string;
+	    name: string;
+	    created: number;
+	    open: boolean;
+	    place: string;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VaultInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.server = source["server"];
+	        this.serverName = source["serverName"];
+	        this.name = source["name"];
+	        this.created = source["created"];
+	        this.open = source["open"];
+	        this.place = source["place"];
+	        this.error = source["error"];
+	    }
+	}
+	export class VaultKey {
+	    folder: string;
+	    password: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VaultKey(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.folder = source["folder"];
+	        this.password = source["password"];
+	    }
+	}
+	export class View {
+	    id: string;
+	    name: string;
+	    host: string;
+	    port: number;
+	    user: string;
+	    folder: string;
+	    fingerprint: string;
+	    key: string;
+	    board: string;
+	    connected: boolean;
+	    error: string;
+	    free: number;
+	    total: number;
+	    checked: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new View(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.user = source["user"];
+	        this.folder = source["folder"];
+	        this.fingerprint = source["fingerprint"];
+	        this.key = source["key"];
+	        this.board = source["board"];
+	        this.connected = source["connected"];
+	        this.error = source["error"];
+	        this.free = source["free"];
+	        this.total = source["total"];
+	        this.checked = source["checked"];
+	    }
+	}
+
+}
+
 export namespace slots {
 	
 	export class SyncState {
@@ -2133,11 +2649,15 @@ export namespace vault {
 	    hash?: string;
 	    letter?: string;
 	    mountDir?: string;
+	    keyLabel?: string;
+	    server?: string;
+	    serverItem?: string;
 	    exists: boolean;
 	    mounted: boolean;
 	    mountPoint: string;
 	    keyfileOnDevice: boolean;
 	    keyfileChecked: boolean;
+	    keyReady: boolean;
 	    size: number;
 	
 	    static createFrom(source: any = {}) {
@@ -2157,11 +2677,15 @@ export namespace vault {
 	        this.hash = source["hash"];
 	        this.letter = source["letter"];
 	        this.mountDir = source["mountDir"];
+	        this.keyLabel = source["keyLabel"];
+	        this.server = source["server"];
+	        this.serverItem = source["serverItem"];
 	        this.exists = source["exists"];
 	        this.mounted = source["mounted"];
 	        this.mountPoint = source["mountPoint"];
 	        this.keyfileOnDevice = source["keyfileOnDevice"];
 	        this.keyfileChecked = source["keyfileChecked"];
+	        this.keyReady = source["keyReady"];
 	        this.size = source["size"];
 	    }
 	}
@@ -2209,6 +2733,9 @@ export namespace vault {
 	    hash?: string;
 	    letter?: string;
 	    mountDir?: string;
+	    keyLabel?: string;
+	    server?: string;
+	    serverItem?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Vault(source);
@@ -2227,6 +2754,9 @@ export namespace vault {
 	        this.hash = source["hash"];
 	        this.letter = source["letter"];
 	        this.mountDir = source["mountDir"];
+	        this.keyLabel = source["keyLabel"];
+	        this.server = source["server"];
+	        this.serverItem = source["serverItem"];
 	    }
 	}
 
@@ -2327,6 +2857,108 @@ export namespace vmachine {
 	        this.canGl = source["canGl"];
 	    }
 	}
+	export class VM {
+	    id: string;
+	    name: string;
+	    os: string;
+	    arch: string;
+	    vaultId: string;
+	    diskGb: number;
+	    memoryMb: number;
+	    cpus: number;
+	    network: string;
+	    bridge: string;
+	    gpu: string;
+	    pci: string[];
+	    iso: string;
+	    distro: string;
+	    auto: boolean;
+	    user: string;
+	    password?: string;
+	    desktop: boolean;
+	    sshPort: number;
+	    seeded: boolean;
+	    created: string;
+	    lockAfter: boolean;
+	    win11: boolean;
+	    bypass: boolean;
+	    storage: string;
+	    cipher: string;
+	    bootDisc: boolean;
+	    rev: number;
+	    changed: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new VM(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.os = source["os"];
+	        this.arch = source["arch"];
+	        this.vaultId = source["vaultId"];
+	        this.diskGb = source["diskGb"];
+	        this.memoryMb = source["memoryMb"];
+	        this.cpus = source["cpus"];
+	        this.network = source["network"];
+	        this.bridge = source["bridge"];
+	        this.gpu = source["gpu"];
+	        this.pci = source["pci"];
+	        this.iso = source["iso"];
+	        this.distro = source["distro"];
+	        this.auto = source["auto"];
+	        this.user = source["user"];
+	        this.password = source["password"];
+	        this.desktop = source["desktop"];
+	        this.sshPort = source["sshPort"];
+	        this.seeded = source["seeded"];
+	        this.created = source["created"];
+	        this.lockAfter = source["lockAfter"];
+	        this.win11 = source["win11"];
+	        this.bypass = source["bypass"];
+	        this.storage = source["storage"];
+	        this.cipher = source["cipher"];
+	        this.bootDisc = source["bootDisc"];
+	        this.rev = source["rev"];
+	        this.changed = source["changed"];
+	    }
+	}
+	export class OpenResult {
+	    machine?: VM;
+	    added: boolean;
+	    choices: vault.KeyfileChoice[];
+	
+	    static createFrom(source: any = {}) {
+	        return new OpenResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.machine = this.convertValues(source["machine"], VM);
+	        this.added = source["added"];
+	        this.choices = this.convertValues(source["choices"], vault.KeyfileChoice);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PCIDevice {
 	    address: string;
 	    name: string;
@@ -2397,6 +3029,134 @@ export namespace vmachine {
 	        this.folder = source["folder"];
 	    }
 	}
+	export class ServerMachine {
+	    id: string;
+	    name: string;
+	    os: string;
+	    arch: string;
+	    vaultId: string;
+	    diskGb: number;
+	    memoryMb: number;
+	    cpus: number;
+	    network: string;
+	    bridge: string;
+	    gpu: string;
+	    pci: string[];
+	    iso: string;
+	    distro: string;
+	    auto: boolean;
+	    user: string;
+	    password?: string;
+	    desktop: boolean;
+	    sshPort: number;
+	    seeded: boolean;
+	    created: string;
+	    lockAfter: boolean;
+	    win11: boolean;
+	    bypass: boolean;
+	    storage: string;
+	    cipher: string;
+	    bootDisc: boolean;
+	    rev: number;
+	    changed: number;
+	    running: boolean;
+	    unlocked: boolean;
+	    diskPath: string;
+	    vaultName: string;
+	    setup: boolean;
+	    setupText: string;
+	    file: string;
+	    exists: boolean;
+	    size: number;
+	    portable: boolean;
+	    keyReady: boolean;
+	    board: string;
+	    notes: string[];
+	    server: string;
+	    serverName: string;
+	    owner?: server.Owner;
+	    here: boolean;
+	    state: string;
+	    stateText: string;
+	    error: string;
+	    used: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ServerMachine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.os = source["os"];
+	        this.arch = source["arch"];
+	        this.vaultId = source["vaultId"];
+	        this.diskGb = source["diskGb"];
+	        this.memoryMb = source["memoryMb"];
+	        this.cpus = source["cpus"];
+	        this.network = source["network"];
+	        this.bridge = source["bridge"];
+	        this.gpu = source["gpu"];
+	        this.pci = source["pci"];
+	        this.iso = source["iso"];
+	        this.distro = source["distro"];
+	        this.auto = source["auto"];
+	        this.user = source["user"];
+	        this.password = source["password"];
+	        this.desktop = source["desktop"];
+	        this.sshPort = source["sshPort"];
+	        this.seeded = source["seeded"];
+	        this.created = source["created"];
+	        this.lockAfter = source["lockAfter"];
+	        this.win11 = source["win11"];
+	        this.bypass = source["bypass"];
+	        this.storage = source["storage"];
+	        this.cipher = source["cipher"];
+	        this.bootDisc = source["bootDisc"];
+	        this.rev = source["rev"];
+	        this.changed = source["changed"];
+	        this.running = source["running"];
+	        this.unlocked = source["unlocked"];
+	        this.diskPath = source["diskPath"];
+	        this.vaultName = source["vaultName"];
+	        this.setup = source["setup"];
+	        this.setupText = source["setupText"];
+	        this.file = source["file"];
+	        this.exists = source["exists"];
+	        this.size = source["size"];
+	        this.portable = source["portable"];
+	        this.keyReady = source["keyReady"];
+	        this.board = source["board"];
+	        this.notes = source["notes"];
+	        this.server = source["server"];
+	        this.serverName = source["serverName"];
+	        this.owner = this.convertValues(source["owner"], server.Owner);
+	        this.here = source["here"];
+	        this.state = source["state"];
+	        this.stateText = source["stateText"];
+	        this.error = source["error"];
+	        this.used = source["used"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class Status {
 	    id: string;
 	    name: string;
@@ -2424,12 +3184,22 @@ export namespace vmachine {
 	    bypass: boolean;
 	    storage: string;
 	    cipher: string;
+	    bootDisc: boolean;
+	    rev: number;
+	    changed: number;
 	    running: boolean;
 	    unlocked: boolean;
 	    diskPath: string;
 	    vaultName: string;
 	    setup: boolean;
 	    setupText: string;
+	    file: string;
+	    exists: boolean;
+	    size: number;
+	    portable: boolean;
+	    keyReady: boolean;
+	    board: string;
+	    notes: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new Status(source);
@@ -2463,74 +3233,22 @@ export namespace vmachine {
 	        this.bypass = source["bypass"];
 	        this.storage = source["storage"];
 	        this.cipher = source["cipher"];
+	        this.bootDisc = source["bootDisc"];
+	        this.rev = source["rev"];
+	        this.changed = source["changed"];
 	        this.running = source["running"];
 	        this.unlocked = source["unlocked"];
 	        this.diskPath = source["diskPath"];
 	        this.vaultName = source["vaultName"];
 	        this.setup = source["setup"];
 	        this.setupText = source["setupText"];
-	    }
-	}
-	export class VM {
-	    id: string;
-	    name: string;
-	    os: string;
-	    arch: string;
-	    vaultId: string;
-	    diskGb: number;
-	    memoryMb: number;
-	    cpus: number;
-	    network: string;
-	    bridge: string;
-	    gpu: string;
-	    pci: string[];
-	    iso: string;
-	    distro: string;
-	    auto: boolean;
-	    user: string;
-	    password?: string;
-	    desktop: boolean;
-	    sshPort: number;
-	    seeded: boolean;
-	    created: string;
-	    lockAfter: boolean;
-	    win11: boolean;
-	    bypass: boolean;
-	    storage: string;
-	    cipher: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new VM(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.os = source["os"];
-	        this.arch = source["arch"];
-	        this.vaultId = source["vaultId"];
-	        this.diskGb = source["diskGb"];
-	        this.memoryMb = source["memoryMb"];
-	        this.cpus = source["cpus"];
-	        this.network = source["network"];
-	        this.bridge = source["bridge"];
-	        this.gpu = source["gpu"];
-	        this.pci = source["pci"];
-	        this.iso = source["iso"];
-	        this.distro = source["distro"];
-	        this.auto = source["auto"];
-	        this.user = source["user"];
-	        this.password = source["password"];
-	        this.desktop = source["desktop"];
-	        this.sshPort = source["sshPort"];
-	        this.seeded = source["seeded"];
-	        this.created = source["created"];
-	        this.lockAfter = source["lockAfter"];
-	        this.win11 = source["win11"];
-	        this.bypass = source["bypass"];
-	        this.storage = source["storage"];
-	        this.cipher = source["cipher"];
+	        this.file = source["file"];
+	        this.exists = source["exists"];
+	        this.size = source["size"];
+	        this.portable = source["portable"];
+	        this.keyReady = source["keyReady"];
+	        this.board = source["board"];
+	        this.notes = source["notes"];
 	    }
 	}
 

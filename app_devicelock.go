@@ -50,7 +50,7 @@ func (a *App) LockVaultDevice(id string) error {
 	if active {
 		return a.Logout()
 	}
-	if _, err := a.vm.LockForDevice(a.ctxOrBg(), entry.Info.serialKey()); err != nil {
+	if err := a.lockDevice(entry.Info.serialKey()); err != nil {
 		return fmt.Errorf("close the vaults that use %s first (files may be in use): %w", vault.ChipLabel(entry.Info.serialKey()), err)
 	}
 	holdLocked(entry.Info.Serial)
@@ -97,6 +97,7 @@ func (a *App) unlockedMirrorPartner(info VaultDeviceInfo) string {
 func (a *App) lockVaultsForDevice(info VaultDeviceInfo) {
 	n, err := a.vm.LockForLost(a.ctxOrBg(), info.serialKey())
 	if err == nil {
+		a.closeServers(info.serialKey(), true)
 		if n > 0 {
 			a.logf("info", "Locked %d vault(s) that need %s", n, info.Label)
 			runtime.EventsEmit(a.ctx, "vaults:changed", nil)
@@ -122,6 +123,7 @@ func (a *App) lockWhenFree(info VaultDeviceInfo) {
 			return
 		}
 		if n, err := a.vm.LockForLost(a.ctxOrBg(), info.serialKey()); err == nil {
+			a.closeServers(info.serialKey(), true)
 			if n > 0 {
 				a.logf("info", "Locked %d vault(s) that need %s, now that nothing uses them", n, info.Label)
 				runtime.EventsEmit(a.ctx, "vaults:changed", nil)
