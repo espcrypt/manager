@@ -7,10 +7,29 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
 	"time"
 
+	"espcrypt/internal/iscsi"
 	"espcrypt/internal/vault"
 )
+
+// liveVault is a server vault that is open live on this computer.
+type liveVault struct {
+	disk   *LiveDisk
+	detach func() error
+	device string
+}
+
+var (
+	liveMu    sync.Mutex
+	liveOpen  = map[string]*liveVault{}
+	liveLocal = runtime.GOOS == "windows"
+)
+
+func liveKey(server, id string) string { return server + "/" + id }
 
 type Drives struct {
 	Servers  *Manager
@@ -105,6 +124,10 @@ func (d *Drives) CheckIn(ctx context.Context, server, id, name, file string) err
 }
 
 func (d *Drives) AfterLock(ctx context.Context, v vault.Vault) error {
+	if v.Server != "" && d.closeLive(ctx, v.Server, v.ServerItem) {
+		_ = d.Vaults.Forget(v.ID)
+		return nil
+	}
 	if v.Server != "" {
 		_ = d.CheckIn(ctx, v.Server, v.ServerItem, v.Name, v.Path)
 	}
@@ -122,6 +145,9 @@ func (d *Drives) Open(ctx context.Context, server, id string, take bool, passwor
 	if v.HasPassword && password == "" {
 		return vault.View{}, errors.New(vault.ErrPasswordReq + ": this vault also has a password")
 	}
+	if liveLocal {
+		return d.openLive(ctx, v, server, id, take, password)
+	}
 	file, _, err := d.Servers.CheckOut(ctx, server, id, take, d.progress("Getting "+v.Name+" from the server…"))
 	if err != nil {
 		return vault.View{}, err
@@ -137,6 +163,97 @@ func (d *Drives) Open(ctx context.Context, server, id string, take bool, passwor
 		_ = d.CheckIn(ctx, server, id, v.Name, file)
 	}
 	return view, err
+}
+
+// openLive opens a server vault without copying it: VeraCrypt mounts a disk
+// whose blocks are read and written on the server as they are used.
+func (d *Drives) openLive(ctx context.Context, v vault.Vault, server, id string, take bool, password string) (vault.View, error) {
+	key := liveKey(server, id)
+	liveMu.Lock()
+	open := liveOpen[key]
+	liveMu.Unlock()
+	if open == nil {
+		say := d.progress("Connecting " + v.Name + " live on the server…")
+		if say != nil {
+			say(0, 0)
+		}
+		disk, err := d.Servers.AttachLive(ctx, server, id, take)
+		if err != nil {
+			return vault.View{}, err
+		}
+		serial := "ESPV" + strings.ToUpper(id)
+		if len(serial) > 20 {
+			serial = serial[:20]
+		}
+		target := &iscsi.Target{
+			IQN:    "iqn.2026-12.nl.espcrypt:" + strings.ToLower(id) + "-" + NewSession()[:8],
+			Serial: serial,
+			Size:   disk.Size(),
+			Disk:   disk,
+			Log:    func(f string, a ...any) { d.Servers.logf("warn", "[Server] "+f, a...) },
+		}
+		device, detach, err := iscsi.Attach(ctx, target)
+		if err != nil {
+			_ = disk.Close(context.WithoutCancel(ctx))
+			return vault.View{}, err
+		}
+		open = &liveVault{disk: disk, detach: detach, device: device}
+		liveMu.Lock()
+		liveOpen[key] = open
+		liveMu.Unlock()
+	}
+	v.Path = open.device
+	if have, ok := d.Vaults.FindByPath(open.device); ok && have.Server == server && have.ServerItem == id {
+		v = have
+	} else {
+		var err error
+		if v, err = d.Vaults.Adopt(v); err != nil {
+			d.closeLive(ctx, server, id)
+			return vault.View{}, err
+		}
+	}
+	view, err := d.Vaults.Unlock(ctx, v.ID, password)
+	if err != nil && ctx.Err() == nil {
+		// A disk that Windows has only just added is not always ready yet.
+		time.Sleep(2 * time.Second)
+		view, err = d.Vaults.Unlock(ctx, v.ID, password)
+	}
+	if err != nil {
+		d.closeLive(ctx, server, id)
+		_ = d.Vaults.Forget(v.ID)
+	}
+	return view, err
+}
+
+// closeLive disconnects a live vault; false when it was not open live.
+func (d *Drives) closeLive(ctx context.Context, server, id string) bool {
+	key := liveKey(server, id)
+	liveMu.Lock()
+	open := liveOpen[key]
+	delete(liveOpen, key)
+	liveMu.Unlock()
+	if open == nil {
+		return false
+	}
+	_ = open.detach()
+	if err := open.disk.Close(context.WithoutCancel(ctx)); err != nil {
+		d.Servers.logf("warn", "[Server] Closing %s on the server: %v", open.disk.Config.Name, err)
+	}
+	return true
+}
+
+// CloseAllLive disconnects every live vault, for when espcrypt quits.
+func (d *Drives) CloseAllLive(ctx context.Context) {
+	liveMu.Lock()
+	keys := make([][2]string, 0, len(liveOpen))
+	for k := range liveOpen {
+		server, id, _ := strings.Cut(k, "/")
+		keys = append(keys, [2]string{server, id})
+	}
+	liveMu.Unlock()
+	for _, k := range keys {
+		d.closeLive(ctx, k[0], k[1])
+	}
 }
 
 func (d *Drives) put(ctx context.Context, v vault.Vault, server string) (string, error) {

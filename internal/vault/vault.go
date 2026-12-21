@@ -811,7 +811,7 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 	if !info.Installed {
 		return View{}, errors.New("VeraCrypt is not installed yet")
 	}
-	if _, err := os.Stat(v.Path); err != nil {
+	if _, err := os.Stat(v.Path); err != nil && !strings.HasPrefix(v.Path, `\Device\`) {
 		return View{}, fmt.Errorf("vault file not found: %s", v.Path)
 	}
 	kfs, err := m.readKeyfiles(v)
