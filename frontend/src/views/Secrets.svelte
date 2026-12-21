@@ -31,7 +31,8 @@
   const titles = { home: 'Home', vaults: 'Vaults', codes: 'Passwords & 2FA', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certificates', passkeys: 'Passkeys' }
   const inTab = { home: ['vaults', 'accounts', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['accounts', 'codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
   let tab = $derived(app.tab in inTab ? app.tab : 'home')
-  const wants = (id) => inTab[tab].includes(id)
+  let vsub = $state('vaults')
+  const wants = (id) => (tab === 'vaults' ? id === vsub : inTab[tab].includes(id))
   let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}`).join(','))
   const vaults = resource('vaults', () => Go.ListVaults(), { watch: () => '', stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => wants('vaults') })
   const accounts = resource('accounts', () => Go.ListAccounts(), { stamp: contentStamp, ready: () => unlocked && wants('accounts') })
@@ -416,11 +417,19 @@
 {#if offline}
   <Offline searching={phase === 'searching'} />
 {:else}
-<PageHead title={titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : !unlocked && tab !== 'vaults' && tab !== 'ssh' ? (phase === 'locked' ? 'Locked' : 'No espvault') : `${count} item${count === 1 ? '' : 's'}`}>
+<PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : !unlocked && tab !== 'vaults' && tab !== 'ssh' ? (phase === 'locked' ? 'Locked' : 'No espvault') : `${count} item${count === 1 ? '' : 's'}`}>
   {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => (app.sheet = { type: 'add' })}><Icon name="plus" /> Add</button>
   {:else if tab === 'vaults'}
-    <button type="button" class="btn" disabled={!app.status.connected || app.busy.open} onclick={openVaultFile}><Icon name="folder" /> Open file</button>
-    <button type="button" class="btn btn-primary" onclick={() => add({ type: 'vault' })}><Icon name="plus" /> New vault</button>
+    <div class="seg" role="group" aria-label="Show">
+      {#each [['vaults', 'Vaults'], ['keyfiles', 'Keyfiles']] as [id, label]}<button type="button" aria-pressed={vsub === id} onclick={() => { vsub = id; query = ''; index = -1 }}>{label}</button>{/each}
+    </div>
+    {#if vsub === 'keyfiles'}
+      <button type="button" class="btn" onclick={actions.newKeyfileFromFile}><Icon name="upload" /> Import file</button>
+      <button type="button" class="btn btn-primary" onclick={() => add({ type: 'keyfile' })}><Icon name="plus" /> Generate</button>
+    {:else}
+      <button type="button" class="btn" disabled={!app.status.connected || app.busy.open} onclick={openVaultFile}><Icon name="folder" /> Open file</button>
+      <button type="button" class="btn btn-primary" onclick={() => add({ type: 'vault' })}><Icon name="plus" /> New vault</button>
+    {/if}
   {:else if tab === 'codes'}
     <button type="button" class="btn" onclick={() => add({ type: 'password-import' })}><Icon name="download" /> Import</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'account' })}><Icon name="plus" /> Account</button>
@@ -467,12 +476,8 @@
   {/if}
 
   {#each overview ? [] : shown as section (section.id)}
-    <div class="flex items-center gap-2 pr-4 {section.id === 'keyfiles' ? 'pb-1.5' : ''}">
+    <div class="flex items-center gap-2 pr-4 ">
       <h2 class="head">{section.label}</h2>
-      {#if section.id === 'keyfiles'}
-        <button type="button" class="btn mt-2 ml-auto" onclick={() => add({ type: 'keyfile' })}><Icon name="plus" /> Generate</button>
-        <button type="button" class="btn mt-2" onclick={actions.newKeyfileFromFile}><Icon name="upload" /> Import file</button>
-      {/if}
       {#if section.id === 'accounts' && tab === 'codes' && (accounts.data ?? []).length > 10}
         <div class="seg mt-2 ml-auto" role="group" aria-label="Group accounts">
           {#each [['site', 'Site'], ['folder', 'Folder'], ['none', 'None']] as [id, label]}<button type="button" aria-pressed={accGroup === id} onclick={() => (accGroup = id)}>{label}</button>{/each}
