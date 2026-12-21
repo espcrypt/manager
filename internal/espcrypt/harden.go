@@ -21,6 +21,7 @@ type HardenState struct {
 	ChipKeyBlocked    string `json:"chipKeyBlocked"`
 	SecureBootBlocked string `json:"secureBootBlocked"`
 	BootloaderMax     int    `json:"bootloaderMax"`
+	WrDis             uint32 `json:"wrDis"`
 }
 
 func (d *Device) HardenState() (HardenState, error) {

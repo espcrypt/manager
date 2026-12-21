@@ -88,6 +88,9 @@ func (a *App) HardenState() (HardenView, error) {
 		v.Step, v.Reason = "chipkey", hs.ChipKeyBlocked
 	case !hs.SecureBoot:
 		v.Step, v.Reason = "secureboot", hs.SecureBootBlocked
+		if v.Reason != "" && hs.WrDis != 0 {
+			v.Reason += fmt.Sprintf(" (eFuse write protections: 0x%08x)", hs.WrDis)
+		}
 	default:
 		v.Step = "done"
 	}
