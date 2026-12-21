@@ -17,6 +17,14 @@
   let busy = $state('')
   let editing = $state(null)
   let usbList = $state(null)
+  let preparing = $state('')
+  async function prepareUSB(d) {
+    preparing = d.id
+    const msg = await run(() => Go.PrepareUSBDevice(d.id))
+    preparing = ''
+    if (typeof msg === 'string' && msg) toast(msg)
+    loadUSB()
+  }
   async function loadUSB() {
     usbList = null
     usbList = (await Go.ListUSBDevices().catch(() => [])) ?? []
@@ -378,11 +386,11 @@
                     {#if usbList === null}<span class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Looking for USB devices…</span>
                     {:else if !usbList.length && !(editing.usb ?? []).length}<span class="hint">No USB devices found.</span>{/if}
                     {#each [...(usbList ?? []), ...(editing.usb ?? []).filter((id) => !(usbList ?? []).some((d) => d.id === id)).map((id) => ({ id, name: 'Not connected now' }))] as d (d.id)}
-                      <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.usb ?? []).includes(d.id)} onchange={(e) => (editing.usb = e.currentTarget.checked ? [...(editing.usb ?? []), d.id] : (editing.usb ?? []).filter((x) => x !== d.id))} /> <span class="font-mono text-[12px]">{d.id}</span> <span class="min-w-0 flex-1 truncate">{d.name}</span></label>
+                      <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.usb ?? []).includes(d.id)} onchange={(e) => (editing.usb = e.currentTarget.checked ? [...(editing.usb ?? []), d.id] : (editing.usb ?? []).filter((x) => x !== d.id))} /> <span class="font-mono text-[12px]">{d.id}</span> <span class="min-w-0 flex-1 truncate">{d.name}</span>{#if d.ready === false}<span class="text-[12px] text-warn">{ov.hostOs === 'windows' ? 'needs WinUSB driver' : 'needs access'}</span><button type="button" class="btn" disabled={preparing === d.id} onclick={(e) => { e.preventDefault(); prepareUSB(d) }}>{#if preparing === d.id}<Spinner class="h-3.5 w-3.5" />{/if}Set up</button>{/if}</label>
                     {/each}
                     <button type="button" class="btn" onclick={loadUSB}><Icon name="refresh" /> Refresh</button>
                   </div>
-                  <p class="hint">The machine takes the device over while it runs; this computer cannot use it then. On Windows the device needs a WinUSB driver (for example with Zadig); on Linux you may need access rights to /dev/bus/usb.</p>
+                  <p class="hint">The machine takes the device over while it runs; this computer cannot use it then. A device marked “Set up” still needs a WinUSB driver (Windows) or access rights (Linux): Set up does that for you.</p>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                   <label class="field"><span>Processor model</span><input class="input font-mono" bind:value={editing.cpuModel} placeholder="automatic (host)" /></label>

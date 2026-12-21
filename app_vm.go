@@ -82,6 +82,13 @@ func (a *App) DeleteMachine(id string, removeDrive bool) (string, error) {
 
 func (a *App) RedoMachineSetup(id string) error { return a.machines().Resetup(id) }
 
+// PrepareUSBDevice lets this computer give a USB device to a machine: the
+// WinUSB driver on Windows (Zadig, started with one click left for you), a udev
+// rule on Linux.
+func (a *App) PrepareUSBDevice(id string) (string, error) {
+	return vmachine.PrepareUSB(a.ctxOrBg(), id)
+}
+
 // ListUSBDevices lists the USB devices that can be handed to a machine.
 func (a *App) ListUSBDevices() []vmachine.USBDevice { return vmachine.ListUSB() }
 

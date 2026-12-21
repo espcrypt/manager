@@ -610,6 +610,10 @@ export function PickVaultFile(arg1, arg2) {
   return window['go']['main']['App']['PickVaultFile'](arg1, arg2);
 }
 
+export function PrepareUSBDevice(arg1) {
+  return window['go']['main']['App']['PrepareUSBDevice'](arg1);
+}
+
 export function ProbeServer(arg1) {
   return window['go']['main']['App']['ProbeServer'](arg1);
 }

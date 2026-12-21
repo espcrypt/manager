@@ -2,6 +2,8 @@ package vmachine
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -17,6 +19,11 @@ import (
 type USBDevice struct {
 	ID   string `json:"id"` // vendor:product, lowercase hex
 	Name string `json:"name"`
+	// Ready is false when this computer still has to allow the machine to
+	// use the device: a WinUSB driver on Windows, access rights on Linux.
+	Ready  bool   `json:"ready"`
+	Driver string `json:"driver,omitempty"`
+	bus    string
 }
 
 // ListUSB lists the USB devices on this computer, without hubs and without
@@ -61,7 +68,15 @@ func listUSBLinux() []USBDevice {
 		if name == "" {
 			name = "USB device"
 		}
-		out = append(out, USBDevice{ID: v + ":" + p, Name: name})
+		dev := USBDevice{ID: v + ":" + p, Name: name, Ready: true}
+		if bus, num := strings.TrimSpace(read(d+"/busnum")), strings.TrimSpace(read(d+"/devnum")); bus != "" && num != "" {
+			if b, err := strconv.Atoi(bus); err == nil {
+				if n, err := strconv.Atoi(num); err == nil {
+					dev.Ready = usbWritable(fmt.Sprintf("/dev/bus/usb/%03d/%03d", b, n))
+				}
+			}
+		}
+		out = append(out, dev)
 	}
 	return out
 }
@@ -92,7 +107,7 @@ func listUSBMac() []USBDevice {
 			ps, _ := m["product_id"].(string)
 			name, _ := m["_name"].(string)
 			if v, p := hex.FindStringSubmatch(vs), hex.FindStringSubmatch(ps); v != nil && p != nil && !strings.Contains(strings.ToLower(name), "hub") {
-				out = append(out, USBDevice{ID: strings.ToLower(v[1] + ":" + p[1]), Name: name})
+				out = append(out, USBDevice{ID: strings.ToLower(v[1] + ":" + p[1]), Name: name, Ready: true})
 			}
 			if sub, ok := m["_items"].([]any); ok {
 				walk(sub)
@@ -110,7 +125,7 @@ func listUSBMac() []USBDevice {
 func listUSBWindows() []USBDevice {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	script := `Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\[^&]*$' -and $_.Class -notin 'USB' } | ForEach-Object { $_.InstanceId.Substring(8,4) + ':' + $_.InstanceId.Substring(17,4) + '|' + $_.FriendlyName }`
+	script := `Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\[^&]*$' -and $_.Class -notin 'USB' } | ForEach-Object { $_.InstanceId.Substring(8,4) + ':' + $_.InstanceId.Substring(17,4) + '|' + (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Service -ErrorAction SilentlyContinue).Data + '|' + $_.FriendlyName }`
 	cmd := noConsole(exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script))
 	raw, err := cmd.Output()
 	if err != nil {
@@ -118,11 +133,19 @@ func listUSBWindows() []USBDevice {
 	}
 	var out []USBDevice
 	for _, line := range strings.Split(string(raw), "\n") {
-		id, name, ok := strings.Cut(strings.TrimSpace(line), "|")
-		if !ok || !usbRe.MatchString(strings.ToLower(id)) {
+		parts := strings.SplitN(strings.TrimSpace(line), "|", 3)
+		if len(parts) != 3 || !usbRe.MatchString(strings.ToLower(parts[0])) {
 			continue
 		}
-		out = append(out, USBDevice{ID: strings.ToLower(id), Name: strings.TrimSpace(name)})
+		drv := strings.TrimSpace(parts[1])
+		switch strings.ToLower(drv) {
+		case "winusb", "libusbk", "libusb0":
+		default:
+			// Not a driver QEMU can use; the device is still listed.
+			out = append(out, USBDevice{ID: strings.ToLower(parts[0]), Name: strings.TrimSpace(parts[2]), Driver: drv})
+			continue
+		}
+		out = append(out, USBDevice{ID: strings.ToLower(parts[0]), Name: strings.TrimSpace(parts[2]), Driver: drv, Ready: true})
 	}
 	return out
 }

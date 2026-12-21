@@ -3310,6 +3310,8 @@ export namespace vmachine {
 	export class USBDevice {
 	    id: string;
 	    name: string;
+	    ready: boolean;
+	    driver?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new USBDevice(source);
@@ -3319,6 +3321,8 @@ export namespace vmachine {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.name = source["name"];
+	        this.ready = source["ready"];
+	        this.driver = source["driver"];
 	    }
 	}
 

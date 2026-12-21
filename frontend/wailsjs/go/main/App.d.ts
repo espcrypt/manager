@@ -318,6 +318,8 @@ export function PickRSAKeyFile():Promise<main.RSAKeyFile>;
 
 export function PickVaultFile(arg1:boolean,arg2:string):Promise<string>;
 
+export function PrepareUSBDevice(arg1:string):Promise<string>;
+
 export function ProbeServer(arg1:server.SetupRequest):Promise<main.ServerProbe>;
 
 export function QuickUnlock(arg1:string):Promise<void>;
