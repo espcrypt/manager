@@ -54,7 +54,7 @@
     const r = { ...$state.snapshot(answer) }
     if (need === 'folder') { r.folder = answer.folder.trim(); startFolder = r.folder }
     else r.folder = startFolder
-    if (need === 'password' && answer.method) r.method = answer.method
+    if (need === 'password') { r.method = answer.method || 'password'; if (r.method === 'password') r.keyPath = '' }
     await run(() => Go.RetryServerSetup(r))
     answer = { password: '', keyPassphrase: '', sudoPassword: '', folder: '', method: '', keyPath: '' }
   }

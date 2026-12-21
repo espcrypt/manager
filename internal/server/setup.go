@@ -255,6 +255,11 @@ func (s *Setup) Retry(ctx context.Context, req SetupRequest) error {
 	}
 	if req.Method != "" {
 		s.req.Method, s.req.KeyPath = req.Method, req.KeyPath
+		if req.Method != "board" {
+			s.req.UseKey = ""
+		} else if req.UseKey != "" {
+			s.req.UseKey = req.UseKey
+		}
 	}
 	from := ""
 	if f := strings.TrimSpace(req.Folder); f != s.req.Folder {
