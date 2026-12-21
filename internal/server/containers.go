@@ -126,7 +126,8 @@ func (m *Manager) Containers(ctx context.Context, server string) ([]ContainerVie
 			liveMu.Unlock()
 			if open != nil && open.disk.lease.Session == it.Owner.Session {
 				it.Owner.Mine = true
-			} else if strings.EqualFold(it.Owner.PC, PCName()) {
+			} else if samePC(it.Owner.PC, m.pc()) || samePC(it.Owner.PC, PCName()) {
+				m.logf("info", "[Server] %s was left open by this computer (%s); it can be opened again", v.Name, it.Owner.PC)
 				it.Owner.Here = true
 			}
 		}
@@ -612,4 +613,14 @@ func (m *Manager) PendingContainers(server string) []Pending {
 		out = append(out, Pending{Server: r.ID, ID: id, Name: c.Config.Name, File: filepath.Join(d, c.File)})
 	}
 	return out
+}
+
+// samePC compares computer names loosely: case, spaces and a domain suffix do
+// not matter.
+func samePC(a, b string) bool {
+	norm := func(s string) string {
+		s, _, _ = strings.Cut(strings.TrimSpace(s), ".")
+		return strings.ToLower(s)
+	}
+	return norm(a) != "" && norm(a) == norm(b)
 }
