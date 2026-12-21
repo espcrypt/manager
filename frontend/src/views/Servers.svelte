@@ -157,7 +157,7 @@
   const used = (s) => (s.total ? `${fmtBytes(s.total - s.free)} of ${fmtBytes(s.total)} used` : '')
 </script>
 
-<PageHead title="Servers" sub="Vaults, files and machine disks on your own Linux server">
+<PageHead title="Servers" sub="Vaults and machine disks on your own Linux server">
   {#if !adding && !browsing}<button type="button" class="btn btn-primary" onclick={() => (phase === 'unlocked' ? (adding = true) : askUnlock('Unlock your espvault: servers are kept on it.'))}><Icon name="plus" /> Add server</button>{/if}
 </PageHead>
 
@@ -194,7 +194,6 @@
             <p class="hint truncate">{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? 'connected' : s.error ? s.error : 'not connected'}{s.connected && used(s) ? ' · ' + used(s) : ''}</p>
           </div>
           {#if !s.connected}<button type="button" class="btn" disabled={!!checking[s.id] || phase !== 'unlocked'} onclick={() => check(s.id)}>{#if checking[s.id]}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if} Connect</button>{/if}
-          <button type="button" class="btn btn-primary" disabled={!s.connected} onclick={() => (browsing = { place: 'files:' + s.id, title: s.name })}><Icon name="folder" /> Files</button>
           <Menu items={[
             { icon: 'refresh', label: 'Check again', run: () => check(s.id) },
             { icon: 'bolt', label: 'Measure speed', run: () => measure(s) },

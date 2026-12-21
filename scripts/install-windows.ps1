@@ -50,6 +50,8 @@ try {
         $setup = Start-Process "$tmp\ESP-Crypt-Setup.exe" -ArgumentList '/S' -Wait -PassThru
         if ($setup.ExitCode -ne 0) { throw "the installer stopped with code $($setup.ExitCode)" }
         Ok 'ESP Crypt installed (Start menu: ESP Crypt)'
+        $exe = Join-Path $env:LOCALAPPDATA 'Programs\ESP Crypt\ESP Crypt.exe'
+        if (Test-Path $exe) { Start-Process $exe }
     }
 
     Write-Host ''

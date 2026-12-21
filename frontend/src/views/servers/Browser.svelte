@@ -198,20 +198,43 @@
   }
 
   let dragging = []
-  function dragStart(e, entry) {
+  let target = ''
+  const windows = /Windows/.test(navigator.userAgent)
+  function moveTo(to, copy) {
+    const paths = dragging.filter((p) => p !== to && parentPath(p) !== to)
+    dragging = []
+    dropOn = ''
+    target = ''
+    if (to && paths.length) transfer({ kind: copy ? 'copy' : 'move', from: place, paths, to: place, dir: to })
+  }
+  async function dragStart(e, entry) {
     if (!selected.has(entry.name)) selected = new Set([entry.name])
     dragging = chosen.map((x) => joinPath(dir, x.name))
-    e.dataTransfer.effectAllowed = 'copyMove'
-    e.dataTransfer.setData('text/plain', dragging.join('\n'))
-  }
-  function dropInto(e, target) {
+    target = ''
+    if (!windows) {
+      e.dataTransfer.effectAllowed = 'copyMove'
+      e.dataTransfer.setData('text/plain', dragging.join('\n'))
+      return
+    }
+    // A native drag, so the files can also be dropped in Explorer or on the desktop.
     e.preventDefault()
-    dropOn = ''
-    if (!dragging.length) return
-    const to = target === '..' ? parentPath(dir) : joinPath(dir, target)
-    const paths = dragging.filter((p) => p !== to)
+    const names = chosen.length === 1 ? chosen[0].name : `${chosen.length} items`
+    const r = await Go.DragOutFiles(place, dragging).catch((err) => ({ error: String(err?.message ?? err) }))
+    if (r?.inside) return moveTo(target, r.copy)
     dragging = []
-    if (paths.length) transfer({ kind: (mac ? e.altKey : e.ctrlKey) ? 'copy' : 'move', from: place, paths, to: place, dir: to })
+    dropOn = ''
+    if (r?.error) toast(cleanError(r.error), 'err')
+    else if (r?.done) toast(`${names} copied to your computer`)
+  }
+  function dropInto(e, to) {
+    e.preventDefault()
+    if (!windows) moveTo(to, mac ? e.altKey : e.ctrlKey)
+  }
+  function over(e, name, to) {
+    if (!dragging.length || dragging.includes(to)) { target = ''; dropOn = ''; return }
+    e.preventDefault()
+    dropOn = name
+    target = to
   }
 
   const when = (unix) => (unix ? new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '')
@@ -227,13 +250,14 @@
     <nav class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[12px] text-mute">
       {#each crumbs as [label, path], i}
         {#if i > 1}<span class="text-faint">/</span>{/if}
-        <button type="button" class="shrink-0 rounded-sm px-1 py-0.5 hover:bg-raised hover:text-ink {dropOn === path ? 'bg-accent/15' : ''}" ondragover={(e) => { e.preventDefault(); dropOn = path }} ondragleave={() => (dropOn = '')} ondrop={(e) => { e.preventDefault(); dropOn = ''; const paths = dragging.filter((p) => parentPath(p) !== path); dragging = []; if (paths.length) transfer({ kind: 'move', from: place, paths, to: place, dir: path }) }} onclick={() => load(path)}>{label}</button>
+        <button type="button" class="shrink-0 rounded-sm px-1 py-0.5 hover:bg-raised hover:text-ink {dropOn === path ? 'bg-accent/15' : ''}" ondragover={(e) => over(e, path, path)} ondragleave={() => (dropOn = '')} ondrop={(e) => dropInto(e, path)} onclick={() => load(path)}>{label}</button>
       {/each}
     </nav>
     <button type="button" class="btn btn-icon" title="New folder ({mac ? '⇧⌘N' : 'Ctrl+Shift+N'})" onclick={newFolder}><Icon name="plus" /></button>
     <button type="button" class="btn btn-icon" title="Upload files" onclick={() => chooseUpload(false)}><Icon name="upload" /></button>
     <button type="button" class="btn btn-icon" title="Upload a folder" onclick={() => chooseUpload(true)}><Icon name="folder" /></button>
     <button type="button" class="btn btn-icon" title="Download the selection" disabled={!chosen.length} onclick={download}><Icon name="download" /></button>
+    <button type="button" class="btn btn-icon" title="Rename ({mac ? 'Return' : 'F2'})" disabled={chosen.length !== 1} onclick={() => startRename()}><Icon name="edit" /></button>
     <button type="button" class="btn btn-icon" title="Delete" disabled={!chosen.length} onclick={remove}><Icon name="trash" /></button>
     <button type="button" class="btn btn-icon" title="Refresh" onclick={() => load(dir, true)}>{#if loading}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if}</button>
   </div>
@@ -244,12 +268,12 @@
     {/each}
   </div>
 
-  <div bind:this={list} class="min-h-0 flex-1 overflow-y-auto outline-none" style="--wails-drop-target:drop" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Files" onkeydown={key} onclick={(e) => { if (e.target === list) selected = new Set() }}>
+  <div bind:this={list} class="min-h-0 flex-1 overflow-y-auto outline-none" style="--wails-drop-target:drop" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Files" onkeydown={key} ondragover={(e) => { if (e.target === list) { dropOn = ''; target = '' } }} onclick={(e) => { if (e.target === list) selected = new Set() }}>
     {#if error}
       <div class="note note-warn m-3 flex items-center gap-2"><span class="min-w-0 flex-1">{error}</span><button type="button" class="btn h-7" onclick={() => load(dir)}>Try again</button></div>
     {/if}
     {#if dir !== '/' && !error}
-      <div class="grid grid-cols-[1fr_90px_150px] gap-2 px-3 py-1 text-[13px] text-mute {dropOn === '..' ? 'bg-accent/15' : 'hover:bg-raised'}" role="option" aria-selected="false" tabindex="-1" ondblclick={() => load(parentPath(dir))} ondragover={(e) => { e.preventDefault(); dropOn = '..' }} ondragleave={() => (dropOn = '')} ondrop={(e) => dropInto(e, '..')}><span class="flex items-center gap-2"><Icon name="back" class="h-3.5 w-3.5" /> ..</span><span></span><span></span></div>
+      <div class="grid grid-cols-[1fr_90px_150px] gap-2 px-3 py-1 text-[13px] text-mute {dropOn === '..' ? 'bg-accent/15' : 'hover:bg-raised'}" role="option" aria-selected="false" tabindex="-1" ondblclick={() => load(parentPath(dir))} ondragover={(e) => over(e, '..', parentPath(dir))} ondragleave={() => (dropOn = '')} ondrop={(e) => dropInto(e, parentPath(dir))}><span class="flex items-center gap-2"><Icon name="back" class="h-3.5 w-3.5" /> ..</span><span></span><span></span></div>
     {/if}
     {#each shown as e (e.name)}
       {@const on = selected.has(e.name)}
@@ -257,8 +281,8 @@
       <div data-name={e.name} data-folder={e.dir ? e.name : undefined} class="grid cursor-default grid-cols-[1fr_90px_150px] items-center gap-2 px-3 py-1 text-[13px] select-none {on ? 'bg-accent/15 text-ink' : 'hover:bg-raised'} {dropOn === e.name ? 'outline outline-1 outline-accent' : ''} {faded ? 'opacity-50' : ''}"
         role="option" aria-selected={on} tabindex="-1" draggable={!e.protected && renaming !== e.name}
         onclick={(ev) => { ev.stopPropagation(); pick(ev, e); list.focus() }} ondblclick={() => open(e)} onkeydown={key}
-        ondragstart={(ev) => dragStart(ev, e)} ondragend={() => { dragging = []; dropOn = '' }}
-        ondragover={(ev) => { if (e.dir && dragging.length && !dragging.includes(joinPath(dir, e.name))) { ev.preventDefault(); dropOn = e.name } }} ondragleave={() => (dropOn = '')} ondrop={(ev) => dropInto(ev, e.name)}>
+        ondragstart={(ev) => dragStart(ev, e)} ondragend={() => { if (!windows) { dragging = []; dropOn = '' } }}
+        ondragover={(ev) => { if (e.dir) over(ev, e.name, joinPath(dir, e.name)); else { dropOn = ''; target = '' } }} ondragleave={() => (dropOn = '')} ondrop={(ev) => dropInto(ev, joinPath(dir, e.name))}>
         <span class="flex min-w-0 items-center gap-2">
           <Icon name={e.dir ? 'folder' : 'file'} class="h-3.5 w-3.5 shrink-0 {e.dir ? 'text-accent' : 'text-mute'}" />
           {#if renaming === e.name}

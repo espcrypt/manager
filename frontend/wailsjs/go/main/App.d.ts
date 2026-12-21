@@ -132,6 +132,8 @@ export function Disconnect():Promise<void>;
 
 export function DisconnectVaultDevice(arg1:string):Promise<void>;
 
+export function DragOutFiles(arg1:string,arg2:Array<string>):Promise<main.DragResult>;
+
 export function ESPChipInfo(arg1:main.ESPOptions):Promise<main.ChipInfo>;
 
 export function EnableChipKey():Promise<void>;

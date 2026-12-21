@@ -588,6 +588,24 @@ export namespace main {
 	        this.problem = source["problem"];
 	    }
 	}
+	export class DragResult {
+	    inside: boolean;
+	    copy: boolean;
+	    done: boolean;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DragResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.inside = source["inside"];
+	        this.copy = source["copy"];
+	        this.done = source["done"];
+	        this.error = source["error"];
+	    }
+	}
 	export class ESPOptions {
 	    port: string;
 	    reset: string;

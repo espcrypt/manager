@@ -238,6 +238,10 @@ export function DisconnectVaultDevice(arg1) {
   return window['go']['main']['App']['DisconnectVaultDevice'](arg1);
 }
 
+export function DragOutFiles(arg1, arg2) {
+  return window['go']['main']['App']['DragOutFiles'](arg1, arg2);
+}
+
 export function ESPChipInfo(arg1) {
   return window['go']['main']['App']['ESPChipInfo'](arg1);
 }
