@@ -28,6 +28,9 @@ type Owner struct {
 	Since   int64  `json:"since"`
 	Quiet   int64  `json:"quiet"`
 	Mine    bool   `json:"mine"`
+	// Here is set when the lease was taken by this computer, in an earlier
+	// run of espcrypt: nothing else can be using it, so it is safe to reopen.
+	Here bool `json:"here"`
 }
 
 func (o Owner) Silent() bool { return o.Quiet > beatStale }

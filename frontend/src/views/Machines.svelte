@@ -304,9 +304,8 @@
           {#if m.setup}
             <Spinner class="h-4 w-4" />
           {:else if m.running}
-            <button type="button" class="btn" onclick={() => stop(m, false)}>Shut down</button>
-            <span class="hint">Shut down to edit</span>
-            <button type="button" class="btn btn-danger" onclick={() => stop(m, true)}><Icon name="power" /> Force stop</button>
+            <button type="button" class="btn" title="Shut down the machine first to edit it" onclick={() => stop(m, false)}><Icon name="power" /> Shut down</button>
+            <button type="button" class="btn btn-danger" title="Cut the power, like pulling the plug" onclick={() => stop(m, true)}>Force stop</button>
           {:else}
             {#if elsewhere}<button type="button" class="btn btn-primary" disabled title="Running on {m.owner.pc}"><Icon name="play" /> Running on {m.owner.pc}</button><button type="button" class="btn" disabled={!!busy || !ready} onclick={() => start(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Take over</button>
             {:else if m.error}<span class="hint">{m.error}</span>

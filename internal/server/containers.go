@@ -120,6 +120,16 @@ func (m *Manager) Containers(ctx context.Context, server string) ([]ContainerVie
 			it.Owner.Mine, v.Open = true, out.Ready
 			v.Path = filepath.Join(m.checkoutDir(r, it.ID), out.File)
 		}
+		if it.Owner != nil && !it.Owner.Mine {
+			liveMu.Lock()
+			open := liveOpen[liveKey(r.ID, it.ID)]
+			liveMu.Unlock()
+			if open != nil && open.disk.lease.Session == it.Owner.Session {
+				it.Owner.Mine = true
+			} else if strings.EqualFold(it.Owner.PC, PCName()) {
+				it.Owner.Here = true
+			}
+		}
 		found[i] = v
 	})
 	out := []ContainerView{}

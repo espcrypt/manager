@@ -354,7 +354,7 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 		args = append(args, "-netdev", "user,id=n0"+fwd, "-device", nic+",netdev=n0")
 	}
 
-	display := "gtk,zoom-to-fit=on"
+	display := "gtk,zoom-to-fit=on,show-menubar=off"
 	if runtime.GOOS == "darwin" {
 		display = "cocoa,zoom-to-fit=on,full-grab=on"
 	}

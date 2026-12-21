@@ -121,7 +121,8 @@
   }
 
   async function openContainer(s, c, take = false) {
-    if (c.owner && !c.owner.mine && !take) {
+    if (c.owner?.here && !c.owner.mine) take = true
+    else if (c.owner && !c.owner.mine && !take) {
       if (!(await ask({ title: `${c.name} is open on ${c.owner.pc}`, danger: true, confirmText: 'Take over', message: `Only one computer can use a VeraCrypt vault at a time. Take it over only if ${c.owner.pc} crashed or is off: changes it did not send back yet end up as a separate copy. Last heard from it ${fmtAgo(Math.floor(Date.now() / 1000) - c.owner.quiet)}.` }))) return
       take = true
     }
@@ -233,7 +234,7 @@
           {:else if !v.folders?.length && !v.containers?.length}<p class="hint">None yet.</p>
           {:else}
             {#each v.containers ?? [] as c (c.id)}
-              {@const elsewhere = c.owner && !c.owner.mine && !c.mounted}
+              {@const elsewhere = c.owner && !c.owner.mine && !c.owner.here && !c.mounted}
               <div class="flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-raised">
                 <Icon name={c.mounted ? 'unlock' : 'disk'} class="h-3.5 w-3.5 shrink-0 {c.mounted ? 'text-ok' : 'text-mute'}" />
                 <span class="min-w-0 flex-1 text-sm"><span class="block truncate">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
