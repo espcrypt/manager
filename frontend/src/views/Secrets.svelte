@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
+  import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi, ask, promptText, withVaultPIN } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
   import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile, moveVaultToServer } from '../lib/vaults.js'
   import * as actions from '../lib/actions.js'
@@ -59,8 +59,50 @@
     openVaultPath(path)
   })
 
+  // Vaults that live on a connected server and are not open on this computer.
+  const serverVaults = resource('serverVaults', async () => {
+    const list = ((await Go.ListServers().catch(() => null)) ?? []).filter((s) => s.connected)
+    const found = await Promise.all(list.map(async (s) => {
+      const v = await Go.ServerVaults(s.id).catch(() => null)
+      return (v?.containers ?? []).filter((c) => !c.mounted && !c.error).map((c) => ({ s, c }))
+    }))
+    return found.flat()
+  }, { watch: () => '', stamp: () => [app.status.serial, phase, contentStamp()].join(), every: 60000, ready: () => wants('vaults') })
+  let openingServer = $state('')
+  async function openServerVault(s, c, take = false) {
+    const here = c.owner?.here && !c.owner.mine
+    if (here) take = true
+    else if (c.owner && !c.owner.mine && !take) {
+      if (!(await ask({ title: `${c.name} is open on ${c.owner.pc}`, danger: true, confirmText: 'Take over', message: `Only one computer can use a vault at a time. Take it over only if ${c.owner.pc} crashed or is off.` }))) return
+      take = true
+    }
+    let password = ''
+    if (c.hasPassword) {
+      password = await promptText(`Open ${c.name}`, '', 'This vault also has a password.', { secret: true, confirmText: 'Open' })
+      if (password === null) return
+    }
+    openingServer = s.id + c.id
+    await withVaultPIN(() => Go.OpenServerContainer(s.id, c.id, take, password), `${c.name} is open`, `Unlock your espvault to open ${c.name}.`).catch(() => {})
+    openingServer = ''
+    vaults.reload()
+    serverVaults.reload()
+  }
+  function serverVaultRow({ s, c }) {
+    const key = s.id + c.id
+    const elsewhere = c.owner && !c.owner.mine && !c.owner.here
+    const run = () => openServerVault(s, c)
+    return {
+      id: 'sv' + key, icon: 'disk', title: c.name, busy: openingServer === key,
+      sub: openingServer === key ? 'Opening live on the server…' : `On ${s.name} · ${fmtBytes(c.size)}${elsewhere ? ` · open on ${c.owner.pc}` : ''}`,
+      tone: elsewhere ? 'text-warn' : '',
+      button: { label: elsewhere ? 'Take over' : 'Unlock', run, primary: !elsewhere, disabled: !app.status.connected || isUnlocking() },
+      press: app.status.connected ? run : null,
+      menu: [{ icon: 'server', label: 'Show on Servers page', run: () => go('servers') }],
+    }
+  }
+
   onMount(() => {
-    const off = EventsOn('vaults:changed', () => vaults.reload())
+    const off = EventsOn('vaults:changed', () => { vaults.reload(); serverVaults.reload() })
     const timer = setInterval(() => {
       now = Date.now()
       if (!slots.loading && (slots.data ?? []).some((s) => s.kind === 'totp' && s.remaining - Math.floor((now - fetched) / 1000) <= 0)) slots.reload()
@@ -306,7 +348,7 @@
     const q = query.trim().toLowerCase()
     const match = (row) => !q || `${row.title} ${row.sub ?? ''}`.toLowerCase().includes(q)
     const all = [
-      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => (vaults.data ?? []).map(vaultRow) },
+      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...(vaults.data ?? []).map(vaultRow), ...(serverVaults.data ?? []).map(serverVaultRow)] },
       { id: 'accounts', label: 'Accounts', source: accounts, open: unlocked, make: () => (accounts.data ?? []).map(accountRow) },
       { id: 'codes', label: 'BOOT codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
