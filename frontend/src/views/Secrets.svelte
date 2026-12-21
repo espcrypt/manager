@@ -348,7 +348,7 @@
     const q = query.trim().toLowerCase()
     const match = (row) => !q || `${row.title} ${row.sub ?? ''}`.toLowerCase().includes(q)
     const all = [
-      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...(vaults.data ?? []).map(vaultRow), ...(serverVaults.data ?? []).map(serverVaultRow)] },
+      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...(vaults.data ?? []).map(vaultRow), ...(serverVaults.data ?? []).filter(({ s, c }) => !(vaults.data ?? []).some((l) => l.server === s.id && l.serverItem === c.id)).map(serverVaultRow)] },
       { id: 'accounts', label: 'Accounts', source: accounts, open: unlocked, make: () => (accounts.data ?? []).map(accountRow) },
       { id: 'codes', label: 'BOOT codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
