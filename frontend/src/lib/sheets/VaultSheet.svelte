@@ -14,7 +14,9 @@
   let usePassword = $state(false)
   let form = $state({ name: '', size: 1024, customSize: 2048, password: '', password2: '', path: '', encryption: 'AES', hash: 'sha512', filesystem: 'exFAT', pim: 0, fullFormat: false })
   let sizeMB = $derived(form.size === 0 ? +form.customSize : form.size)
-  let valid = $derived(!!info?.installed && !!form.name && sizeMB >= 5 && (!usePassword || !!form.password))
+  const today = new Date().toISOString().slice(0, 10)
+  let name = $derived(form.name.trim() || `Vault ${today}`)
+  let valid = $derived(!!info?.installed && sizeMB >= 5 && (!usePassword || !!form.password))
   let percent = $derived(app.progress?.total > 0 ? Math.min(100, Math.round((app.progress.done / app.progress.total) * 100)) : null)
 
   let servers = $state([])
@@ -36,15 +38,15 @@
     load()
   }
   async function pick() {
-    const path = await run(() => Go.PickVaultFile(true, form.name || 'Vault'))
+    const path = await run(() => Go.PickVaultFile(true, name))
     if (path && path !== true) form.path = path
   }
   async function create() {
     if (!valid || creating) return
     if (usePassword && form.password !== form.password2) return run(() => Promise.reject('The passwords do not match'))
-    const request = { name: form.name, path: form.path, sizeMb: sizeMB, password: usePassword ? form.password : '',
+    const request = { name, path: form.path, sizeMb: sizeMB, password: usePassword ? form.password : '',
       encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat }
-    creating = form.name
+    creating = name
     const done = where
       ? await withVaultPIN(() => Go.CreateServerContainer(where, request), `Vault “${request.name}” is on the server. Open it from the Servers page.`).catch(() => {})
       : await withVaultPIN(() => Go.CreateVault(request), `Vault “${request.name}” is ready and open`).catch(() => {})
@@ -61,7 +63,7 @@
     <p>{info.broken ? info.brokenReason : 'Vaults need VeraCrypt once.'}</p>
     <button type="button" class="btn btn-primary btn-wide" disabled={installing} onclick={install}>{#if installing}<Spinner class="h-3.5 w-3.5" /> Installing…{:else}{info.broken ? 'Repair VeraCrypt' : 'Install VeraCrypt'}{/if}</button>
   {:else}
-    <label class="field"><span>Name</span><input class="input" bind:value={form.name} placeholder="e.g. Documents" disabled={!!creating} /></label>
+    <label class="field"><span>Name</span><input class="input" bind:value={form.name} placeholder={name} disabled={!!creating} /></label>
     <div class="field"><span>Size</span>
       <div class="seg">{#each sizes as [mb, label]}<button type="button" aria-pressed={form.size === mb} onclick={() => (form.size = mb)}>{label}</button>{/each}</div>
     </div>
@@ -78,7 +80,7 @@
       {#if where}<p class="hint">It stays on the server and opens live as a drive, on one computer at a time; others see who has it.</p>{/if}
     {/if}
     {#if !where}<div class="flex items-center gap-2">
-      <span class="hint min-w-0 flex-1 truncate">{form.path || `Documents/Vaults/${(form.name || 'Vault').replace(/[\\/:*?"<>|]/g, '_')}.hc32`}</span>
+      <span class="hint min-w-0 flex-1 truncate">{form.path || `Documents/Vaults/${name.replace(/[\\/:*?"<>|]/g, '_')}.hc32`}</span>
       <button type="button" class="btn h-7" onclick={pick}>Change…</button>
     </div>{/if}
     <Disclosure label="Advanced options" bind:open={advanced} />

@@ -104,10 +104,21 @@
     const a = isoArch(f)
     if (a && archs.includes(a)) form.arch = a
   }
+  // The name used when none is typed: the system and processor type, made
+  // unique among the machines that exist.
+  let autoName = $derived.by(() => {
+    const os = form.os === 'linux' ? (distro?.name ?? 'Linux') : form.os === 'windows' ? 'Windows' : form.os === 'macos' ? 'macOS' : 'Machine'
+    const base = `${os} ${form.arch || ov?.qemu.hostArch || ''}`.trim()
+    const taken = new Set((all ?? []).map((x) => x.name.toLowerCase()))
+    let name = base
+    for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base} ${i}`
+    return name
+  })
   async function create(e) {
     e.preventDefault()
     busy = 'create'
     const body = { ...$state.snapshot(form), pci: form.gpu === 'passthrough' ? [...form.pci] : [] }
+    body.name = body.name.trim() || autoName
     const ok = body.place
       ? await run(() => Go.CreateServerMachine(body.place, body), 'Machine ready on the server')
       : await run(() => Go.CreateMachine(body), 'Machine ready')
@@ -199,7 +210,7 @@
 
     {#if creating}
       <form class="space-y-3 rounded-lg bg-surface p-3" onsubmit={create}>
-        <label class="field"><span>Name</span><input class="input" bind:value={form.name} placeholder="e.g. Work Ubuntu" disabled={!!busy} /></label>
+        <label class="field"><span>Name</span><input class="input" bind:value={form.name} placeholder={autoName} disabled={!!busy} /></label>
 
         <div class="field"><span>System</span>
           <div class="grid grid-cols-3 gap-1.5">
@@ -301,7 +312,7 @@
         <p class="hint">Disk and settings go into one encrypted .vm32 file with its keyfile on your espvault, so the machine only starts while your espvault is unlocked. Speed: {ov.qemu.accel === 'tcg' ? 'no hardware acceleration found, it will be slow' : ov.qemu.accel.toUpperCase() + ' hardware acceleration'}.</p>
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" class="btn" disabled={!!busy} onclick={() => (creating = false)}>Cancel</button>
-          <button class="btn btn-primary" disabled={!!busy || !ready || !form.name.trim() || (form.os !== 'linux' && !form.iso) || (form.auto && (!form.user || !form.password))}>{#if busy === 'create'}<Spinner class="h-3.5 w-3.5" />{/if}Create machine</button>
+          <button class="btn btn-primary" disabled={!!busy || !ready || (form.os !== 'linux' && !form.iso) || (form.auto && (!form.user || !form.password))}>{#if busy === 'create'}<Spinner class="h-3.5 w-3.5" />{/if}Create machine</button>
         </div>
       </form>
     {/if}
