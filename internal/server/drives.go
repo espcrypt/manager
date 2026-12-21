@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"espcrypt/internal/iscsi"
 	"espcrypt/internal/vault"
 )
 
@@ -26,8 +25,12 @@ type liveVault struct {
 var (
 	liveMu    sync.Mutex
 	liveOpen  = map[string]*liveVault{}
-	liveLocal = runtime.GOOS == "windows"
+	// Windows reads the vault through iSCSI, Linux through a FUSE file and
+	// macOS through a local NFS share; any other system still downloads it.
+	liveLocal = runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin"
 )
+
+var errLiveUnavailable = errors.New("live disk unavailable")
 
 func liveKey(server, id string) string { return server + "/" + id }
 
@@ -146,7 +149,13 @@ func (d *Drives) Open(ctx context.Context, server, id string, take bool, passwor
 		return vault.View{}, errors.New(vault.ErrPasswordReq + ": this vault also has a password")
 	}
 	if liveLocal {
-		return d.openLive(ctx, v, server, id, take, password)
+		view, err := d.openLive(ctx, v, server, id, take, password)
+		if !errors.Is(err, errLiveUnavailable) {
+			return view, err
+		}
+		// This computer cannot offer the vault as a live disk (for example
+		// FUSE is missing): fall back to working on a downloaded copy.
+		d.Servers.logf("warn", "[Server] Live opening is not possible here (%v); using a working copy instead", err)
 	}
 	file, _, err := d.Servers.CheckOut(ctx, server, id, take, d.progress("Getting "+v.Name+" from the server…"))
 	if err != nil {
@@ -181,20 +190,12 @@ func (d *Drives) openLive(ctx context.Context, v vault.Vault, server, id string,
 		if err != nil {
 			return vault.View{}, err
 		}
-		serial := "ESPV" + strings.ToUpper(id)
-		if len(serial) > 20 {
-			serial = serial[:20]
-		}
-		target := &iscsi.Target{
-			IQN:    "iqn.2026-12.nl.espcrypt:" + strings.ToLower(id) + "-" + NewSession()[:8],
-			Serial: serial,
-			Size:   disk.Size(),
-			Disk:   disk,
-			Log:    func(f string, a ...any) { d.Servers.logf("warn", "[Server] "+f, a...) },
-		}
-		device, detach, err := iscsi.Attach(ctx, target)
+		device, detach, err := attachDisk(ctx, id, v.Name, disk, func(f string, a ...any) { d.Servers.logf("warn", "[Server] "+f, a...) })
 		if err != nil {
 			_ = disk.Close(context.WithoutCancel(ctx))
+			if runtime.GOOS != "windows" {
+				return vault.View{}, fmt.Errorf("%w: %v", errLiveUnavailable, err)
+			}
 			return vault.View{}, err
 		}
 		open = &liveVault{disk: disk, detach: detach, device: device}

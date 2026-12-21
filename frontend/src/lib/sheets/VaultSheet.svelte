@@ -75,7 +75,7 @@
       <label class="field"><span>Keep it on</span>
         <select class="input" bind:value={where} disabled={!!creating}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>Server {x.name}</option>{/each}</select>
       </label>
-      {#if where}<p class="hint">It opens as a drive on one computer at a time; others see who has it. For a folder that several computers use at once, make a shared vault on the Servers page.</p>{/if}
+      {#if where}<p class="hint">It stays on the server and opens live as a drive, on one computer at a time; others see who has it.</p>{/if}
     {/if}
     {#if !where}<div class="flex items-center gap-2">
       <span class="hint min-w-0 flex-1 truncate">{form.path || `Documents/Vaults/${(form.name || 'Vault').replace(/[\\/:*?"<>|]/g, '_')}.hc32`}</span>

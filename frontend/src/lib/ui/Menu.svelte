@@ -52,7 +52,7 @@
 
 <svelte:window onclick={close} onkeydown={key} onresize={close} />
 
-<button bind:this={button} type="button" class="btn btn-icon" title={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" /></button>
+<button bind:this={button} type="button" class="btn w-8 px-0" title={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" /></button>
 {#if open}
   <div bind:this={menu} class="fixed z-20 min-w-40 overflow-y-auto rounded-sm border border-edge bg-raised py-1 shadow-xl shadow-black/60" role="menu" style="top:{place.top}px; right:{place.right}px; max-height:{place.max}px">
     {#each items as item}
