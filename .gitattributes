@@ -1,1 +1,2 @@
 internal/vmachine/netkvm-arm64/** -text
+*.sh text eol=lf

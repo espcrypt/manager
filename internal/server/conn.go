@@ -20,7 +20,11 @@ import (
 )
 
 //go:embed server.sh
-var helperScript []byte
+var helperRaw []byte
+
+// helperScript runs under sh on the server, so it must have LF line endings even
+// when the source was checked out with CRLF (git autocrlf on Windows).
+var helperScript = bytes.ReplaceAll(helperRaw, []byte{'\r', '\n'}, []byte{'\n'})
 
 const (
 	helperName       = "server-1.sh"
@@ -416,7 +420,7 @@ func readHelper(out string, err error) (string, error) {
 		return out, nil
 	}
 	code := exitCode(err)
-	if code == 127 || code == 2 && out == "" || code == 126 {
+	if code == 127 || code == 126 || code == 2 && out == "" && helperNotFound(err) {
 		return "", errNoHelper
 	}
 	if code == 1 {
@@ -427,6 +431,17 @@ func readHelper(out string, err error) (string, error) {
 		}
 	}
 	return out, err
+}
+
+// helperNotFound tells "sh could not open the script" (exit 2) apart from a
+// script that ran and failed, such as a syntax error, which must surface as is.
+func helperNotFound(err error) bool {
+	var e *exitError
+	if !errors.As(err, &e) || e.stderr == "" {
+		return true
+	}
+	s := strings.ToLower(e.stderr)
+	return strings.Contains(s, "no such file") || strings.Contains(s, "can't open") || strings.Contains(s, "cannot open")
 }
 
 func (c *Conn) installHelper(ctx context.Context) error {
