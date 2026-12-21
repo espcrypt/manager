@@ -82,7 +82,7 @@
     const opened = app.status.usage && keyfile?.usage?.lastUsed ? ` · opened ${fmtAgo(keyfile.usage.lastUsed)}` : ''
     return {
       id, icon: v.mounted ? 'unlock' : 'disk', title: v.name, busy: app.busy[v.id],
-      sub: v.server && !app.busy[v.id] ? (v.mounted ? `Open from the server · ${fmtBytes(v.size)}` : 'On a server') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
+      sub: v.server && !app.busy[v.id] ? (v.mounted ? 'Live on the server · every change is saved there right away' : 'On a server') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
       tone: !v.exists ? 'text-warn' : v.mounted ? 'text-ok' : '',
       button: v.mounted ? { label: 'Lock', run: () => lockVault(v) } : { label: 'Unlock', run: () => unlockVault(v), primary: true, disabled: !v.exists || !app.status.connected || isUnlocking() },
       press: v.mounted ? () => Go.OpenPath(v.mountPoint) : v.exists && app.status.connected ? () => unlockVault(v) : null,

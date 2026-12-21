@@ -585,6 +585,8 @@ func (m *Manager) List() []View {
 		}
 		if st, err := os.Stat(v.Path); err == nil {
 			vv.Exists, vv.Size = true, st.Size()
+		} else if strings.HasPrefix(v.Path, `\Device\`) {
+			vv.Exists = true // a server vault opened live
 		}
 		vv.MountPoint = mountPointOf(v, mounted)
 		vv.Mounted = vv.MountPoint != ""

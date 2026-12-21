@@ -236,8 +236,13 @@ func (d *Drives) closeLive(ctx context.Context, server, id string) bool {
 		return false
 	}
 	_ = open.detach()
+	name := open.disk.Config.Name
 	if err := open.disk.Close(context.WithoutCancel(ctx)); err != nil {
-		d.Servers.logf("warn", "[Server] Closing %s on the server: %v", open.disk.Config.Name, err)
+		d.Servers.logf("warn", "[Server] Closing %s on the server: %v", name, err)
+		d.notice(name+" may not be fully saved", "The server did not confirm the last changes: "+err.Error())
+	} else {
+		d.Servers.logf("info", "[Server] %s is locked; everything is saved on the server", name)
+		d.notice(name+" is locked", "Everything is saved on the server.")
 	}
 	return true
 }

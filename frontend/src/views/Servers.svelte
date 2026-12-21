@@ -268,7 +268,7 @@
               {@const elsewhere = c.owner && !c.owner.mine && !c.mounted}
               <div class="flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-raised">
                 <Icon name={c.mounted ? 'unlock' : 'disk'} class="h-3.5 w-3.5 {c.mounted ? 'text-ok' : 'text-mute'}" />
-                <span class="min-w-0 flex-1 text-sm"><span class="block truncate">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open here' : elsewhere ? ` · open on ${c.owner.pc}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
+                <span class="min-w-0 flex-1 text-sm"><span class="block truncate">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open here, live on the server' : elsewhere ? ` · open on ${c.owner.pc}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
                 {#if c.mounted}
                   <button type="button" class="btn h-7" onclick={() => run(() => Go.OpenPath(c.mountPoint))}>Show</button>
                   <button type="button" class="btn h-7" onclick={() => go('vaults')}>Lock in Vaults</button>
