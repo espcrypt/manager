@@ -3,6 +3,9 @@ import { EventsOn } from '../../wailsjs/runtime/runtime.js'
 
 export { Go }
 
+// The shortcut key as it is written on this computer's keyboard.
+export const mod = /Mac/.test(navigator.userAgent) ? '⌘' : 'Ctrl+'
+
 export const app = $state({
   tab: 'home',
   screen: '',
@@ -259,7 +262,7 @@ export async function copyVia(fn, message) {
 
 const places = {
   machines: ['machines'], servers: ['servers'],
-  dashboard: ['home'], vaults: ['vaults'], keyfiles: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], codesign: ['codesign'], passkeys: ['passkeys'],
+  home: ['home'], dashboard: ['home'], accounts: ['codes'], codes: ['codes'], vaults: ['vaults'], keyfiles: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], codesign: ['codesign'], passkeys: ['passkeys'],
   esp32: ['device', 'firmware'], security: ['device', 'passphrase'], mirror: ['device', 'backup'], wireless: ['device', 'wireless'], agent: ['device', 'agent'],
   settings: ['settings'], log: ['settings', 'activity'],
 }

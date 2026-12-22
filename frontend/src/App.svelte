@@ -1,7 +1,7 @@
 <script>
   import { onMount, untrack } from 'svelte'
   import { EventsOn } from '../wailsjs/runtime/runtime.js'
-  import { app, Go, startEvents, refreshStatus, run, askUnlock, boardState, lockBoard, isUnlocking, shortPort, go } from './lib/store.svelte.js'
+  import { app, Go, startEvents, refreshStatus, run, askUnlock, boardState, lockBoard, isUnlocking, shortPort, go, mod } from './lib/store.svelte.js'
   import { forgetCached } from './lib/resource.svelte.js'
   import { loadServerVaults, forgetServerVaults } from './lib/serverVaults.svelte.js'
   import { canSSH } from './lib/actions.js'
@@ -123,7 +123,7 @@
           {#each app.devices as d (d.id)}<option value={d.id}>{d.chip} {d.serial ? d.serial.slice(-6) : shortPort(d.port)}{d.transport !== 'usb' ? ' · Wi-Fi' : ''}</option>{/each}
         </select>
       {/if}
-      <button type="button" class="flex h-7 items-center gap-2 rounded-sm bg-surface px-2.5 text-[12px] text-text hover:bg-raised disabled:hover:bg-surface" title={phase === 'unlocked' ? 'Lock (⌘L)' : phase === 'locked' ? 'Unlock (⌘L)' : (active?.label ?? '')} disabled={(phase !== 'unlocked' && phase !== 'locked') || isUnlocking()} onclick={() => (phase === 'unlocked' ? lockBoard() : askUnlock())}>
+      <button type="button" class="flex h-7 items-center gap-2 rounded-sm bg-surface px-2.5 text-[12px] text-text hover:bg-raised disabled:hover:bg-surface" title={phase === 'unlocked' ? `Lock (${mod}L)` : phase === 'locked' ? `Unlock (${mod}L)` : (active?.label ?? '')} disabled={(phase !== 'unlocked' && phase !== 'locked') || isUnlocking()} onclick={() => (phase === 'unlocked' ? lockBoard() : askUnlock())}>
         {#if phase === 'searching' || phase === 'reading' || isUnlocking()}<Spinner class="h-3 w-3" />{:else}<span class="h-2 w-2 rounded-full {dots[phase]}"></span>{/if}
         {isUnlocking() ? 'Unlocking' : names[phase]}{active?.transport === 'wifi' ? ' · Wi-Fi' : ''}
         {#if phase === 'unlocked'}<Icon name="lock" class="h-3.5 w-3.5 text-mute" />{:else if phase === 'locked'}<Icon name="unlock" class="h-3.5 w-3.5 text-mute" />{/if}

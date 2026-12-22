@@ -224,6 +224,16 @@ func (a *App) currentSetup() *server.Setup {
 	return a.setup
 }
 
+// ServerSetupState is the setup that was going on when the page was left.
+func (a *App) ServerSetupState() *server.SetupState {
+	s := a.currentSetup()
+	if s == nil {
+		return nil
+	}
+	st := s.State()
+	return &st
+}
+
 func (a *App) RetryServerSetup(r server.SetupRequest) error {
 	s := a.currentSetup()
 	if s == nil {

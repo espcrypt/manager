@@ -1,5 +1,5 @@
 <script>
-  import { app, Go, run } from '../../lib/store.svelte.js'
+  import { app, Go, run, cleanError } from '../../lib/store.svelte.js'
   import Screen from '../../lib/ui/Screen.svelte'
   import Busy from '../../lib/ui/Busy.svelte'
   import Icon from '../../lib/ui/Icon.svelte'
@@ -23,6 +23,7 @@
   let values = $state({})
   let saving = $state(false)
   let loading = $state(false)
+  let failed = $state('')
   let board = $derived(app.status.connected ? app.status.port : '')
 
   function show(settings) {
@@ -32,11 +33,13 @@
 
   async function load(port) {
     led = null
+    failed = ''
     if (!port) return
     const known = remembered('led:' + port)
     if (known) return show(known)
     loading = true
-    const settings = await Go.GetLEDSettings().catch(() => null)
+    const settings = await Go.GetLEDSettings().catch((e) => { if (port === board) failed = cleanError(e?.message ?? e); return null })
+    if (port !== board) return
     loading = false
     if (settings && port === board) show(remember('led:' + port, settings))
   }
@@ -47,6 +50,7 @@
     saving = true
     const settings = await run(() => Go.SetLEDBrightness(levels), message)
     if (settings) show(remember('led:' + board, settings))
+    else show(led)
     saving = false
   }
   const reset = () => save(Object.fromEntries(actions.map(([id]) => [id, led.default])), 'LED brightness reset')
@@ -72,7 +76,9 @@
       {/each}
     </div>
     <p class="hint px-4 pt-3">0% turns a light off; the BOOT prompt stays faintly visible.</p>
+  {:else if failed}
+    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">{failed}</span><button type="button" class="btn h-7" onclick={() => load(board)}>Retry</button></div>
   {:else}
-    <p class="hint px-6 py-8 text-center">This board has no adjustable LED.</p>
+    <p class="hint px-6 py-8 text-center">{#if !board}Connect your espvault first.{:else}This board has no adjustable LED.{/if}</p>
   {/if}
 </Screen>

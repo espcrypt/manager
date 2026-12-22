@@ -21,16 +21,20 @@
   let list
   const mod = mac ? '⌘' : 'Ctrl+'
 
+  let asked = 0
   async function load(to = dir, keep = false) {
+    const mine = ++asked
     loading = true
     try {
       const got = (await Go.ListServerFolder(place, to)) ?? []
+      if (mine !== asked) return
       if (to !== dir) { selected = new Set(); anchor = '' }
       dir = to
       entries = got
       error = ''
       if (keep) selected = new Set([...selected].filter((n) => got.some((e) => e.name === n)))
     } catch (e) {
+      if (mine !== asked) return
       error = cleanError(String(e?.message ?? e)).replace(/^SERVER_[A-Z_]+: /, '')
       if (to !== dir && !entries.length) dir = to
     }
@@ -38,7 +42,7 @@
   }
 
   onMount(() => {
-    Go.ServerHome(place).then((home) => load(home || '/')).catch((e) => { error = String(e?.message ?? e); loading = false })
+    Go.ServerHome(place).then((home) => load(home || '/')).catch((e) => { error = cleanError(e?.message ?? e); loading = false })
     const off = EventsOn('server:transfer', (t) => {
       if ((t.state === 'done' || t.state === 'failed' || t.state === 'cancelled') && (t.to === place || t.from === place)) load(dir, true)
     })
@@ -109,6 +113,7 @@
   }
   async function finishRename(save) {
     const from = renaming
+    if (!from) return
     renaming = ''
     if (!save || !newName.trim() || newName === from) return list?.focus()
     if (entries.some((e) => e.name === newName.trim())) { toast(`${newName.trim()} is here already`, 'err'); return list?.focus() }

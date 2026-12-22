@@ -9,6 +9,7 @@
   import { remember, remembered } from '../../lib/resource.svelte.js'
   let { back } = $props()
   import Sheet from '../../lib/ui/Sheet.svelte'
+  import Toggle from '../../lib/ui/Toggle.svelte'
 
   let ms = $state(remembered('mirror') ?? { configured: false })
   let loaded = $state(!!remembered('mirror'))
@@ -111,11 +112,27 @@
     }
     const budget = await Go.GetRestoreBudget(target.id).catch(() => null)
     rs = { step: 'pass', target, outline, budget, pass: '', err: '', busy: false, entries: [], sel: [], passkeys: outline.passkeys, slots: outline.slots > 0, confirm: '', tpass: '', tpass2: '' }
+    // The backup of an espvault without a passphrase opens by itself.
+    rs.busy = true
+    const entries = await Go.DecryptBackup('').catch(() => null)
+    if (!rs) return
+    rs.busy = false
+    if (entries) opened(entries)
   }
 
   function closeRestore() {
     Go.CloseBackup()
     rs = null
+  }
+
+  function opened(entries) {
+    rs.entries = entries ?? []
+    // Everything that fits, in order.
+    const sel = []
+    for (const en of rs.entries) if (fits(sel, en)) sel.push(en.index)
+    rs.sel = sel
+    rs.step = 'pick'
+    rs.pass = '' // the app holds the opened backup; the passphrase is not needed again
   }
 
   async function decryptBackup(e) {
@@ -124,13 +141,7 @@
     rs.busy = true
     rs.err = ''
     try {
-      rs.entries = (await Go.DecryptBackup(rs.pass)) ?? []
-      // Everything that fits, in order.
-      const sel = []
-      for (const en of rs.entries) if (fits(sel, en)) sel.push(en.index)
-      rs.sel = sel
-      rs.step = 'pick'
-      rs.pass = '' // the app holds the opened backup; the passphrase is not needed again
+      opened(await Go.DecryptBackup(rs.pass))
     } catch (err) {
       rs.err = String(err?.message ?? err).replace(/^Error: /, '')
     }
@@ -154,7 +165,7 @@
   let tooBig = $derived(rs?.budget && rs.outline.bytes > rs.budget.bytes)
 
   // The espvault keeps its own passphrase; one without a passphrase gets a new one.
-  let tpassOk = $derived(rs && new TextEncoder().encode(rs.tpass).length >= 4 && new TextEncoder().encode(rs.tpass).length <= 64 && (rs.budget?.hasPass !== false || rs.tpass === rs.tpass2))
+  let tpassOk = $derived(rs?.budget?.noPass || rs && new TextEncoder().encode(rs.tpass).length >= 4 && new TextEncoder().encode(rs.tpass).length <= 64 && (rs.budget?.hasPass !== false || rs.tpass === rs.tpass2))
   let canRestore = $derived(rs && !rs.busy && rs.sel.length > 0 && tpassOk && rs.confirm.trim().toUpperCase() === 'RESTORE')
 
   async function doRestore() {
@@ -181,7 +192,7 @@
 <Screen title="Backup and sync" {back} busy={!!busy}>
   <h2 class="head">Backup file</h2>
   <div class="space-y-2 px-3">
-    <p class="hint">Encrypted with your passphrase, exactly as stored.</p>
+    <p class="hint">{app.status.noPassphrase ? 'Without a passphrase on the espvault, anyone with this file can open it. Keep it somewhere safe.' : 'Encrypted with your passphrase, exactly as stored.'}</p>
     <select class="input" bind:value={backupTargetId} disabled={!!busy} aria-label="Backup device">
       <option value="">Choose an espvault</option>
       {#each app.devices as d (d.id)}<option value={d.id}>{short(d)} · {transportLabel(d.transport)}</option>{/each}
@@ -195,17 +206,14 @@
   <h2 class="head">Daily backup</h2>
   <div class="space-y-2 px-3">
     {#if auto}
-      <label class="flex items-center justify-between gap-3 rounded-lg bg-surface px-3 py-2.5">
-        <span class="min-w-0"><span class="block text-sm font-medium">Back up every day</span><span class="hint block">While the app is open and the espvault is unlocked, a backup file is saved by itself.</span></span>
-        <input type="checkbox" class="toggle" checked={auto.enabled} onchange={(e) => saveAuto({ enabled: e.currentTarget.checked })} />
-      </label>
+      <div class="group !mx-0"><Toggle label="Back up every day" hint="While the app is open and the espvault is unlocked, a backup file is saved by itself." checked={auto.enabled} disabled={!!busy} onchange={(v) => saveAuto({ enabled: v })} /></div>
       {#if auto.enabled}
         <button type="button" class="btn btn-wide" onclick={pickFolder}>Folder: {auto.folder}</button>
         <label class="flex items-center justify-between gap-3 px-1 text-sm"><span>Keep the last</span><input class="input w-20 text-center" type="number" min="1" max="365" value={auto.keep} onchange={(e) => saveAuto({ keep: e.currentTarget.value })} /></label>
         <p class="hint">{auto.last ? `Last backup ${auto.last}` : 'No backup yet'}{auto.next ? ` · next ${auto.next}` : ''} · {auto.files} file{auto.files === 1 ? '' : 's'} in the folder</p>
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" class="btn" disabled={!!busy} onclick={backupNow}>{#if busy === 'now'}<Spinner class="h-3.5 w-3.5" />{/if}Back up now</button>
-          <button type="button" class="btn" onclick={() => Go.ShowBackupFolder()}>Show folder</button>
+          <button type="button" class="btn" onclick={() => run(() => Go.ShowBackupFolder())}>Show folder</button>
         </div>
       {/if}
     {/if}
@@ -253,10 +261,13 @@
         {#if !others.length}
           <Busy text="Waiting for the second espvault…" />
           <p class="hint">Plug it in by USB. Over Wi-Fi it only shows here after you paired it with this computer once, on its Wireless page.</p>
-        {:else if !backupDev}
-          <select class="input" bind:value={backupId} aria-label="Second espvault"><option value="">Choose it</option>{#each others as d (d.id)}<option value={d.id}>{short(d)}</option>{/each}</select>
         {:else}
+        {#if others.length > 1}
+          <select class="input" bind:value={backupId} aria-label="Second espvault"><option value="">Choose it</option>{#each others as d (d.id)}<option value={d.id}>{short(d)}</option>{/each}</select>
+        {/if}
+        {#if backupDev}
           <p class="text-[12px] text-warn">{short(backupDev)} is overwritten with the data of {short(mainDev)}.</p>
+        {/if}
         {/if}
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" class="btn" onclick={() => (step = 0)}>Cancel</button>
@@ -288,7 +299,7 @@
       </div>
       {#if rs.outline.passkeys}<label class="check {rs.budget?.passkeys ? '' : 'opacity-45'}"><input type="checkbox" bind:checked={rs.passkeys} disabled={!rs.budget?.passkeys} /> Passkeys{rs.budget?.passkeys ? '' : ' (need an S3)'}</label>{/if}
       {#if rs.outline.slots}<label class="check {rs.budget?.slots ? '' : 'opacity-45'}"><input type="checkbox" bind:checked={rs.slots} disabled={!rs.budget?.slots} /> {rs.outline.slots} codes and passwords{rs.budget?.slots ? '' : ' (need an S3)'}</label>{/if}
-      <input class="input" type="password" placeholder={rs.budget?.hasPass !== false ? 'Passphrase of this espvault' : 'New passphrase'} bind:value={rs.tpass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />
+      {#if !rs.budget?.noPass}<input class="input" type="password" placeholder={rs.budget?.hasPass !== false ? 'Passphrase of this espvault' : 'New passphrase'} bind:value={rs.tpass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />{/if}
       {#if rs.budget?.hasPass === false}<input class="input" type="password" placeholder="Repeat it" bind:value={rs.tpass2} autocomplete="off" disabled={rs.busy} />{/if}
       <label class="field"><span>Everything on it is replaced. Type RESTORE.</span><input class="input" bind:value={rs.confirm} autocomplete="off" disabled={rs.busy} /></label>
     {/if}

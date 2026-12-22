@@ -65,7 +65,8 @@
         app.sheet = null
       }
     } catch (e) {
-      error = String(e?.message ?? e)
+      const text = String(e?.message ?? e)
+      if (text !== 'cancelled') error = text
     }
     busy = false
   }
@@ -123,15 +124,15 @@
 {:else if sheet.type === 'cert-view'}
   <Sheet title={`Certificate · ${key.label}`} onclose={close} onsubmit={close}>
     <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
-      <dt class="text-muted">Name</dt><dd class="min-w-0 break-words">{c.commonName || '—'}</dd>
-      <dt class="text-muted">Subject</dt><dd class="min-w-0 break-words">{c.subject}</dd>
-      <dt class="text-muted">Issued by</dt><dd class="min-w-0 break-words">{c.selfSigned ? 'itself (self-signed)' : c.issuer}</dd>
-      <dt class="text-muted">Valid</dt><dd class={c.expired ? 'text-bad' : c.daysLeft < 30 ? 'text-warn' : ''}>{c.notBefore} to {c.notAfter} · {c.expired ? 'expired' : `${c.daysLeft} days left`}</dd>
-      {#if c.names?.length}<dt class="text-muted">For</dt><dd class="min-w-0 break-words">{c.names.join(', ')}</dd>{/if}
-      {#if c.usage?.length}<dt class="text-muted">Use</dt><dd>{c.usage.join(', ')}</dd>{/if}
-      <dt class="text-muted">Signature</dt><dd>{c.sigAlg}</dd>
-      <dt class="text-muted">Serial</dt><dd class="min-w-0 break-all font-mono text-[11px]">{c.serial}</dd>
-      <dt class="text-muted">SHA-256</dt><dd class="min-w-0 break-all font-mono text-[11px]">{c.fingerprint}</dd>
+      <dt class="text-mute">Name</dt><dd class="min-w-0 break-words">{c.commonName || '—'}</dd>
+      <dt class="text-mute">Subject</dt><dd class="min-w-0 break-words">{c.subject}</dd>
+      <dt class="text-mute">Issued by</dt><dd class="min-w-0 break-words">{c.selfSigned ? 'itself (self-signed)' : c.issuer}</dd>
+      <dt class="text-mute">Valid</dt><dd class={c.expired ? 'text-bad' : c.daysLeft < 30 ? 'text-warn' : ''}>{c.notBefore} to {c.notAfter} · {c.expired ? 'expired' : `${c.daysLeft} days left`}</dd>
+      {#if c.names?.length}<dt class="text-mute">For</dt><dd class="min-w-0 break-words">{c.names.join(', ')}</dd>{/if}
+      {#if c.usage?.length}<dt class="text-mute">Use</dt><dd>{c.usage.join(', ')}</dd>{/if}
+      <dt class="text-mute">Signature</dt><dd>{c.sigAlg}</dd>
+      <dt class="text-mute">Serial</dt><dd class="min-w-0 break-all font-mono text-[11px]">{c.serial}</dd>
+      <dt class="text-mute">SHA-256</dt><dd class="min-w-0 break-all font-mono text-[11px]">{c.fingerprint}</dd>
     </dl>
     <div class="flex flex-wrap gap-2">
       <button type="button" class="btn" onclick={() => run(() => Go.CopyText(c.pem), 'Copied')}><Icon name="copy" /> Copy PEM</button>

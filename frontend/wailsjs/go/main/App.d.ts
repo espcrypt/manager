@@ -398,6 +398,8 @@ export function ServerMachines(arg1:string):Promise<Array<vmachine.ServerMachine
 
 export function ServerOpenFiles():Promise<Array<server.OpenFile>>;
 
+export function ServerSetupState():Promise<server.SetupState>;
+
 export function ServerVaultKey(arg1:string,arg2:string):Promise<server.VaultKey>;
 
 export function ServerVaults(arg1:string):Promise<main.ServerVaultList>;

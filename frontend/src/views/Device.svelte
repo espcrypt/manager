@@ -36,7 +36,7 @@
       {#if phase === 'searching' || phase === 'boot'}
         <Busy text="Looking for your espvault…" />
       {:else if !connected}
-        <div class="item"><span class="min-w-0 flex-1"><span class="title block">None connected</span><span class="sub block">Plug it in by USB</span></span></div>
+        <div class="item"><span class="min-w-0 flex-1"><span class="title block">None connected</span><span class="sub block">Plug it in by USB. A new ESP32 board is set up under Firmware.</span></span></div>
       {:else}
         <div class="px-3 py-2.5">
           <div class="flex items-center gap-2">

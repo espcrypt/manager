@@ -39,6 +39,7 @@
   }
 
   onMount(() => {
+    Go.ServerSetupState().then((s) => { if (s) adding = true }).catch(() => {})
     load().then(() => { for (const s of servers ?? []) check(s.id) })
     const a = EventsOn('servers:changed', load)
     const t = setInterval(load, 15000)
@@ -123,7 +124,7 @@
 
 <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4">
   {#if phase !== 'unlocked'}
-    <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">Unlock your espvault: it holds the keys and addresses of your servers.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={() => askUnlock()}>Unlock</button>{/if}</div>
+    <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">{phase === 'locked' ? 'Unlock' : 'Connect'} your espvault: it holds the keys and addresses of your servers.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={() => askUnlock()}>Unlock</button>{/if}</div>
   {/if}
 
   {#if adding}

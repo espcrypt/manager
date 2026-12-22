@@ -46,7 +46,8 @@
   const passkeys = resource('passkeys', async () => {
     const devices = (await Go.ListPasskeyDevices()) ?? []
     const device = devices.find((d) => d.port === app.devices.find((x) => x.active)?.port) ?? devices[0]
-    if (!device || device.error) return []
+    if (!device) return []
+    if (device.error) throw device.error
     return ((await Go.ListPasskeys(device.port)) ?? []).map((c) => ({ ...c, port: device.port }))
   }, { stamp: contentStamp, ready: () => reachable && wants('passkeys') })
 
@@ -247,7 +248,7 @@
     const id = 'h' + k.deviceId + k.id
     const press = () => copy(id, () => Go.CopyText(k.authorized))
     return {
-      id, icon: 'terminal', title: k.label, sub: withUsage(`${k.type}${k.hardware ? ' · RSA accelerator' : ''} · ${k.fingerprint}`, k.usage), press, copyable: true,
+      id, public: true, icon: 'terminal', title: k.label, sub: withUsage(`${k.type}${k.hardware ? ' · RSA accelerator' : ''} · ${k.fingerprint}`, k.usage), press, copyable: true,
       menu: [{ icon: 'copy', label: 'Copy public key', run: press },
         { icon: 'download', label: 'Export public key (.pub)', run: () => run(() => Go.ExportSSHPublicKey(k.deviceId, k.id), 'Exported') },
         { icon: 'terminal', label: 'Add to a server…', run: () => add({ type: 'ssh-server', key: k }) },
@@ -269,7 +270,7 @@
     const certText = c ? ` · cert ${c.commonName || 'attached'}${c.isCA ? ' (CA)' : ''}${c.expired ? ' · EXPIRED' : c.daysLeft < 30 ? ` · ${c.daysLeft} days left` : ''}` : ''
     const pgp = k.alg !== 'ed25519'
     return {
-      id, icon: 'shield', title: k.label, press, copyable: true,
+      id, public: true, icon: 'shield', title: k.label, press, copyable: true,
       sub: withUsage(`${k.algName || 'RSA-' + k.bits} · ${k.private ? (k.origin === 'generated' ? 'made on the espvault' : 'private key') : 'public key only'}${certText}${k.ssh ? ' · SSH' : ''}`, k.private ? k.usage : null) + ` · ${k.fingerprint}`,
       menu: [
         { icon: 'copy', label: 'Copy public key (PEM)', run: press },
@@ -340,7 +341,7 @@
   }
 
   function add(sheet) {
-    if (unlocked) app.sheet = sheet
+    if (unlocked) typeof sheet === 'function' ? sheet() : (app.sheet = sheet)
     else if (phase === 'locked') askUnlock('Unlock first to add something.')
     else go('security')
   }
@@ -399,7 +400,7 @@
               <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
               <span class="min-w-0 {row.value !== undefined ? 'w-40 shrink-0' : 'flex-1'}">
                 <span class="title block">{row.title}</span>
-                {#if copied === row.id}<span class="sub block text-ok">Copied, clears in 30 s</span>
+                {#if copied === row.id}<span class="sub block text-ok">{row.public ? 'Copied' : 'Copied, clears in 30 s'}</span>
                 {:else}<span class="sub block {row.tone ?? ''}">{row.sub}</span>{/if}
               </span>
               {#if row.value !== undefined}<span class="secret min-w-0 flex-1 text-right break-all">{row.value}</span>{/if}
@@ -423,7 +424,7 @@
       {#each [['vaults', 'Vaults'], ['keyfiles', 'Keyfiles']] as [id, label]}<button type="button" aria-pressed={vsub === id} onclick={() => { app.vaultTab = id; query = ''; index = -1 }}>{label}</button>{/each}
     </div>
     {#if vsub === 'keyfiles'}
-      <button type="button" class="btn" onclick={actions.newKeyfileFromFile}><Icon name="upload" /> Import file</button>
+      <button type="button" class="btn" onclick={() => add(actions.newKeyfileFromFile)}><Icon name="upload" /> Import file</button>
       <button type="button" class="btn btn-primary" onclick={() => add({ type: 'keyfile' })}><Icon name="plus" /> Generate</button>
     {:else}
       <button type="button" class="btn" disabled={!app.status.connected || app.busy.open} onclick={openVaultFile}><Icon name="folder" /> Open file</button>
@@ -483,7 +484,7 @@
         </div>
         {#if accGroup !== 'none'}<button type="button" class="btn btn-quiet mt-2" onclick={() => (accOpen = accOpen.size ? new Set() : new Set(section.groups.map((g) => g.key)))}>{accOpen.size ? 'Collapse all' : 'Expand all'}</button>{/if}
       {/if}
-      {#if section.id === 'vaults' && section.rows.filter((r) => r.button.label === 'Lock').length > 1}<button type="button" class="btn mt-2 ml-auto" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
+      {#if section.id === 'vaults' && section.rows.filter((r) => r.button?.label === 'Lock').length > 1}<button type="button" class="btn mt-2 ml-auto" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
     </div>
     {#if section.groups && section.groups.length}
       <div class="group">
@@ -515,6 +516,6 @@
 
   {#if !overview && loading && reachable}<Busy rows={3} text="Reading from your espvault…" />{/if}
   {#if !overview && nothing && tab === 'home' && reachable}<p class="hint px-6 py-8 text-center">{query ? `Nothing matches “${query}”.` : empty.home}</p>{/if}
-  {#if phase === 'locked' && tab !== 'home' && tab !== 'vaults'}<p class="hint px-6 py-6 text-center">Unlock to see these.</p>{/if}
+  {#if phase === 'locked' && tab !== 'home' && !flat.length && (tab !== 'vaults' || vsub === 'keyfiles')}<p class="hint px-6 py-6 text-center">Unlock to see these.</p>{/if}
 </div>
 {/if}

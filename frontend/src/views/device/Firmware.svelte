@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte'
-  import { app, Go, run, ask, refreshStatus, selectBoardByPort, shortPort, firmwareName, transportLabel } from '../../lib/store.svelte.js'
+  import { app, Go, run, ask, toast, refreshStatus, selectBoardByPort, shortPort, firmwareName, transportLabel } from '../../lib/store.svelte.js'
   import Screen from '../../lib/ui/Screen.svelte'
   import Spinner from '../../lib/ui/Spinner.svelte'
   import Busy from '../../lib/ui/Busy.svelte'
@@ -134,6 +134,7 @@
   async function pickFile(kind) {
     const path = await run(() => Go.PickFirmwareFile())
     if (path && path !== true) {
+      toast(`Chosen: ${fileName(path)}`)
       if (kind === 'factory') customFactory = path
       else customOta = path
     }
@@ -198,7 +199,7 @@
     harden = await Go.HardenState().catch((e) => ({ step: 'error', reason: String(e?.message ?? e) }))
   }
   $effect(() => {
-    const key = activeDevice ? `${activeDevice.id}|${st.unlocked}|${st.firmwareVersion}|${st.secureBoot}|${st.chipKey}` : ''
+    const key = activeDevice ? `${activeDevice.id}|${st.pin?.verified}|${st.firmwareVersion}|${st.secureBoot}|${st.chipKey}` : ''
     if (key !== hardenFor && !busy) { hardenFor = key; loadHarden() }
   })
   const hardenText = {
@@ -310,7 +311,9 @@
   {#if showAdvanced}
     <div class="group mt-2">
       <Row title="Factory image" sub={customFactory ? fileName(customFactory) : 'Latest release'} onclick={() => pickFile('factory')} />
+      {#if customFactory}<Row title="Use the latest release again" onclick={() => (customFactory = '')} />{/if}
       <Row title="Update image" sub={customOta ? fileName(customOta) : 'Latest release'} onclick={() => pickFile('ota')} />
+      {#if customOta}<Row title="Use the latest update again" onclick={() => (customOta = '')} />{/if}
       <div class="px-3 py-2"><label class="field"><span>Bootloader reset</span><select class="input" bind:value={opt.reset}><option value="auto">Automatic</option><option value="usbjtag">Native USB</option><option value="classic">USB-UART</option><option value="manual">Already in download mode</option></select></label></div>
       {#if selected && (!registered || !registered.active)}<Row title={registered ? 'Make this espvault active' : 'Connect this board'} onclick={connect} />{/if}
     </div>

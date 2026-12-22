@@ -770,6 +770,10 @@ export function ServerOpenFiles() {
   return window['go']['main']['App']['ServerOpenFiles']();
 }
 
+export function ServerSetupState() {
+  return window['go']['main']['App']['ServerSetupState']();
+}
+
 export function ServerVaultKey(arg1, arg2) {
   return window['go']['main']['App']['ServerVaultKey'](arg1, arg2);
 }

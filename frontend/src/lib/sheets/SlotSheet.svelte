@@ -23,7 +23,7 @@
   let taken = $derived(canType && used(slots).has(`${form.presses}:${form.hold}`))
   let full = $derived(!slot && (slots?.length ?? 0) >= MAX)
   let valid = $derived(!!slots && !full && !taken && !!form.label.trim() && (!!slot || !!(form.kind === 'totp' ? form.secret.trim() : form.password)))
-  const close = () => (app.sheet = null)
+  const close = () => { if (!busy) app.sheet = null }
 
   onMount(async () => {
     slots = (await run(() => Go.ListTOTPSlots())) || []

@@ -289,8 +289,14 @@ func (a *App) GetSettings() Settings {
 }
 
 func (a *App) SaveSettings(s Settings) error {
+	// Only what the pages can change: the rest (pairings, backups, the known
+	// boards) may have changed since the page read it.
 	a.mu.Lock()
-	a.settings = s
+	t := &a.settings
+	t.StayUnlocked, t.NoQuickUnlock, t.AutoConnect = s.StayUnlocked, s.NoQuickUnlock, s.AutoConnect
+	t.NoBrowserExtension, t.ConfirmSign, t.AgentAutostart = s.NoBrowserExtension, s.ConfirmSign, s.AgentAutostart
+	t.LockOnRemove, t.OpenAfterUnlock, t.NotifyOnConnect = s.LockOnRemove, s.OpenAfterUnlock, s.NotifyOnConnect
+	t.RunInBackground, t.NoStartAtLogin, t.NoAutoUpdate = s.RunInBackground, s.NoStartAtLogin, s.NoAutoUpdate
 	a.mu.Unlock()
 	if s.NoQuickUnlock {
 		quickunlock.ForgetAll()
@@ -306,12 +312,21 @@ func (a *App) applyStartAtLogin() {
 	}
 }
 
+var settingsFileMu sync.Mutex
+
 func (a *App) persistSettings() error {
+	settingsFileMu.Lock()
+	defer settingsFileMu.Unlock()
 	a.mu.Lock()
 	b, _ := json.MarshalIndent(a.settings, "", "  ")
 	a.mu.Unlock()
 	_ = os.MkdirAll(configDir(), 0o700)
-	return os.WriteFile(filepath.Join(configDir(), "settings.json"), b, 0o600)
+	// Through a second file, so a crash or a full disk never leaves half a file.
+	path := filepath.Join(configDir(), "settings.json")
+	if err := os.WriteFile(path+".new", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".new", path)
 }
 
 func (a *App) CopyText(s string) error {

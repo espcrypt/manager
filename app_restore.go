@@ -82,6 +82,8 @@ type RestoreBudget struct {
 	Reason     string `json:"reason"`
 	// HasPass: the espvault has a passphrase of its own, which the restore keeps.
 	HasPass bool `json:"hasPass"`
+	// NoPass: it is used without a passphrase, so there is none to ask for.
+	NoPass bool `json:"noPass"`
 }
 
 var openBackup = struct {
@@ -135,12 +137,16 @@ func (a *App) OpenBackup() (BackupOutline, error) {
 }
 
 // DecryptBackup opens the backup with its passphrase and lists what is in it.
+// No passphrase opens the backup of an espvault that is used without one.
 func (a *App) DecryptBackup(pass string) ([]BackupEntry, error) {
 	openBackup.Lock()
 	sealed := openBackup.sealed
 	openBackup.Unlock()
 	if sealed == nil {
 		return nil, errors.New("choose the backup file first")
+	}
+	if pass == "" {
+		pass = backup.NoPassphrase
 	}
 	key := containerKey(pass, sealed[:containerSalt])
 	plain, err := openSealed(sealed, key)
@@ -258,6 +264,9 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if st.NoPassphrase {
+		c.TargetPass = backup.NoPassphrase
+	}
 	tkey, tsalt, err := a.targetKey(e, st, c.TargetPass)
 	if err != nil {
 		return "", err
@@ -322,7 +331,9 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 	a.logf("info", "[Backup] Backup from %s (%s), %d of %d entries, restored to %s", f.Created, f.Chip, len(c.Entries), len(entries), e.Info.Label)
 
 	msg := fmt.Sprintf("Restored %d of %d entries.", len(c.Entries), len(entries))
-	if err := a.unlockDevice(e, c.TargetPass); err != nil {
+	if st.NoPassphrase {
+		// The board opens it by itself.
+	} else if err := a.unlockDevice(e, c.TargetPass); err != nil {
 		msg += " Unlock the espvault with its passphrase to use them."
 	} else {
 		a.rememberPIN(e.Info.Serial, c.TargetPass)

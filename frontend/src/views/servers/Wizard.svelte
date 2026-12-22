@@ -17,6 +17,8 @@
   let phase = $derived(boardState())
 
   onMount(() => {
+    // The page was left while a server was being set up: go on with that.
+    Go.ServerSetupState().then((s) => { if (s && !setup) setup = s }).catch(() => {})
     Go.ServerBoardKeys().then((k) => (boardKeys = k ?? [])).catch(() => {})
     return EventsOn('server:setup', (s) => (setup = s))
   })
@@ -167,7 +169,7 @@
         {/if}
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" class="btn" onclick={close}>Stop</button>
-          {#if need !== 'fingerprint'}<button class="btn btn-primary" disabled={(need === 'sudo' && !answer.sudoPassword) || (need === 'passphrase' && !answer.keyPassphrase) || (need === 'password' && !answer.password && !answer.keyPath)}>Try again</button>{/if}
+          {#if need !== 'fingerprint'}<button class="btn btn-primary" disabled={(need === 'sudo' && !answer.sudoPassword) || (need === 'passphrase' && !answer.keyPassphrase) || (need === 'password' && !(answer.method === 'keyfile' ? answer.keyPath : answer.password))}>Try again</button>{/if}
         </div>
       </form>
     {/if}

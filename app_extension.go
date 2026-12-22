@@ -70,7 +70,9 @@ func (a *App) InstallExtensionInBrowser() (string, error) {
 			}
 		}
 	case "windows":
-		browser = exec.Command("cmd", "/c", "start", "", "chrome", page)
+		if path := installedBrowser(); path != "" {
+			browser = exec.Command(path, page)
+		}
 	default:
 		for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser", "microsoft-edge"} {
 			if path, lookErr := exec.LookPath(name); lookErr == nil {

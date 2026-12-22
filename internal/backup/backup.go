@@ -256,13 +256,19 @@ type Budget struct {
 	Reason     string `json:"reason"`
 	// HasPass: the espvault has a passphrase of its own, which the restore keeps.
 	HasPass bool `json:"hasPass"`
+	// NoPass: it is used without a passphrase, so there is none to ask for.
+	NoPass bool `json:"noPass"`
 }
+
+// NoPassphrase opens an espvault that is used without a passphrase, and the
+// backups made of it (the same fixed text as in the firmware).
+const NoPassphrase = "espvault:no-passphrase:v1"
 
 // BudgetFor says how much of a backup the espvault can take: room in its
 // container and the memory to open it (an ESP32-C3 has much less than an S3).
 func BudgetFor(st espcrypt.DeviceStatus) Budget {
 	b := Budget{Bytes: st.Storage.MaxContainerBytes, MaxEntries: st.Storage.MaxObjects, Passkeys: st.Passkey, Slots: st.TOTP, Chip: st.Chip,
-		HasPass: st.Initialized}
+		HasPass: st.Initialized, NoPass: st.NoPassphrase}
 	if b.Bytes <= 0 {
 		b.Bytes = 96 * 1024
 	}
@@ -342,6 +348,9 @@ type Opened struct {
 
 // Decrypt opens a backup with the passphrase that was in use when it was made.
 func Decrypt(f *File, sealed []byte, pass string) (*Opened, []Entry, error) {
+	if pass == "" {
+		pass = NoPassphrase
+	}
 	key := Key(pass, sealed[:SaltLen])
 	plain, err := Open(sealed, key)
 	if err != nil {
@@ -393,6 +402,9 @@ func (o *Opened) Build(d *espcrypt.Device, st espcrypt.DeviceStatus, label strin
 	budget := BudgetFor(st)
 	if len(indices) > budget.MaxEntries {
 		return Part{}, fmt.Errorf("this espvault holds at most %d entries", budget.MaxEntries)
+	}
+	if st.NoPassphrase {
+		targetPass = NoPassphrase
 	}
 	tkey, tsalt, err := TargetKey(d, st, targetPass, label)
 	if err != nil {

@@ -39,7 +39,7 @@
     {#if app.dialog.choices}<select class="input" bind:value={app.dialog.input}>{#each app.dialog.choices as [value, label]}<option {value}>{label}</option>{/each}</select>
     {:else if app.dialog.input !== undefined}<input class="input" type={app.dialog.secret ? 'password' : 'text'} bind:value={app.dialog.input} />{/if}
     {#if app.dialog.board && app.status.skipConfirm}
-      <p class="text-muted text-sm">The BOOT confirmation is off for this espvault (Device → Passphrase & safety).</p>
+      <p class="text-mute text-sm">The BOOT confirmation is off for this espvault (Device → Passphrase & safety).</p>
     {:else if app.dialog.board === 'confirm'}
       {#if boardState === 'waiting'}
         <div class="flex items-center gap-2 rounded-lg border border-line px-3 py-2.5">
@@ -47,12 +47,12 @@
           <span>On the espvault: <b>press BOOT</b> once, then <b>hold BOOT</b> for 2 seconds.</span>
         </div>
       {:else if boardState === 'screen'}
-        <p class="text-muted text-sm">This board cannot confirm on its own yet (update its firmware), so confirm here.</p>
+        <p class="text-mute text-sm">This board cannot confirm on its own yet (update its firmware), so confirm here.</p>
       {:else}
-        <p class="text-muted text-sm">You confirm this on the espvault itself: press BOOT, then hold BOOT for 2 seconds.</p>
+        <p class="text-mute text-sm">You confirm this on the espvault itself: press BOOT, then hold BOOT for 2 seconds.</p>
       {/if}
     {:else if app.dialog.board === 'after'}
-      <p class="text-muted text-sm">After this, the espvault asks you to press BOOT and then hold BOOT for 2 seconds.</p>
+      <p class="text-mute text-sm">After this, the espvault asks you to press BOOT and then hold BOOT for 2 seconds.</p>
     {/if}
     {#if boardError}<p class="text-bad text-sm">{boardError}</p>{/if}
     {#snippet footer()}

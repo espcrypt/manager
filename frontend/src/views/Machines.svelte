@@ -76,7 +76,8 @@
   let archs = $derived(ov?.qemu.arches ?? [])
   let freeHere = $state(null)
   let free = $derived(freeHere ?? ov?.freeGb ?? -1)
-  let maxDisk = $derived(free >= 0 ? Math.max(8, Math.min(4096, Math.floor((free - 2) / 1.07 / 4) * 4)) : 512)
+  let place = $derived(servers.find((x) => x.id === form.place))
+  let maxDisk = $derived(form.place ? (place?.free > 0 ? Math.max(8, Math.min(4096, Math.floor((place.free / 1024 ** 3 - 2) / 4) * 4)) : 512) : free >= 0 ? Math.max(8, Math.min(4096, Math.floor((free - 2) / 1.07 / 4) * 4)) : 512)
   async function pickFolder() {
     const f = await run(() => Go.ChooseDriveFolder())
     if (typeof f === 'string') { form.folder = f; freeHere = await Go.FreeSpaceGB(f) }
@@ -86,6 +87,7 @@
   let maxMem = $derived(ov?.memoryMb > 0 ? Math.max(2, Math.floor(ov.memoryMb / 1024)) : 64)
   let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
   let ready = $derived(phase === 'unlocked')
+  const fill = (v, min, max) => `--fill: ${max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0}%`
   const gb = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
 
   $effect(() => { if (!autoOK) form.auto = false })
@@ -95,6 +97,12 @@
   $effect(() => { if (looks11 && !form.win11) { form.win11 = true; form.bypass = true } })
   const fsLocal = $derived(ov?.hostOs === 'darwin' ? 'macOS Extended (Mac)' : ov?.hostOs === 'windows' ? 'NTFS (Windows)' : 'ext4 (Linux)')
   $effect(() => { if (form.os !== 'linux') { form.distro = ''; form.auto = false } else if (!form.distro && !form.iso) form.distro = 'ubuntu' })
+
+  // The chosen Linux must exist for the chosen processor type.
+  $effect(() => {
+    const list = (ov?.distros ?? []).filter((d) => d.arches.includes(form.arch || ov.qemu.hostArch))
+    if (form.os === 'linux' && form.distro && list.length && !list.some((d) => d.id === form.distro)) form.distro = list[0].id
+  })
 
   const isoArch = (p) => { const n = p.split(/[\\/]/).pop().toLowerCase(); return /arm64|aarch64/.test(n) ? 'aarch64' : /x64|amd64|x86[_-]64|64-?bit/.test(n) ? 'x86_64' : '' }
   async function pickISO() {
@@ -180,6 +188,7 @@
     load()
   }
   async function saveEdit() {
+    if (busy) return
     const vm = $state.snapshot(editing)
     vm.forwards = (vm._forwards ?? '').split(/\n/).map((x) => x.trim()).filter(Boolean)
     delete vm._forwards
@@ -210,7 +219,7 @@
     </section>
   {:else}
     {#if !ready}
-      <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">Unlock your espvault: it holds the keyfiles of your machines' drives.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={() => askUnlock()}>Unlock</button>{/if}</div>
+      <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">{phase === 'locked' ? 'Unlock' : 'Connect'} your espvault: it holds the keyfiles of your machines' drives.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={() => askUnlock()}>Unlock</button>{/if}</div>
     {/if}
 
     {#if creating}
@@ -257,9 +266,9 @@
         {/if}
 
         <div class="grid grid-cols-3 gap-2">
-          <label class="field"><span>Processors: {form.cpus}</span><input type="range" min="1" max={ov.cpus} bind:value={form.cpus} /></label>
-          <label class="field"><span>Memory: {gb(form.memoryMb)}</span><input type="range" min="1024" max={maxMem * 1024} step="512" bind:value={form.memoryMb} /></label>
-          <label class="field"><span>Drive: {form.diskGb} GB</span><input type="range" min="8" max={maxDisk} step="4" bind:value={form.diskGb} /></label>
+          <label class="field"><span>Processors: {form.cpus}</span><input type="range" style={fill(form.cpus, 1, ov.cpus)} min="1" max={ov.cpus} bind:value={form.cpus} /></label>
+          <label class="field"><span>Memory: {gb(form.memoryMb)}</span><input type="range" style={fill(form.memoryMb, 1024, maxMem * 1024)} min="1024" max={maxMem * 1024} step="512" bind:value={form.memoryMb} /></label>
+          <label class="field"><span>Drive: {form.diskGb} GB</span><input type="range" style={fill(form.diskGb, 8, maxDisk)} min="8" max={maxDisk} step="4" bind:value={form.diskGb} /></label>
         </div>
 
         <div class="grid grid-cols-2 gap-2">
@@ -380,8 +389,8 @@
           <div class="space-y-2 border-t border-line pt-2">
             <label class="field"><span>Name</span><input class="input" bind:value={editing.name} /></label>
             <div class="grid grid-cols-2 gap-2">
-              <label class="field"><span>Processors: {editing.cpus}</span><input type="range" min="1" max={ov.cpus} bind:value={editing.cpus} /></label>
-              <label class="field"><span>Memory: {gb(editing.memoryMb)}</span><input type="range" min="512" max={maxMem * 1024} step="512" bind:value={editing.memoryMb} /></label>
+              <label class="field"><span>Processors: {editing.cpus}</span><input type="range" style={fill(editing.cpus, 1, ov.cpus)} min="1" max={ov.cpus} bind:value={editing.cpus} /></label>
+              <label class="field"><span>Memory: {gb(editing.memoryMb)}</span><input type="range" style={fill(editing.memoryMb, 512, maxMem * 1024)} min="512" max={maxMem * 1024} step="512" bind:value={editing.memoryMb} /></label>
             </div>
             <div class="grid grid-cols-2 gap-2">
               <label class="field"><span>Network</span><select class="input" bind:value={editing.network}><option value="nat">Internet only (NAT)</option>{#if ov.qemu.canBridge}<option value="bridged">On my network (bridged)</option>{/if}<option value="hostonly">Only this computer</option><option value="none">No network</option></select></label>

@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte'
-  import { app, Go, run } from '../lib/store.svelte.js'
+  import { app, Go, run, mod } from '../lib/store.svelte.js'
   import Toggle from '../lib/ui/Toggle.svelte'
   import Row from '../lib/ui/Row.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
@@ -24,9 +24,10 @@
   })
 
   async function set(key, value) {
+    const before = settings[key]
     settings[key] = value
+    if (!(await run(() => Go.SaveSettings($state.snapshot(settings))))) settings[key] = before
     remember('settings', $state.snapshot(settings))
-    await run(() => Go.SaveSettings($state.snapshot(settings)))
   }
   async function update() {
     if (check?.available) {
@@ -85,6 +86,6 @@
       <button type="button" class="btn" onclick={() => run(() => Go.HideWindow())}>Hide window</button>
       <button type="button" class="btn" onclick={() => Go.QuitApp()}>Quit espcrypt</button>
     </div>
-    <p class="hint mt-3 px-4 text-center">⌘K search · ⌘L lock · ⌘R refresh · ⌘1–8 tabs · ⌘W hide</p>
+    <p class="hint mt-3 px-4 text-center">{mod}K search · {mod}L lock · {mod}R refresh · {mod}1–9 pages · {mod}W hide</p>
   </div>
 {/if}

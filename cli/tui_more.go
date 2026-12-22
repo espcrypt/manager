@@ -339,7 +339,7 @@ func (m *model) restoreFull(id string) tea.Cmd {
 }
 
 func (m *model) restorePart(id string) tea.Cmd {
-	f := &form{title: "Restore part of a backup", note: "First the backup's passphrase: the one in use when it was made.",
+	f := &form{title: "Restore part of a backup", note: "First the backup's passphrase: the one in use when it was made (empty if it had none).",
 		fields: []field{{label: "Backup file", input: newInput("path to the .espcrypt file", false)},
 			{label: "Backup passphrase", input: newInput("", true)}},
 		submit: func(m *model, v []string) tea.Cmd {

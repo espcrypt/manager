@@ -21,7 +21,7 @@
 
   let servers = $state([])
   let where = $state(app.sheet?.server ?? '')
-  const load = async () => (info = await Go.VCInfo())
+  const load = async () => { info = await Go.VCInfo().catch((e) => ({ installed: false, broken: true, brokenReason: `VeraCrypt could not be checked: ${String(e?.message ?? e)}` })) }
   onMount(() => {
     load()
     Go.ListServers().then((l) => (servers = l ?? [])).catch(() => {})

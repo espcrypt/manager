@@ -48,6 +48,8 @@
   }
 </script>
 
+<svelte:window onkeydown={(e) => { if (conflict.open && e.key === 'Escape') { e.preventDefault(); choose('') } }} />
+
 {#if conflict.open}
   <div class="fixed inset-0 z-40 grid place-items-center bg-black/65 p-4" role="presentation">
     <div class="rise w-[400px] max-w-full space-y-3 rounded-lg border border-edge bg-surface p-4 shadow-2xl" role="dialog" aria-modal="true">

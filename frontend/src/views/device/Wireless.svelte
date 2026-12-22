@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte'
-  import { app, Go, run, ask, refreshStatus, activeDevice, transportLabel } from '../../lib/store.svelte.js'
+  import { app, Go, run, ask, refreshStatus, activeDevice, cleanError } from '../../lib/store.svelte.js'
   import Screen from '../../lib/ui/Screen.svelte'
   import Spinner from '../../lib/ui/Spinner.svelte'
   import Busy from '../../lib/ui/Busy.svelte'
@@ -16,6 +16,7 @@
   let info = $state(null)
   let loading = $state(false)
   let busy = $state('')
+  let failed = $state('')
   let form = $state({ mode: 'off', ssid: '', password: '' })
   let dirtyPassword = $state(false)
   let loadedFor = ''
@@ -31,11 +32,18 @@
     if (!force && loadedFor === dev.id && info) return
     loading = true
     const id = dev.id
-    const r = await Go.GetWireless(id).catch((e) => { run(() => Promise.reject(e)); return null })
+    failed = ''
+    let r = null
+    let problem = ''
+    try { r = await Go.GetWireless(id) } catch (e) { problem = cleanError(e?.message ?? e) }
     if (dev?.id !== id) return
-    info = remember('wireless:' + id, r)
     loadedFor = id
     loading = false
+    if (!r) { failed = problem || 'The espvault did not answer.'; if (Date.now() < app.restartingUntil) setTimeout(() => { if (!info) load(true) }, 3000); return }
+    // Not over what is being typed.
+    const typing = info && changed
+    info = remember('wireless:' + id, r)
+    if (typing) return
     form = { mode: modeOf(r?.radio?.features), ssid: r?.radio?.ssid ?? '', password: '' }
     dirtyPassword = false
   }
@@ -92,7 +100,7 @@
     busy = 'pair'
     const ok = await run(() => Go.PairWireless(dev.id), 'This computer is paired')
     busy = ''
-    if (ok) { app.restartingUntil = Date.now() + 25000; reloadSoon() }
+    if (ok) reloadSoon()
   }
 
   async function unpair(c) {
@@ -111,12 +119,15 @@
     <p class="hint px-6 py-8 text-center">Connect your espvault first.</p>
   {:else if loading && !info}
     <Busy text="Reading the settings…" rows={2} />
+  {:else if failed && !info}
+    {#if Date.now() < app.restartingUntil}<Busy text="The espvault restarts…" rows={2} />
+    {:else}<div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">{failed}</span><button type="button" class="btn h-7" onclick={() => load(true)}>Retry</button></div>{/if}
   {:else if info && !info.supported}
     <p class="note note-warn">{wireless ? 'Plug the espvault in by USB to see these settings.' : 'This firmware has no Wi-Fi.'}</p>
   {:else if info && radio}
     <div class="group mt-3">
       <Row title={radio.name} sub={radio.wifiConnected ? `On ${radio.ssid} · ${radio.ip}` : radio.features?.wifiMirror ? 'Not on the network yet' : 'Wi-Fi off'}>
-        {#snippet right()}<button type="button" class="btn btn-quiet h-7" disabled={!!busy || wireless} onclick={newName}>Rename</button>{/snippet}
+        {#snippet right()}<button type="button" class="btn btn-quiet h-7" disabled={!!busy || wireless} onclick={newName}>New name</button>{/snippet}
       </Row>
     </div>
     {#if wireless}<p class="note">Connected over Wi-Fi. Changing these needs the espvault on USB.</p>{/if}

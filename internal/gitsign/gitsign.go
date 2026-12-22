@@ -28,7 +28,7 @@ type Status struct {
 }
 
 func get(key string) string {
-	out, _ := exec.Command("git", "config", "--global", key).Output()
+	out, _ := run("git", "config", "--global", key).Output()
 	return strings.TrimSpace(string(out))
 }
 
@@ -108,7 +108,7 @@ func Setup(authorized, email string) error {
 		}
 	}
 	for _, s := range settings {
-		if out, err := exec.Command("git", "config", "--global", s[0], s[1]).CombinedOutput(); err != nil {
+		if out, err := run("git", "config", "--global", s[0], s[1]).CombinedOutput(); err != nil {
 			return fmt.Errorf("git config %s: %s", s[0], strings.TrimSpace(string(out)))
 		}
 	}
@@ -118,7 +118,7 @@ func Setup(authorized, email string) error {
 // Stop turns commit and tag signing off (the rest stays, for verifying).
 func Stop() error {
 	for _, key := range []string{"commit.gpgsign", "tag.gpgsign"} {
-		if out, err := exec.Command("git", "config", "--global", key, "false").CombinedOutput(); err != nil {
+		if out, err := run("git", "config", "--global", key, "false").CombinedOutput(); err != nil {
 			return fmt.Errorf("git config %s: %s", key, strings.TrimSpace(string(out)))
 		}
 	}
@@ -131,7 +131,7 @@ func SetAgentEnvironment() error {
 	if runtime.GOOS != "windows" {
 		return errors.New("add the line to your shell profile (~/.profile or ~/.zshrc)")
 	}
-	if out, err := exec.Command("setx", "SSH_AUTH_SOCK", sshagent.SocketPath()).CombinedOutput(); err != nil {
+	if out, err := run("setx", "SSH_AUTH_SOCK", sshagent.SocketPath()).CombinedOutput(); err != nil {
 		return fmt.Errorf("setx: %s", strings.TrimSpace(string(out)))
 	}
 	return nil

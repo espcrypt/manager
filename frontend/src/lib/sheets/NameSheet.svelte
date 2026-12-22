@@ -13,7 +13,7 @@
   let size = $state(64)
   let busy = $state(false)
   let ok = $derived(type === 'key' ? !!value.trim() : !!name.trim())
-  const close = () => (app.sheet = null)
+  const close = () => { if (!busy) app.sheet = null }
 
   async function save() {
     if (!ok || busy) return

@@ -78,10 +78,11 @@
 <Screen title="Security key" {back} busy={!!busy}>
   {#if !loaded}
     <Busy text="Looking for security keys…" rows={2} />
+  {:else if dev?.error}
+    {#if devices.length > 1}<div class="px-3 py-2"><select class="input" value={port} onchange={pick} aria-label="Security key">{#each devices as d (d.port)}<option value={d.port}>{fmtId(d)}</option>{/each}</select></div>{/if}
+    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">{dev.error}</span><button type="button" class="btn h-7" onclick={loadDevices}>Retry</button></div>
   {:else if !devices.length || !dev || !st}
-    <p class="hint px-6 py-8 text-center">Passkeys need an espvault with espcrypt on an ESP32-S3.</p>
-  {:else if dev.error}
-    <p class="note note-warn">{dev.error}</p>
+    <p class="hint px-6 py-8 text-center">{app.status.connected ? 'Passkeys need an espvault with espcrypt on an ESP32-S3.' : 'Connect your espvault first.'}</p>
   {:else}
     <div class="group mt-3">
       {#if devices.length > 1}<div class="px-3 py-2"><select class="input" value={port} onchange={pick} aria-label="Security key">{#each devices as d (d.port)}<option value={d.port}>{fmtId(d)}</option>{/each}</select></div>{/if}
@@ -98,7 +99,7 @@
       {#if st.pinSet}<input class="input" type="password" autocomplete="off" placeholder="Current PIN" bind:value={pin.old} />{/if}
       <input class="input" type="password" autocomplete="off" placeholder="New PIN (4–63)" bind:value={pin.first} />
       <input class="input" type="password" autocomplete="off" placeholder="Repeat new PIN" bind:value={pin.repeat} />
-      <button class="btn btn-wide" disabled={!!busy || pin.first.length < 4 || (st.pinSet && !pin.old)}>{#if busy === 'pin'}<Spinner class="h-3.5 w-3.5" />{/if}{st.pinSet ? 'Change PIN' : 'Set PIN'}</button>
+      <button class="btn btn-wide" disabled={!!busy || pin.first.length < 4 || pin.first.length > 63 || (st.pinSet && !pin.old)}>{#if busy === 'pin'}<Spinner class="h-3.5 w-3.5" />{/if}{st.pinSet ? 'Change PIN' : 'Set PIN'}</button>
     </form>
     <div class="px-3 pt-4"><button type="button" class="btn btn-quiet btn-wide text-bad" disabled={!!busy} onclick={reset}>{busy === 'reset' ? 'Press BOOT…' : 'Erase security key'}</button></div>
   {/if}

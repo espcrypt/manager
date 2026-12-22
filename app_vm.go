@@ -120,6 +120,7 @@ func (a *App) InstallQEMU() error {
 		cmd = exec.CommandContext(a.ctxOrBg(), brew, "install", "qemu")
 	case "windows":
 		cmd = exec.CommandContext(a.ctxOrBg(), "winget", "install", "--id", "SoftwareFreedomConservancy.QEMU", "-e", "--accept-package-agreements", "--accept-source-agreements")
+		detach(cmd)
 	default:
 		return errors.New("run in a terminal: " + vmachine.Detect().Install)
 	}

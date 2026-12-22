@@ -1163,6 +1163,7 @@ export namespace main {
 	    chip: string;
 	    reason: string;
 	    hasPass: boolean;
+	    noPass: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RestoreBudget(source);
@@ -1177,6 +1178,7 @@ export namespace main {
 	        this.chip = source["chip"];
 	        this.reason = source["reason"];
 	        this.hasPass = source["hasPass"];
+	        this.noPass = source["noPass"];
 	    }
 	}
 	export class RestoreChoice {
