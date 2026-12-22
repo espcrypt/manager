@@ -68,7 +68,11 @@ func (d *Drives) List(ctx context.Context, server string) ([]DriveView, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A live vault has no file here (Path is empty), so always look.
 	var local []vault.View
+	if len(list) > 0 {
+		local = d.Vaults.List()
+	}
 	out := make([]DriveView, 0, len(list))
 	for _, c := range list {
 		v := DriveView{ContainerView: c}
@@ -76,14 +80,9 @@ func (d *Drives) List(ctx context.Context, server string) ([]DriveView, error) {
 		if json.Unmarshal(c.Meta, &meta) == nil {
 			v.HasPassword = meta.HasPassword
 		}
-		if c.Path != "" {
-			if local == nil {
-				local = d.Vaults.List()
-			}
-			for _, l := range local {
-				if l.Server == c.Server && l.ServerItem == c.ID {
-					v.Mounted, v.MountPoint, v.VaultID = l.Mounted, l.MountPoint, l.ID
-				}
+		for _, l := range local {
+			if l.Server == c.Server && l.ServerItem == c.ID && !v.Mounted {
+				v.Mounted, v.MountPoint, v.VaultID = l.Mounted, l.MountPoint, l.ID
 			}
 		}
 		out = append(out, v)

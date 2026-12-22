@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, promptText, toast, fmtBytes, fmtAgo, boardState, askUnlock, go, withVaultPIN } from '../lib/store.svelte.js'
+  import { lockVault } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
@@ -136,6 +137,10 @@
     busy = ''
     loadVaults(s.id)
   }
+  async function lockContainer(s, c) {
+    await lockVault({ id: c.vaultId, name: c.name, mounted: true })
+    loadVaults(s.id)
+  }
   async function renameContainer(s, c) {
     const name = await promptText('Rename vault', c.name)
     if (name && name !== c.name && (await run(() => Go.RenameServerContainer(s.id, c.id, name)))) loadVaults(s.id)
@@ -239,12 +244,12 @@
                 <Icon name={c.mounted ? 'unlock' : 'disk'} class="h-3.5 w-3.5 shrink-0 {c.mounted ? 'text-ok' : 'text-mute'}" />
                 <span class="min-w-0 flex-1 text-sm"><span class="block truncate">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
                 {#if c.mounted}
-                  <button type="button" class="btn w-20" onclick={() => run(() => Go.OpenPath(c.mountPoint))}>Show</button>
+                  <button type="button" class="btn w-20" disabled={!!app.busy[c.vaultId]} onclick={() => lockContainer(s, c)}>{#if app.busy[c.vaultId]}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>
                 {:else}
                   <button type="button" class="btn w-20 {elsewhere ? '' : 'btn-primary'}" disabled={busy === c.id || phase !== 'unlocked'} title={elsewhere ? `Running on ${c.owner.pc}` : ''} onclick={() => openContainer(s, c)}>{#if busy === c.id}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Open'}</button>
                 {/if}
                 <Menu items={c.mounted ? [
-                  { icon: 'lock', label: 'Lock in Vaults', run: () => go('vaults') },
+                  { icon: 'folder', label: 'Show files', run: () => run(() => Go.OpenPath(c.mountPoint)) },
                 ] : [
                   { icon: 'edit', label: 'Rename', run: () => renameContainer(s, c) },
                   { icon: 'download', label: 'Move to this computer', run: () => containerHome(s, c) },
