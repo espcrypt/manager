@@ -200,6 +200,11 @@
       const at = entries.findIndex(([key]) => key.startsWith('No '))
       entries.splice(at < 0 ? entries.length : at, 0, ['Other', other])
     }
+    // Every site has one account: a lone "Other" header says nothing.
+    if (entries.length === 1 && entries[0][0] === 'Other') {
+      const visible = entries[0][1].slice(0, accLimit)
+      return { groups: [{ key: 'all', plain: true, rows: visible }], visible, more: entries[0][1].length - visible.length }
+    }
     const groups = []
     const visible = []
     let hidden = 0
@@ -398,7 +403,7 @@
           <div class="flex items-center gap-1 pr-1.5 {on ? 'item-on' : row.press ? 'item-press' : ''}" data-selected={on ? '' : undefined}>
             <button type="button" class="item min-w-0 flex-1 pr-1 {row.compact ? '!min-h-[36px]' : ''} {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
               <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
-              <span class="min-w-0 {row.value !== undefined ? 'w-40 shrink-0' : 'flex-1'}">
+              <span class="min-w-0 {row.value !== undefined ? 'min-w-40 max-w-[55%] shrink-0' : 'flex-1'}">
                 <span class="title block">{row.title}</span>
                 {#if copied === row.id}<span class="sub block text-ok">{row.public ? 'Copied' : 'Copied, clears in 30 s'}</span>
                 {:else}<span class="sub block {row.tone ?? ''}">{row.sub}</span>{/if}

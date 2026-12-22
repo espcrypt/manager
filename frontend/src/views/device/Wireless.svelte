@@ -143,7 +143,7 @@
         <input class="input" type="password" disabled={!!busy || wireless} bind:value={form.password} oninput={() => (dirtyPassword = true)} placeholder={radio.ssid ? 'Password unchanged' : 'Wi-Fi password'} autocomplete="off" aria-label="Wi-Fi password" />
       {/if}
       {#if changed}
-        <button type="button" class="btn btn-primary btn-wide" disabled={needsNetwork || !!busy || wireless} onclick={save}>{#if busy === 'save'}<Spinner class="h-3.5 w-3.5" />{/if}Save, then press BOOT</button>
+        <button type="button" class="btn btn-primary btn-wide" disabled={needsNetwork || !!busy || wireless} onclick={save}>{#if busy === 'save'}<Spinner class="h-3.5 w-3.5" />{/if}Save</button>
       {/if}
     </div>
 

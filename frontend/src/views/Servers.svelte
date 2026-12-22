@@ -205,7 +205,7 @@
                 {#if c.mounted}
                   <button type="button" class="btn w-20" disabled={working} onclick={() => lockVault({ id: c.vaultId, name: c.name, mounted: true })}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>
                 {:else}
-                  <button type="button" class="btn w-20 {elsewhere ? '' : 'btn-primary'}" disabled={working || phase !== 'unlocked'} title={elsewhere ? `Open on ${c.owner.pc || 'another computer'}` : ''} onclick={() => openServerVault(s, c)}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Open'}</button>
+                  <button type="button" class="btn w-20 {elsewhere ? '' : 'btn-primary'}" disabled={working || phase !== 'unlocked'} title={elsewhere ? `Open on ${c.owner.pc || 'another computer'}` : ''} onclick={() => openServerVault(s, c)}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Unlock'}</button>
                 {/if}
                 {#if !working && phase === 'unlocked'}<Menu items={serverVaultMenu(s, c)} />{:else}<span class="w-8 shrink-0"></span>{/if}
               </div>

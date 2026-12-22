@@ -121,11 +121,11 @@ function offlineView() {
         status.textContent = ''
         try { await chooseSerialPort(); await saveSettings({ link: 'usb' }); location.reload() } catch (error) { status.textContent = friendly(error) }
       }),
-      choice('wifi', 'Pair for Wi-Fi', 'Once over USB with a BOOT press. After that no cable is needed.', async () => {
+      choice('wifi', 'Pair for Wi-Fi', 'Once over USB. After that no cable is needed.', async () => {
         status.textContent = ''
         try {
           if (!(await grantedPorts()).length) await chooseSerialPort()
-          status.textContent = 'Press BOOT on the espvault…'
+          status.textContent = 'Pairing… If the light blinks white, press BOOT on the espvault.'
           status.className = 'hint'
           const usb = new Direct({ ...settings, link: 'usb' })
           const { pairing } = await usb.pairBrowser('Browser')

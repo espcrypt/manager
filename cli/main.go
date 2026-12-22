@@ -107,7 +107,7 @@ Wi-Fi
   wifi on [network]|off           --keep-password keeps the saved one
   wifi name|retry                 new radio name; on again after safe mode
   wifi remove <computer>          take a paired computer off the board
-  pair [board]                    pair this computer with a board on USB (press BOOT),
+  pair [board]                    pair this computer with a board on USB,
                                   so the commands above also reach it over Wi-Fi
   paired, unpair [board]          the pairings of this computer
   scan                            every board on this network: ID, address, name

@@ -144,7 +144,8 @@ export function fmtBytes(n) {
   if (n < 1024) return n + ' B'
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
   if (n < 1024 ** 3) return (n / 1024 ** 2).toFixed(1) + ' MB'
-  return (n / 1024 ** 3).toFixed(1) + ' GB'
+  if (n < 1024 ** 4) return (n / 1024 ** 3).toFixed(1) + ' GB'
+  return (n / 1024 ** 4).toFixed(1) + ' TB'
 }
 
 export const isMachineFile = (path) => /\.vm32$/i.test(path ?? '')

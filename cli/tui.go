@@ -804,7 +804,7 @@ func (m *model) pageIntro() string {
 	case pagePasskeys:
 		return "Passkeys (FIDO2) on your security keys. p PIN · t BOOT press on/off · w blink · R erase all · x delete passkey"
 	case pageWireless:
-		return "Vaults and SSH without a cable. enter read settings · m mode (off, Wi-Fi) · p pair (USB, press BOOT) · x unpair or remove a computer · N new name"
+		return "Vaults and SSH without a cable. enter read settings · m mode (off, Wi-Fi) · p pair (USB) · x unpair or remove a computer · N new name"
 	case pageBackup:
 		return "Save a board to a file, or put a backup back: all of it, or the entries you choose."
 	case pageFirmware:
