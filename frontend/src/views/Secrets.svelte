@@ -4,6 +4,7 @@
   import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi, ask, promptText, withVaultPIN } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
   import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile, moveVaultToServer } from '../lib/vaults.js'
+  import { remote, loadServerVaults } from '../lib/serverVaults.svelte.js'
   import * as actions from '../lib/actions.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
@@ -60,23 +61,6 @@
     openVaultPath(path)
   })
 
-  // Vaults that live on a server. Connects to the servers itself, so that the
-  // Servers page does not have to be opened first.
-  const serverVaults = resource('serverVaults', async () => {
-    const list = (await Go.ListServers().catch(() => null)) ?? []
-    const found = await Promise.all(list.map(async (s) => {
-      try {
-        if (!s.connected) {
-          if (!unlocked) return []
-          await Go.CheckServer(s.id)
-        }
-        return ((await Go.ServerVaults(s.id))?.containers ?? []).map((c) => ({ s, c }))
-      } catch (e) {
-        return [{ s, error: String(e?.message ?? e).replace(/^SERVER_[A-Z_]+: /, '') }]
-      }
-    }))
-    return found.flat()
-  }, { watch: () => '', stamp: () => [app.status.serial, phase, contentStamp()].join(), every: 60000, ready: () => wants('vaults') })
   let openingServer = $state('')
   async function openServerVault(s, c, take = false) {
     const here = c.owner?.here && !c.owner.mine
@@ -94,17 +78,23 @@
     await withVaultPIN(() => Go.OpenServerContainer(s.id, c.id, take, password), `${c.name} is open`, `Unlock your espvault to open ${c.name}.`).catch(() => {})
     openingServer = ''
     vaults.reload()
-    serverVaults.reload()
+    loadServerVaults()
   }
   // A server vault that is not open here is shown from the server's own list.
   let localRows = $derived((vaults.data ?? []).filter((v) => !v.server || v.mounted || app.busy[v.id]))
-  let remoteRows = $derived((serverVaults.data ?? []).filter(({ s, c }) => !c || !localRows.some((l) => l.server === s.id && l.serverItem === c.id)))
-  function serverVaultRow({ s, c, error }) {
-    if (error) return {
-      id: 'se' + s.id, icon: 'server', title: s.name, sub: `Cannot reach the vaults on this server: ${error}`, tone: 'text-warn', press: null,
-      button: { label: 'Retry', run: () => serverVaults.reload(), disabled: serverVaults.loading },
-      menu: [{ icon: 'server', label: 'Show on Servers page', run: () => go('servers') }],
-    }
+  let remoteRows = $derived.by(() => {
+    if (!unlocked) return []
+    const menu = [{ icon: 'server', label: 'Show on Servers page', run: () => go('servers') }]
+    const retry = { label: 'Retry', run: loadServerVaults }
+    if (!remote.listed) return [{ note: true, id: 'sl', icon: 'server', title: 'Servers', sub: 'Looking for vaults on your servers…', busy: true, press: null, menu }]
+    if (remote.error && !remote.servers.length) return [{ note: true, id: 'se', icon: 'server', title: 'Servers', sub: `Could not read your servers: ${remote.error}`, tone: 'text-warn', press: null, button: retry, menu }]
+    return remote.servers.flatMap((s) => {
+      if (s.items) return s.items.filter((c) => !localRows.some((l) => l.server === s.id && l.serverItem === c.id)).map((c) => serverVaultRow(s, c))
+      if (s.loading) return [{ note: true, id: 'sl' + s.id, icon: 'server', title: s.name, sub: 'Fetching vaults from the server…', busy: true, press: null, menu }]
+      return [{ note: true, id: 'se' + s.id, icon: 'server', title: s.name, sub: `Could not get the vaults from this server: ${s.error}`, tone: 'text-warn', press: null, button: retry, menu }]
+    })
+  })
+  function serverVaultRow(s, c) {
     const key = s.id + c.id
     const elsewhere = c.owner && !c.owner.mine && !c.owner.here
     const run = () => openServerVault(s, c)
@@ -119,14 +109,13 @@
   }
 
   onMount(() => {
-    const off = EventsOn('vaults:changed', () => { vaults.reload(); serverVaults.reload() })
+    const off = EventsOn('vaults:changed', () => vaults.reload())
     const timer = setInterval(() => {
       now = Date.now()
       if (!slots.loading && (slots.data ?? []).some((s) => s.kind === 'totp' && s.remaining - Math.floor((now - fetched) / 1000) <= 0)) slots.reload()
       if (!accounts.loading && (accounts.data ?? []).some((a) => a.hasTotp && a.remaining - Math.floor((now - fetched) / 1000) <= 0)) accounts.reload()
     }, 1000)
-    const offServers = EventsOn('servers:changed', () => serverVaults.reload())
-    return () => { off(); offServers(); clearInterval(timer) }
+    return () => { off(); clearInterval(timer) }
   })
 
   async function copy(id, fn) {
@@ -366,7 +355,7 @@
     const q = query.trim().toLowerCase()
     const match = (row) => !q || `${row.title} ${row.sub ?? ''}`.toLowerCase().includes(q)
     const all = [
-      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...localRows.map(vaultRow), ...remoteRows.map(serverVaultRow)] },
+      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...localRows.map(vaultRow), ...remoteRows] },
       { id: 'accounts', label: 'Accounts', source: accounts, open: unlocked, make: () => (accounts.data ?? []).map(accountRow) },
       { id: 'codes', label: 'BOOT codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
@@ -393,7 +382,7 @@
   let loading = $derived(sections.some((s) => s.source.pending))
   let failed = $derived(sections.find((s) => s.source.error))
   let shown = $derived(sections.filter((s) => s.rows.length || (tab !== 'home' && !s.source.pending)))
-  let count = $derived(sections.reduce((n, s) => n + (s.total ?? s.rows.length), 0))
+  let count = $derived(sections.reduce((n, s) => n + (s.total ?? s.rows.filter((r) => !r.note).length), 0))
   let nothing = $derived(!loading && !flat.length)
 
   function key(e) {
@@ -527,7 +516,7 @@
         {/each}
       </div>
     {:else}
-      <p class="hint px-6 py-4 text-center">{query ? `Nothing matches “${query}”.` : section.id === 'vaults' && serverVaults.loading ? 'Looking for vaults on your servers…' : empty[section.id]}</p>
+      <p class="hint px-6 py-4 text-center">{query ? `Nothing matches “${query}”.` : empty[section.id]}</p>
     {/if}
   {/each}
 

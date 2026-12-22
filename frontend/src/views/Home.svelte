@@ -74,7 +74,7 @@
         <button type="button" class="rounded-lg bg-surface px-2.5 py-2 text-left hover:bg-raised" onclick={() => go(id)}>
           <span class="flex items-center justify-between">
             <Icon name={icon} class="h-4 w-4 text-mute" />
-            <span class="text-[14px] font-semibold text-ink tabular-nums">{#if source(id)?.pending}<span class="skeleton inline-block h-3 w-4"></span>{:else}{rows(id).length}{/if}</span>
+            <span class="text-[14px] font-semibold text-ink tabular-nums">{#if source(id)?.pending}<span class="skeleton inline-block h-3 w-4"></span>{:else}{rows(id).filter((r) => !r.note).length}{/if}</span>
           </span>
           <span class="mt-0.5 block truncate text-[12px] text-mute">{label}</span>
         </button>
@@ -138,7 +138,7 @@
               <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name={row.icon} class="h-4 w-4" />{/if}</span>
               <span class="min-w-0 flex-1"><span class="title block">{row.title}</span><span class="sub block {row.tone}">{row.sub}</span></span>
             </button>
-            <button type="button" class="btn {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>
+            {#if row.button}<button type="button" class="btn {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
           </div>
           {#if row.busy}<div class="meter !h-0.5"><div class="indeterminate w-1/3"></div></div>{/if}
         {/each}

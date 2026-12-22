@@ -1,8 +1,9 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { EventsOn } from '../wailsjs/runtime/runtime.js'
   import { app, Go, startEvents, refreshStatus, run, askUnlock, boardState, lockBoard, isUnlocking, shortPort, go } from './lib/store.svelte.js'
   import { forgetCached } from './lib/resource.svelte.js'
+  import { loadServerVaults, forgetServerVaults } from './lib/serverVaults.svelte.js'
   import { canSSH } from './lib/actions.js'
   import Icon from './lib/ui/Icon.svelte'
   import Spinner from './lib/ui/Spinner.svelte'
@@ -39,6 +40,17 @@
   const dots = { unlocked: 'bg-ok', locked: 'bg-warn', setup: 'bg-warn', storage: 'bg-warn', reading: 'bg-warn', searching: 'bg-warn', none: 'bg-faint', boot: 'bg-faint' }
   $effect(() => { if (phase === 'locked' || phase === 'none') forgetCached('slots', 'accounts', 'keys', 'keyfiles', 'passkeys', 'rsa') })
   $effect(() => { if (phase === 'unlocked') app.askedFor = '' })
+  let serverKey = $derived(phase === 'unlocked' ? 'on ' + app.status.serial : ['locked', 'none', 'setup', 'storage'].includes(phase) ? 'off' : '')
+  $effect(() => {
+    const key = serverKey
+    if (key) untrack(() => (key === 'off' ? forgetServerVaults() : loadServerVaults()))
+  })
+  onMount(() => {
+    const load = () => { if (phase === 'unlocked') loadServerVaults() }
+    const offs = [EventsOn('servers:changed', load), EventsOn('vaults:changed', load)]
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load() }, 60000)
+    return () => { for (const off of offs) off(); clearInterval(timer) }
+  })
 
   function open(id) {
     app.tab = id
