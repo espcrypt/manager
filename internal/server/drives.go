@@ -21,11 +21,19 @@ type liveVault struct {
 	disk   *LiveDisk
 	detach func() error
 	device string
+	// ready is set once the vault is mounted; from then on a mount that is gone
+	// (ejected in Finder or Explorer) means the vault was closed.
+	ready bool
+	gone  int
 }
 
 var (
 	liveMu   sync.Mutex
 	liveOpen = map[string]*liveVault{}
+	// liveBusy has one lock per server vault, so that two actions on the same
+	// vault never cross; liveClosing is closed when a vault is fully given free.
+	liveBusy    = map[string]*sync.Mutex{}
+	liveClosing = map[string]chan struct{}{}
 	// Windows reads the vault through iSCSI, Linux through a FUSE file and
 	// macOS through a local NFS share; any other system still downloads it.
 	// 32-bit Linux has no live disk (see live_other.go).
@@ -33,6 +41,82 @@ var (
 )
 
 func liveKey(server, id string) string { return server + "/" + id }
+
+// one waits until nothing else works on this vault; call the result when done.
+func (d *Drives) one(server, id string) func() {
+	key := liveKey(server, id)
+	liveMu.Lock()
+	mu := liveBusy[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		liveBusy[key] = mu
+	}
+	liveMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// settled waits until a vault that is being closed is given free.
+func settled(server, id string) {
+	liveMu.Lock()
+	done := liveClosing[liveKey(server, id)]
+	liveMu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
+
+// here lists the entries of this server vault in the list of this computer.
+func (d *Drives) here(server, id string) []vault.View {
+	var out []vault.View
+	for _, v := range d.Vaults.List() {
+		if v.Server == server && v.ServerItem == id {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func (d *Drives) forget(server, id string) {
+	for _, v := range d.Vaults.Registry() {
+		if v.Server == server && v.ServerItem == id {
+			_ = d.Vaults.Forget(v.ID)
+		}
+	}
+}
+
+// Close locks a server vault that is open on this computer.
+func (d *Drives) Close(ctx context.Context, server, id string, force bool) error {
+	defer d.one(server, id)()
+	if err := d.close(ctx, server, id, force); err != nil {
+		return err
+	}
+	for _, v := range d.Vaults.Registry() {
+		if v.Server == server && v.ServerItem == id && isLivePath(v.Path) {
+			_ = d.Vaults.Forget(v.ID)
+		}
+	}
+	return nil
+}
+
+// close locks this vault when it is open here and gives it free on the server.
+func (d *Drives) close(ctx context.Context, server, id string, force bool) error {
+	for _, v := range d.here(server, id) {
+		if !v.Mounted {
+			continue
+		}
+		lock := d.Vaults.Lock
+		if force {
+			lock = d.Vaults.ForceLock
+		}
+		if err := lock(ctx, v.ID); err != nil {
+			return err
+		}
+	}
+	settled(server, id)
+	d.closeLive(ctx, server, id, false)
+	return nil
+}
 
 type Drives struct {
 	Servers  *Manager
@@ -45,6 +129,7 @@ type Drives struct {
 type DriveView struct {
 	ContainerView
 	HasPassword bool   `json:"hasPassword"`
+	KeyfileFID  string `json:"keyfileFid"`
 	Mounted     bool   `json:"mounted"`
 	MountPoint  string `json:"mountPoint"`
 	VaultID     string `json:"vaultId"`
@@ -78,7 +163,7 @@ func (d *Drives) List(ctx context.Context, server string) ([]DriveView, error) {
 		v := DriveView{ContainerView: c}
 		var meta vault.Vault
 		if json.Unmarshal(c.Meta, &meta) == nil {
-			v.HasPassword = meta.HasPassword
+			v.HasPassword, v.KeyfileFID = meta.HasPassword, meta.KeyfileFID
 		}
 		for _, l := range local {
 			if l.Server == c.Server && l.ServerItem == c.ID && !v.Mounted {
@@ -126,17 +211,29 @@ func (d *Drives) CheckIn(ctx context.Context, server, id, name, file string) err
 }
 
 func (d *Drives) AfterLock(ctx context.Context, v vault.Vault) error {
-	if v.Server != "" && d.closeLive(ctx, v.Server, v.ServerItem) {
-		_ = d.Vaults.Forget(v.ID)
+	if v.Server == "" {
 		return nil
 	}
-	if v.Server != "" {
-		_ = d.CheckIn(ctx, v.Server, v.ServerItem, v.Name, v.Path)
+	if d.closeLive(ctx, v.Server, v.ServerItem, false) || isLivePath(v.Path) {
+		d.forget(v.Server, v.ServerItem)
+		return nil
 	}
+	_ = d.CheckIn(ctx, v.Server, v.ServerItem, v.Name, v.Path)
 	return nil
 }
 
 func (d *Drives) Open(ctx context.Context, server, id string, take bool, password string) (vault.View, error) {
+	defer d.one(server, id)()
+	settled(server, id)
+	for _, have := range d.here(server, id) {
+		if have.Mounted {
+			return have, nil
+		}
+	}
+	return d.open(ctx, server, id, take, password)
+}
+
+func (d *Drives) open(ctx context.Context, server, id string, take bool, password string) (vault.View, error) {
 	v, err := d.meta(ctx, server, id)
 	if err != nil {
 		return vault.View{}, err
@@ -168,89 +265,244 @@ func (d *Drives) Open(ctx context.Context, server, id string, take bool, passwor
 	return view, err
 }
 
-// openLive opens a server vault without copying it: VeraCrypt mounts a disk
-// whose blocks are read and written on the server as they are used.
-func (d *Drives) openLive(ctx context.Context, v vault.Vault, server, id string, take bool, password string) (vault.View, error) {
+// attach connects a server vault as a disk without mounting it.
+func (d *Drives) attach(ctx context.Context, v vault.Vault, server, id string, take bool) (*liveVault, error) {
 	key := liveKey(server, id)
 	liveMu.Lock()
 	open := liveOpen[key]
 	liveMu.Unlock()
-	if open == nil {
-		say := d.progress("Connecting " + v.Name + " live on the server…")
-		if say != nil {
-			say(0, 0)
-		}
-		disk, err := d.Servers.AttachLive(ctx, server, id, take)
-		if err != nil {
-			return vault.View{}, err
-		}
-		device, detach, err := attachDisk(ctx, id, v.Name, disk, func(f string, a ...any) { d.Servers.logf("warn", "[Server] "+f, a...) })
-		if err != nil {
-			_ = disk.Close(context.WithoutCancel(ctx))
-			d.Servers.logf("warn", "[Server] Opening %s live failed: %v", v.Name, err)
-			return vault.View{}, fmt.Errorf("could not open %s live: %w", v.Name, err)
-		}
-		open = &liveVault{disk: disk, detach: detach, device: device}
-		liveMu.Lock()
-		liveOpen[key] = open
-		liveMu.Unlock()
+	if open != nil {
+		return open, nil
 	}
+	if say := d.progress("Connecting " + v.Name + " live on the server…"); say != nil {
+		say(0, 0)
+	}
+	disk, err := d.Servers.AttachLive(ctx, server, id, take)
+	if err != nil {
+		return nil, err
+	}
+	device, detach, err := attachDisk(ctx, id, v.Name, disk, func(f string, a ...any) { d.Servers.logf("warn", "[Server] "+f, a...) })
+	if err != nil {
+		_ = disk.Close(context.WithoutCancel(ctx))
+		d.Servers.logf("warn", "[Server] Opening %s live failed: %v", v.Name, err)
+		return nil, fmt.Errorf("could not open %s live: %w", v.Name, err)
+	}
+	open = &liveVault{disk: disk, detach: detach, device: device}
+	liveMu.Lock()
+	liveOpen[key] = open
+	liveMu.Unlock()
+	return open, nil
+}
+
+// openLive opens a server vault without copying it: VeraCrypt mounts a disk
+// whose blocks are read and written on the server as they are used.
+func (d *Drives) openLive(ctx context.Context, v vault.Vault, server, id string, take bool, password string) (vault.View, error) {
+	open, err := d.attach(ctx, v, server, id, take)
+	if err != nil {
+		return vault.View{}, err
+	}
+	fail := func(err error) (vault.View, error) {
+		d.closeLive(context.WithoutCancel(ctx), server, id, false)
+		d.forget(server, id)
+		return vault.View{}, err
+	}
+	// Entries of an earlier time that this vault was open are of no use now.
+	d.forget(server, id)
 	v.Path = open.device
-	if have, ok := d.Vaults.FindByPath(open.device); ok && have.Server == server && have.ServerItem == id {
-		v = have
-	} else {
-		var err error
-		if v, err = d.Vaults.Adopt(v); err != nil {
-			d.closeLive(ctx, server, id)
-			return vault.View{}, err
-		}
+	if v, err = d.Vaults.Adopt(v); err != nil {
+		return fail(err)
 	}
 	view, err := d.Vaults.Unlock(ctx, v.ID, password)
-	if err != nil && ctx.Err() == nil {
-		// A disk that Windows has only just added is not always ready yet.
+	if err != nil && ctx.Err() == nil && !(v.HasPassword && strings.Contains(err.Error(), "wrong password?")) {
+		// A disk that the system has only just added is not always ready yet.
 		time.Sleep(2 * time.Second)
 		view, err = d.Vaults.Unlock(ctx, v.ID, password)
 	}
 	if err != nil {
-		d.closeLive(ctx, server, id)
-		_ = d.Vaults.Forget(v.ID)
+		return fail(err)
 	}
-	return view, err
+	liveMu.Lock()
+	open.ready = true
+	liveMu.Unlock()
+	return view, nil
 }
 
-// closeLive disconnects a live vault; false when it was not open live.
-func (d *Drives) closeLive(ctx context.Context, server, id string) bool {
+// closeLive disconnects a live vault; false when it was not open live. tell
+// says it to the user as well.
+func (d *Drives) closeLive(ctx context.Context, server, id string, tell bool) bool {
 	key := liveKey(server, id)
 	liveMu.Lock()
 	open := liveOpen[key]
-	delete(liveOpen, key)
-	liveMu.Unlock()
 	if open == nil {
+		liveMu.Unlock()
 		return false
 	}
-	_ = open.detach()
+	delete(liveOpen, key)
+	done := make(chan struct{})
+	liveClosing[key] = done
+	liveMu.Unlock()
+	defer func() {
+		liveMu.Lock()
+		if liveClosing[key] == done {
+			delete(liveClosing, key)
+		}
+		liveMu.Unlock()
+		close(done)
+	}()
+	if err := open.detach(); err != nil {
+		d.Servers.logf("warn", "[Server] The disk of %s did not disconnect cleanly: %v", open.disk.Config.Name, err)
+	}
 	name := open.disk.Config.Name
 	if err := open.disk.Close(context.WithoutCancel(ctx)); err != nil {
 		d.Servers.logf("warn", "[Server] Closing %s on the server: %v", name, err)
 		d.notice(name+" may not be fully saved", "The server did not confirm the last changes: "+err.Error())
 	} else {
 		d.Servers.logf("info", "[Server] %s is locked; everything is saved on the server", name)
-		d.notice(name+" is locked", "Everything is saved on the server.")
+		if tell {
+			d.notice(name+" is locked", "Everything is saved on the server.")
+		}
 	}
 	return true
 }
 
-// CloseAllLive disconnects every live vault, for when espcrypt quits.
-func (d *Drives) CloseAllLive(ctx context.Context) {
+func liveNow() [][2]string {
 	liveMu.Lock()
+	defer liveMu.Unlock()
 	keys := make([][2]string, 0, len(liveOpen))
 	for k := range liveOpen {
 		server, id, _ := strings.Cut(k, "/")
 		keys = append(keys, [2]string{server, id})
 	}
-	liveMu.Unlock()
-	for _, k := range keys {
-		d.closeLive(ctx, k[0], k[1])
+	return keys
+}
+
+// AnyLive tells whether a server vault is open on this computer.
+func (d *Drives) AnyLive() bool { return len(liveNow()) > 0 }
+
+// CloseAllLive closes every live vault, for when espcrypt quits: without
+// espcrypt their disks are gone. An empty server means all servers.
+func (d *Drives) CloseAllLive(ctx context.Context, server string) {
+	for _, k := range liveNow() {
+		if server != "" && k[0] != server {
+			continue
+		}
+		if err := d.close(ctx, k[0], k[1], true); err != nil {
+			d.Servers.logf("warn", "[Server] A server vault did not lock: %v", err)
+			d.closeLive(ctx, k[0], k[1], false)
+		}
+		d.forget(k[0], k[1])
+	}
+}
+
+// Watch gives a vault free on the server when its drive was ejected outside
+// espcrypt. It returns when ctx ends.
+func (d *Drives) Watch(ctx context.Context) {
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		d.reap(ctx)
+	}
+}
+
+func (d *Drives) reap(ctx context.Context) {
+	if len(liveNow()) == 0 {
+		return
+	}
+	registry := d.Vaults.Registry()
+	for _, k := range liveNow() {
+		key := liveKey(k[0], k[1])
+		mounted := false
+		for _, v := range registry {
+			if v.Server == k[0] && v.ServerItem == k[1] && vault.StillMounted(v) {
+				mounted = true
+			}
+		}
+		liveMu.Lock()
+		open := liveOpen[key]
+		closed := false
+		if open != nil && open.ready {
+			if open.gone++; mounted {
+				open.gone = 0
+			}
+			closed = open.gone >= 2
+		}
+		liveMu.Unlock()
+		if !closed {
+			continue
+		}
+		free := d.one(k[0], k[1])
+		d.Servers.logf("info", "[Server] The drive of %s was ejected; giving it free on the server", open.disk.Config.Name)
+		if err := d.Vaults.Release(ctx, open.device); err != nil {
+			d.Servers.logf("warn", "[Server] VeraCrypt still held %s: %v", open.disk.Config.Name, err)
+		}
+		d.closeLive(ctx, k[0], k[1], true)
+		d.forget(k[0], k[1])
+		free()
+		d.Servers.changed()
+	}
+}
+
+const livePrefix = "espcrypt-live-"
+
+// isLivePath tells whether this is the path of a live vault, which is only of
+// use while the process that offers it runs.
+func isLivePath(p string) bool {
+	return strings.HasPrefix(p, `\Device\`) || strings.Contains(p, livePrefix)
+}
+
+func liveTempDir() (string, error) {
+	return os.MkdirTemp("", fmt.Sprintf("%s%d-", livePrefix, os.Getpid()))
+}
+
+// livePID is the process that made this folder, 0 for an older espcrypt.
+func livePID(p string) int {
+	_, rest, _ := strings.Cut(p, livePrefix)
+	text, _, found := strings.Cut(rest, "-")
+	pid, err := strconv.Atoi(text)
+	if !found || err != nil {
+		return 0
+	}
+	return pid
+}
+
+// CleanStale removes what a crashed espcrypt left behind on this computer:
+// drives of server vaults whose disk is gone, and their entries in the list.
+func (d *Drives) CleanStale(ctx context.Context) {
+	alive := func(p string) bool {
+		pid := livePID(p)
+		return pid == os.Getpid() || processAlive(pid)
+	}
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), livePrefix+"*"))
+	for _, dir := range dirs {
+		if alive(dir) {
+			continue
+		}
+		dropLiveDir(dir)
+		if err := d.Vaults.Release(ctx, filepath.Join(dir, "vault.hc")); err != nil {
+			d.Servers.logf("warn", "[Server] A drive of last time could not be removed: %v", err)
+		}
+		_ = os.RemoveAll(dir)
+	}
+	// Another espcrypt (the command line) that has something open now.
+	others := d.Servers.othersHold()
+	for _, v := range d.Vaults.Registry() {
+		if others && !strings.Contains(v.Path, livePrefix) {
+			continue
+		}
+		if v.Server == "" || !isLivePath(v.Path) || strings.Contains(v.Path, livePrefix) && alive(v.Path) {
+			continue
+		}
+		if vault.StillMounted(v) && len(liveNow()) == 0 {
+			_ = d.Vaults.ReleaseDrive(ctx, v)
+		}
+		if len(liveNow()) == 0 {
+			_ = d.Vaults.Forget(v.ID)
+		}
 	}
 }
 
@@ -331,10 +583,9 @@ func (d *Drives) MoveToComputer(ctx context.Context, server, id, file string, ke
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return vault.View{}, err
 	}
-	for _, have := range d.Vaults.List() {
-		if have.Server == server && have.ServerItem == id && have.Mounted {
-			return vault.View{}, errors.New("lock this vault first")
-		}
+	defer d.one(server, id)()
+	if err := d.close(ctx, server, id, false); err != nil {
+		return vault.View{}, err
 	}
 	work, _, err := d.Servers.CheckOut(ctx, server, id, false, d.progress("Copying "+v.Name+" to this computer…"))
 	if err != nil {
@@ -352,7 +603,7 @@ func (d *Drives) MoveToComputer(ctx context.Context, server, id, file string, ke
 		return vault.View{}, err
 	}
 	if !keepOld {
-		if err := d.Servers.DropContainer(ctx, server, id); err != nil {
+		if err := d.Servers.DropContainer(ctx, server, id, false); err != nil {
 			return vault.View{}, fmt.Errorf("the vault is on this computer now, but the server still has the old one: %w", err)
 		}
 	}
@@ -371,11 +622,18 @@ func moveFile(from, to string) error {
 	return LocalFS{}.Write(context.Background(), to, body, time.Now(), ExpectNone)
 }
 
-func (d *Drives) Delete(ctx context.Context, server, id string) (string, error) {
+// Delete removes a vault from the server, also when it is open here. force
+// goes on when a program still uses it, or when another computer has it open.
+func (d *Drives) Delete(ctx context.Context, server, id string, force bool) (string, error) {
+	defer d.one(server, id)()
 	v, verr := d.meta(ctx, server, id)
-	if err := d.Servers.DropContainer(ctx, server, id); err != nil {
+	if err := d.close(ctx, server, id, force); err != nil {
 		return "", err
 	}
+	if err := d.Servers.DropContainer(ctx, server, id, force); err != nil {
+		return "", err
+	}
+	d.forget(server, id)
 	if verr != nil {
 		return "its keyfile stays on your espvault", nil
 	}
@@ -390,6 +648,71 @@ func (d *Drives) Delete(ctx context.Context, server, id string) (string, error) 
 		}
 	}
 	return d.Vaults.DropKeyfile(v), nil
+}
+
+// Rename changes the name of a server vault, also while it is open here.
+func (d *Drives) Rename(ctx context.Context, server, id, name string) error {
+	defer d.one(server, id)()
+	settled(server, id)
+	if err := d.Servers.RenameContainer(ctx, server, id, name); err != nil {
+		return err
+	}
+	name = strings.TrimSpace(name)
+	liveMu.Lock()
+	if open := liveOpen[liveKey(server, id)]; open != nil {
+		open.disk.Config.Name = name
+	}
+	liveMu.Unlock()
+	for _, v := range d.Vaults.Registry() {
+		if v.Server == server && v.ServerItem == id {
+			_ = d.Vaults.Rename(v.ID, name)
+		}
+	}
+	return nil
+}
+
+// ChangePassword changes the password of a server vault. An open vault is
+// locked first and opened again afterwards.
+func (d *Drives) ChangePassword(ctx context.Context, server, id, old, next string) error {
+	if err := vault.CanChangePassword(); err != nil {
+		return err
+	}
+	if !liveLocal {
+		return errors.New("changing the password of a server vault is not possible on this computer")
+	}
+	defer d.one(server, id)()
+	wasOpen := false
+	for _, v := range d.here(server, id) {
+		wasOpen = wasOpen || v.Mounted
+	}
+	if err := d.close(ctx, server, id, false); err != nil {
+		return err
+	}
+	v, err := d.meta(ctx, server, id)
+	if err != nil {
+		return err
+	}
+	open, err := d.attach(ctx, v, server, id, false)
+	if err != nil {
+		return err
+	}
+	v.Path = open.device
+	err = d.Vaults.ChangeOn(ctx, v, old, next)
+	password := old
+	if err == nil {
+		password = next
+		v.HasPassword = next != ""
+		if meta, merr := json.Marshal(v.Portable()); merr == nil {
+			err = d.Servers.SaveMeta(ctx, server, id, meta)
+		}
+	}
+	d.closeLive(ctx, server, id, false)
+	if wasOpen {
+		if _, oerr := d.open(ctx, server, id, false, password); err == nil {
+			err = oerr
+		}
+	}
+	return err
 }
 
 func (d *Drives) Recover(ctx context.Context, server string) error {

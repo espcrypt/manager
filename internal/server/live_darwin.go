@@ -163,7 +163,7 @@ func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(s
 		_ = ln.Close()
 		<-done
 	}
-	dir, err := os.MkdirTemp("", "espcrypt-live-")
+	dir, err := liveTempDir()
 	if err != nil {
 		stop()
 		return "", nil, err
@@ -199,4 +199,11 @@ func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(s
 		return err
 	}
 	return dir + "/" + liveFileName, detach, nil
+}
+
+// dropLiveDir takes away the mount of an espcrypt that is gone.
+func dropLiveDir(dir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "/sbin/umount", "-f", dir).Run()
 }

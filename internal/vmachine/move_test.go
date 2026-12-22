@@ -221,7 +221,7 @@ func TestServerDrives(t *testing.T) {
 		t.Fatal("the file stayed on this computer")
 	}
 	keys := one.board.Objects()
-	left, err := d1.Delete(ctx, f.id, again)
+	left, err := d1.Delete(ctx, f.id, again, false)
 	if err != nil || left != "" || one.board.Objects() != keys-1 {
 		t.Fatalf("delete: %q %v, %d objects (was %d)", left, err, one.board.Objects(), keys)
 	}

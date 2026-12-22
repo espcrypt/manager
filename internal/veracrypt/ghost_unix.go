@@ -9,7 +9,8 @@ import (
 	"syscall"
 )
 
-func isMountPoint(dir string) bool {
+// IsMountPoint tells whether something is mounted on this folder.
+func IsMountPoint(dir string) bool {
 	var st, parent syscall.Stat_t
 	if syscall.Stat(dir, &st) != nil {
 		return false
@@ -25,7 +26,7 @@ func IsGhost(v MountedVolume) bool {
 	if target == "" || target == "-" {
 		return true
 	}
-	return !isMountPoint(target)
+	return !IsMountPoint(target)
 }
 
 func sameVolume(a, b string) bool {

@@ -46,6 +46,10 @@ export function ChangePasskeyPIN(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChangePasskeyPIN'](arg1, arg2, arg3);
 }
 
+export function ChangeServerContainerPassword(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ChangeServerContainerPassword'](arg1, arg2, arg3, arg4);
+}
+
 export function ChangeVaultPassword(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChangeVaultPassword'](arg1, arg2, arg3);
 }
@@ -206,12 +210,12 @@ export function DeleteSSHKey(arg1, arg2) {
   return window['go']['main']['App']['DeleteSSHKey'](arg1, arg2);
 }
 
-export function DeleteServerContainer(arg1, arg2) {
-  return window['go']['main']['App']['DeleteServerContainer'](arg1, arg2);
+export function DeleteServerContainer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DeleteServerContainer'](arg1, arg2, arg3);
 }
 
-export function DeleteServerMachine(arg1, arg2) {
-  return window['go']['main']['App']['DeleteServerMachine'](arg1, arg2);
+export function DeleteServerMachine(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DeleteServerMachine'](arg1, arg2, arg3);
 }
 
 export function DeleteServerVault(arg1, arg2) {
@@ -224,6 +228,10 @@ export function DeleteStaticKey(arg1) {
 
 export function DeleteTOTPSlot(arg1) {
   return window['go']['main']['App']['DeleteTOTPSlot'](arg1);
+}
+
+export function DeleteVault(arg1, arg2) {
+  return window['go']['main']['App']['DeleteVault'](arg1, arg2);
 }
 
 export function DescribeRSAKeyText(arg1) {

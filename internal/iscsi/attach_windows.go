@@ -52,7 +52,7 @@ func Attach(ctx context.Context, t *Target) (string, func() error, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	dir, err := os.MkdirTemp("", "espcrypt-live-")
+	dir, err := os.MkdirTemp("", fmt.Sprintf("espcrypt-live-%d-", os.Getpid()))
 	if err != nil {
 		_ = t.Close()
 		return "", nil, err

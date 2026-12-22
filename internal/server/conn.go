@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -228,6 +229,8 @@ type Conn struct {
 	client *ssh.Client
 	files  *sftp.Client
 	closed bool
+	// up mirrors client != nil, readable while a sign-in holds mu.
+	up atomic.Bool
 }
 
 func newConn(t Target, folder string, auth func() ([]ssh.AuthMethod, error)) *Conn {
@@ -256,11 +259,13 @@ func (c *Conn) clientLocked(ctx context.Context) (*ssh.Client, error) {
 		return nil, err
 	}
 	c.client = client
+	c.up.Store(true)
 	watch(client, func() {
 		c.mu.Lock()
 		mine := c.client == client
 		if mine {
 			c.client, c.files = nil, nil
+			c.up.Store(false)
 		}
 		gone := mine && !c.closed
 		c.mu.Unlock()
@@ -297,16 +302,13 @@ func (c *Conn) SFTP(ctx context.Context) (*sftp.Client, error) {
 	return files, nil
 }
 
-func (c *Conn) Connected() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.client != nil
-}
+func (c *Conn) Connected() bool { return c.up.Load() }
 
 func (c *Conn) Drop() {
 	c.mu.Lock()
 	client := c.client
 	c.client, c.files = nil, nil
+	c.up.Store(false)
 	c.mu.Unlock()
 	if client != nil {
 		_ = client.Close()

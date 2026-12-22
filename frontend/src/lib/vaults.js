@@ -1,4 +1,5 @@
-import { app, Go, run, ask, choose, promptText, withVaultPIN, toast, changed, go, isMachineFile } from './store.svelte.js'
+import { app, Go, run, ask, choose, promptText, withVaultPIN, toast, changed, go, isMachineFile, fmtAgo } from './store.svelte.js'
+import { loadServer } from './serverVaults.svelte.js'
 
 async function during(id, work) {
   app.busy[id] = true
@@ -31,18 +32,109 @@ export async function lockAllVaults() {
   changed()
 }
 
+const failure = (e) => String(e?.message ?? e)
+
+// Deleting asks once more when a program or another computer still has it.
+async function removeVault(id, name, work) {
+  let blocked = ''
+  const attempt = (force) => during(id, async () => {
+    const left = await withVaultPIN(() => work(force).catch((e) => {
+      blocked = force ? '' : (failure(e).match(/^(VAULT_IN_USE|SERVER_IN_USE)/) ?? [''])[0]
+      throw blocked ? 'cancelled' : e
+    }), null, `Unlock your espvault to delete ${name}.`).catch(() => undefined)
+    if (left !== undefined) toast(typeof left === 'string' && left ? `${name} is deleted; ${left}` : `${name} is deleted`)
+  })
+  await attempt(false)
+  if (!blocked) return
+  const message = blocked === 'VAULT_IN_USE'
+    ? 'A program on this computer still has files of this vault open.'
+    : 'Another computer has this vault open. It loses the vault at once.'
+  if (await ask({ title: `${name} is still in use`, danger: true, confirmText: 'Delete anyway', message })) await attempt(true)
+}
+
+export async function deleteVault(v) {
+  if (!(await ask({ title: `Delete ${v.name}?`, danger: true, confirmText: 'Delete', message: `The vault file ${v.path} and its keyfile on your espvault are deleted. Everything inside is gone for good.` }))) return
+  await removeVault(v.id, v.name, (force) => Go.DeleteVault(v.id, force))
+}
+
+// Server vaults: s is the server ({ id, name }), c the vault on it.
+const busyKey = (s, c) => s.id + c.id
+export const serverVaultBusy = (s, c) => !!app.busy[busyKey(s, c)] || !!(c.vaultId && app.busy[c.vaultId])
+export const openElsewhere = (c) => !!c.owner && !c.owner.mine && !c.owner.here && !c.mounted
+
+export async function openServerVault(s, c) {
+  let take = false
+  if (openElsewhere(c)) {
+    const heard = fmtAgo(Math.floor(Date.now() / 1000) - c.owner.quiet)
+    if (!(await ask({ title: `${c.name} is open on ${c.owner.pc || 'another computer'}`, danger: true, confirmText: 'Take over',
+      message: `Only one computer can use a vault at a time. Take it over only if that computer crashed or is off: it loses the vault at once, and what it did not write yet is lost. Last heard from it: ${heard}.` }))) return
+    take = true
+  }
+  let password = ''
+  if (c.hasPassword) {
+    password = await promptText(`Open ${c.name}`, '', 'This vault also has a password.', { secret: true, confirmText: 'Open' })
+    if (password === null) return
+  }
+  await during(busyKey(s, c), () => withVaultPIN(() => Go.OpenServerContainer(s.id, c.id, take, password), `${c.name} is open`, `Unlock your espvault to open ${c.name}.`).catch(() => {}))
+  loadServer(s.id)
+}
+
+export async function renameServerVault(s, c) {
+  const name = (await promptText('Rename vault', c.name))?.trim()
+  if (!name || name === c.name) return
+  await during(busyKey(s, c), () => run(() => Go.RenameServerContainer(s.id, c.id, name)))
+  loadServer(s.id)
+}
+
+export async function deleteServerVault(s, c) {
+  const elsewhere = openElsewhere(c)
+  if (!(await ask({ title: `Delete ${c.name}?`, danger: true, confirmText: elsewhere ? 'Delete anyway' : 'Delete',
+    message: `${elsewhere ? `It is open on ${c.owner.pc || 'another computer'} now, which loses it at once. ` : ''}The vault is deleted from ${s.name} and its keyfile from your espvault. Everything inside is gone for good, on every computer.` }))) return
+  await removeVault(busyKey(s, c), c.name, (force) => Go.DeleteServerContainer(s.id, c.id, force || elsewhere))
+  loadServer(s.id)
+}
+
+export async function changeServerVaultPassword(s, c) {
+  await changePassword(busyKey(s, c), c, (old, next) => Go.ChangeServerContainerPassword(s.id, c.id, old, next))
+  loadServer(s.id)
+}
+
+export async function serverVaultHome(s, c) {
+  const how = await choose(`Bring ${c.name} to this computer`, [['move', 'Move it: only on this computer afterwards'], ['copy', `Copy it: also stays on ${s.name}`]], 'The whole vault file is downloaded and checked.', 'Choose place…')
+  if (!how) return
+  const path = await run(() => Go.PickVaultFile(true, c.name))
+  if (typeof path !== 'string') return
+  await during(busyKey(s, c), () => withVaultPIN(() => Go.MoveVaultToComputer(s.id, c.id, path, how === 'copy'), `${c.name} is on this computer now`).catch(() => {}))
+  loadServer(s.id)
+}
+
+// VeraCrypt cannot change a password from outside its own window on Windows.
+const windows = /Windows/.test(navigator.userAgent)
+
+// The menu of a server vault, the same on every page.
+export const serverVaultMenu = (s, c) => [
+  ...(c.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => run(() => Go.OpenPath(c.mountPoint)) }] : []),
+  { icon: 'edit', label: 'Rename', run: () => renameServerVault(s, c) },
+  ...(windows ? [] : [{ icon: 'key', label: c.hasPassword ? 'Change password' : 'Add password', run: () => changeServerVaultPassword(s, c) }]),
+  { icon: 'download', label: 'Bring to this computer', run: () => serverVaultHome(s, c) },
+  { icon: 'trash', label: 'Delete', danger: true, run: () => deleteServerVault(s, c) },
+]
+export const canChangePassword = !windows
+
 export async function renameVault(v) {
   const name = await promptText('Rename vault', v.name)
   if (name && name !== v.name) { await run(() => Go.RenameVault(v.id, name)); changed() }
 }
 
 export async function forgetVault(v) {
-  if (!(await ask({ title: `Remove ${v.name} from the list?`, confirmText: 'Remove', message: 'The vault file and its keyfile are kept. Add it again with “Open vault file”.' }))) return
+  if (!(await ask({ title: `Remove ${v.name} from the list?`, confirmText: 'Remove', message: 'The vault file and its keyfile are kept. Add it again with “Open file”.' }))) return
   await run(() => Go.ForgetVault(v.id), 'Removed from the list')
   changed()
 }
 
-export async function changeVaultPassword(v) {
+export const changeVaultPassword = (v) => changePassword(v.id, v, (old, next) => Go.ChangeVaultPassword(v.id, old, next))
+
+async function changePassword(id, v, work) {
   let old = ''
   if (v.hasPassword) {
     old = await promptText('Current password', '', `Enter the current password of ${v.name}.`, { secret: true, confirmText: 'Next' })
@@ -54,7 +146,7 @@ export async function changeVaultPassword(v) {
     const again = await promptText('Repeat new password', '', '', { secret: true, confirmText: 'Change password' })
     if (again !== next) return run(() => Promise.reject('The passwords do not match'))
   }
-  await during(v.id, () => withVaultPIN(() => Go.ChangeVaultPassword(v.id, old, next), next ? 'Password changed' : 'Password removed').catch(() => {}))
+  await during(id, () => withVaultPIN(() => work(old, next), next ? 'Password changed' : 'Password removed').catch(() => {}))
 }
 
 export async function openVaultPath(path) {
@@ -109,9 +201,12 @@ export async function openMachineFile() {
 export async function moveVaultToServer(v) {
   const servers = (await Go.ListServers().catch(() => [])) ?? []
   if (!servers.length) { toast('Add a server first'); go('servers'); return }
-  const to = await choose(`Move ${v.name} to a server`, servers.map((s) => [s.id, s.name]),
-    'The vault file is copied to the server and checked, then it opens from there: on one computer at a time, from every computer with this espvault. It must be locked first.', 'Move')
+  const to = servers.length === 1 ? servers[0].id : await choose(`Which server for ${v.name}?`, servers.map((s) => [s.id, s.name]), '', 'Next')
   if (!to) return
-  const keep = await ask({ title: 'Keep the file on this computer too?', confirmText: 'Keep it', message: 'Choose Cancel to delete it here once it is safe on the server.' })
-  await during(v.id, () => run(() => Go.MoveVaultToServer(v.id, to, keep), `${v.name} is on the server now`))
+  const server = servers.find((s) => s.id === to)
+  const how = await choose(`Put ${v.name} on ${server.name}`, [['move', 'Move it: only on the server afterwards'], ['copy', 'Copy it: also stays on this computer']],
+    'The vault file is copied to the server and checked. It then opens live from there, on every computer with this espvault, one at a time.', 'Start')
+  if (!how) return
+  await during(v.id, () => run(() => Go.MoveVaultToServer(v.id, to, how === 'copy'), `${v.name} is on the server now`))
+  loadServer(to)
 }

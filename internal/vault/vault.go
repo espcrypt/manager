@@ -606,10 +606,8 @@ func (m *Manager) Get(id string) (View, error) {
 
 func mountPointOf(v Vault, mounted []veracrypt.MountedVolume) string {
 	if runtime.GOOS == "windows" {
-		if v.Letter != "" {
-			if _, err := os.Stat(v.Letter + `:\`); err == nil {
-				return v.Letter + ":"
-			}
+		if v.Letter != "" && veracrypt.HasDrive(v.Letter) {
+			return v.Letter + ":"
 		}
 		return ""
 	}
@@ -1010,21 +1008,16 @@ func (m *Manager) Forget(id string) error {
 	return m.save(vs)
 }
 
-func (m *Manager) ChangePassword(ctx context.Context, id, oldPassword, newPassword string) error {
-	v, err := m.Find(id)
-	if err != nil {
-		return err
+// CanChangePassword: VeraCrypt has no command for it on Windows.
+func CanChangePassword() error {
+	if runtime.GOOS == "windows" {
+		return errors.New("Windows cannot change the password of a vault from here; use VeraCrypt > Volumes > Change Volume Password")
 	}
-	if _, err := m.keyDevice(v); err != nil {
-		return err
-	}
-	vv, _ := m.Get(id)
-	wasOpen := vv.Mounted
-	if wasOpen {
-		if err := m.Lock(ctx, id); err != nil {
-			return err
-		}
-	}
+	return nil
+}
+
+// ChangeOn changes the password of a vault that is not mounted.
+func (m *Manager) ChangeOn(ctx context.Context, v Vault, oldPassword, newPassword string) error {
 	kfs, err := m.readKeyfiles(v)
 	if err != nil {
 		return err
@@ -1038,15 +1031,107 @@ func (m *Manager) ChangePassword(ctx context.Context, id, oldPassword, newPasswo
 	m.progress("Changing the vault password…")
 	if _, err := veracrypt.Change(ctx, veracrypt.Detect(), veracrypt.ChangeOptions{Path: v.Path,
 		OldPassword: oldPassword, NewPassword: newPassword, OldKeyfiles: paths, NewKeyfiles: paths}); err != nil {
+		return fmt.Errorf("could not change the password (wrong current password?): %w", err)
+	}
+	m.log("info", "[Vault] Password of %q changed", v.Name)
+	return nil
+}
+
+// StillMounted is a quick look whether the drive of an open vault is there,
+// without asking VeraCrypt. When it cannot tell, it says yes.
+func StillMounted(v Vault) bool {
+	if runtime.GOOS == "windows" {
+		return v.Letter != "" && veracrypt.HasDrive(v.Letter)
+	}
+	if v.MountDir == "" {
+		return true
+	}
+	answer := make(chan bool, 1)
+	go func() { answer <- veracrypt.IsMountPoint(v.MountDir) }()
+	select {
+	case yes := <-answer:
+		return yes
+	case <-time.After(5 * time.Second):
+		return true
+	}
+}
+
+// Release makes VeraCrypt let go of a container file, mounted or not.
+func (m *Manager) Release(ctx context.Context, path string) error {
+	info := veracrypt.Detect()
+	if !info.Installed || runtime.GOOS == "windows" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	mounted, err := veracrypt.List(ctx, info)
+	if err != nil {
+		return err
+	}
+	for _, mv := range mounted {
+		if !samePath(strings.TrimPrefix(mv.Path, "/private"), strings.TrimPrefix(path, "/private")) {
+			continue
+		}
+		target := mv.Path
+		if t := strings.TrimSpace(mv.Target); t != "" && t != "-" {
+			target = t
+		}
+		if _, derr := veracrypt.Dismount(ctx, info, target, true); derr != nil {
+			err = derr
+		}
+	}
+	return err
+}
+
+// ReleaseDrive makes VeraCrypt let go of the drive a vault was mounted on.
+func (m *Manager) ReleaseDrive(ctx context.Context, v Vault) error {
+	target := v.MountDir
+	if runtime.GOOS == "windows" {
+		target = v.Letter
+	}
+	if target == "" {
+		return nil
+	}
+	info := veracrypt.Detect()
+	mounted, err := veracrypt.List(ctx, info)
+	if err != nil {
+		return err
+	}
+	for _, mv := range mounted {
+		if strings.TrimSuffix(mv.Target, ":") == target {
+			_, err = veracrypt.Dismount(ctx, info, target, true)
+		}
+	}
+	return err
+}
+
+func (m *Manager) ChangePassword(ctx context.Context, id, oldPassword, newPassword string) error {
+	v, err := m.Find(id)
+	if err != nil {
+		return err
+	}
+	if _, err := m.keyDevice(v); err != nil {
+		return err
+	}
+	if err := CanChangePassword(); err != nil {
+		return err
+	}
+	vv, _ := m.Get(id)
+	wasOpen := vv.Mounted
+	if wasOpen {
+		if err := m.Lock(ctx, id); err != nil {
+			return err
+		}
+	}
+	if err := m.ChangeOn(ctx, v, oldPassword, newPassword); err != nil {
 		if wasOpen {
 			_, _ = m.Unlock(ctx, id, oldPassword)
 		}
-		return fmt.Errorf("could not change the password (wrong current password?): %w", err)
+		return err
 	}
 	if err := m.update(id, func(x *Vault) { x.HasPassword = newPassword != "" }); err != nil {
 		return err
 	}
-	m.log("info", "[Vault] Password of %q changed", v.Name)
 	if wasOpen {
 		_, err := m.Unlock(ctx, id, newPassword)
 		return err

@@ -20,6 +20,8 @@ export const app = $state({
   pinPrompt: null,
   openRequest: null,
   machineRequest: null,
+  serverRequest: null,
+  vaultTab: 'vaults',
   ports: [],
   flashPort: '',
   flashFirmware: '',
@@ -167,6 +169,7 @@ export function startEvents() {
   EventsOn('quickunlock:failed', (text) => toast(text, 'err'))
   EventsOn('app:unlock', () => { if (!app.status.pin?.verified) app.pinPrompt = { reason: '' } })
   EventsOn('vault:open-file', openFromComputer)
+  EventsOn('server:note', (text) => toast(text))
   EventsOn('machine:note', (text) => toast(text, 'err'))
   EventsOn('app:navigate', (page) => { if (page) go(page) })
   Go.TakePendingVaultOpen().then((p) => { if (p) openFromComputer(p) })
@@ -248,7 +251,7 @@ export async function lockBoard() {
   await run(async () => { await Go.Logout(); await refreshStatus() }, 'espvault locked')
 }
 
-export const askUnlock = (reason = '') => { app.pinPrompt = { reason } }
+export const askUnlock = (reason = '') => { app.pinPrompt = { reason: typeof reason === 'string' ? reason : '' } }
 
 export async function copyVia(fn, message) {
   return (await run(fn, message)) !== undefined
@@ -264,6 +267,7 @@ export function go(page) {
   const place = places[page]
   if (!place) return
   app.sheet = null
+  if (place[0] === 'vaults') app.vaultTab = page === 'keyfiles' ? 'keyfiles' : 'vaults'
   app.tab = place[0]
   app.screen = place[1] ?? ''
 }

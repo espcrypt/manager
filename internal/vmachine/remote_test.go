@@ -202,7 +202,7 @@ func TestServerMachine(t *testing.T) {
 	if err := two.Start(ctx, f.id, vm.ID, false); !errors.As(err, &busy) || busy.Owner.PC != "pc-one" {
 		t.Fatalf("the second computer was not refused: %v", err)
 	}
-	if err := two.Delete(ctx, f.id, vm.ID); !errors.As(err, &busy) {
+	if err := two.Delete(ctx, f.id, vm.ID, false); !errors.As(err, &busy) {
 		t.Fatalf("the second computer could delete it: %v", err)
 	}
 	two.use(t)
@@ -310,7 +310,7 @@ rm -f stop; nohup sh w.sh > /dev/null 2>&1 & sleep 2`, 30*time.Second)
 		t.Fatalf("%+v", m)
 	}
 	two.use(t)
-	if err := two.Delete(ctx, f.id, vm.ID); err != nil {
+	if err := two.Delete(ctx, f.id, vm.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if left, err := conn.Run(ctx, "ls "+server.Quote(rec.Path(server.Machines))+"; ls /tmp | grep espcrypt; pgrep -a qemu-nbd; true", nil); err != nil || strings.TrimSpace(left) != "" {

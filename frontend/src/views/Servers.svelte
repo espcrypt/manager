@@ -1,8 +1,9 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, ask, promptText, toast, fmtBytes, fmtAgo, boardState, askUnlock, go, withVaultPIN } from '../lib/store.svelte.js'
-  import { lockVault } from '../lib/vaults.js'
+  import { app, Go, run, ask, promptText, toast, fmtBytes, boardState, askUnlock, go, withVaultPIN } from '../lib/store.svelte.js'
+  import { lockVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
+  import { remote, loadServer, loadServerVaults } from '../lib/serverVaults.svelte.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
@@ -16,15 +17,15 @@
   let adding = $state(false)
   let current = $state('')
   let browsing = $state(null)
-  let vaults = $state({})
+  let failed = $state('')
   let checking = $state({})
   let removing = $state(null)
   let busy = $state('')
   let shownKey = $state(null)
 
   async function load() {
-    const list = await Go.ListServers().catch(() => null)
-    servers = list ?? []
+    try { servers = (await Go.ListServers()) ?? []; failed = '' }
+    catch (e) { servers ??= []; failed = String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '') }
     if (current && !servers.some((s) => s.id === current)) current = ''
     if (!current && servers.length === 1) current = servers[0].id
   }
@@ -34,23 +35,24 @@
     await Go.CheckServer(id).catch(() => {})
     delete checking[id]
     await load()
-    if (servers.find((s) => s.id === id)?.connected) loadVaults(id)
-  }
-
-  async function loadVaults(id) {
-    try { vaults[id] = await Go.ServerVaults(id) } catch (e) { vaults[id] = { error: String(e?.message ?? e).replace(/^SERVER_[A-Z_]+: /, '') } }
+    if (servers.find((s) => s.id === id)?.connected) loadServer(id)
   }
 
   onMount(() => {
     load().then(() => { for (const s of servers ?? []) check(s.id) })
-    const a = EventsOn('servers:changed', () => { load(); if (current) loadVaults(current) })
-    const b = EventsOn('vaults:changed', () => { if (current) loadVaults(current) })
-    const c = EventsOn('server:note', (text) => toast(text))
+    const a = EventsOn('servers:changed', load)
     const t = setInterval(load, 15000)
-    return () => { a(); b(); c(); clearInterval(t) }
+    return () => { a(); clearInterval(t) }
   })
   $effect(() => { if (phase === 'unlocked' && servers) for (const s of servers) if (!s.connected && !s.checked && !checking[s.id]) check(s.id) })
-  $effect(() => { if (current && !vaults[current]) loadVaults(current) })
+  // Another page asked for a server, or for a shared vault on it.
+  $effect(() => {
+    const want = app.serverRequest
+    if (!want || !servers) return
+    app.serverRequest = null
+    if (servers.some((s) => s.id === want.server)) current = want.server
+    if (want.folder) browseVault({ id: want.server }, want.folder)
+  })
 
   let server = $derived(servers?.find((s) => s.id === current))
 
@@ -89,15 +91,6 @@
     if (ok) { removing = null; current = ''; load() }
   }
 
-  async function newVault(s) {
-    const name = await promptText('New shared vault', '', 'Every file is encrypted on this computer before it goes to the server (gocryptfs format). Several computers can work in it at the same time.', { confirmText: 'Create' })
-    if (!name) return
-    busy = 'vault'
-    const v = await withVaultPIN(() => Go.CreateServerVault(s.id, name), `${name} is ready`)
-    busy = ''
-    loadVaults(s.id)
-    if (v && v !== true) browseVault(s, v)
-  }
   async function browseVault(s, v) {
     busy = v.id
     const open = v.open ? v : await withVaultPIN(() => Go.OpenServerVault(s.id, v.id), '', `Unlock your espvault to open ${v.name}.`)
@@ -105,59 +98,20 @@
     if (open && open !== true) browsing = { place: open.place, title: open.name }
   }
   async function closeVault(s, v) {
-    if (await run(() => Go.CloseServerVault(s.id, v.id), `${v.name} is closed`)) loadVaults(s.id)
+    if (await run(() => Go.CloseServerVault(s.id, v.id), `${v.name} is closed`)) loadServer(s.id)
   }
   async function renameVault(s, v) {
     const name = await promptText('Rename vault', v.name)
-    if (name && name !== v.name && (await run(() => Go.RenameServerVault(s.id, v.id, name)))) loadVaults(s.id)
+    if (name && name !== v.name && (await run(() => Go.RenameServerVault(s.id, v.id, name)))) loadServer(s.id)
   }
   async function deleteVault(s, v) {
     if (!(await ask({ title: `Delete ${v.name}?`, danger: true, confirmText: 'Delete', message: 'Every file in this vault is deleted from the server, for all computers. This cannot be undone.' }))) return
-    if (await withVaultPIN(() => Go.DeleteServerVault(s.id, v.id), `${v.name} deleted`)) loadVaults(s.id)
+    if (await withVaultPIN(() => Go.DeleteServerVault(s.id, v.id), `${v.name} deleted`)) loadServer(s.id)
   }
   async function showKey(s, v) {
     if (!(await ask({ title: 'Show the key of this vault?', confirmText: 'Show', message: 'With this password the official gocryptfs program opens the vault without espcrypt, for example on the server itself. Anyone who sees it can read the vault.' }))) return
     const k = await withVaultPIN(() => Go.ServerVaultKey(s.id, v.id))
     if (k && k !== true) shownKey = { id: v.id, ...k }
-  }
-
-  async function openContainer(s, c, take = false) {
-    if (c.owner?.here && !c.owner.mine) take = true
-    else if (c.owner && !c.owner.mine && !take) {
-      if (!(await ask({ title: `${c.name} is open on ${c.owner.pc}`, danger: true, confirmText: 'Take over', message: `Only one computer can use a VeraCrypt vault at a time. Take it over only if ${c.owner.pc} crashed or is off: changes it did not send back yet end up as a separate copy. Last heard from it ${fmtAgo(Math.floor(Date.now() / 1000) - c.owner.quiet)}.` }))) return
-      take = true
-    }
-    let password = ''
-    if (c.hasPassword) {
-      password = await promptText(`Open ${c.name}`, '', 'This vault also has a password.', { secret: true, confirmText: 'Open' })
-      if (password === null) return
-    }
-    busy = c.id
-    await withVaultPIN(() => Go.OpenServerContainer(s.id, c.id, take, password), `${c.name} is open`, `Unlock your espvault to open ${c.name}.`).catch(() => {})
-    busy = ''
-    loadVaults(s.id)
-  }
-  async function lockContainer(s, c) {
-    await lockVault({ id: c.vaultId, name: c.name, mounted: true })
-    loadVaults(s.id)
-  }
-  async function renameContainer(s, c) {
-    const name = await promptText('Rename vault', c.name)
-    if (name && name !== c.name && (await run(() => Go.RenameServerContainer(s.id, c.id, name)))) loadVaults(s.id)
-  }
-  async function deleteContainer(s, c) {
-    if (!(await ask({ title: `Delete ${c.name}?`, danger: true, confirmText: 'Delete', message: 'The vault file is deleted from the server and its keyfile from your espvault. Everything inside is gone for good.' }))) return
-    const left = await withVaultPIN(() => Go.DeleteServerContainer(s.id, c.id))
-    if (left !== undefined) { toast(typeof left === 'string' && left ? left : `${c.name} deleted`); loadVaults(s.id) }
-  }
-  async function containerHome(s, c) {
-    const path = await run(() => Go.PickVaultFile(true, c.name))
-    if (typeof path !== 'string') return
-    const keep = await ask({ title: `Also keep ${c.name} on the server?`, confirmText: 'Keep a copy there', message: 'Choose Cancel to move it: then it is only on this computer afterwards.' })
-    busy = c.id
-    await withVaultPIN(() => Go.MoveVaultToComputer(s.id, c.id, path, keep), `${c.name} is on this computer now`)
-    busy = ''
-    loadVaults(s.id)
   }
 
   const used = (s) => (s.total ? `${fmtBytes(s.total - s.free)} of ${fmtBytes(s.total)} used` : '')
@@ -175,9 +129,12 @@
   {#if adding}
     <Wizard done={(id) => { adding = false; load().then(() => { current = id; check(id) }) }} cancel={() => (adding = false)} />
   {:else if browsing}
-    {#key browsing.place}<Browser place={browsing.place} title={browsing.title} back={() => { browsing = null; if (current) loadVaults(current) }} />{/key}
+    {#key browsing.place}<Browser place={browsing.place} title={browsing.title} back={() => { browsing = null; if (current) loadServer(current) }} />{/key}
   {:else if servers === null}
     <p class="text-mute flex items-center gap-2 text-sm"><Spinner class="h-3.5 w-3.5" /> Looking…</p>
+  {:else if !servers.length && phase !== 'unlocked'}
+  {:else if !servers.length && failed}
+    <div class="note note-warn !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1">Could not read your servers: {failed}</span><button type="button" class="btn h-7" onclick={load}>Retry</button></div>
   {:else if !servers.length}
     <div class="rounded-lg bg-surface p-6 text-center">
       <p class="font-medium">No servers yet</p>
@@ -191,7 +148,7 @@
 
     {#if server}
       {@const s = server}
-      {@const v = vaults[s.id]}
+      {@const v = remote.servers.find((x) => x.id === s.id)}
       <section class="space-y-2 rounded-lg bg-surface p-3">
         <div class="flex items-center gap-3">
           <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {s.connected ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}"><Icon name="server" /></span>
@@ -234,27 +191,22 @@
             <button type="button" class="btn" disabled={phase !== 'unlocked'} onclick={() => (app.sheet = { type: 'vault', server: s.id })}><Icon name="plus" /> New</button>
           </div>
           <p class="hint">Vaults stay on the server and open live here: only what you use is read, and every change is saved there right away. Everything is encrypted on this computer first.</p>
-          {#if !v}<p class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Reading…</p>
-          {:else if v.error}<p class="note note-warn">{v.error}</p>
-          {:else if !v.folders?.length && !v.containers?.length}<p class="hint">None yet.</p>
+          {#if !v || (!v.items && v.loading)}<p class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Reading…</p>
+          {:else if v.error && !v.items}<div class="note note-warn !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1">{v.error}</span><button type="button" class="btn h-7" onclick={loadServerVaults}>Retry</button></div>
+          {:else if !v.folders?.length && !v.items?.length}<p class="hint">None yet.</p>
           {:else}
-            {#each v.containers ?? [] as c (c.id)}
-              {@const elsewhere = c.owner && !c.owner.mine && !c.owner.here && !c.mounted}
+            {#each v.items ?? [] as c (c.id)}
+              {@const elsewhere = openElsewhere(c)}
+              {@const working = serverVaultBusy(s, c)}
               <div class="flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-raised">
                 <Icon name={c.mounted ? 'unlock' : 'disk'} class="h-3.5 w-3.5 shrink-0 {c.mounted ? 'text-ok' : 'text-mute'}" />
-                <span class="min-w-0 flex-1 text-sm"><span class="block truncate">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
+                <span class="min-w-0 flex-1 text-sm"><span class="block truncate">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
                 {#if c.mounted}
-                  <button type="button" class="btn w-20" disabled={!!app.busy[c.vaultId]} onclick={() => lockContainer(s, c)}>{#if app.busy[c.vaultId]}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>
+                  <button type="button" class="btn w-20" disabled={working} onclick={() => lockVault({ id: c.vaultId, name: c.name, mounted: true })}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>
                 {:else}
-                  <button type="button" class="btn w-20 {elsewhere ? '' : 'btn-primary'}" disabled={busy === c.id || phase !== 'unlocked'} title={elsewhere ? `Running on ${c.owner.pc}` : ''} onclick={() => openContainer(s, c)}>{#if busy === c.id}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Open'}</button>
+                  <button type="button" class="btn w-20 {elsewhere ? '' : 'btn-primary'}" disabled={working || phase !== 'unlocked'} title={elsewhere ? `Open on ${c.owner.pc || 'another computer'}` : ''} onclick={() => openServerVault(s, c)}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Open'}</button>
                 {/if}
-                <Menu items={c.mounted ? [
-                  { icon: 'folder', label: 'Show files', run: () => run(() => Go.OpenPath(c.mountPoint)) },
-                ] : [
-                  { icon: 'edit', label: 'Rename', run: () => renameContainer(s, c) },
-                  { icon: 'download', label: 'Move to this computer', run: () => containerHome(s, c) },
-                  { icon: 'trash', label: 'Delete', danger: true, run: () => deleteContainer(s, c) },
-                ]} />
+                {#if !working && phase === 'unlocked'}<Menu items={serverVaultMenu(s, c)} />{:else}<span class="w-8 shrink-0"></span>{/if}
               </div>
             {/each}
             {#each v.folders ?? [] as f (f.id)}

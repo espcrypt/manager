@@ -28,7 +28,7 @@ async function loadOne(id, connected) {
   try {
     if (!connected) await Go.CheckServer(id)
     const found = await Go.ServerVaults(id)
-    set({ items: found?.containers ?? [], error: '' })
+    set({ items: found?.containers ?? [], folders: found?.folders ?? [], error: '' })
   } catch (e) {
     set({ items: null, error: clean(e) })
   }
@@ -59,9 +59,12 @@ export async function loadServerVaults() {
   if (list) {
     remote.servers = list.map((s) => {
       const have = remote.servers.find((x) => x.id === s.id)
-      return { id: s.id, name: s.name, loading: true, items: have?.items ?? null, error: have?.error ?? '' }
+      return { id: s.id, name: s.name, loading: true, items: have?.items ?? null, folders: have?.folders ?? [], error: have?.error ?? '' }
     })
     for (const s of list) loadOne(s.id, s.connected)
   }
   if (listAgain) { listAgain = false; loadServerVaults() }
 }
+
+// Read one server again, for example after a change.
+export const loadServer = (id) => (remote.servers.some((s) => s.id === id) ? loadOne(id, true) : loadServerVaults())

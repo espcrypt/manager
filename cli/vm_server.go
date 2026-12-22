@@ -115,7 +115,7 @@ func serverMachineCmd(ctx context.Context, cmd, name string, f *flagSet, bs []*b
 		if err := yes(f, "Delete "+m.Name+" and its disk on "+m.ServerName+" for every computer?"); err != nil {
 			return err
 		}
-		if err := l.remote.Delete(ctx, m.Server, m.ID); err != nil {
+		if err := l.remote.Delete(ctx, m.Server, m.ID, f.has("force")); err != nil {
 			return err
 		}
 		fmt.Println(m.Name, "deleted")

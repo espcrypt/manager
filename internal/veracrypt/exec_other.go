@@ -16,6 +16,8 @@ func hideWindow(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: 
 
 func listWindows() []MountedVolume { return nil }
 
+func HasDrive(string) bool { return false }
+
 func ownedByMe(st os.FileInfo) bool {
 	if s, ok := st.Sys().(*syscall.Stat_t); ok {
 		return int(s.Uid) == os.Getuid()

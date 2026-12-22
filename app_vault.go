@@ -83,11 +83,7 @@ func (a *App) UnlockVault(id, password string) (vault.View, error) {
 }
 
 func (a *App) LockVault(id string) error {
-	err := a.vm.Lock(a.ctxOrBg(), id)
-	if errors.Is(err, vault.ErrInUse) {
-		return fmt.Errorf("VAULT_IN_USE: %w", err)
-	}
-	return err
+	return inUse(a.vm.Lock(a.ctxOrBg(), id))
 }
 
 func (a *App) ForceLockVault(id string) error { return a.vm.ForceLock(a.ctxOrBg(), id) }
@@ -100,11 +96,34 @@ func (a *App) LockAllVaults() error {
 	return nil
 }
 
-func (a *App) RenameVault(id, name string) error { return a.vm.Rename(id, name) }
+func (a *App) RenameVault(id, name string) error {
+	if v, err := a.vm.Find(id); err == nil && v.Server != "" {
+		return a.RenameServerContainer(v.Server, v.ServerItem, name)
+	}
+	return a.vm.Rename(id, name)
+}
+
+// DeleteVault deletes a vault file of this computer and its keyfile. It returns
+// what was left behind.
+func (a *App) DeleteVault(id string, force bool) (string, error) {
+	if v, err := a.vm.Find(id); err == nil && v.Server != "" {
+		return a.DeleteServerContainer(v.Server, v.ServerItem, force)
+	}
+	if force {
+		if err := a.vm.ForceLock(a.ctxOrBg(), id); err != nil {
+			return "", err
+		}
+	}
+	left, err := a.vm.Destroy(a.ctxOrBg(), id)
+	return left, inUse(err)
+}
 
 func (a *App) ForgetVault(id string) error { return a.vm.Forget(id) }
 
 func (a *App) ChangeVaultPassword(id, oldPassword, newPassword string) error {
+	if v, err := a.vm.Find(id); err == nil && v.Server != "" {
+		return a.ChangeServerContainerPassword(v.Server, v.ServerItem, oldPassword, newPassword)
+	}
 	return a.vm.ChangePassword(a.ctxOrBg(), id, oldPassword, newPassword)
 }
 

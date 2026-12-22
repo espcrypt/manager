@@ -88,9 +88,14 @@ func (a *App) closeServers(serial string, stopMachines bool) {
 		vmachine.StopRunning(ctx, func(s vmachine.RunState) bool { return serial == "" || s.Board == serial })
 	}
 	a.mu.Lock()
-	m := a.srv
+	m, d := a.srv, a.drives
 	a.mu.Unlock()
 	if m != nil {
+		if serial == "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			d.CloseAllLive(ctx, "")
+			cancel()
+		}
 		m.CloseFor(serial)
 	}
 }
@@ -105,6 +110,11 @@ func (a *App) lockDevice(serial string) error {
 
 func (a *App) machineNotesLoop() {
 	a.servers()
+	go func() {
+		a.drives.CleanStale(a.ctxOrBg())
+		a.emit("vaults:changed", nil)
+		a.drives.Watch(a.ctxOrBg())
+	}()
 	for {
 		select {
 		case <-a.ctxOrBg().Done():
@@ -456,7 +466,7 @@ func (a *App) ServerVaultKey(serverID, id string) (server.VaultKey, error) {
 func (a *App) vaultTaken(serverID, id string) {
 	for _, v := range a.vm.Registry() {
 		if v.Server == serverID && v.ServerItem == id {
-			a.notifyForce(v.Name+" was opened on another computer", "Lock it here soon: your changes are then saved on the server as a separate vault.", "vaults")
+			a.notifyForce(v.Name+" was opened on another computer", "That computer took it over, so changes you make here are no longer saved. Lock it here.", "vaults")
 			a.emit("vaults:changed", nil)
 		}
 	}
@@ -482,12 +492,36 @@ func (a *App) OpenServerContainer(serverID, id string, take bool, password strin
 }
 
 func (a *App) RenameServerContainer(serverID, id, name string) error {
-	return a.servers().RenameContainer(a.ctxOrBg(), serverID, id, name)
+	a.servers()
+	err := a.drives.Rename(a.ctxOrBg(), serverID, id, name)
+	a.emit("servers:changed", nil)
+	return err
 }
 
-func (a *App) DeleteServerContainer(serverID, id string) (string, error) {
+// inUse marks the error of a vault that a program still uses, so that the page
+// can offer to go on anyway.
+func inUse(err error) error {
+	if errors.Is(err, vault.ErrInUse) {
+		return fmt.Errorf("VAULT_IN_USE: %w", err)
+	}
+	return err
+}
+
+// DeleteServerContainer deletes a vault from a server, also when it is open on
+// this computer. force goes on when a program still uses it or when another
+// computer has it open.
+func (a *App) DeleteServerContainer(serverID, id string, force bool) (string, error) {
 	a.servers()
-	return a.drives.Delete(a.ctxOrBg(), serverID, id)
+	left, err := a.drives.Delete(a.ctxOrBg(), serverID, id, force)
+	a.emit("servers:changed", nil)
+	return left, inUse(err)
+}
+
+func (a *App) ChangeServerContainerPassword(serverID, id, oldPassword, newPassword string) error {
+	a.servers()
+	err := a.drives.ChangePassword(a.ctxOrBg(), serverID, id, oldPassword, newPassword)
+	a.emit("servers:changed", nil)
+	return inUse(err)
 }
 
 func (a *App) CreateServerContainer(serverID string, r vault.CreateRequest) error {
@@ -500,15 +534,14 @@ func (a *App) CreateServerContainer(serverID string, r vault.CreateRequest) erro
 func (a *App) MoveVaultToServer(id, serverID string, keepOld bool) error {
 	a.servers()
 	_, err := a.drives.MoveToServer(a.ctxOrBg(), id, serverID, keepOld)
-	if errors.Is(err, vault.ErrInUse) {
-		return fmt.Errorf("VAULT_IN_USE: %w", err)
-	}
-	return err
+	return inUse(err)
 }
 
 func (a *App) MoveVaultToComputer(serverID, id, path string, keepOld bool) (vault.View, error) {
 	a.servers()
-	return a.drives.MoveToComputer(a.ctxOrBg(), serverID, id, path, keepOld)
+	v, err := a.drives.MoveToComputer(a.ctxOrBg(), serverID, id, path, keepOld)
+	a.emit("servers:changed", nil)
+	return v, inUse(err)
 }
 
 func (a *App) ServerMachines(serverID string) ([]vmachine.ServerMachine, error) {
@@ -537,8 +570,8 @@ func (a *App) RedoServerMachineSetup(serverID, id string) error {
 	return a.remoteMachines().Resetup(a.ctxOrBg(), serverID, id)
 }
 
-func (a *App) DeleteServerMachine(serverID, id string) error {
-	return a.remoteMachines().Delete(a.ctxOrBg(), serverID, id)
+func (a *App) DeleteServerMachine(serverID, id string, force bool) error {
+	return a.remoteMachines().Delete(a.ctxOrBg(), serverID, id, force)
 }
 
 func (a *App) MoveMachineToServer(id, serverID string, keepOld bool) (vmachine.VM, error) {

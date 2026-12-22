@@ -86,11 +86,11 @@
   function shortcut(e) {
     if (!(e.metaKey || e.ctrlKey) || app.dialog || app.pinPrompt || app.sheet) return
     const k = e.key.toLowerCase()
-    if (k === 'k' || k === 'f') { e.preventDefault(); if (app.tab === 'device' || app.tab === 'settings') open('home'); setTimeout(() => document.querySelector('[data-search]')?.focus(), 20) }
+    if (k === 'k' || k === 'f') { e.preventDefault(); if (!document.querySelector('[data-search]')) open('home'); setTimeout(() => document.querySelector('[data-search]')?.focus(), 20) }
     else if (k === 'l') { e.preventDefault(); if (phase === 'unlocked') lockBoard(); else if (phase === 'locked') askUnlock() }
     else if (k === 'r') { e.preventDefault(); app.reload++; refreshStatus() }
     else if (k === ',') { e.preventDefault(); open('settings') }
-    else if (k >= '1' && k <= '8') { const target = all[Number(k) - 1]; if (target) { e.preventDefault(); open(target[0]) } }
+    else if (k >= '1' && k <= '9') { const target = all[Number(k) - 1]; if (target) { e.preventDefault(); open(target[0]) } }
     else if (k === 'w') { e.preventDefault(); run(() => Go.HideWindow()) }
   }
 

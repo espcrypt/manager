@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"espcrypt/internal/server"
@@ -44,10 +46,10 @@ Vaults on a server
   server vaults <server>
   server vault new <server> <name>        a vault that several computers use at the same time
   server vault rename <server> <vault> <name>
-  server vault delete <server> <vault>
+  server vault delete <server> <vault> [--force]   --force: also when another computer has it open
   server vault key <server> <vault>       the folder and password for the gocryptfs program
-  server vault open <server> <vault> [--take-over]   mount a VeraCrypt vault (one computer at a time)
-  server vault close <server> <vault>     lock it and send the changes to the server
+  server vault open <server> <vault> [--take-over]   mount a vault live; leave it running
+  server vault close <server> <vault>     lock it
   server vault move <vault> --to <server> [--keep]   put a VeraCrypt vault of this computer on a server
   server vault fetch <server> <vault> [--to <file>] [--keep]   and back
 
@@ -405,7 +407,7 @@ func yes(f *flagSet, question string) error {
 
 func serverCmd(a []string, bs []*board) error {
 	cmd, rest := sub(a, "list add test rename address remove ls get put mkdir mv rm vaults vault")
-	f, err := parseFlags(rest, "name key folder fingerprint vault to password", "keep-key delete-files replace keep-both skip keep take-over yes")
+	f, err := parseFlags(rest, "name key folder fingerprint vault to password", "keep-key delete-files replace keep-both skip keep take-over yes force")
 	if err != nil {
 		return err
 	}
@@ -635,7 +637,7 @@ func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
 		if err != nil {
 			return err
 		}
-		return l.RenameContainer(ctx, s.ID, v.ID, args[2])
+		return l.drives.Rename(ctx, s.ID, v.ID, args[2])
 	case "delete":
 		if err := yes(f, fmt.Sprintf("Delete the vault %s and everything in it from %s? This cannot be undone.", name, s.Name)); err != nil {
 			return err
@@ -647,7 +649,7 @@ func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
 		if err != nil {
 			return err
 		}
-		left, err := l.drives.Delete(ctx, s.ID, v.ID)
+		left, err := l.drives.Delete(ctx, s.ID, v.ID, f.has("force"))
 		if left != "" {
 			fmt.Println(left)
 		}
@@ -679,9 +681,14 @@ func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
 		view, err := l.drives.Open(ctx, s.ID, v.ID, f.has("take-over"), password)
 		endReport()
 		if err != nil {
-			return busyHint(err, "--take-over opens it here anyway; changes on the other computer then become a separate vault")
+			return busyHint(err, "--take-over opens it here anyway; only do that when the other computer crashed or is off")
 		}
-		fmt.Printf("%s is open at %s\nLock it with: espcrypt server vault close %q %q\n", view.Name, view.MountPoint, s.Name, view.Name)
+		if !l.drives.AnyLive() {
+			fmt.Printf("%s is open at %s\nLock it with: espcrypt server vault close %q %q\n", view.Name, view.MountPoint, s.Name, view.Name)
+			return nil
+		}
+		fmt.Printf("%s is open at %s, live on the server\nLeave this running. Lock it with Ctrl-C, or from another window: espcrypt server vault close %q %q\n", view.Name, view.MountPoint, s.Name, view.Name)
+		return l.keepOpen(ctx, s.ID, v.ID, view.Name)
 	case "close":
 		v, err := l.fileVault(ctx, s, name)
 		if err != nil {
@@ -690,8 +697,10 @@ func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
 		if v.VaultID == "" {
 			return errors.New(v.Name + " is not open on this computer")
 		}
-		if v.Mounted {
-			err = l.vaults.Lock(ctx, v.VaultID)
+		if v.Mounted || v.Path == "" {
+			if err = l.drives.Close(ctx, s.ID, v.ID, f.has("force")); errors.Is(err, vault.ErrInUse) {
+				err = fmt.Errorf("%w; --force closes it anyway, what is not saved is lost", err)
+			}
 		} else {
 			err = l.drives.CheckIn(ctx, s.ID, v.ID, v.Name, v.Path)
 		}
@@ -717,6 +726,38 @@ func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
 		fmt.Println(view.Name, "is on this computer now:", view.Path)
 	}
 	return nil
+}
+
+// keepOpen stays until the vault is locked: this process is its disk.
+func (l *link) keepOpen(ctx context.Context, server, id, name string) error {
+	watch, done := context.WithCancel(ctx)
+	defer done()
+	go l.drives.Watch(watch)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			err := l.drives.Close(ctx, server, id, false)
+			if errors.Is(err, vault.ErrInUse) {
+				fmt.Fprintln(os.Stderr, name+" is still in use: close the files in it and press Ctrl-C again")
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			fmt.Println(name, "is locked; everything is saved on the server")
+			return nil
+		case <-t.C:
+			if !l.drives.AnyLive() {
+				fmt.Println(name, "is locked")
+				return nil
+			}
+		}
+	}
 }
 
 func busyHint(err error, hint string) error {

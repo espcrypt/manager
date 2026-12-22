@@ -10,3 +10,5 @@ import (
 func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(string, ...any)) (string, func() error, error) {
 	return "", nil, errors.New("live vaults are not supported on this system")
 }
+
+func dropLiveDir(string) {}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,9 +26,16 @@ type LiveDisk struct {
 	mu     sync.Mutex
 	nbd    *nbdClient
 	closed bool
+	// closing is when closing began, in Unix seconds; 0 before that.
+	closing atomic.Int64
 }
 
-const liveRetry = 45 * time.Second
+const (
+	// A laptop that slept or changed networks needs a while to get back.
+	liveRetry = 5 * time.Minute
+	// Closing waits less long: the user is waiting for it.
+	liveRetryClosing = 30 * time.Second
+)
 
 func (m *Manager) AttachLive(ctx context.Context, server, id string, take bool) (*LiveDisk, error) {
 	r, conn, err := m.Open(server)
@@ -42,7 +50,7 @@ func (m *Manager) AttachLive(ctx context.Context, server, id string, take bool) 
 				return nil, fmt.Errorf("the changes made in the old working copy could not be sent first: %w", err)
 			}
 		} else {
-			old := &Lease{Kind: Containers, ID: id, Session: have.Session, record: r, conn: conn}
+			old := &Lease{Kind: Containers, ID: id, Session: have.Session, record: r, conn: conn, m: m}
 			_ = old.Release(ctx)
 			m.stopLease(r, id)
 			_ = os.RemoveAll(m.checkoutDir(r, id))
@@ -55,7 +63,7 @@ func (m *Manager) AttachLive(ctx context.Context, server, id string, take bool) 
 		}
 		return nil, err
 	}
-	lease, err := m.Acquire(ctx, r, conn, Containers, id, NewSession(), "", take)
+	lease, err := m.AcquireHere(ctx, r, conn, Containers, id, NewSession(), "", take)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +127,15 @@ func (d *LiveDisk) do(fn func(*nbdClient) error) error {
 		return ErrClosed
 	}
 	var err error
-	until := time.Now().Add(liveRetry)
+	start := time.Now()
+	over := func(tries int) bool {
+		if since := d.closing.Load(); since > 0 && time.Since(time.Unix(since, 0)) > liveRetryClosing {
+			return true
+		}
+		// Time spent asleep counts too, so also ask for a few real tries.
+		return tries >= 8 && time.Since(start) > liveRetry
+	}
+	tries := 0
 	for wait := 250 * time.Millisecond; ; wait = min(wait*2, 4*time.Second) {
 		if d.nbd != nil {
 			if err = fn(d.nbd); err == nil {
@@ -129,7 +145,7 @@ func (d *LiveDisk) do(fn func(*nbdClient) error) error {
 			d.nbd = nil
 			d.m.logf("warn", "[Server] The connection to %s broke: %v", d.Config.Name, err)
 		}
-		if time.Now().After(until) {
+		if tries++; over(tries) {
 			return err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -167,6 +183,7 @@ func (d *LiveDisk) Flush() error { return d.do(func(c *nbdClient) error { return
 
 // Close makes every write durable on the server and gives the vault free.
 func (d *LiveDisk) Close(ctx context.Context) error {
+	d.closing.Store(time.Now().Unix())
 	err := d.Flush()
 	d.mu.Lock()
 	if d.nbd != nil {

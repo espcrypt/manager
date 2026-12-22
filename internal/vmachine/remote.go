@@ -174,6 +174,13 @@ func (r *Remote) List(ctx context.Context, serverID string) ([]ServerMachine, er
 					m.Owner.Mine = true
 				}
 			}
+			if m.Owner != nil && !m.Running {
+				// Left behind by this computer, for example after a crash.
+				if r.Servers.Settle(m.Owner); m.Owner.Here {
+					m.Owner = nil
+				}
+			}
+			m.Unlocked = m.Running || m.Owner != nil
 			out[i] = m
 		}()
 	}
@@ -244,7 +251,7 @@ func keys(rec server.Record, id string) (string, string) {
 }
 
 func (r *Remote) images(ctx context.Context, rec server.Record, conn *server.Conn, id string, take bool) (*images, error) {
-	lease, err := r.Servers.Acquire(ctx, rec, conn, server.Machines, id, server.NewSession(), "", take)
+	lease, err := r.Servers.AcquireHere(ctx, rec, conn, server.Machines, id, server.NewSession(), "", take)
 	if err != nil {
 		return nil, err
 	}
@@ -473,10 +480,7 @@ func (r *Remote) build(ctx context.Context, rec server.Record, conn *server.Conn
 func (r *Remote) commit(ctx context.Context, rec server.Record, conn *server.Conn, vm *VM) error {
 	next := *vm
 	next.Rev, next.Changed = vm.Rev+1, time.Now().UnixMilli()
-	if err := r.Servers.WriteConfig(ctx, rec, conn, server.Machines, vm.ID, "0", driveOf(next)); err != nil {
-		if errors.Is(err, server.ErrLost) {
-			return errors.New("this machine is in use; shut it down first")
-		}
+	if err := r.Servers.WriteItem(ctx, rec, conn, server.Machines, vm.ID, "0", driveOf(next)); err != nil {
 		return err
 	}
 	*vm = next
@@ -693,7 +697,7 @@ func (r *Remote) Start(ctx context.Context, serverID, id string, take bool) erro
 	if err != nil {
 		return err
 	}
-	lease, err := r.Servers.Acquire(ctx, rec, conn, server.Machines, id, token, public, take)
+	lease, err := r.Servers.AcquireHere(ctx, rec, conn, server.Machines, id, token, public, take)
 	if err != nil {
 		return err
 	}
@@ -710,6 +714,11 @@ func (r *Remote) Start(ctx context.Context, serverID, id string, take bool) erro
 		}
 		return err
 	}
+	pid := 0
+	if s, ok := findRun(id); ok {
+		pid = s.PID
+	}
+	lease.HandOver(pid)
 	r.logf("info", "[VM] %s started from %s", vm.Name, rec.Name)
 	r.changed()
 	return nil
@@ -853,21 +862,20 @@ func (r *Remote) Resetup(ctx context.Context, serverID, id string) error {
 	return nil
 }
 
-func (r *Remote) Delete(ctx context.Context, serverID, id string) error {
+// Delete removes a machine from the server; force also when another computer
+// has it open.
+func (r *Remote) Delete(ctx context.Context, serverID, id string, force bool) error {
 	rec, conn, err := r.Servers.Open(serverID)
 	if err != nil {
 		return err
 	}
-	session := "0"
 	if s, ok := findRun(id); ok {
 		if _, up := s.Status(); up {
 			return errors.New("shut the machine down first")
 		}
-		session = s.Session
 	}
-	out, err := conn.Helper(ctx, "drop", server.Machines, id, session)
-	if err != nil {
-		return rec.HelperError(id, out, err)
+	if err := r.Servers.DropItem(ctx, rec, conn, server.Machines, id, force); err != nil {
+		return err
 	}
 	r.forget(id)
 	r.logf("info", "[VM] A machine was deleted from %s", rec.Name)
@@ -1055,7 +1063,7 @@ func (r *Remote) MoveToLocal(ctx context.Context, serverID, id, folder, storage 
 		old.Name = strings.TrimSuffix(old.Name, oldCopyMark) + oldCopyMark
 		err = r.commit(ctx, rec, conn, &old)
 	} else {
-		err = r.Delete(ctx, rec.ID, id)
+		err = r.Delete(ctx, rec.ID, id, false)
 	}
 	r.Local.changed()
 	r.changed()

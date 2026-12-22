@@ -28,8 +28,8 @@ type Owner struct {
 	Since   int64  `json:"since"`
 	Quiet   int64  `json:"quiet"`
 	Mine    bool   `json:"mine"`
-	// Here is set when the lease was taken by this computer, in an earlier
-	// run of espcrypt: nothing else can be using it, so it is safe to reopen.
+	// Here is set when this computer left the lease behind (a crash, an update,
+	// a lost connection): nothing uses it, so it is safe to take back.
 	Here bool `json:"here"`
 }
 
@@ -42,7 +42,7 @@ func (e *BusyError) Error() string {
 	if where == "" {
 		where = "another computer"
 	}
-	return "SERVER_IN_USE: in use on " + where
+	return "SERVER_IN_USE: this is still open on " + where + "; close it there first"
 }
 
 type Disk struct{ Name, Socket string }
@@ -115,6 +115,7 @@ type Lease struct {
 	Session string
 	record  Record
 	conn    *Conn
+	m       *Manager
 }
 
 func NewSession() string { return randomToken(16) }
@@ -137,7 +138,8 @@ func (m *Manager) Acquire(ctx context.Context, r Record, conn *Conn, kind, id, s
 	if err != nil {
 		return nil, err
 	}
-	return &Lease{Kind: kind, ID: id, Session: session, record: r, conn: conn}, nil
+	m.hold(session)
+	return &Lease{Kind: kind, ID: id, Session: session, record: r, conn: conn, m: m}, nil
 }
 
 func parseDisks(out string) []Disk {
@@ -183,7 +185,16 @@ func (l *Lease) Beat(ctx context.Context) error {
 
 func (l *Lease) Release(ctx context.Context) error {
 	_, err := l.conn.Helper(ctx, "release", l.Kind, l.ID, l.Session)
+	l.m.unhold(l.Session, err == nil)
 	return err
+}
+
+// HandOver gives the lease to another process (the one that runs a machine).
+func (l *Lease) HandOver(pid int) {
+	l.m.unhold(l.Session, pid <= 0)
+	if f := l.m.heldFile(l.Session); f != "" && pid > 0 {
+		_ = os.WriteFile(f, []byte(strconv.Itoa(pid)), 0o600)
+	}
 }
 
 func (l *Lease) Swap(ctx context.Context, tmp string) error {
@@ -193,6 +204,9 @@ func (l *Lease) Swap(ctx context.Context, tmp string) error {
 
 func (l *Lease) Drop(ctx context.Context) error {
 	_, err := l.conn.Helper(ctx, "drop", l.Kind, l.ID, l.Session)
+	if err == nil {
+		l.m.unhold(l.Session, true)
+	}
 	return err
 }
 

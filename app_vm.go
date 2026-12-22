@@ -21,6 +21,7 @@ type VMOverview struct {
 	HostOS   string               `json:"hostOs"`
 	CPUs     int                  `json:"cpus"`
 	FreeGB   int                  `json:"freeGb"`
+	MemoryMB int                  `json:"memoryMb"`
 }
 
 func (a *App) machines() *vmachine.Manager {
@@ -44,7 +45,7 @@ func (a *App) machines() *vmachine.Manager {
 }
 
 func (a *App) VMOverview() VMOverview {
-	return VMOverview{Qemu: vmachine.Detect(), Machines: a.machines().List(), Distros: vmachine.Distros, PCI: vmachine.ListPCI(), HostOS: goruntime.GOOS, CPUs: goruntime.NumCPU(), FreeGB: vmachine.FreeGB("")}
+	return VMOverview{Qemu: vmachine.Detect(), Machines: a.machines().List(), Distros: vmachine.Distros, PCI: vmachine.ListPCI(), HostOS: goruntime.GOOS, CPUs: goruntime.NumCPU(), FreeGB: vmachine.FreeGB(""), MemoryMB: vmachine.HostMemoryMB()}
 }
 
 func (a *App) CreateMachine(r vmachine.Request) (vmachine.VM, error) {

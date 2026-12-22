@@ -120,17 +120,7 @@ func (m *Manager) Containers(ctx context.Context, server string) ([]ContainerVie
 			it.Owner.Mine, v.Open = true, out.Ready
 			v.Path = filepath.Join(m.checkoutDir(r, it.ID), out.File)
 		}
-		if it.Owner != nil && !it.Owner.Mine {
-			liveMu.Lock()
-			open := liveOpen[liveKey(r.ID, it.ID)]
-			liveMu.Unlock()
-			if open != nil && open.disk.lease.Session == it.Owner.Session {
-				it.Owner.Mine = true
-			} else if samePC(it.Owner.PC, m.pc()) || samePC(it.Owner.PC, PCName()) {
-				m.logf("info", "[Server] %s was left open by this computer (%s); it can be opened again", v.Name, it.Owner.PC)
-				it.Owner.Here = true
-			}
-		}
+		m.Settle(it.Owner)
 		found[i] = v
 	})
 	out := []ContainerView{}
@@ -301,7 +291,7 @@ func (m *Manager) CheckOut(ctx context.Context, server, id string, take bool, pr
 	if have, err := m.loadCheckout(r, id); err == nil && have.Ready {
 		file := filepath.Join(dir, have.File)
 		if _, err := os.Stat(file); err == nil {
-			lease := &Lease{Kind: Containers, ID: id, Session: have.Session, record: r, conn: conn}
+			lease := &Lease{Kind: Containers, ID: id, Session: have.Session, record: r, conn: conn, m: m}
 			if err := lease.Beat(ctx); err == nil {
 				m.keepLease(r, lease)
 				return file, have.Config, nil
@@ -323,7 +313,7 @@ func (m *Manager) CheckOut(ctx context.Context, server, id string, take bool, pr
 		return "", c, fmt.Errorf("this computer has %s free, and a working copy of this vault needs %s", human(free), human(c.Size))
 	}
 	session := NewSession()
-	lease, err := m.Acquire(ctx, r, conn, Containers, id, session, "", take)
+	lease, err := m.AcquireHere(ctx, r, conn, Containers, id, session, "", take)
 	if err != nil {
 		return "", c, err
 	}
@@ -447,7 +437,7 @@ func (m *Manager) CheckIn(ctx context.Context, server, id string, progress Progr
 		return "", err
 	}
 	dir := m.checkoutDir(r, id)
-	lease := &Lease{Kind: Containers, ID: id, Session: state.Session, record: r, conn: conn}
+	lease := &Lease{Kind: Containers, ID: id, Session: state.Session, record: r, conn: conn, m: m}
 	finish := func() error {
 		m.stopLease(r, id)
 		if err := lease.Release(ctx); err != nil {
@@ -530,30 +520,79 @@ func (m *Manager) RenameContainer(ctx context.Context, server, id, name string) 
 		return err
 	}
 	c.Name = name
-	session := "0"
-	if have, err := m.loadCheckout(r, id); err == nil {
-		session = have.Session
-	}
-	if err := m.WriteConfig(ctx, r, conn, Containers, id, session, c); err != nil {
-		if errors.Is(err, ErrLost) {
-			return errors.New("this vault is open on another computer; close it there first")
-		}
+	if err := m.writeContainer(ctx, r, conn, id, c); err != nil {
 		return err
 	}
 	m.changed()
 	return nil
 }
 
-func (m *Manager) DropContainer(ctx context.Context, server, id string) error {
+// writeContainer saves the settings of a vault that is free, or that is in use
+// by this computer.
+func (m *Manager) writeContainer(ctx context.Context, r Record, conn *Conn, id string, c ContainerConfig) error {
+	session := "0"
+	liveMu.Lock()
+	if open := liveOpen[liveKey(r.ID, id)]; open != nil {
+		session = open.disk.lease.Session
+	}
+	liveMu.Unlock()
+	if session == "0" {
+		if have, err := m.loadCheckout(r, id); err == nil {
+			session = have.Session
+		}
+	}
+	return m.WriteItem(ctx, r, conn, Containers, id, session, c)
+}
+
+// SaveMeta replaces what the vault itself needs to open (which keyfile, and
+// whether it has a password).
+func (m *Manager) SaveMeta(ctx context.Context, server, id string, meta json.RawMessage) error {
 	r, conn, err := m.Open(server)
 	if err != nil {
 		return err
 	}
-	out, err := conn.Helper(ctx, "drop", Containers, id, "0")
-	if exitCode(err) == 3 {
-		return r.busy(id, out)
+	var c ContainerConfig
+	if err := m.ReadConfig(ctx, r, conn, Containers, id, &c); err != nil {
+		return err
 	}
+	c.Meta = meta
+	return m.writeContainer(ctx, r, conn, id, c)
+}
+
+// WriteItem saves settings with the given session. A lease this computer left
+// behind does not stand in the way.
+func (m *Manager) WriteItem(ctx context.Context, r Record, conn *Conn, kind, id, session string, c any) error {
+	err := m.WriteConfig(ctx, r, conn, kind, id, session, c)
+	if !errors.Is(err, ErrLost) {
+		return err
+	}
+	l, err := m.AcquireHere(ctx, r, conn, kind, id, NewSession(), "", false)
 	if err != nil {
+		return err
+	}
+	err = m.WriteConfig(ctx, r, conn, kind, id, l.Session, c)
+	if rerr := l.Release(context.WithoutCancel(ctx)); err == nil {
+		err = rerr
+	}
+	return err
+}
+
+// DropContainer deletes a vault from the server; force also when another
+// computer has it open.
+func (m *Manager) DropContainer(ctx context.Context, server, id string, force bool) error {
+	r, conn, err := m.Open(server)
+	if err != nil {
+		return err
+	}
+	if have, err := m.loadCheckout(r, id); err == nil {
+		m.stopLease(r, id)
+		old := &Lease{Kind: Containers, ID: id, Session: have.Session, record: r, conn: conn, m: m}
+		if err := old.Release(ctx); err != nil {
+			return err
+		}
+		_ = os.RemoveAll(m.checkoutDir(r, id))
+	}
+	if err := m.DropItem(ctx, r, conn, Containers, id, force); err != nil {
 		return err
 	}
 	m.changed()
@@ -573,7 +612,7 @@ func (m *Manager) FreeContainer(ctx context.Context, server, id string) error {
 		return err
 	}
 	m.stopLease(r, id)
-	lease := &Lease{Kind: Containers, ID: id, Session: state.Session, record: r, conn: conn}
+	lease := &Lease{Kind: Containers, ID: id, Session: state.Session, record: r, conn: conn, m: m}
 	if err := lease.Release(ctx); err != nil && !errors.Is(err, ErrLost) {
 		return err
 	}

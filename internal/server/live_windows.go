@@ -23,3 +23,5 @@ func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(s
 	}
 	return iscsi.Attach(ctx, target)
 }
+
+func dropLiveDir(string) {}

@@ -117,7 +117,7 @@ func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(s
 			return "", nil, errors.New("FUSE is not installed (fusermount not found)")
 		}
 	}
-	dir, err := os.MkdirTemp("", "espcrypt-live-")
+	dir, err := liveTempDir()
 	if err != nil {
 		return "", nil, err
 	}
@@ -156,4 +156,13 @@ func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(s
 		return err
 	}
 	return filepath.Join(dir, liveFileName), detach, nil
+}
+
+// dropLiveDir takes away the mount of an espcrypt that is gone.
+func dropLiveDir(dir string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if exec.CommandContext(ctx, "fusermount3", "-u", "-z", dir).Run() != nil {
+		_ = exec.CommandContext(ctx, "fusermount", "-u", "-z", dir).Run()
+	}
 }

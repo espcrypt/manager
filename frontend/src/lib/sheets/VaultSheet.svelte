@@ -48,10 +48,10 @@
       encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat }
     creating = name
     const done = where
-      ? await withVaultPIN(() => Go.CreateServerContainer(where, request), `Vault “${request.name}” is on the server. Open it from the Servers page.`).catch(() => {})
+      ? await withVaultPIN(() => Go.CreateServerContainer(where, request), `Vault “${request.name}” is on the server. It is in your list, ready to open.`).catch(() => {})
       : await withVaultPIN(() => Go.CreateVault(request), `Vault “${request.name}” is ready and open`).catch(() => {})
     creating = ''
-    if (done && app.sheet?.type === 'vault') { app.sheet = null; go(where ? 'servers' : 'vaults') }
+    if (done && app.sheet?.type === 'vault') { app.sheet = null; go('vaults') }
     changed()
   }
 </script>

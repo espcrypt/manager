@@ -1,9 +1,9 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi, ask, promptText, withVaultPIN } from '../lib/store.svelte.js'
+  import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
-  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile, moveVaultToServer } from '../lib/vaults.js'
+  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile, moveVaultToServer, deleteVault, canChangePassword, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
   import { remote, loadServerVaults } from '../lib/serverVaults.svelte.js'
   import * as actions from '../lib/actions.js'
   import Icon from '../lib/ui/Icon.svelte'
@@ -32,10 +32,10 @@
   const titles = { home: 'Home', vaults: 'Vaults', codes: 'Passwords & 2FA', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certificates', passkeys: 'Passkeys' }
   const inTab = { home: ['vaults', 'accounts', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['accounts', 'codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
   let tab = $derived(app.tab in inTab ? app.tab : 'home')
-  let vsub = $state('vaults')
+  let vsub = $derived(app.vaultTab === 'keyfiles' ? 'keyfiles' : 'vaults')
   const wants = (id) => (tab === 'vaults' ? id === vsub : inTab[tab].includes(id))
   let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}`).join(','))
-  const vaults = resource('vaults', () => Go.ListVaults(), { watch: () => '', stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => wants('vaults') })
+  const vaults = resource('vaults', () => Go.ListVaults(), { watch: () => '', stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => tab === 'vaults' || tab === 'home' })
   const accounts = resource('accounts', () => Go.ListAccounts(), { stamp: contentStamp, ready: () => unlocked && wants('accounts') })
   const slots = resource('slots', () => Go.ListTOTPSlots(), { stamp: contentStamp, ready: () => unlocked && wants('codes') })
   const keys = resource('keys', () => Go.ListStaticKeys(), { stamp: contentStamp, ready: () => unlocked && wants('keys') })
@@ -61,25 +61,6 @@
     openVaultPath(path)
   })
 
-  let openingServer = $state('')
-  async function openServerVault(s, c, take = false) {
-    const here = c.owner?.here && !c.owner.mine
-    if (here) take = true
-    else if (c.owner && !c.owner.mine && !take) {
-      if (!(await ask({ title: `${c.name} is open on ${c.owner.pc}`, danger: true, confirmText: 'Take over', message: `Only one computer can use a vault at a time. Take it over only if ${c.owner.pc} crashed or is off.` }))) return
-      take = true
-    }
-    let password = ''
-    if (c.hasPassword) {
-      password = await promptText(`Open ${c.name}`, '', 'This vault also has a password.', { secret: true, confirmText: 'Open' })
-      if (password === null) return
-    }
-    openingServer = s.id + c.id
-    await withVaultPIN(() => Go.OpenServerContainer(s.id, c.id, take, password), `${c.name} is open`, `Unlock your espvault to open ${c.name}.`).catch(() => {})
-    openingServer = ''
-    vaults.reload()
-    loadServerVaults()
-  }
   // A server vault that is not open here is shown from the server's own list.
   let localRows = $derived((vaults.data ?? []).filter((v) => !v.server || v.mounted || app.busy[v.id]))
   let remoteRows = $derived.by(() => {
@@ -89,23 +70,29 @@
     if (!remote.listed) return [{ note: true, id: 'sl', icon: 'server', title: 'Servers', sub: 'Looking for vaults on your servers…', busy: true, press: null, menu }]
     if (remote.error && !remote.servers.length) return [{ note: true, id: 'se', icon: 'server', title: 'Servers', sub: `Could not read your servers: ${remote.error}`, tone: 'text-warn', press: null, button: retry, menu }]
     return remote.servers.flatMap((s) => {
-      if (s.items) return s.items.filter((c) => !localRows.some((l) => l.server === s.id && l.serverItem === c.id)).map((c) => serverVaultRow(s, c))
+      if (s.items) return [...s.items.filter((c) => !localRows.some((l) => l.server === s.id && l.serverItem === c.id)).map((c) => serverVaultRow(s, c)), ...(s.folders ?? []).map((f) => folderRow(s, f))]
       if (s.loading) return [{ note: true, id: 'sl' + s.id, icon: 'server', title: s.name, sub: 'Fetching vaults from the server…', busy: true, press: null, menu }]
       return [{ note: true, id: 'se' + s.id, icon: 'server', title: s.name, sub: `Could not get the vaults from this server: ${s.error}`, tone: 'text-warn', press: null, button: retry, menu }]
     })
   })
   function serverVaultRow(s, c) {
-    const key = s.id + c.id
-    const elsewhere = c.owner && !c.owner.mine && !c.owner.here
+    const busy = serverVaultBusy(s, c)
+    const elsewhere = openElsewhere(c)
     const run = () => openServerVault(s, c)
     return {
-      id: 'sv' + key, icon: 'disk', title: c.name, busy: openingServer === key,
-      sub: openingServer === key ? 'Opening live on the server…' : `On ${s.name} · ${fmtBytes(c.size)}${elsewhere ? ` · open on ${c.owner.pc}` : ''}${c.error ? ` · ${c.error}` : ''}`,
-      tone: elsewhere ? 'text-warn' : '',
+      id: 'sv' + s.id + c.id, icon: 'disk', title: c.name, busy,
+      sub: busy ? 'Working on the server…' : `On ${s.name} · ${fmtBytes(c.size)}${elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}${c.error ? ` · ${c.error}` : ''}`,
+      tone: elsewhere || c.error ? 'text-warn' : '',
       button: { label: elsewhere ? 'Take over' : 'Unlock', run, primary: !elsewhere, disabled: !app.status.connected || isUnlocking() },
-      press: app.status.connected ? run : null,
-      menu: [{ icon: 'server', label: 'Show on Servers page', run: () => go('servers') }],
+      press: app.status.connected && !busy ? run : null,
+      menu: [...serverVaultMenu(s, c), { icon: 'server', label: 'Show on Servers page', run: () => showServer(s) }],
     }
+  }
+  const showServer = (s, folder) => { go('servers'); app.serverRequest = { server: s.id, folder } }
+  function folderRow(s, f) {
+    const run = () => showServer(s, f)
+    return { id: 'sf' + s.id + f.id, icon: 'folder', title: f.name, sub: f.error || `Shared folder vault on ${s.name}`, tone: f.error ? 'text-warn' : '', press: run,
+      button: { label: 'Browse', run }, menu: [{ icon: 'server', label: 'Show on Servers page', run: () => showServer(s) }] }
   }
 
   onMount(() => {
@@ -126,23 +113,28 @@
   }
 
   function vaultRow(v) {
+    const at = v.server && remote.servers.find((s) => s.id === v.server)
+    const there = at?.items?.find((c) => c.id === v.serverItem)
     const id = 'v' + v.id
     const keyfile = (files.data ?? []).find((o) => o.fid === v.keyfileFid)
     const opened = app.status.usage && keyfile?.usage?.lastUsed ? ` · opened ${fmtAgo(keyfile.usage.lastUsed)}` : ''
     return {
       id, icon: v.mounted ? 'unlock' : 'disk', title: v.name, busy: app.busy[v.id],
-      sub: v.server && !app.busy[v.id] ? (v.mounted ? 'Live on the server · every change is saved there right away' : 'On a server') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
+      sub: v.server && !app.busy[v.id] ? (v.mounted ? `Live on ${at?.name ?? 'the server'} · every change is saved there right away` : 'On a server') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
       tone: !v.exists ? 'text-warn' : v.mounted ? 'text-ok' : '',
       button: v.mounted ? { label: 'Lock', run: () => lockVault(v) } : { label: 'Unlock', run: () => unlockVault(v), primary: true, disabled: !v.exists || !app.status.connected || isUnlocking() },
       press: v.mounted ? () => Go.OpenPath(v.mountPoint) : v.exists && app.status.connected ? () => unlockVault(v) : null,
-      menu: [
-        ...(v.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => Go.OpenPath(v.mountPoint) }, { icon: 'key', label: v.hasPassword ? 'Change password' : 'Add password', run: () => changeVaultPassword(v) }] : []),
-        ...(v.server ? [{ icon: 'server', label: 'Show on Servers page', run: () => go('servers') }] : [
-          { icon: 'file', label: 'Show file', run: () => Go.RevealVault(v.id) },
-          { icon: 'edit', label: 'Rename', run: () => renameVault(v) },
-          ...(!v.mounted && v.exists ? [{ icon: 'upload', label: 'Move to server', run: () => moveVaultToServer(v) }] : []),
-          { icon: 'x', label: 'Remove from list', run: () => forgetVault(v) },
-        ]),
+      menu: v.server ? [
+        ...(there ? serverVaultMenu(at, { ...there, mounted: v.mounted, mountPoint: v.mountPoint, vaultId: v.id }) : v.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => Go.OpenPath(v.mountPoint) }] : []),
+        { icon: 'server', label: 'Show on Servers page', run: () => showServer({ id: v.server }) },
+      ] : [
+        ...(v.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => Go.OpenPath(v.mountPoint) }] : []),
+        ...(v.exists ? [{ icon: 'file', label: 'Show file', run: () => run(() => Go.RevealVault(v.id)) }] : []),
+        { icon: 'edit', label: 'Rename', run: () => renameVault(v) },
+        ...(v.exists && canChangePassword ? [{ icon: 'key', label: v.hasPassword ? 'Change password' : 'Add password', run: () => changeVaultPassword(v) }] : []),
+        ...(v.exists && unlocked ? [{ icon: 'upload', label: 'Put on a server', run: () => moveVaultToServer(v) }] : []),
+        ...(!v.mounted ? [{ icon: 'x', label: 'Remove from list', run: () => forgetVault(v) }] : []),
+        ...(v.exists ? [{ icon: 'trash', label: 'Delete', danger: true, run: () => deleteVault(v) }] : []),
       ],
     }
   }
@@ -338,6 +330,7 @@
   function fileRow(o) {
     const vmOwner = (vmKeys.data ?? []).find((k) => k.fid === o.fid)
     const usedBy = (vaults.data ?? []).filter((v) => v.keyfileFid === o.fid).map((v) => v.name)
+    for (const s of remote.servers) for (const c of s.items ?? []) if (c.keyfileFid === o.fid && !usedBy.includes(c.name)) usedBy.push(c.name)
     if (vmOwner) usedBy.push(`virtual machine ${vmOwner.machine}`)
     return {
       button: vmOwner ? { label: 'Go to VMs', run: () => go('machines') } : undefined,
@@ -427,7 +420,7 @@
   {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => (app.sheet = { type: 'add' })}><Icon name="plus" /> Add</button>
   {:else if tab === 'vaults'}
     <div class="seg" role="group" aria-label="Show">
-      {#each [['vaults', 'Vaults'], ['keyfiles', 'Keyfiles']] as [id, label]}<button type="button" aria-pressed={vsub === id} onclick={() => { vsub = id; query = ''; index = -1 }}>{label}</button>{/each}
+      {#each [['vaults', 'Vaults'], ['keyfiles', 'Keyfiles']] as [id, label]}<button type="button" aria-pressed={vsub === id} onclick={() => { app.vaultTab = id; query = ''; index = -1 }}>{label}</button>{/each}
     </div>
     {#if vsub === 'keyfiles'}
       <button type="button" class="btn" onclick={actions.newKeyfileFromFile}><Icon name="upload" /> Import file</button>

@@ -32,7 +32,7 @@ func TestContainer(t *testing.T) {
 	if _, _, err := two.CheckOut(ctx, r.ID, id, false, nil); !errors.As(err, &busy) || busy.Owner.PC != "pc-one" {
 		t.Fatalf("a second computer opened it too: %v", err)
 	}
-	if err := two.DropContainer(ctx, r.ID, id); !errors.As(err, &busy) {
+	if err := two.DropContainer(ctx, r.ID, id, false); !errors.As(err, &busy) {
 		t.Fatalf("it was deleted while in use: %v", err)
 	}
 	if err := two.RenameContainer(ctx, r.ID, id, "x"); err == nil {
@@ -90,7 +90,7 @@ func TestContainer(t *testing.T) {
 		if _, err := two.CheckIn(ctx, r.ID, v.ID, nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := two.DropContainer(ctx, r.ID, v.ID); err != nil {
+		if err := two.DropContainer(ctx, r.ID, v.ID, false); err != nil {
 			t.Fatal(err)
 		}
 	}

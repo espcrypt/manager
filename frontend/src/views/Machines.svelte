@@ -83,7 +83,7 @@
   }
   function defaultFolder() { form.folder = ''; freeHere = null }
   $effect(() => { if (form.diskGb > maxDisk) form.diskGb = maxDisk })
-  let maxMem = $derived(Math.max(4, Math.min(64, 64)))
+  let maxMem = $derived(ov?.memoryMb > 0 ? Math.max(2, Math.floor(ov.memoryMb / 1024)) : 64)
   let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
   let ready = $derived(phase === 'unlocked')
   const gb = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
@@ -139,28 +139,33 @@
   }
   async function moveToServer(m) {
     if (!servers.length) { toast('Add a server first'); go('servers'); return }
-    const to = await choose(`Move ${m.name} to a server`, servers.map((x) => [x.id, x.name]), `Its disk (${m.diskGb} GB at most) is copied to the server, encrypted. It then runs on any computer with this espvault, on one at a time. Large disks take a while.`, 'Move')
+    const to = servers.length === 1 ? servers[0].id : await choose(`Which server for ${m.name}?`, servers.map((x) => [x.id, x.name]), '', 'Next')
     if (!to) return
-    const keep = await ask({ title: 'Keep it on this computer too?', confirmText: 'Keep it', message: 'Choose Cancel to delete it here once it is safe on the server.' })
+    const how = await choose(`Put ${m.name} on ${servers.find((x) => x.id === to).name}`, [['move', 'Move it: only on the server afterwards'], ['copy', 'Copy it: also stays on this computer']],
+      `Its disk (${m.diskGb} GB at most) is copied to the server, encrypted. It then runs on any computer with this espvault, on one at a time. Large disks take a while.`, 'Start')
+    if (!how) return
+    const keep = how === 'copy'
     busy = m.id
     await run(() => Go.MoveMachineToServer(m.id, to, keep), `${m.name} is on the server now`)
     busy = ''
     reload()
   }
   async function moveHome(m) {
+    const how = await choose(`Bring ${m.name} to this computer`, [['move', 'Move it: only on this computer afterwards'], ['copy', `Copy it: also stays on ${m.serverName}`]], 'Its whole disk is downloaded and checked.', 'Choose folder…')
+    if (!how) return
     const folder = await run(() => Go.ChooseDriveFolder())
     if (folder === undefined) return
-    const keep = await ask({ title: `Also keep ${m.name} on ${m.serverName}?`, confirmText: 'Keep a copy there', message: 'Choose Cancel to delete it from the server once it is on this computer.' })
+    const keep = how === 'copy'
     busy = m.id
     await run(() => Go.MoveMachineToComputer(m.server, m.id, typeof folder === 'string' ? folder : '', 'any', keep), `${m.name} is on this computer now`)
     busy = ''
     reload()
   }
   let removing = $state(null)
-  async function remove(m, removeDrive) {
+  async function remove(m, removeDrive, force = false) {
     if (m.server) {
       busy = m.id
-      const ok = await run(() => Go.DeleteServerMachine(m.server, m.id), `${m.name} is deleted`)
+      const ok = await run(() => Go.DeleteServerMachine(m.server, m.id, force), `${m.name} is deleted`)
       busy = ''
       if (ok) removing = null
       return reload()
@@ -178,7 +183,7 @@
     const vm = $state.snapshot(editing)
     vm.forwards = (vm._forwards ?? '').split(/\n/).map((x) => x.trim()).filter(Boolean)
     delete vm._forwards
-    vm.threads = Number(vm.threads) || 1
+    vm.threads = Number(vm.threads) || 0
     if (await run(() => (vm.server ? Go.UpdateServerMachine(vm.server, vm) : Go.UpdateMachine(vm)), 'Saved')) { editing = null; reload() }
   }
   async function installQemu() {
@@ -201,11 +206,11 @@
       <h2 class="font-semibold">One thing first: QEMU</h2>
       <p class="text-mute text-sm">QEMU is the free, open source program that runs the machines. It works on Mac, Windows and Linux.</p>
       {#if ov.hostOs !== 'linux'}<button type="button" class="btn btn-primary" disabled={!!busy} onclick={installQemu}>{#if busy === 'qemu'}<Spinner class="h-3.5 w-3.5" />{/if}Install QEMU</button>{/if}
-      <button type="button" class="btn btn-cmd" onclick={() => navigator.clipboard.writeText(ov.qemu.install)} title="Click to copy">{ov.qemu.install}</button>
+      <button type="button" class="btn btn-cmd" onclick={() => run(() => Go.CopyText(ov.qemu.install), 'Copied')} title="Click to copy">{ov.qemu.install}</button>
     </section>
   {:else}
     {#if !ready}
-      <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">Unlock your espvault: it holds the keyfiles of your machines' drives.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={askUnlock}>Unlock</button>{/if}</div>
+      <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">Unlock your espvault: it holds the keyfiles of your machines' drives.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={() => askUnlock()}>Unlock</button>{/if}</div>
     {/if}
 
     {#if creating}
@@ -327,21 +332,21 @@
       <section class="space-y-2 rounded-lg bg-surface p-3">
         <div class="flex items-center gap-3">
           <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {m.running ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" />{/if}</span>
-          <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · running on ${m.owner.pc}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
+          <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
           {#if m.setup}
             <Spinner class="h-4 w-4" />
           {:else if m.running}
             <button type="button" class="btn" title="Shut down the machine first to edit it" onclick={() => stop(m, false)}><Icon name="power" /> Shut down</button>
             <button type="button" class="btn btn-danger" title="Cut the power, like pulling the plug" onclick={() => stop(m, true)}>Force stop</button>
           {:else}
-            {#if elsewhere}<button type="button" class="btn btn-primary" disabled title="Running on {m.owner.pc}"><Icon name="play" /> Running on {m.owner.pc}</button><button type="button" class="btn" disabled={!!busy || !ready} onclick={() => start(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Take over</button>
+            {#if elsewhere}<button type="button" class="btn" disabled={!!busy || !ready} onclick={() => start(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Take over</button>
             {:else if m.error}<span class="hint">{m.error}</span>
             {:else if m.exists}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
             {:else}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={openFile}><Icon name="search" /> Find file</button>{/if}
             <button type="button" class="btn" onclick={() => { editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])], usb: [...(m.usb ?? [])], _forwards: (m.forwards ?? []).join('\n') }; if (editing) loadUSB() }}><Icon name="edit" /> Edit</button>
             <Menu items={[
-              ...(m.server ? [{ icon: 'download', label: 'Move to this computer', run: () => moveHome(m) }] : m.exists ? [{ icon: 'upload', label: 'Move to a server', run: () => moveToServer(m) }, { icon: 'file', label: 'Show file', run: () => run(() => Go.RevealVault(m.vaultId)) }] : []),
-              ...(!busy && !elsewhere ? [{ icon: 'trash', label: 'Delete…', danger: true, run: () => (removing = removing === m.id ? null : m.id) }] : []),
+              ...(m.server ? [{ icon: 'download', label: 'Bring to this computer', run: () => moveHome(m) }] : m.exists ? [{ icon: 'upload', label: 'Put on a server', run: () => moveToServer(m) }, { icon: 'file', label: 'Show file', run: () => run(() => Go.RevealVault(m.vaultId)) }] : []),
+              ...(!busy ? [{ icon: 'trash', label: 'Delete…', danger: true, run: () => (removing = removing === m.id ? null : m.id) }] : []),
             ]} />
           {/if}
         </div>
@@ -360,8 +365,8 @@
         {#if removing === m.id && m.server}
           <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
             <p><b>Delete {m.name}?</b></p>
-            <p class="text-mute">Its disk is deleted from {m.serverName} for every computer. Everything inside is gone for good.</p>
-            <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Delete</button></div>
+            <p class="text-mute">{elsewhere ? `It is in use on ${m.owner.pc || 'another computer'} now, which stops it at once. ` : ''}Its disk is deleted from {m.serverName} for every computer. Everything inside is gone for good.</p>
+            <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true, elsewhere)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Delete anyway' : 'Delete'}</button></div>
           </div>
         {:else if removing === m.id}
           <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">

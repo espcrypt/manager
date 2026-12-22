@@ -1711,6 +1711,7 @@ export namespace main {
 	    hostOs: string;
 	    cpus: number;
 	    freeGb: number;
+	    memoryMb: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new VMOverview(source);
@@ -1725,6 +1726,7 @@ export namespace main {
 	        this.hostOs = source["hostOs"];
 	        this.cpus = source["cpus"];
 	        this.freeGb = source["freeGb"];
+	        this.memoryMb = source["memoryMb"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2184,6 +2186,7 @@ export namespace server {
 	    path: string;
 	    error: string;
 	    hasPassword: boolean;
+	    keyfileFid: string;
 	    mounted: boolean;
 	    mountPoint: string;
 	    vaultId: string;
@@ -2206,6 +2209,7 @@ export namespace server {
 	        this.path = source["path"];
 	        this.error = source["error"];
 	        this.hasPassword = source["hasPassword"];
+	        this.keyfileFid = source["keyfileFid"];
 	        this.mounted = source["mounted"];
 	        this.mountPoint = source["mountPoint"];
 	        this.vaultId = source["vaultId"];

@@ -113,3 +113,6 @@ func applyExpert(cur *VM, vm VM) error {
 	cur.USB, cur.Forwards, cur.CPUModel, cur.MAC, cur.Threads, cur.Extra = usb, fwd, model, mac, vm.Threads, extra
 	return nil
 }
+
+// HostMemoryMB is the memory of this computer, 0 when unknown.
+func HostMemoryMB() int { return hostMemoryMB() }

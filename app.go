@@ -233,10 +233,11 @@ func (a *App) shutdown(context.Context) {
 	a.stopBridge()
 	a.stopTray()
 	a.CloseServerSetup()
+	// Vaults of a server first, by force if needed: their disk is espcrypt itself.
+	a.closeServers("", false)
 	if _, err := a.vm.LockAll(a.ctxOrBg()); err != nil {
 		a.logf("error", "Could not lock open vaults during shutdown: %v", err)
 	}
-	a.closeServers("", false)
 	a.StopAgent()
 	a.mu.Lock()
 	devices := make([]*espcrypt.Device, 0, len(a.vaultdevs))

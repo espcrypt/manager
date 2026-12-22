@@ -15,6 +15,17 @@ func hideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 }
 
+// HasDrive tells whether this drive letter is a VeraCrypt volume.
+func HasDrive(letter string) bool {
+	name, err := windows.UTF16PtrFromString(strings.TrimSuffix(letter, ":") + ":")
+	if err != nil {
+		return false
+	}
+	buf := make([]uint16, 1024)
+	n, err := windows.QueryDosDevice(name, &buf[0], uint32(len(buf)))
+	return err == nil && n > 0 && strings.Contains(strings.ToLower(windows.UTF16ToString(buf)), "veracrypt")
+}
+
 func listWindows() []MountedVolume {
 	vols := []MountedVolume{}
 	for c := 'A'; c <= 'Z'; c++ {

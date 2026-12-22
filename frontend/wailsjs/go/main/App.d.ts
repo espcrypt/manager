@@ -36,6 +36,8 @@ export function ChangePIN(arg1:string,arg2:string):Promise<void>;
 
 export function ChangePasskeyPIN(arg1:string,arg2:string,arg3:string):Promise<void>;
 
+export function ChangeServerContainerPassword(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
 export function ChangeVaultPassword(arg1:string,arg2:string,arg3:string):Promise<void>;
 
 export function CheckForUpdate():Promise<main.UpdateInfo>;
@@ -116,15 +118,17 @@ export function DeleteRSAKey(arg1:number):Promise<void>;
 
 export function DeleteSSHKey(arg1:string,arg2:number):Promise<void>;
 
-export function DeleteServerContainer(arg1:string,arg2:string):Promise<string>;
+export function DeleteServerContainer(arg1:string,arg2:string,arg3:boolean):Promise<string>;
 
-export function DeleteServerMachine(arg1:string,arg2:string):Promise<void>;
+export function DeleteServerMachine(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 
 export function DeleteServerVault(arg1:string,arg2:string):Promise<void>;
 
 export function DeleteStaticKey(arg1:number):Promise<void>;
 
 export function DeleteTOTPSlot(arg1:number):Promise<void>;
+
+export function DeleteVault(arg1:string,arg2:boolean):Promise<string>;
 
 export function DescribeRSAKeyText(arg1:string):Promise<main.RSAKeyFile>;
 

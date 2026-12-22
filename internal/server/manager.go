@@ -282,7 +282,8 @@ func (m *Manager) Contents(ctx context.Context, id string) (Contents, error) {
 		}
 		*n = len(items)
 		for _, it := range items {
-			c.Busy = c.Busy || it.Owner != nil
+			m.Settle(it.Owner)
+			c.Busy = c.Busy || it.Owner != nil && !it.Owner.Here
 		}
 	}
 	files, err := conn.SFTP(ctx)
