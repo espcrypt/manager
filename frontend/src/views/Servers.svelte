@@ -117,7 +117,6 @@
     if (k && k !== true) shownKey = { id: v.id, ...k }
   }
 
-  const used = (s) => (s.total ? `${fmtBytes(s.total - s.free)} of ${fmtBytes(s.total)} used` : '')
 </script>
 
 <PageHead title="Servers" sub="Vaults and machine disks on your own Linux server">
@@ -155,7 +154,7 @@
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {s.connected ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}"><Icon name="server" class="h-5 w-5" /></span>
           <div class="min-w-0 flex-1">
             <p class="truncate text-[15px] font-semibold text-ink">{s.name}</p>
-            <p class="hint truncate">{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? 'connected' : s.error ? s.error : 'not connected'}{s.connected && used(s) ? ' · ' + used(s) : ''}</p>
+            <p class="hint truncate" title={`Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`}>{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? 'connected' : s.error ? s.error : 'not connected'}</p>
           </div>
           <span class="flex shrink-0 items-center gap-2">
           {#if !s.connected}<button type="button" class="btn" disabled={!!checking[s.id] || phase !== 'unlocked'} onclick={() => check(s.id)}>{#if checking[s.id]}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if} Connect</button>{/if}
@@ -170,7 +169,16 @@
           </span>
         </div>
         {#if busy === s.id}<p class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> {app.progress?.text || 'Working…'}</p>{/if}
-        <p class="hint truncate" title={s.fingerprint}>Folder {s.folder} · signs in with a key on {s.board || 'your espvault'} · host key {s.fingerprint}</p>
+        {#if s.total > 0}
+          {@const part = Math.min(100, Math.max(0, ((s.total - s.free) / s.total) * 100))}
+          <div>
+            <div class="flex items-baseline gap-2 pb-1.5 text-[12.5px] tabular-nums">
+              <span class="min-w-0 flex-1 truncate text-mute"><b class="font-semibold text-ink">{fmtBytes(s.total - s.free)}</b> of {fmtBytes(s.total)} used</span>
+              <span class="font-semibold text-accent">{part > 0 && part < 1 ? '<1' : Math.round(part)}%</span>
+            </div>
+            <div class="meter !h-2.5" role="meter" aria-label="Storage used on {s.name}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(part)}><div style="width:{part}%"></div></div>
+          </div>
+        {/if}
 
         {#if removing?.server.id === s.id}
           <div class="space-y-2 well p-3 text-sm">
