@@ -21,6 +21,9 @@
   --color-ok: #b4a0ff;
   --color-warn: #ecaf45;
   --color-bad: #ee6262;
+  --color-slow: #f0a94a;
+  --color-mid: #5cb8ff;
+  --color-fast: #4fd694;
 
   --radius-xs: 6px;
   --radius-sm: 8px;
@@ -102,6 +105,8 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
 
   .meter { @apply h-1.5 overflow-hidden rounded-full bg-[#ffffff14]; }
   .meter > div { @apply h-full rounded-full bg-accent transition-all duration-300; }
+  .live-chip { @apply inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap; }
+  .live-chip > svg, .live-tone { color: var(--tone); transition: color 0.3s; }
   .skeleton { @apply animate-pulse rounded-xs bg-raised; }
 }
 
@@ -123,10 +128,14 @@ kbd { @apply rounded-xs bg-raised px-1.5 py-0.5 font-sans text-[11px] text-mute;
 
 button, input, select, textarea, label, .seg { --wails-draggable: no-drag; }
 
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0.01ms !important; } .rise, .fade { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0.01ms !important; } [class*='live-'], .rise, .fade { animation: none !important; } }
 .fade { animation: fade 0.12s ease-out; }
 @keyframes fade { from { opacity: 0; } }
 .indeterminate { animation: slide 1.3s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.live-down { animation: live-down 1s ease-in-out infinite; }
+@keyframes live-down { 0%, 100% { transform: translateY(-1px); } 50% { transform: translateY(1.5px); } }
+.live-up { animation: live-up 1s ease-in-out infinite; }
+@keyframes live-up { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-1.5px); } }
 .rise { animation: rise 0.14s ease-out; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

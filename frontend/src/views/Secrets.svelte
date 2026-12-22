@@ -14,6 +14,7 @@
   import Busy from '../lib/ui/Busy.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
   import UnlockFields from '../lib/shell/UnlockFields.svelte'
+  import Live from '../lib/ui/Live.svelte'
   import Empty from '../lib/ui/Empty.svelte'
   import Home from './Home.svelte'
   import Offline from '../lib/ui/Offline.svelte'
@@ -121,8 +122,9 @@
     const keyfile = (files.data ?? []).find((o) => o.fid === v.keyfileFid)
     const opened = app.status.usage && keyfile?.usage?.lastUsed ? ` · opened ${fmtAgo(keyfile.usage.lastUsed)}` : ''
     return {
+      live: v.server && v.mounted && !app.busy[v.id] ? { server: v.server, id: v.serverItem } : null,
       id, icon: v.mounted ? 'unlock' : 'disk', title: v.name, busy: app.busy[v.id],
-      sub: v.server && !app.busy[v.id] ? (v.mounted ? `Live on ${at?.name ?? 'the server'} · every change is saved there right away` : 'On a server') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
+      sub: v.server && !app.busy[v.id] ? (v.mounted ? `Live on ${at?.name ?? 'the server'}` : 'On a server') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
       tone: !v.exists ? 'text-warn' : v.mounted ? 'text-ok' : '',
       button: v.mounted ? { label: 'Lock', run: () => lockVault(v) } : { label: 'Unlock', run: () => unlockVault(v), primary: true, disabled: !v.exists || !app.status.connected || isUnlocking() },
       press: v.mounted ? () => Go.OpenPath(v.mountPoint) : v.exists && app.status.connected ? () => unlockVault(v) : null,
@@ -408,7 +410,8 @@
 
 {#snippet line(row)}
           {@const on = flat[index]?.id === row.id}
-          <div class="flex items-center gap-1 pr-1.5 {on ? 'item-on' : row.press ? 'item-press' : ''}" data-selected={on ? '' : undefined}>
+          <div class={on ? 'item-on' : row.press ? 'item-press' : ''} data-selected={on ? '' : undefined}>
+          <div class="flex items-center gap-1 pr-1.5">
             <button type="button" class="item min-w-0 flex-1 pr-1 {row.compact ? '!min-h-[46px]' : ''} {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
               <span class="mark {row.brand || row.note || ['disk', 'server', 'folder'].includes(row.icon) ? 'mark-dim' : ''}">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
               <span class="min-w-0 {row.value !== undefined ? 'min-w-40 max-w-[55%] shrink-0' : 'flex-1'}">
@@ -423,6 +426,8 @@
             </button>
             {#if row.button}<button type="button" class="btn {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
             <Menu items={row.menu} />
+          </div>
+          {#if row.live}<Live kind="vault" {...row.live} class="-mt-1 pr-3.5 pb-2.5 pl-[58px] box-content" />{/if}
           </div>
           {#if row.busy}<div class="meter !h-0.5"><div class="indeterminate w-1/3"></div></div>{/if}
 {/snippet}

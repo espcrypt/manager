@@ -4,6 +4,7 @@
   import { lockAllVaults } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
+  import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import UnlockFields from '../lib/shell/UnlockFields.svelte'
 
@@ -109,12 +110,15 @@
       </div>
       <div class="!mx-0 group">
         {#each vaults as row (row.id)}
-          <div class="flex items-center gap-2 pr-3 item-press">
+          <div class="item-press">
+          <div class="flex items-center gap-2 pr-3">
             <button type="button" class="item min-w-0 flex-1" onclick={() => row.press?.()}>
               <span class="mark {row.icon === 'unlock' ? '' : 'mark-dim'}">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name={row.icon} class="h-4 w-4" />{/if}</span>
               <span class="min-w-0 flex-1"><span class="title block">{row.title}</span><span class="sub block {row.tone}">{row.sub}</span></span>
             </button>
             {#if row.button}<button type="button" class="btn {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
+          </div>
+          {#if row.live}<Live kind="vault" {...row.live} class="-mt-1 pr-3.5 pb-2.5 pl-[58px] box-content" />{/if}
           </div>
           {#if row.busy}<div class="meter !h-0.5"><div class="indeterminate w-1/3"></div></div>{/if}
         {/each}

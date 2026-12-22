@@ -6,6 +6,7 @@
   import { lockVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
   import { remote, loadServer, loadServerVaults } from '../lib/serverVaults.svelte.js'
   import Icon from '../lib/ui/Icon.svelte'
+  import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
   import Menu from '../lib/ui/Menu.svelte'
@@ -199,6 +200,7 @@
             {#each v.items ?? [] as c (c.id)}
               {@const elsewhere = openElsewhere(c)}
               {@const working = serverVaultBusy(s, c)}
+              <div>
               <div class="flex items-center gap-3 py-2.5">
                 <span class="mark {c.mounted ? '' : 'mark-dim'}"><Icon name={c.mounted ? 'unlock' : 'disk'} class="h-4 w-4" /></span>
                 <span class="min-w-0 flex-1 text-sm"><span class="title block">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
@@ -208,6 +210,8 @@
                   <button type="button" class="btn min-w-20 {elsewhere ? '' : 'btn-primary'}" disabled={working || phase !== 'unlocked'} title={elsewhere ? `Open on ${c.owner.pc || 'another computer'}` : ''} onclick={() => openServerVault(s, c)}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Unlock'}</button>
                 {/if}
                 {#if !working && phase === 'unlocked'}<Menu items={serverVaultMenu(s, c)} />{:else}<span class="w-8 shrink-0"></span>{/if}
+              </div>
+              {#if c.mounted && !working}<Live kind="vault" server={s.id} id={c.id} class="-mt-1.5 pb-2.5 pl-11 box-content" />{/if}
               </div>
             {/each}
             {#each v.folders ?? [] as f (f.id)}

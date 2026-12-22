@@ -2418,6 +2418,32 @@ export namespace server {
 	}
 	
 	
+	export class Traffic {
+	    kind: string;
+	    server: string;
+	    id: string;
+	    read: number;
+	    written: number;
+	    ms: number;
+	    up: boolean;
+	    at: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Traffic(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.server = source["server"];
+	        this.id = source["id"];
+	        this.read = source["read"];
+	        this.written = source["written"];
+	        this.ms = source["ms"];
+	        this.up = source["up"];
+	        this.at = source["at"];
+	    }
+	}
 	export class Transfer {
 	    id: string;
 	    kind: string;

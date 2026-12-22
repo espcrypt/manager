@@ -224,6 +224,7 @@ type Conn struct {
 	folder string
 	auth   func() ([]ssh.AuthMethod, error)
 	Lost   func()
+	ping   pinger
 
 	mu     sync.Mutex
 	client *ssh.Client

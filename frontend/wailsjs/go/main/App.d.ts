@@ -262,6 +262,8 @@ export function ListVaultDevices():Promise<Array<main.VaultDeviceInfo>>;
 
 export function ListVaults():Promise<Array<vault.View>>;
 
+export function LiveTraffic():Promise<Array<server.Traffic>>;
+
 export function LockAllVaults():Promise<void>;
 
 export function LockVault(arg1:string):Promise<void>;

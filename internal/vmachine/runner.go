@@ -66,6 +66,12 @@ type RunState struct {
 type RunStatus struct {
 	State string `json:"state"`
 	Text  string `json:"text"`
+	// What the disk moved over the network; At is 0 from an older version.
+	Read    int64   `json:"read"`
+	Written int64   `json:"written"`
+	Ms      float64 `json:"ms"`
+	Up      bool    `json:"up"`
+	At      int64   `json:"at"`
 }
 
 type runNote struct {
@@ -163,6 +169,19 @@ func (r *runner) status() RunStatus {
 	return RunStatus{State: r.state, Text: r.text}
 }
 
+// measured is the status with what the disk moved over the network.
+func (r *runner) measured() RunStatus {
+	st := r.status()
+	r.mu.Lock()
+	disk := r.disk
+	r.mu.Unlock()
+	if disk != nil {
+		st.Read, st.Written = disk.Moved()
+		st.Up, st.Ms, st.At = r.link.Up(), r.link.Ms(), time.Now().UnixMilli()
+	}
+	return st
+}
+
 func (r *runner) note(message string, bad bool) {
 	_ = writeJSON(noteFile(r.job.VM.ID), runNote{Name: r.job.VM.Name, Message: message, Bad: bad})
 }
@@ -193,9 +212,13 @@ func (r *runner) main(say func(answer)) int {
 		return fail(err)
 	}
 	defer r.link.Close()
-	if r.disk, err = server.NewBridge(r.link.DialDisk("disk")); err != nil {
+	disk, err := server.NewBridge(r.link.DialDisk("disk"))
+	if err != nil {
 		return fail(err)
 	}
+	r.mu.Lock()
+	r.disk = disk
+	r.mu.Unlock()
 	defer r.disk.Close()
 	if r.vars, err = server.NewBridge(r.link.DialDisk("vars")); err != nil {
 		return fail(err)
@@ -272,7 +295,7 @@ func (r *runner) listen() (net.Listener, error) {
 	}
 	mux.HandleFunc("/status", func(w http.ResponseWriter, q *http.Request) {
 		if allowed(w, q, http.MethodGet) {
-			_ = json.NewEncoder(w).Encode(r.status())
+			_ = json.NewEncoder(w).Encode(r.measured())
 		}
 	})
 	mux.HandleFunc("/stop", func(w http.ResponseWriter, q *http.Request) {

@@ -498,6 +498,10 @@ export function ListVaults() {
   return window['go']['main']['App']['ListVaults']();
 }
 
+export function LiveTraffic() {
+  return window['go']['main']['App']['LiveTraffic']();
+}
+
 export function LockAllVaults() {
   return window['go']['main']['App']['LockAllVaults']();
 }

@@ -8,6 +8,7 @@
   import Brand from '../lib/ui/Brand.svelte'
   import { BRANDS } from '../lib/brands.js'
   const osSlug = (m) => (m.os === 'windows' ? 'windows' : m.distro === 'mint' ? 'linuxmint' : m.distro === 'arch' ? 'archlinux' : m.distro === 'kali' ? 'kalilinux' : m.distro === 'alpine' ? 'alpinelinux' : BRANDS[m.distro] ? m.distro : m.os === 'linux' ? 'linux' : m.os === 'macos' ? 'apple' : '')
+  import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
   import Menu from '../lib/ui/Menu.svelte'
@@ -365,6 +366,7 @@
           <div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.file}>{fileName(m.file)}{m.exists ? ` · ${fmtBytes(m.size)}` : ' was moved or its disk is not connected'}</p></div>
         {/if}
         {#if m.server}
+          {#if m.running}<Live kind="machine" server={m.server} id={m.id} class="border-t border-line pt-2.5 box-content" />{/if}
         {:else if m.exists && m.storage === 'local' && !m.running}
           <div class="flex items-center gap-2 well px-3 py-2 text-sm"><span class="min-w-0 flex-1">This drive only opens on {ov.hostOs === 'darwin' ? 'a Mac' : ov.hostOs === 'windows' ? 'Windows' : 'Linux'}. Making it portable copies it to a new file, which needs about {Math.ceil(m.diskGb * 1.05 + 1)} GB.</span><button type="button" class="btn h-7" disabled={!!busy || !ready} onclick={() => makePortable(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Make portable</button></div>
         {:else if m.exists && !m.portable && !m.running}<p class="hint">Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux.</p>{/if}

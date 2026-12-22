@@ -22,6 +22,7 @@ type LiveDisk struct {
 	id     string
 	size   int64
 	Config ContainerConfig
+	moved  moved
 
 	mu     sync.Mutex
 	nbd    *nbdClient
@@ -104,7 +105,7 @@ func (d *LiveDisk) connect(ctx context.Context, again bool) error {
 	if err != nil {
 		return fmt.Errorf("%w (%v)", errNoForward, err)
 	}
-	c, err := openNBD(pipe, d.lease.Session)
+	c, err := openNBD(countedConn{pipe, &d.moved}, d.lease.Session)
 	if err != nil {
 		_ = pipe.Close()
 		return err

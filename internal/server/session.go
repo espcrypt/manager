@@ -57,6 +57,7 @@ type Link struct {
 	up      chan struct{}
 	served  bool
 	reason  string
+	ping    pinger
 }
 
 func NewLink(s Session) *Link { return &Link{Session: s, up: make(chan struct{})} }
@@ -276,6 +277,7 @@ type Bridge struct {
 	dial  func(context.Context) (net.Conn, error)
 	stop  context.CancelFunc
 	conns sync.WaitGroup
+	moved moved
 }
 
 func NewBridge(dial func(context.Context) (net.Conn, error)) (*Bridge, error) {
@@ -318,6 +320,7 @@ func (b *Bridge) accept(ctx context.Context) {
 				return
 			}
 			defer remote.Close()
+			remote = countedConn{remote, &b.moved}
 			stop := context.AfterFunc(ctx, func() { _ = c.Close(); _ = remote.Close() })
 			defer stop()
 			done := make(chan struct{}, 2)
