@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/go-git/go-billy/v5"
@@ -32,12 +33,18 @@ type nfsDisk struct {
 
 type diskInfo struct{ d *LiveDisk }
 
+// diskTime never changes: a new time on every request makes macOS throw away
+// what it has cached of the disk.
+var diskTime = time.Now()
+
 func (i diskInfo) Name() string       { return liveFileName }
 func (i diskInfo) Size() int64        { return i.d.Size() }
 func (i diskInfo) Mode() fs.FileMode  { return 0o600 }
-func (i diskInfo) ModTime() time.Time { return time.Now() }
+func (i diskInfo) ModTime() time.Time { return diskTime }
 func (i diskInfo) IsDir() bool        { return false }
-func (i diskInfo) Sys() any           { return nil }
+func (i diskInfo) Sys() any {
+	return &syscall.Stat_t{Nlink: 1, Ino: 2, Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid())}
+}
 
 func isDiskPath(p string) bool { return strings.Trim(p, "/") == liveFileName }
 
@@ -66,9 +73,10 @@ func (f *nfsDisk) Create(p string) (billy.File, error) {
 }
 
 type nfsFile struct {
-	disk *LiveDisk
-	mu   sync.Mutex
-	pos  int64
+	disk  *LiveDisk
+	mu    sync.Mutex
+	pos   int64
+	dirty bool
 }
 
 func (f *nfsFile) Name() string { return liveFileName }
@@ -103,6 +111,7 @@ func (f *nfsFile) Read(p []byte) (int, error) {
 func (f *nfsFile) Write(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.dirty = true
 	n, err := f.WriteAt(p, f.pos)
 	f.pos += int64(n)
 	return n, err
@@ -122,7 +131,12 @@ func (f *nfsFile) Seek(off int64, whence int) (int64, error) {
 	f.pos = off
 	return off, nil
 }
-func (f *nfsFile) Close() error              { return f.disk.Flush() }
+func (f *nfsFile) Close() error {
+	if !f.dirty {
+		return nil // the share opens and closes the file for every read
+	}
+	return f.disk.Flush()
+}
 func (f *nfsFile) Sync() error               { return f.disk.Flush() }
 func (f *nfsFile) Lock() error               { return nil }
 func (f *nfsFile) Unlock() error             { return nil }

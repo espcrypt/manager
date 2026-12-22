@@ -1,4 +1,4 @@
-//go:build !windows && !linux && !darwin
+//go:build !windows && !darwin && !(linux && (amd64 || arm64 || riscv64 || ppc64le || s390x || loong64))
 
 package server
 

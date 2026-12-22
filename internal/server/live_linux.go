@@ -1,4 +1,6 @@
-//go:build linux
+// go-fuse does not compile for 32-bit processors.
+
+//go:build linux && (amd64 || arm64 || riscv64 || ppc64le || s390x || loong64)
 
 package server
 
