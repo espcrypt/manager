@@ -1,4 +1,5 @@
 <script>
+  import Empty from '../lib/ui/Empty.svelte'
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, promptText, toast, fmtBytes, boardState, askUnlock, go, withVaultPIN } from '../lib/store.svelte.js'
@@ -122,7 +123,7 @@
   {#if !adding && !browsing}<button type="button" class="btn btn-primary" onclick={() => (phase === 'unlocked' ? (adding = true) : askUnlock('Unlock your espvault: servers are kept on it.'))}><Icon name="plus" /> Add server</button>{/if}
 </PageHead>
 
-<div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4">
+<div class="page min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-8">
   {#if phase !== 'unlocked'}
     <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">{phase === 'locked' ? 'Unlock' : 'Connect'} your espvault: it holds the keys and addresses of your servers.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={() => askUnlock()}>Unlock</button>{/if}</div>
   {/if}
@@ -132,16 +133,14 @@
   {:else if browsing}
     {#key browsing.place}<Browser place={browsing.place} title={browsing.title} back={() => { browsing = null; if (current) loadServer(current) }} />{/key}
   {:else if servers === null}
-    <p class="text-mute flex items-center gap-2 text-sm"><Spinner class="h-3.5 w-3.5" /> Looking…</p>
+    <p class="flex items-center gap-2 text-sm text-mute"><Spinner class="h-3.5 w-3.5" /> Looking…</p>
   {:else if !servers.length && phase !== 'unlocked'}
   {:else if !servers.length && failed}
     <div class="note note-warn !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1">Could not read your servers: {failed}</span><button type="button" class="btn h-7" onclick={load}>Retry</button></div>
   {:else if !servers.length}
-    <div class="rounded-lg bg-surface p-6 text-center">
-      <p class="font-medium">No servers yet</p>
-      <p class="text-mute mx-auto mt-1 max-w-md text-sm">Keep vaults and virtual machine disks on a Linux computer at home, and reach them from every computer with espcrypt and this espvault. The server only ever sees encrypted data.</p>
-      <button type="button" class="btn btn-primary mt-3" disabled={phase !== 'unlocked'} onclick={() => (adding = true)}><Icon name="plus" /> Add your first server</button>
-    </div>
+    <Empty icon="server" title="No servers yet" text="Keep vaults and virtual machine disks on a Linux computer at home, and reach them from every computer with espcrypt and this espvault. The server only ever sees encrypted data.">
+      <button type="button" class="btn btn-primary" disabled={phase !== 'unlocked'} onclick={() => (adding = true)}><Icon name="plus" /> Add your first server</button>
+    </Empty>
   {:else}
     {#if servers.length > 1}
       <div class="seg">{#each servers as s (s.id)}<button type="button" aria-pressed={current === s.id} onclick={() => (current = s.id)}><span class="mr-1 inline-block h-1.5 w-1.5 rounded-full {s.connected ? 'bg-ok' : s.error ? 'bg-warn' : 'bg-faint'}"></span>{s.name}</button>{/each}</div>
@@ -150,11 +149,11 @@
     {#if server}
       {@const s = server}
       {@const v = remote.servers.find((x) => x.id === s.id)}
-      <section class="space-y-2 rounded-lg bg-surface p-3">
+      <section class="space-y-3 card p-4">
         <div class="flex items-center gap-3">
-          <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {s.connected ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}"><Icon name="server" /></span>
+          <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {s.connected ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}"><Icon name="server" class="h-5 w-5" /></span>
           <div class="min-w-0 flex-1">
-            <p class="truncate font-medium">{s.name}</p>
+            <p class="truncate text-[15px] font-semibold text-ink">{s.name}</p>
             <p class="hint truncate">{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? 'connected' : s.error ? s.error : 'not connected'}{s.connected && used(s) ? ' · ' + used(s) : ''}</p>
           </div>
           {#if !s.connected}<button type="button" class="btn" disabled={!!checking[s.id] || phase !== 'unlocked'} onclick={() => check(s.id)}>{#if checking[s.id]}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if} Connect</button>{/if}
@@ -171,7 +170,7 @@
         <p class="hint truncate" title={s.fingerprint}>Folder {s.folder} · signs in with a key on {s.board || 'your espvault'} · host key {s.fingerprint}</p>
 
         {#if removing?.server.id === s.id}
-          <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
+          <div class="space-y-2 well p-3 text-sm">
             <p><b>Remove {s.name} from espcrypt?</b></p>
             {#if !removing.contents}<p class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Looking at what is on it…</p>
             {:else if removing.contents.reachable}<p class="text-mute">On the server: {removing.contents.vaults + removing.contents.containers} vault{removing.contents.vaults + removing.contents.containers === 1 ? '' : 's'}, {removing.contents.machines} machine{removing.contents.machines === 1 ? '' : 's'}.{removing.contents.busy ? ' Something is in use on another computer right now.' : ''}</p>
@@ -180,15 +179,15 @@
             <label class="check"><input type="checkbox" bind:checked={removing.boardKey} /> Delete the SSH key from my espvault</label>
             <label class="check"><input type="checkbox" bind:checked={removing.data} disabled={!removing.contents?.reachable} /> Also delete all espcrypt data on the server</label>
             {#if !removing.data}<p class="hint">The encrypted data stays on the server. Without this espvault nobody can read it.</p>{/if}
-            <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn btn-danger" disabled={busy === s.id || !removing.contents} onclick={remove}>{#if busy === s.id}<Spinner class="h-3.5 w-3.5" />{/if}Remove</button></div>
+            <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn btn-danger" disabled={busy === s.id || !removing.contents} onclick={remove}>{#if busy === s.id}<Spinner class="h-3.5 w-3.5" />{/if}Remove</button></div>
           </div>
         {/if}
       </section>
 
       {#if s.connected}
-        <section class="space-y-2 rounded-lg bg-surface p-3">
+        <section class="space-y-3 card p-4">
           <div class="flex items-center gap-2">
-            <h3 class="min-w-0 flex-1 font-medium">Vaults</h3>
+            <h3 class="label min-w-0 flex-1">Vaults</h3>
             <button type="button" class="btn" disabled={phase !== 'unlocked'} onclick={() => (app.sheet = { type: 'vault', server: s.id })}><Icon name="plus" /> New</button>
           </div>
           <p class="hint">Vaults stay on the server and open live here: only what you use is read, and every change is saved there right away. Everything is encrypted on this computer first.</p>
@@ -196,25 +195,26 @@
           {:else if v.error && !v.items}<div class="note note-warn !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1">{v.error}</span><button type="button" class="btn h-7" onclick={loadServerVaults}>Retry</button></div>
           {:else if !v.folders?.length && !v.items?.length}<p class="hint">None yet.</p>
           {:else}
+            <div class="divide-y divide-line border-t border-line">
             {#each v.items ?? [] as c (c.id)}
               {@const elsewhere = openElsewhere(c)}
               {@const working = serverVaultBusy(s, c)}
-              <div class="flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-raised">
-                <Icon name={c.mounted ? 'unlock' : 'disk'} class="h-3.5 w-3.5 shrink-0 {c.mounted ? 'text-ok' : 'text-mute'}" />
-                <span class="min-w-0 flex-1 text-sm"><span class="block truncate">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
+              <div class="flex items-center gap-3 py-2.5">
+                <span class="mark {c.mounted ? '' : 'mark-dim'}"><Icon name={c.mounted ? 'unlock' : 'disk'} class="h-4 w-4" /></span>
+                <span class="min-w-0 flex-1 text-sm"><span class="title block">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
                 {#if c.mounted}
-                  <button type="button" class="btn w-20" disabled={working} onclick={() => lockVault({ id: c.vaultId, name: c.name, mounted: true })}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>
+                  <button type="button" class="btn min-w-20" disabled={working} onclick={() => lockVault({ id: c.vaultId, name: c.name, mounted: true })}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>
                 {:else}
-                  <button type="button" class="btn w-20 {elsewhere ? '' : 'btn-primary'}" disabled={working || phase !== 'unlocked'} title={elsewhere ? `Open on ${c.owner.pc || 'another computer'}` : ''} onclick={() => openServerVault(s, c)}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Unlock'}</button>
+                  <button type="button" class="btn min-w-20 {elsewhere ? '' : 'btn-primary'}" disabled={working || phase !== 'unlocked'} title={elsewhere ? `Open on ${c.owner.pc || 'another computer'}` : ''} onclick={() => openServerVault(s, c)}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Unlock'}</button>
                 {/if}
                 {#if !working && phase === 'unlocked'}<Menu items={serverVaultMenu(s, c)} />{:else}<span class="w-8 shrink-0"></span>{/if}
               </div>
             {/each}
             {#each v.folders ?? [] as f (f.id)}
-              <div class="flex items-center gap-2 rounded-sm px-1 py-1 hover:bg-raised">
-                <Icon name={f.open ? 'unlock' : 'lock'} class="h-3.5 w-3.5 shrink-0 {f.open ? 'text-ok' : 'text-mute'}" />
-                <button type="button" class="min-w-0 flex-1 text-left text-sm" onclick={() => browseVault(s, f)}><span class="block truncate">{f.name}</span>{#if f.error}<span class="block text-[12px] text-warn">{f.error}</span>{/if}</button>
-                <button type="button" class="btn w-20 btn-primary" disabled={busy === f.id || phase !== 'unlocked'} onclick={() => browseVault(s, f)}>{#if busy === f.id}<Spinner class="h-3.5 w-3.5" />{/if}Open</button>
+              <div class="flex items-center gap-3 py-2.5">
+                <span class="mark {f.open ? '' : 'mark-dim'}"><Icon name={f.open ? 'unlock' : 'folder'} class="h-4 w-4" /></span>
+                <button type="button" class="min-w-0 flex-1 text-left text-sm" onclick={() => browseVault(s, f)}><span class="title block">{f.name}</span>{#if f.error}<span class="block text-[12px] text-warn">{f.error}</span>{/if}</button>
+                <button type="button" class="btn min-w-20 btn-primary" disabled={busy === f.id || phase !== 'unlocked'} onclick={() => browseVault(s, f)}>{#if busy === f.id}<Spinner class="h-3.5 w-3.5" />{/if}Open</button>
                 <Menu items={[
                   ...(f.open ? [{ icon: 'lock', label: 'Close', run: () => closeVault(s, f) }] : []),
                   { icon: 'edit', label: 'Rename', run: () => renameVault(s, f) },
@@ -223,7 +223,7 @@
                 ]} />
               </div>
               {#if shownKey?.id === f.id}
-                <div class="space-y-1 rounded-lg bg-raised p-2.5 text-[12px]">
+                <div class="space-y-1 well p-2.5 text-[12px]">
                   <p>Folder on the server: <span class="font-mono select-all">{shownKey.folder}</span></p>
                   <p>Password: <span class="font-mono break-all select-all">{shownKey.password}</span></p>
                   <p class="hint">Open it with: <span class="font-mono select-all">gocryptfs "{shownKey.folder}" /mnt/vault</span></p>
@@ -231,6 +231,7 @@
                 </div>
               {/if}
             {/each}
+            </div>
           {/if}
         </section>
       {/if}

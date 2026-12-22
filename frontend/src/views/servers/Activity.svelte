@@ -51,11 +51,11 @@
 <svelte:window onkeydown={(e) => { if (conflict.open && e.key === 'Escape') { e.preventDefault(); choose('') } }} />
 
 {#if conflict.open}
-  <div class="fixed inset-0 z-40 grid place-items-center bg-black/65 p-4" role="presentation">
-    <div class="rise w-[400px] max-w-full space-y-3 rounded-lg border border-edge bg-surface p-4 shadow-2xl" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-40 grid place-items-center fade bg-black/60 backdrop-blur-[3px] p-4" role="presentation">
+    <div class="rise w-[400px] max-w-full space-y-3 rounded-[16px] border border-edge bg-surface p-5 shadow-2xl" role="dialog" aria-modal="true">
       <h2 class="font-semibold">{conflict.open.names.length === 1 ? `${conflict.open.names[0]} is there already` : `${conflict.open.names.length} items are there already`}</h2>
       {#if conflict.open.names.length > 1}<p class="hint max-h-24 overflow-y-auto">{conflict.open.names.join(', ')}</p>{/if}
-      <div class="grid gap-1.5">
+      <div class="grid gap-2">
         <button type="button" class="btn btn-primary" onclick={() => choose('keep')}>Keep both</button>
         <button type="button" class="btn btn-danger" onclick={() => choose('replace')}>Replace</button>
         <button type="button" class="btn" onclick={() => choose('skip')}>Skip these</button>
@@ -66,8 +66,8 @@
 {/if}
 
 {#if files.length}
-  <section class="space-y-1.5 rounded-lg bg-surface p-3">
-    <h3 class="text-[12px] font-medium text-mute">Files open from a server</h3>
+  <section class="space-y-1.5 card p-4">
+    <h3 class="label">Files open from a server</h3>
     {#each files as f (f.id)}
       <div class="flex items-center gap-2 text-sm">
         {#if f.state === 'saving'}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="file" class="h-3.5 w-3.5 {f.state === 'conflict' || f.state === 'failed' || f.state === 'waiting' ? 'text-warn' : 'text-mute'}" />{/if}
@@ -82,8 +82,8 @@
 {/if}
 
 {#if transfers.length}
-  <section class="space-y-2 rounded-lg bg-surface p-3">
-    <div class="flex items-center gap-2"><h3 class="min-w-0 flex-1 text-[12px] font-medium text-mute">Transfers</h3>{#if finished.length}<button type="button" class="btn h-7" onclick={async () => { await run(() => Go.ClearTransfers()); transfers = active }}>Clear finished</button>{/if}</div>
+  <section class="space-y-3 card p-4">
+    <div class="flex items-center gap-2"><h3 class="min-w-0 flex-1 label">Transfers</h3>{#if finished.length}<button type="button" class="btn h-7" onclick={async () => { await run(() => Go.ClearTransfers()); transfers = active }}>Clear finished</button>{/if}</div>
     {#each transfers as t (t.id)}
       <div class="space-y-1">
         <div class="flex items-center gap-2 text-sm">

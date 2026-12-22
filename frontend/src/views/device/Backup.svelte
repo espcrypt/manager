@@ -191,7 +191,7 @@
 
 <Screen title="Backup and sync" {back} busy={!!busy}>
   <h2 class="head">Backup file</h2>
-  <div class="space-y-2 px-3">
+  <div class="card mx-6 mt-1 space-y-3 p-4">
     <p class="hint">{app.status.noPassphrase ? 'Without a passphrase on the espvault, anyone with this file can open it. Keep it somewhere safe.' : 'Encrypted with your passphrase, exactly as stored.'}</p>
     <select class="input" bind:value={backupTargetId} disabled={!!busy} aria-label="Backup device">
       <option value="">Choose an espvault</option>
@@ -204,9 +204,9 @@
   </div>
 
   <h2 class="head">Daily backup</h2>
-  <div class="space-y-2 px-3">
+  <div class="card mx-6 mt-1 space-y-3 p-4">
     {#if auto}
-      <div class="group !mx-0"><Toggle label="Back up every day" hint="While the app is open and the espvault is unlocked, a backup file is saved by itself." checked={auto.enabled} disabled={!!busy} onchange={(v) => saveAuto({ enabled: v })} /></div>
+      <div class="group"><Toggle label="Back up every day" hint="While the app is open and the espvault is unlocked, a backup file is saved by itself." checked={auto.enabled} disabled={!!busy} onchange={(v) => saveAuto({ enabled: v })} /></div>
       {#if auto.enabled}
         <button type="button" class="btn btn-wide" onclick={pickFolder}>Folder: {auto.folder}</button>
         <label class="flex items-center justify-between gap-3 px-1 text-sm"><span>Keep the last</span><input class="input w-20 text-center" type="number" min="1" max="365" value={auto.keep} onchange={(e) => saveAuto({ keep: e.currentTarget.value })} /></label>
@@ -233,27 +233,27 @@
         </Row>
       {/each}
     </div>
-    {#if ms.state === 'waiting'}<p class="hint px-4 pt-2">{ms.message}</p>{/if}
-    {#if ms.note}<p class="hint px-4 pt-2">{ms.note}</p>{/if}
+    {#if ms.state === 'waiting'}<p class="hint px-6 pt-3">{ms.message}</p>{/if}
+    {#if ms.note}<p class="hint px-6 pt-3">{ms.note}</p>{/if}
     {#if outside.length}
       <p class="note note-warn">{outside.map(short).join(', ')} {outside.length === 1 ? 'is' : 'are'} connected but not part of this sync.</p>
-      <div class="px-3 pt-2"><button type="button" class="btn btn-wide" disabled={!!busy} onclick={() => (step = 2)}>Sync other espvaults…</button></div>
+      <div class="px-6 pt-2"><button type="button" class="btn btn-wide" disabled={!!busy} onclick={() => (step = 2)}>Sync other espvaults…</button></div>
     {/if}
     {#if ms.state === 'error'}<p class="note note-warn">{ms.error}. The app keeps retrying.</p>{/if}
     {#if ms.state === 'conflict'}
       <p class="note note-warn">Both changed separately. Keep one; the other is overwritten.</p>
-      <div class="grid grid-cols-2 gap-1.5 px-3 pt-2">
+      <div class="grid grid-cols-2 gap-2 px-6 pt-3">
         <button type="button" class="btn" disabled={!!busy} onclick={() => resolve('main')}>Keep main</button>
         <button type="button" class="btn" disabled={!!busy} onclick={() => resolve('backup')}>Keep backup</button>
       </div>
     {/if}
-    <div class="grid grid-cols-2 gap-1.5 px-3 pt-2">
+    <div class="grid grid-cols-2 gap-2 px-6 pt-3">
       <button type="button" class="btn" disabled={!!busy || ms.state === 'waiting'} onclick={() => withBusy('sync', () => Go.SyncMirrorNow())}>Sync now</button>
       <button type="button" class="btn" disabled={!!busy} onclick={() => withBusy('swap', () => Go.SwapMirror(), 'Swapped')}>Swap</button>
     </div>
-    <div class="px-3 pt-1.5"><button type="button" class="btn btn-quiet btn-wide text-bad" disabled={!!busy} onclick={stop}>Stop syncing</button></div>
+    <div class="px-6 pt-1.5"><button type="button" class="btn btn-quiet btn-wide text-bad" disabled={!!busy} onclick={stop}>Stop syncing</button></div>
   {:else}
-    <div class="space-y-2 px-3">
+    <div class="card mx-6 mt-1 space-y-3 p-4">
       <p class="hint">A second espvault becomes an exact copy and stays in sync.{ms.configured ? ' This replaces the sync you have now; those espvaults keep their data.' : ''}</p>
       {#if step === 0}
         <button type="button" class="btn btn-wide" disabled={!mainId} onclick={() => (step = 2)}>Set up sync</button>
@@ -287,7 +287,7 @@
       {#if tooBig}<p class="text-[12px] text-warn">Too large for this espvault ({kb(rs.budget.bytes)}); you choose what to restore next.</p>{/if}
     {:else}
       <p class="hint">{rs.sel.length} of {rs.entries.length} chosen · {kb(used)}{rs.budget ? ` of ${kb(rs.budget.bytes)}` : ''}</p>
-      <div class="-mx-4 max-h-44 divide-y divide-line overflow-y-auto border-y border-line">
+      <div class="-mx-5 max-h-44 divide-y divide-line overflow-y-auto border-y border-line">
         {#each rs.entries as en (en.index)}
           {@const on = rs.sel.includes(en.index)}
           {@const can = on || fits(rs.sel, en)}

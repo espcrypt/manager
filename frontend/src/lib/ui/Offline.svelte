@@ -8,11 +8,11 @@
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col items-center justify-center px-8 pb-10 text-center" role="status" aria-live="polite">
-  <span class="relative grid h-14 w-14 place-items-center rounded-lg bg-surface text-mute">
-    <Icon name="usb" class="h-6 w-6" />
+  <span class="relative grid h-16 w-16 place-items-center rounded-2xl bg-accent/10 text-accent">
+    <Icon name="usb" class="h-7 w-7" />
     {#if searching}<span class="absolute -right-1.5 -bottom-1.5 grid h-7 w-7 place-items-center rounded-full bg-bg"><Spinner class="h-4 w-4 text-accent" /></span>{/if}
   </span>
-  <h1 class="mt-3 text-[15px] font-semibold text-ink">{title}</h1>
+  <h1 class="mt-4 text-[17px] font-semibold text-ink">{title}</h1>
   <p class="mt-1 max-w-xs text-[13px] text-mute">
     {#if problem === 'blocked'}Allow espcrypt in System Settings → Privacy &amp; Security → Local Network, then open the app again.
     {:else if problem === 'silent'}Still trying. Check that the espvault has power, Wi-Fi is on for it and this computer is on the same network.

@@ -248,7 +248,7 @@
     : 'Ctrl+A all · Ctrl+C copy · Ctrl+X cut · Ctrl+V paste · F2 rename · Delete · Enter open · Alt+↑ up · Ctrl+Shift+N new folder · Ctrl+D download'
 </script>
 
-<section class="flex min-h-[420px] flex-col overflow-hidden rounded-lg bg-surface">
+<section class="flex min-h-[420px] flex-col overflow-hidden card">
   <div class="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line p-2">
     <button type="button" class="btn btn-icon" title="Back to the server" onclick={back}><Icon name="back" /></button>
     <span class="min-w-0 font-medium">{title}</span>

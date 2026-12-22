@@ -52,12 +52,12 @@
 
 <svelte:window onclick={close} onkeydown={key} onresize={close} />
 
-<button bind:this={button} type="button" class="btn w-8 px-0" title={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" /></button>
+<button bind:this={button} type="button" class="btn btn-icon {open ? '!bg-raised !text-ink' : ''}" title={label} aria-haspopup="menu" aria-expanded={open} onclick={toggle}><Icon name="more" /></button>
 {#if open}
-  <div bind:this={menu} class="fixed z-20 min-w-40 overflow-y-auto rounded-sm border border-edge bg-raised py-1 shadow-xl shadow-black/60" role="menu" style="top:{place.top}px; right:{place.right}px; max-height:{place.max}px">
+  <div bind:this={menu} class="fade fixed z-20 min-w-48 overflow-y-auto rounded-md border border-edge bg-[#22222a] p-1 shadow-2xl shadow-black/70" role="menu" style="top:{place.top}px; right:{place.right}px; max-height:{place.max}px">
     {#each items as item}
-      <button type="button" role="menuitem" class="flex h-[28px] w-full items-center gap-2.5 px-3 text-left text-[12.5px] hover:bg-hover {item.danger ? 'text-bad' : 'text-ink'}" onclick={(e) => { e.stopPropagation(); close(); item.run() }}>
-        <Icon name={item.icon} class="h-3.5 w-3.5 {item.danger ? '' : 'text-mute'}" />{item.label}
+      <button type="button" role="menuitem" class="flex h-8 w-full items-center gap-2.5 rounded-xs px-2.5 text-left text-[13px] hover:bg-[#ffffff14] {item.danger ? 'text-bad' : 'text-ink'}" onclick={(e) => { e.stopPropagation(); close(); item.run() }}>
+        <Icon name={item.icon} class="h-4 w-4 {item.danger ? '' : 'text-mute'}" />{item.label}
       </button>
     {/each}
   </div>

@@ -47,6 +47,6 @@
   }
 </script>
 
-<svg class="scale-[0.86] {cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 3 : 1.75} stroke-linecap={name === 'more' ? 'round' : 'square'} stroke-linejoin="miter" aria-hidden="true">
+<svg class={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={name === 'more' ? 3 : 1.75} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d={paths[name] ?? ''} />
 </svg>

@@ -68,14 +68,14 @@
     <div class="group">
       {#each actions as [id, label, color] (id)}
         <label class="item">
-          <span class="mark"><span class="h-3 w-3 rounded-full" style="background: {color}"></span></span>
+          <span class="mark mark-dim"><span class="h-3 w-3 rounded-full" style="background: {color}"></span></span>
           <span class="title w-40 shrink-0">{label}</span>
           <input type="range" min="0" max="100" class="min-w-0 flex-1" style="--fill: {values[id]}%" disabled={saving} bind:value={values[id]} onchange={() => save({ [id]: level(values[id]) })} />
           <span class="secret w-12 shrink-0 text-right">{values[id]}%</span>
         </label>
       {/each}
     </div>
-    <p class="hint px-4 pt-3">0% turns a light off; the BOOT prompt stays faintly visible.</p>
+    <p class="hint px-6 pt-3">0% turns a light off; the BOOT prompt stays faintly visible.</p>
   {:else if failed}
     <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">{failed}</span><button type="button" class="btn h-7" onclick={() => load(board)}>Retry</button></div>
   {:else}

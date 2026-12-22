@@ -6,6 +6,7 @@
   import { loadServerVaults, forgetServerVaults } from './lib/serverVaults.svelte.js'
   import { canSSH } from './lib/actions.js'
   import Icon from './lib/ui/Icon.svelte'
+  import Logo from './lib/ui/Logo.svelte'
   import Spinner from './lib/ui/Spinner.svelte'
   import PinSheet from './lib/shell/PinSheet.svelte'
   import DialogSheet from './lib/shell/DialogSheet.svelte'
@@ -20,7 +21,7 @@
   import Servers from './views/Servers.svelte'
 
   const mac = /Mac/.test(navigator.userAgent)
-  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults'], ['codes', 'password', 'Passwords & 2FA'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing'], ['machines', 'vm', 'Virtual machines'], ['servers', 'server', 'Servers'], ['passkeys', 'key', 'Passkeys']]
+  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults', 'Storage'], ['servers', 'server', 'Servers'], ['machines', 'vm', 'Virtual machines'], ['codes', 'password', 'Passwords & 2FA', 'Secrets'], ['passkeys', 'key', 'Passkeys'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing']]
   const bottom = [['device', 'chip', 'Device'], ['settings', 'sliders', 'Settings']]
 
   let update = $state(null)
@@ -107,47 +108,49 @@
 
 <svelte:window onkeydown={shortcut} />
 
-{#snippet railButton([id, icon, label])}
-  <button type="button" class="group relative grid h-8 w-8 place-items-center rounded-sm transition-colors {app.tab === id ? 'bg-accent/15 text-accent' : 'text-faint hover:bg-raised hover:text-ink'}" title={label} aria-label={label} aria-current={app.tab === id ? 'page' : undefined} onclick={() => open(id)}>
-    <Icon name={icon} class="h-4 w-4" />
+{#snippet navButton([id, icon, label, group])}
+  {#if group}<p class="px-2.5 pt-3 pb-1 text-[11.5px] font-medium text-faint">{group}</p>{/if}
+  <button type="button" class="nav" title={label} aria-label={label} aria-current={app.tab === id ? 'page' : undefined} onclick={() => open(id)}>
+    <Icon name={icon} class="h-4 w-4 shrink-0" /><span class="truncate">{label}</span>
   </button>
 {/snippet}
 
-<div class="flex h-full flex-col bg-rail">
-  <header class="flex h-[52px] shrink-0 items-center gap-2 pr-3 {mac ? 'pl-[92px]' : 'pl-4'}" style="--wails-draggable:drag">
-    <span class="font-mono text-[13.5px] leading-none text-ink">espcrypt</span>
-    <div class="ml-auto flex min-w-0 items-center gap-1.5" style="--wails-draggable:no-drag">
+<div class="flex h-full bg-rail">
+  <aside class="flex w-[196px] shrink-0 flex-col border-r border-line" style="--wails-draggable:drag">
+    {#if mac}<div class="h-11 shrink-0"></div>
+    {:else}<div class="flex h-14 shrink-0 items-center gap-2.5 px-5"><Logo class="h-[18px] w-auto text-accent" /><span class="text-[14.5px] font-semibold text-ink">espcrypt</span></div>{/if}
+    <nav class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2.5 pb-2">
+      {#each visible as item (item[0])}{@render navButton(item)}{/each}
+    </nav>
+    <div class="shrink-0 space-y-px px-2.5 py-2">{#each bottom as item (item[0])}{@render navButton(item)}{/each}</div>
+    <div class="shrink-0 space-y-1.5 border-t border-line p-2.5">
       {#if app.devices.length > 1}
-        <select class="input !h-7 w-40 text-[12px]" value={active?.id ?? ''} onchange={selectDevice} aria-label="Active espvault">
+        <select class="input !h-8 text-[12.5px]" value={active?.id ?? ''} onchange={selectDevice} aria-label="Active espvault">
           <option value="">Choose…</option>
           {#each app.devices as d (d.id)}<option value={d.id}>{d.chip} {d.serial ? d.serial.slice(-6) : shortPort(d.port)}{d.transport !== 'usb' ? ' · Wi-Fi' : ''}</option>{/each}
         </select>
       {/if}
-      <button type="button" class="flex h-7 items-center gap-2 rounded-sm bg-surface px-2.5 text-[12px] text-text hover:bg-raised disabled:hover:bg-surface" title={phase === 'unlocked' ? `Lock (${mod}L)` : phase === 'locked' ? `Unlock (${mod}L)` : (active?.label ?? '')} disabled={(phase !== 'unlocked' && phase !== 'locked') || isUnlocking()} onclick={() => (phase === 'unlocked' ? lockBoard() : askUnlock())}>
-        {#if phase === 'searching' || phase === 'reading' || isUnlocking()}<Spinner class="h-3 w-3" />{:else}<span class="h-2 w-2 rounded-full {dots[phase]}"></span>{/if}
-        {isUnlocking() ? 'Unlocking' : names[phase]}{active?.transport === 'wifi' ? ' · Wi-Fi' : ''}
-        {#if phase === 'unlocked'}<Icon name="lock" class="h-3.5 w-3.5 text-mute" />{:else if phase === 'locked'}<Icon name="unlock" class="h-3.5 w-3.5 text-mute" />{/if}
+      <button type="button" class="flex w-full items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-left transition-colors enabled:hover:bg-[#ffffff0a]" title={phase === 'unlocked' ? `Lock (${mod}L)` : phase === 'locked' ? `Unlock (${mod}L)` : (active?.label ?? '')} disabled={(phase !== 'unlocked' && phase !== 'locked') || isUnlocking()} onclick={() => (phase === 'unlocked' ? lockBoard() : askUnlock())}>
+        <span class="grid w-4 shrink-0 place-items-center">{#if phase === 'searching' || phase === 'reading' || isUnlocking()}<Spinner class="h-3.5 w-3.5" />{:else}<span class="h-2 w-2 rounded-full {dots[phase]}"></span>{/if}</span>
+        <span class="min-w-0 flex-1">
+          <span class="block truncate text-[13px] font-medium text-ink">{isUnlocking() ? 'Unlocking' : names[phase]}</span>
+          {#if active}<span class="block truncate text-[11.5px] text-mute">{active.chip} · {active.transport === 'wifi' ? 'Wi-Fi' : 'USB'}</span>{/if}
+        </span>
+        {#if phase === 'unlocked'}<Icon name="lock" class="h-4 w-4 text-mute" />{:else if phase === 'locked'}<Icon name="unlock" class="h-4 w-4 text-mute" />{/if}
       </button>
     </div>
-  </header>
+  </aside>
 
-  <div class="flex min-h-0 flex-1">
-    <nav class="flex w-12 shrink-0 flex-col items-center gap-1 pt-1 pb-2">
-      {#each visible as item}{@render railButton(item)}{/each}
-      <span class="flex-1"></span>
-      {#each bottom as item}{@render railButton(item)}{/each}
-    </nav>
-
-    <main class="flex min-w-0 flex-1 flex-col overflow-hidden rounded-tl-lg border-t border-l border-line bg-bg">
+    <main class="flex min-w-0 flex-1 flex-col overflow-hidden bg-bg">
       {#if update?.available}
-        <div class="flex shrink-0 items-center gap-2 border-b border-line bg-surface py-1.5 pr-2 pl-4 text-[12px]">
+        <div class="flex shrink-0 items-center gap-2 border-b border-line bg-accent/10 py-2 pr-4 pl-6 text-[13px] text-ink">
           <span class="min-w-0 flex-1 truncate">Version {update.latest} is available</span>
           <button type="button" class="btn btn-quiet h-7" disabled={updating} onclick={() => (update = null)}>Later</button>
           <button type="button" class="btn btn-primary h-7" disabled={updating} onclick={installUpdate}>{updating ? 'Updating…' : 'Update'}</button>
         </div>
       {/if}
       {#if newBoards.length && !(app.tab === 'device' && app.screen === 'firmware')}
-        <div class="note flex items-center gap-2">
+        <div class="note !mt-4 flex items-center gap-2">
           <span class="min-w-0 flex-1">New ESP32 board on {shortPort(newBoards[0].name)}</span>
           <button type="button" class="btn h-7" onclick={() => { app.flashPort = newBoards[0].name; go('esp32') }}>Install</button>
         </div>
@@ -156,8 +159,8 @@
       {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else if app.tab === 'machines'}<Machines />{:else if app.tab === 'servers'}<Servers />{:else}<Secrets />{/if}
 
       {#if app.progress}
-        <div class="shrink-0 border-t border-line px-4 py-2" role="status" aria-live="polite">
-          <div class="mb-1 flex items-center gap-2 text-[11.5px]">
+        <div class="shrink-0 border-t border-line px-6 py-3" role="status" aria-live="polite">
+          <div class="mb-1.5 flex items-center gap-2 text-[12.5px]">
             <Spinner class="h-3 w-3" />
             <span class="min-w-0 flex-1 truncate">{app.progress.text || 'Working…'}</span>
             <span class="text-mute tabular-nums">{percent}%</span>
@@ -166,7 +169,6 @@
         </div>
       {/if}
     </main>
-  </div>
 </div>
 
 {#if (phase === 'storage' || phase === 'setup' || app.setupRunning) && !app.setupDone}

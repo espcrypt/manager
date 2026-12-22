@@ -44,14 +44,14 @@
 </script>
 
 <Screen title="SSH agent" {back} {busy}>
-  <div class="group mt-3">
+  <div class="group mt-1">
     <Toggle label="Sign in with the espvault" hint={ready ? 'ssh, git and VS Code use it' : ag.running ? 'Running, but ssh does not use it yet' : 'Off'} checked={ready} disabled={busy || !settings} onchange={toggle} />
     <Toggle label="Ask before every sign-in" disabled={!settings} checked={!!settings?.confirmSign} onchange={(v) => set('confirmSign', v)} />
     <Toggle label="Start with espcrypt" disabled={!settings} checked={!!settings?.agentAutostart} onchange={(v) => set('agentAutostart', v)} />
   </div>
   {#each commands as [title, command]}
-    <div class="flex items-center pr-3"><h2 class="head flex-1">{title}</h2><button type="button" class="btn mt-2 h-8" onclick={() => copyVia(() => Go.CopyText(command), 'Copied')}><Icon name="copy" /> Copy</button></div>
-    <p class="selectable mx-3 rounded-sm bg-surface p-3 text-[11.5px] break-all whitespace-pre-wrap">{command}</p>
+    <div class="flex items-end pr-6"><h2 class="head flex-1">{title}</h2><button type="button" class="btn mb-1.5" onclick={() => copyVia(() => Go.CopyText(command), 'Copied')}><Icon name="copy" /> Copy</button></div>
+    <p class="selectable card mx-6 p-3.5 font-mono text-[12px] break-all whitespace-pre-wrap">{command}</p>
   {/each}
-  <p class="hint px-4 pt-3">To sign Git commits: on the SSH keys page, open the menu of a key and choose “Sign Git commits with this key…”.</p>
+  <p class="hint px-6 pt-3">To sign Git commits: on the SSH keys page, open the menu of a key and choose “Sign Git commits with this key…”.</p>
 </Screen>

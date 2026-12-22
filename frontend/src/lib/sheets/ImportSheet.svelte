@@ -57,9 +57,9 @@
     <Busy text="Choose the export file…" />
   {:else}
     <p class="hint">{items.length} found, {free} place{free === 1 ? '' : 's'} free.</p>
-    <div class="-mx-4 divide-y divide-line border-y border-line">
+    <div class="-mx-5 divide-y divide-line border-y border-line">
       {#each items as item, i}
-        <label class="item {item.on || chosen < free ? '' : 'opacity-45'}">
+        <label class="item !px-5 {item.on || chosen < free ? '' : 'opacity-45'}">
           <input type="checkbox" class="accent-accent" bind:checked={items[i].on} disabled={!item.on && chosen >= free} />
           <span class="title min-w-0 flex-1">{item.label}</span>
           {#if item.duplicate}<span class="hint">already added</span>{/if}

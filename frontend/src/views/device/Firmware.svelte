@@ -236,7 +236,7 @@
   {#if activeDevice}
     <h2 class="head">Your espvault</h2>
     <div class="group">
-      <div class="space-y-2 px-3 py-2.5">
+      <div class="space-y-2 px-4 py-3.5">
         <div>
           <div class="title">{activeFirmware} {st.firmwareVersion || ''}</div>
           <div class="sub">
@@ -250,12 +250,12 @@
         <button type="button" class="btn btn-wide {newer || customOta ? 'btn-primary' : ''}" disabled={!st.connected || !!busy || !updatable || overAir} onclick={updateFirmware}>
           {#if busy === 'ota'}<Spinner class="h-3.5 w-3.5" /> Updating…{:else}{customOta ? 'Install file' : newer ? `Update to ${activeBundle.version}` : 'Reinstall'}{/if}
         </button>
-        <p class="text-[11.5px] {overAir ? 'text-warn' : 'text-mute'}">{overAir ? 'Plug it in by USB to update.' : 'Everything on it is kept.'}</p>
+        <p class="text-[12.5px] {overAir ? 'text-warn' : 'text-mute'}">{overAir ? 'Plug it in by USB to update.' : 'Everything on it is kept.'}</p>
         {#if sealed || st.secureBoot}
-          <p class="text-[11.5px] {st.chipKey === 'fault' || st.chipKey === 'partial' ? 'text-warn' : 'text-mute'}">
+          <p class="text-[12.5px] {st.chipKey === 'fault' || st.chipKey === 'partial' ? 'text-warn' : 'text-mute'}">
             {[sealed ? chipKeyText[st.chipKey] ?? st.chipKey : '', st.secureBoot ? 'secure boot on' : 'secure boot off', st.jtagDisabled ? 'JTAG off' : ''].filter(Boolean).join(' · ')}{st.chipKeyNote ? ` (${st.chipKeyNote})` : ''}
           </p>
-          {#if sealed}<p class="text-[11.5px] text-mute">Backups and syncs of its vault data need it unlocked. It only takes signed updates from this app, never older firmware.</p>{/if}
+          {#if sealed}<p class="text-[12.5px] text-mute">Backups and syncs of its vault data need it unlocked. It only takes signed updates from this app, never older firmware.</p>{/if}
         {/if}
       </div>
     </div>
@@ -264,7 +264,7 @@
   {#if harden && activeDevice?.chip === 'ESP32-S3'}
     <h2 class="head">Secure boot</h2>
     <div class="group">
-      <div class="space-y-2 px-3 py-2.5">
+      <div class="space-y-2 px-4 py-3.5">
         <p class="text-[12px] {harden.step?.startsWith('blocked') || harden.step === 'error' ? 'text-warn' : 'text-mute'}">
           {#if harden.step?.startsWith('blocked')}{harden.step.endsWith('chipkey') ? 'The chip key' : 'Secure boot'} cannot be turned on: {harden.reason}{:else}{hardenText[harden.step] ?? harden.reason ?? ''}{/if}
         </p>
@@ -272,16 +272,16 @@
           <button type="button" class="btn btn-wide btn-danger" disabled={!!busy || overAir} onclick={hardenStep}>
             {#if busy === 'harden'}<Spinner class="h-3.5 w-3.5" /> Confirm on the board…{:else}{harden.step === 'chipkey' ? 'Turn on chip key' : 'Turn on secure boot'}{/if}
           </button>
-          {#if busy === 'harden'}<p class="text-[11.5px] text-mute">The board restarts after BOOT; it reconnects by itself. Do not unplug it.</p>{/if}
+          {#if busy === 'harden'}<p class="text-[12.5px] text-mute">The board restarts after BOOT; it reconnects by itself. Do not unplug it.</p>{/if}
         {:else if harden.step === 'update'}
-          <p class="text-[11.5px] text-mute">Update the firmware above, then come back here.</p>
+          <p class="text-[12.5px] text-mute">Update the firmware above, then come back here.</p>
         {/if}
       </div>
     </div>
   {/if}
 
   <h2 class="head">Set up a board (erases it)</h2>
-  <div class="space-y-3 px-3">
+  <div class="card mx-6 mt-1 space-y-3 p-4">
     <div class="flex gap-1.5">
       <select class="input" value={opt.port} onchange={pickPort} aria-label="Board">
         <option value="">{ports.length ? 'Choose a board' : 'Plug a board in by USB'}</option>

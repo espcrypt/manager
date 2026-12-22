@@ -1,4 +1,5 @@
 <script>
+  import Icon from '../lib/ui/Icon.svelte'
   import { app, Go, run, boardState, firmwareName, shortPort, refreshStatus } from '../lib/store.svelte.js'
   import { kb, storageRows, fullest } from '../lib/storage.js'
   import { canSSH } from '../lib/actions.js'
@@ -31,22 +32,23 @@
   <Current {back} />
 {:else}
   <PageHead title="Device" sub="Your espvault" />
-  <div class="min-h-0 flex-1 overflow-y-auto pb-4">
+  <div class="min-h-0 flex-1 overflow-y-auto pb-8">
     <div class="group">
       {#if phase === 'searching' || phase === 'boot'}
         <Busy text="Looking for your espvault…" />
       {:else if !connected}
         <div class="item"><span class="min-w-0 flex-1"><span class="title block">None connected</span><span class="sub block">Plug it in by USB. A new ESP32 board is set up under Firmware.</span></span></div>
       {:else}
-        <div class="px-3 py-2.5">
-          <div class="flex items-center gap-2">
-            <span class="title min-w-0 flex-1">{active?.chip ?? 'espvault'} <span class="text-mute">{active?.serial?.slice(-6) ?? ''}</span></span>
-            <button type="button" class="btn btn-quiet h-6 px-2 text-[11.5px]" onclick={disconnect}>Disconnect</button>
+        <div class="p-4">
+          <div class="flex items-center gap-3.5">
+            <span class="mark mark-lg"><Icon name="chip" class="h-5 w-5" /></span>
+            <div class="min-w-0 flex-1"><span class="block truncate text-[16px] leading-6 font-semibold text-ink">{active?.chip ?? 'espvault'} <span class="text-mute">{active?.serial?.slice(-6) ?? ''}</span></span>
+            <div class="sub">{firmwareName(st.firmware)} {st.firmwareVersion ?? ''} · {active?.transport === 'wifi' ? `Wi-Fi ${shortPort(st.port)}` : 'USB'}</div></div>
+            <button type="button" class="btn" onclick={disconnect}>Disconnect</button>
           </div>
-          <div class="sub">{firmwareName(st.firmware)} {st.firmwareVersion ?? ''} · {active?.transport === 'wifi' ? `Wi-Fi ${shortPort(st.port)}` : 'USB'}</div>
           {#if space}
-            <div class="meter mt-2"><div class={space.pct >= 0.9 ? '!bg-warn' : ''} style="width:{Math.max(1, space.pct * 100)}%"></div></div>
-            <div class="sub mt-1">{kb(space.max - space.used)} free of {kb(space.max)}</div>
+            <div class="meter mt-4"><div class={space.pct >= 0.9 ? '!bg-warn' : ''} style="width:{Math.max(1, space.pct * 100)}%"></div></div>
+            <div class="sub mt-1.5">{kb(space.max - space.used)} free of {kb(space.max)}</div>
           {/if}
         </div>
       {/if}

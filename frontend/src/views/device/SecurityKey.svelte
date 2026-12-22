@@ -84,7 +84,7 @@
   {:else if !devices.length || !dev || !st}
     <p class="hint px-6 py-8 text-center">{app.status.connected ? 'Passkeys need an espvault with espcrypt on an ESP32-S3.' : 'Connect your espvault first.'}</p>
   {:else}
-    <div class="group mt-3">
+    <div class="group mt-1">
       {#if devices.length > 1}<div class="px-3 py-2"><select class="input" value={port} onchange={pick} aria-label="Security key">{#each devices as d (d.port)}<option value={d.port}>{fmtId(d)}</option>{/each}</select></div>{/if}
       <Row title={`${st.credentials} of ${st.maxCredentials} passkeys`} sub={st.pinSet ? `PIN set · ${st.pinRetries} tries left` : 'No PIN yet'}>
         {#snippet right()}<button type="button" class="btn h-7" onclick={() => run(() => Go.WinkPasskeyDevice(port))}>Blink</button>{/snippet}
@@ -95,12 +95,12 @@
       <Toggle label="Press BOOT to sign in" checked={st.touch === 'button'} disabled={!!busy} onchange={toggleTouch} />
     </div>
     <h2 class="head">{st.pinSet ? 'Change PIN' : 'Set a PIN'}</h2>
-    <form class="space-y-2 px-3" onsubmit={savePIN}>
+    <form class="card mx-6 mt-1 space-y-3 p-4" onsubmit={savePIN}>
       {#if st.pinSet}<input class="input" type="password" autocomplete="off" placeholder="Current PIN" bind:value={pin.old} />{/if}
       <input class="input" type="password" autocomplete="off" placeholder="New PIN (4–63)" bind:value={pin.first} />
       <input class="input" type="password" autocomplete="off" placeholder="Repeat new PIN" bind:value={pin.repeat} />
       <button class="btn btn-wide" disabled={!!busy || pin.first.length < 4 || pin.first.length > 63 || (st.pinSet && !pin.old)}>{#if busy === 'pin'}<Spinner class="h-3.5 w-3.5" />{/if}{st.pinSet ? 'Change PIN' : 'Set PIN'}</button>
     </form>
-    <div class="px-3 pt-4"><button type="button" class="btn btn-quiet btn-wide text-bad" disabled={!!busy} onclick={reset}>{busy === 'reset' ? 'Press BOOT…' : 'Erase security key'}</button></div>
+    <div class="px-6 pt-4"><button type="button" class="btn btn-quiet btn-wide text-bad" disabled={!!busy} onclick={reset}>{busy === 'reset' ? 'Press BOOT…' : 'Erase security key'}</button></div>
   {/if}
 </Screen>

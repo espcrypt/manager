@@ -47,10 +47,10 @@ func main() {
 
 	err := wails.Run(&options.App{
 		Title:     "espcrypt",
-		Width:     860,
-		Height:    680,
-		MinWidth:  720,
-		MinHeight: 560,
+		Width:     1000,
+		Height:    720,
+		MinWidth:  840,
+		MinHeight: 600,
 		Menu:      appMenu,
 		AssetServer: &assetserver.Options{
 			Assets: assets,

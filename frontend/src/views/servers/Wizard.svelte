@@ -71,7 +71,7 @@
   const marks = { done: ['check', 'text-ok'], failed: ['warning', 'text-bad'], waiting: ['', 'text-faint'] }
 </script>
 
-<section class="space-y-3 rounded-lg bg-surface p-4">
+<section class="space-y-3 card p-4">
   <div class="flex items-center gap-2">
     <h2 class="min-w-0 flex-1 font-semibold">Add a server</h2>
     <button type="button" class="btn btn-icon" title="Close" disabled={setup?.running} onclick={close}><Icon name="x" /></button>
@@ -109,18 +109,18 @@
       {/if}
 
       {#if probe}
-        <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
+        <div class="space-y-2 well p-3 text-sm">
           <p><b>Is this your server?</b> It shows this host key:</p>
           <p class="font-mono text-[12px] break-all select-all">{probe.fingerprint}</p>
           <p class="hint">Compare it with <span class="font-mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</span> on the server. espcrypt remembers it and refuses the server if it ever changes.</p>
           {#if probe.known}<p class="note note-warn">This server is on your espvault already as {probe.known}. Going on sets it up again; that is safe.</p>{/if}
         </div>
-        <div class="grid grid-cols-2 gap-1.5">
+        <div class="grid grid-cols-2 gap-2">
           <button type="button" class="btn" disabled={busy} onclick={() => (probe = null)}>Back</button>
           <button type="button" class="btn btn-primary" disabled={busy || (form.method === 'keyfile' && !form.keyPath) || (form.method === 'board' && !form.useKey)} onclick={begin}>{#if busy}<Spinner class="h-3.5 w-3.5" />{/if}Trust it and set up</button>
         </div>
       {:else}
-        <div class="grid grid-cols-2 gap-1.5">
+        <div class="grid grid-cols-2 gap-2">
           <button type="button" class="btn" onclick={close}>Cancel</button>
           <button class="btn btn-primary" disabled={!canProbe || busy}>{#if busy}<Spinner class="h-3.5 w-3.5" />{/if}Connect</button>
         </div>
@@ -144,7 +144,7 @@
     </ol>
 
     {#if failed && !setup.running}
-      <form class="space-y-2 rounded-lg bg-raised p-3" onsubmit={(e) => { e.preventDefault(); retry() }}>
+      <form class="space-y-2 well p-3" onsubmit={(e) => { e.preventDefault(); retry() }}>
         {#if need === 'password'}
           <div class="seg">
             <button type="button" aria-pressed={(answer.method || 'password') === 'password'} onclick={() => (answer.method = 'password')}>Password</button>
@@ -167,7 +167,7 @@
         {:else if need === 'fingerprint'}
           <p class="hint">Stop here unless you changed the server yourself. Then start again and approve the new key.</p>
         {/if}
-        <div class="grid grid-cols-2 gap-1.5">
+        <div class="grid grid-cols-2 gap-2">
           <button type="button" class="btn" onclick={close}>Stop</button>
           {#if need !== 'fingerprint'}<button class="btn btn-primary" disabled={(need === 'sudo' && !answer.sudoPassword) || (need === 'passphrase' && !answer.keyPassphrase) || (need === 'password' && !(answer.method === 'keyfile' ? answer.keyPath : answer.password))}>Try again</button>{/if}
         </div>

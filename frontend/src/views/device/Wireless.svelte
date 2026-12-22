@@ -125,7 +125,7 @@
   {:else if info && !info.supported}
     <p class="note note-warn">{wireless ? 'Plug the espvault in by USB to see these settings.' : 'This firmware has no Wi-Fi.'}</p>
   {:else if info && radio}
-    <div class="group mt-3">
+    <div class="group mt-1">
       <Row title={radio.name} sub={radio.wifiConnected ? `On ${radio.ssid} · ${radio.ip}` : radio.features?.wifiMirror ? 'Not on the network yet' : 'Wi-Fi off'}>
         {#snippet right()}<button type="button" class="btn btn-quiet h-7" disabled={!!busy || wireless} onclick={newName}>New name</button>{/snippet}
       </Row>
@@ -136,7 +136,7 @@
     {/if}
     {#if info.lastCrash}<p class="note note-warn break-all">Last crash: {info.lastCrash}</p>{/if}
 
-    <div class="space-y-2 px-3 pt-3">
+    <div class="card mx-6 mt-1 space-y-3 p-4">
       <div class="seg">{#each modes as m (m.id)}<button type="button" aria-pressed={form.mode === m.id} disabled={!!busy || wireless} onclick={() => (form.mode = m.id)}>{m.label}</button>{/each}</div>
       {#if form.mode === 'wifi'}
         <input class="input" disabled={!!busy || wireless} bind:value={form.ssid} placeholder="Network name (2.4 GHz)" autocomplete="off" spellcheck="false" aria-label="Network name" />
@@ -157,7 +157,7 @@
         <p class="hint px-3 py-3">No computer is paired yet.</p>
       {/each}
     </div>
-    <div class="px-3 pt-2"><button type="button" class="btn btn-wide {info.paired ? '' : 'btn-primary'}" disabled={!!busy || wireless} onclick={pair}>{#if busy === 'pair'}<Spinner class="h-3.5 w-3.5" /> Pairing…{:else}{info.paired ? 'Pair this computer again' : 'Pair this computer'}{/if}</button></div>
+    <div class="px-6 pt-2"><button type="button" class="btn btn-wide {info.paired ? '' : 'btn-primary'}" disabled={!!busy || wireless} onclick={pair}>{#if busy === 'pair'}<Spinner class="h-3.5 w-3.5" /> Pairing…{:else}{info.paired ? 'Pair this computer again' : 'Pair this computer'}{/if}</button></div>
   {/if}
 </Screen>
 

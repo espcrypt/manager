@@ -86,7 +86,7 @@
     {:else if step === 1}
       <div class="space-y-4">
         <div class="text-center"><h1 class="text-2xl font-semibold">What should it do?</h1><p class="mt-1 text-mute">You can change all of this later.</p></div>
-        <div class="space-y-1.5">
+        <div class="group !mx-0">
           {#if quick?.available}<Toggle label={`Unlock with ${quick.name}`} hint="No typing your passphrase every time" checked={!settings?.noQuickUnlock} onchange={(v) => save('noQuickUnlock', !v)} />{/if}
           <Toggle label="Connect by itself" hint="Finds your espvault when you plug it in" checked={!!settings?.autoConnect} onchange={(v) => save('autoConnect', v)} />
           <Toggle label="Keep running in the background" hint={`Starts with your ${system}, ready when you need it`} checked={!!settings?.runInBackground} onchange={(v) => { save('runInBackground', v); if (v) save('noStartAtLogin', false) }} />

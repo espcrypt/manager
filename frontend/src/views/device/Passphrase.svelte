@@ -76,7 +76,7 @@
 </script>
 
 <Screen title="Passphrase & safety" {back}>
-  <div class="space-y-2 px-3 pt-3">
+  <div class="card mx-6 mt-1 space-y-3 p-4">
     {#if !st.connected}
       <p class="hint py-6 text-center">Connect your espvault first.</p>
     {:else if needsStorage}
@@ -129,18 +129,18 @@
         </button>
       </div>
     </div>
-    {#if overWifi}<p class="hint px-4 pt-2">Connect the espvault with USB to change these.</p>{/if}
+    {#if overWifi}<p class="hint px-6 pt-3">Connect the espvault with USB to change these.</p>{/if}
   {/if}
   {#if rows.length}
     <h2 class="head">Storage</h2>
     <div class="group">
       {#each rows as r}
-        <div class="px-3 py-2">
+        <div class="px-4 py-3.5">
           <div class="flex justify-between text-[12px]"><span>{r.label}</span><span class="text-mute tabular-nums">{kb(r.used)} of {kb(r.max)}</span></div>
           <div class="meter mt-1.5"><div class={r.pct >= 0.9 ? '!bg-warn' : ''} style="width:{Math.max(1, r.pct * 100)}%"></div></div>
         </div>
       {/each}
     </div>
   {/if}
-  <p class="hint px-4 pt-3">{st.noPassphrase ? 'Without a passphrase, keys and codes are protected only by having the board' + (st.chipKey === 'on' ? ' and its chip key.' : '.') : 'Keys and codes are encrypted with your passphrase.'} The flash itself is not hardware-encrypted: keep the espvault with you.</p>
+  <p class="hint px-6 pt-3">{st.noPassphrase ? 'Without a passphrase, keys and codes are protected only by having the board' + (st.chipKey === 'on' ? ' and its chip key.' : '.') : 'Keys and codes are encrypted with your passphrase.'} The flash itself is not hardware-encrypted: keep the espvault with you.</p>
 </Screen>

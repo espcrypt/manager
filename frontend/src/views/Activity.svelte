@@ -18,14 +18,14 @@
 {/snippet}
 
 <Screen title="Activity" {back} {action}>
-  <div class="seg mx-3 my-2.5">
+  <div class="seg mx-6 my-3">
     <button type="button" aria-pressed={!problems} onclick={() => (problems = false)}>Everything</button>
     <button type="button" aria-pressed={problems} onclick={() => (problems = true)}>Problems</button>
   </div>
   {#if rows.length}
     <div class="group selectable">
       {#each rows as l}
-        <div class="px-3 py-1.5">
+        <div class="px-4 py-2">
           <div class="text-[12px] break-words {l.level === 'error' ? 'text-bad' : l.level === 'warn' ? 'text-warn' : 'text-text'}">{l.msg}</div>
           <div class="text-[10px] text-faint tabular-nums">{l.time}</div>
         </div>

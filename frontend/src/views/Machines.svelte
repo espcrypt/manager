@@ -1,4 +1,5 @@
 <script>
+  import Empty from '../lib/ui/Empty.svelte'
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, choose, boardState, askUnlock, toast, fmtBytes, fmtAgo, go } from '../lib/store.svelte.js'
@@ -207,11 +208,11 @@
   {#if ov?.qemu.installed && !creating}<button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}>{#if app.busy.machine}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="folder" />{/if} Open file</button><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
 </PageHead>
 
-<div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4">
+<div class="page min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-8">
   {#if !ov}
-    <p class="text-mute flex items-center gap-2 text-sm"><Spinner class="h-3.5 w-3.5" /> Looking…</p>
+    <p class="flex items-center gap-2 text-sm text-mute"><Spinner class="h-3.5 w-3.5" /> Looking…</p>
   {:else if !ov.qemu.installed}
-    <section class="space-y-2.5 rounded-lg bg-surface p-4">
+    <section class="space-y-2.5 card p-4">
       <h2 class="font-semibold">One thing first: QEMU</h2>
       <p class="text-mute text-sm">QEMU is the free, open source program that runs the machines. It works on Mac, Windows and Linux.</p>
       {#if ov.hostOs !== 'linux'}<button type="button" class="btn btn-primary" disabled={!!busy} onclick={installQemu}>{#if busy === 'qemu'}<Spinner class="h-3.5 w-3.5" />{/if}Install QEMU</button>{/if}
@@ -223,11 +224,11 @@
     {/if}
 
     {#if creating}
-      <form class="space-y-3 rounded-lg bg-surface p-3" onsubmit={create}>
+      <form class="space-y-3 card p-4" onsubmit={create}>
         <label class="field"><span>Name</span><input class="input" bind:value={form.name} placeholder={autoName} disabled={!!busy} /></label>
 
         <div class="field"><span>System</span>
-          <div class="grid grid-cols-3 gap-1.5">
+          <div class="grid grid-cols-3 gap-2">
             {#each [['linux', 'Linux'], ['windows', 'Windows'], ['other', 'Other']] as [id, label]}
               <button type="button" class="btn {form.os === id ? 'btn-primary' : ''}" onclick={() => (form.os = id)}>{label}</button>
             {/each}
@@ -236,7 +237,7 @@
 
         {#if form.os === 'linux'}
           <div class="field"><span>Which Linux</span>
-            <div class="grid grid-cols-2 gap-1.5">
+            <div class="grid grid-cols-2 gap-2">
               {#each ov.distros.filter((d) => d.arches.includes(form.arch || ov.qemu.hostArch)) as d (d.id)}
                 <button type="button" class="rounded-lg border px-2.5 py-2 text-left {form.distro === d.id && !form.iso ? 'border-accent bg-accent/10' : 'border-line hover:bg-raised'}" onclick={() => { form.distro = d.id; form.iso = '' }}>
                   <span class="block text-[13px] font-medium">{d.name}</span><span class="block text-[11.5px] text-mute">{d.note}{d.auto ? ' · automatic' : ''}</span>
@@ -251,14 +252,14 @@
         </div>
 
         {#if form.os === 'windows'}
-          <label class="flex items-start gap-2 rounded-lg bg-raised px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.win11} /><span><b>This is Windows 11</b>{#if looks11} <span class="text-ok">(detected)</span>{/if}</span></label>
+          <label class="flex items-start gap-2 well px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.win11} /><span><b>This is Windows 11</b>{#if looks11} <span class="text-ok">(detected)</span>{/if}</span></label>
           {#if form.win11}
-            <label class="flex items-start gap-2 rounded-lg bg-raised px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.bypass} /><span><b>Skip the TPM and Secure Boot checks</b><br /><span class="text-mute">Windows 11 refuses to install without them. This turns those checks off, so setup just continues.</span></span></label>
+            <label class="flex items-start gap-2 well px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.bypass} /><span><b>Skip the TPM and Secure Boot checks</b><br /><span class="text-mute">Windows 11 refuses to install without them. This turns those checks off, so setup just continues.</span></span></label>
           {/if}
         {/if}
 
         {#if autoOK}
-          <label class="flex items-start gap-2 rounded-lg bg-raised px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.auto} /><span><b>Install automatically</b><br /><span class="text-mute">No installer to click through: the system sets itself up, with the user you choose.</span></span></label>
+          <label class="flex items-start gap-2 well px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.auto} /><span><b>Install automatically</b><br /><span class="text-mute">No installer to click through: the system sets itself up, with the user you choose.</span></span></label>
           {#if form.auto}
             <div class="grid grid-cols-2 gap-2"><label class="field"><span>User name</span><input class="input" bind:value={form.user} autocapitalize="off" /></label><label class="field"><span>Password</span><input class="input" type="password" bind:value={form.password} autocomplete="new-password" /></label></div>
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={form.desktop} /> With a desktop (takes a few more minutes the first time)</label>
@@ -292,7 +293,7 @@
         </div>
         {#if form.network === 'bridged'}<label class="field"><span>{ov.hostOs === 'darwin' ? 'Network interface' : 'Bridge'}</span><input class="input" bind:value={form.bridge} placeholder={ov.hostOs === 'darwin' ? 'en0' : 'br0'} /></label>{/if}
         {#if form.gpu === 'passthrough'}
-          <div class="space-y-1 rounded-lg bg-raised p-2.5 text-sm">
+          <div class="space-y-1 well p-2.5 text-sm">
             <p class="hint">Choose the card and its audio. They must use the vfio-pci driver and sit in their own IOMMU group.</p>
             {#each gpus as d (d.address)}<label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={form.pci.includes(d.address)} onchange={(e) => (form.pci = e.currentTarget.checked ? [...form.pci, d.address] : form.pci.filter((x) => x !== d.address))} /> <span class="font-mono text-[12px]">{d.address}</span> {d.class} {d.name} <span class="text-mute">({d.driver || 'no driver'})</span></label>{/each}
           </div>
@@ -324,7 +325,7 @@
         <p class="hint">{form.place ? '' : free >= 0 ? `${free} GB free there: the drive takes its full size right away, so ${maxDisk} GB is the most you can choose.` : ''}</p>
         <p class="hint">{form.storage === 'local' ? `The drive uses ${fsLocal}: faster and with full file permissions, but only this kind of computer can open it.` : 'exFAT opens on Mac, Windows and Linux, so you can take the machine along.'} {form.cipher === 'fast' ? 'AES-256 in XTS mode runs on special hardware in your processor, so the machine does not slow down.' : 'Three ciphers in a row: more protection against a future break, but noticeably slower disk access.'}</p>
         <p class="hint">Disk and settings go into one encrypted .vm32 file with its keyfile on your espvault, so the machine only starts while your espvault is unlocked. Speed: {ov.qemu.accel === 'tcg' ? 'no hardware acceleration found, it will be slow' : ov.qemu.accel.toUpperCase() + ' hardware acceleration'}.</p>
-        <div class="grid grid-cols-2 gap-1.5">
+        <div class="grid grid-cols-2 gap-2">
           <button type="button" class="btn" disabled={!!busy} onclick={() => (creating = false)}>Cancel</button>
           <button class="btn btn-primary" disabled={!!busy || !ready || (form.os !== 'linux' && !form.iso) || (form.auto && (!form.user || !form.password))}>{#if busy === 'create'}<Spinner class="h-3.5 w-3.5" />{/if}Create machine</button>
         </div>
@@ -333,15 +334,15 @@
 
     {#each servers.filter((x) => remoteErr[x.id]) as x (x.id)}<p class="note note-warn">Machines on {x.name} cannot be shown: {remoteErr[x.id]}</p>{/each}
     {#if !all.length && !creating}
-      <div class="rounded-lg bg-surface p-6 text-center"><p class="font-medium">No machines yet</p><p class="text-mute mt-1 text-sm">Run Linux, Windows or anything else, safely locked away on an encrypted drive.</p><div class="mt-3 flex justify-center gap-1.5"><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button><button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}><Icon name="folder" /> Open a .vm32 file</button></div></div>
+      <Empty icon="vm" title="No machines yet" text="Run Linux, Windows or anything else, safely locked away on an encrypted drive."><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button><button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}><Icon name="folder" /> Open a .vm32 file</button></Empty>
     {/if}
 
     {#each all as m ((m.server || '') + m.id)}
       {@const elsewhere = !!m.server && !!m.owner && !m.owner.mine && !m.here}
-      <section class="space-y-2 rounded-lg bg-surface p-3">
+      <section class="space-y-3 card p-4">
         <div class="flex items-center gap-3">
-          <span class="grid h-9 w-9 shrink-0 place-items-center rounded-lg {m.running ? 'bg-ok/15 text-ok' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" />{/if}</span>
-          <div class="min-w-0 flex-1"><p class="truncate font-medium">{m.name}</p><p class="hint truncate">{m.os}{m.distro ? ' · ' + m.distro : ''} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
+          <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {m.running ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" class="h-5 w-5" />{/if}</span>
+          <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os)} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
           {#if m.setup}
             <Spinner class="h-4 w-4" />
           {:else if m.running}
@@ -365,28 +366,28 @@
         {/if}
         {#if m.server}
         {:else if m.exists && m.storage === 'local' && !m.running}
-          <div class="flex items-center gap-2 rounded-lg bg-raised px-3 py-2 text-sm"><span class="min-w-0 flex-1">This drive only opens on {ov.hostOs === 'darwin' ? 'a Mac' : ov.hostOs === 'windows' ? 'Windows' : 'Linux'}. Making it portable copies it to a new file, which needs about {Math.ceil(m.diskGb * 1.05 + 1)} GB.</span><button type="button" class="btn h-7" disabled={!!busy || !ready} onclick={() => makePortable(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Make portable</button></div>
+          <div class="flex items-center gap-2 well px-3 py-2 text-sm"><span class="min-w-0 flex-1">This drive only opens on {ov.hostOs === 'darwin' ? 'a Mac' : ov.hostOs === 'windows' ? 'Windows' : 'Linux'}. Making it portable copies it to a new file, which needs about {Math.ceil(m.diskGb * 1.05 + 1)} GB.</span><button type="button" class="btn h-7" disabled={!!busy || !ready} onclick={() => makePortable(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Make portable</button></div>
         {:else if m.exists && !m.portable && !m.running}<p class="hint">Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux.</p>{/if}
         {#each m.notes ?? [] as note}<p class="hint">On this computer: {note.charAt(0).toLowerCase() + note.slice(1)}.</p>{/each}
-        {#if m.setup}<div class="rounded-lg bg-raised px-3 py-2 text-sm"><p class="font-medium">Setting up {m.distro || 'the system'}{m.desktop ? ' with its desktop' : ''}…</p><p class="hint truncate">{m.setupText}</p><p class="hint">The window opens by itself when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p></div>{/if}
+        {#if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">Setting up {m.distro || 'the system'}{m.desktop ? ' with its desktop' : ''}…</p><p class="hint truncate">{m.setupText}</p><p class="hint">The window opens by itself when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p></div>{/if}
         {#if m.running && !m.setup && m.os === 'linux' && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; the window shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
         {#if removing === m.id && m.server}
-          <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
+          <div class="space-y-2 well p-3 text-sm">
             <p><b>Delete {m.name}?</b></p>
             <p class="text-mute">{elsewhere ? `It is in use on ${m.owner.pc || 'another computer'} now, which stops it at once. ` : ''}Its disk is deleted from {m.serverName} for every computer. Everything inside is gone for good.</p>
-            <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true, elsewhere)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Delete anyway' : 'Delete'}</button></div>
+            <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true, elsewhere)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Delete anyway' : 'Delete'}</button></div>
           </div>
         {:else if removing === m.id}
-          <div class="space-y-2 rounded-lg bg-raised p-3 text-sm">
+          <div class="space-y-2 well p-3 text-sm">
             <p><b>Delete {m.name}?</b></p>
             <p class="text-mute">Also delete its encrypted drive and the keyfile on your espvault? Then everything inside is gone for good, and copies of the file on other computers no longer open. {m.portable ? 'Keep the file and you can open it again any time.' : 'Keep the drive and it stays in Vaults, so you can still open its files.'}</p>
             {#if !m.keyReady}<p class="note note-warn">{m.board || 'The espvault of this machine'} is not connected or not unlocked. You can still delete the machine and its drive; only the keyfile stays behind on that espvault.</p>{/if}
-            <div class="grid grid-cols-3 gap-1.5"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn" disabled={!!busy} onclick={() => remove(m, false)}>{m.portable ? 'Keep the file' : 'Keep the drive'}</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Delete everything</button></div>
+            <div class="grid grid-cols-3 gap-2"><button type="button" class="btn" disabled={!!busy} onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn" disabled={!!busy} onclick={() => remove(m, false)}>{m.portable ? 'Keep the file' : 'Keep the drive'}</button><button type="button" class="btn btn-danger" disabled={!!busy} onclick={() => remove(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Delete everything</button></div>
           </div>
         {/if}
         {#if editing?.id === m.id}
-          <div class="space-y-2 border-t border-line pt-2">
+          <div class="space-y-3 border-t border-line pt-4">
             <label class="field"><span>Name</span><input class="input" bind:value={editing.name} /></label>
             <div class="grid grid-cols-2 gap-2">
               <label class="field"><span>Processors: {editing.cpus}</span><input type="range" style={fill(editing.cpus, 1, ov.cpus)} min="1" max={ov.cpus} bind:value={editing.cpus} /></label>
@@ -398,18 +399,18 @@
             </div>
             {#if editing.network === 'bridged'}<label class="field"><span>{ov.hostOs === 'darwin' ? 'Network interface' : 'Bridge'}</span><input class="input" bind:value={editing.bridge} placeholder={ov.hostOs === 'darwin' ? 'en0' : 'br0'} /></label>{/if}
             {#if editing.gpu === 'passthrough'}
-              <div class="space-y-1 rounded-lg bg-raised p-2.5 text-sm">
+              <div class="space-y-1 well p-2.5 text-sm">
                 {#each gpus as d (d.address)}<label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.pci ?? []).includes(d.address)} onchange={(e) => (editing.pci = e.currentTarget.checked ? [...(editing.pci ?? []), d.address] : (editing.pci ?? []).filter((x) => x !== d.address))} /> <span class="font-mono text-[12px]">{d.address}</span> {d.class} {d.name}</label>{/each}
               </div>
             {/if}
             <div class="field"><span>Installer disc (ISO)</span>
               <div class="flex items-center gap-2"><button type="button" class="btn" onclick={async () => { const f = await run(() => Go.ChooseISO()); if (typeof f === 'string') editing.iso = f }}><Icon name="file" /> {editing.iso ? 'Change…' : 'Select ISO…'}</button><span class="hint min-w-0 flex-1 truncate">{editing.iso || 'No disc inserted'}</span>{#if editing.iso}<button type="button" class="btn btn-icon" onclick={() => (editing.iso = '')} aria-label="Eject"><Icon name="x" /></button>{/if}</div>
             </div>
-            <details class="rounded-lg bg-raised p-2.5">
+            <details class="well p-2.5">
               <summary class="cursor-pointer text-sm font-medium">Expert settings</summary>
               <div class="mt-2 space-y-2">
                 <div class="field"><span>USB devices passed through</span>
-                  <div class="space-y-1 rounded-lg bg-surface p-2 text-sm">
+                  <div class="space-y-1 card p-2 text-sm">
                     {#if usbList === null}<span class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Looking for USB devices…</span>
                     {:else if !usbList.length && !(editing.usb ?? []).length}<span class="hint">No USB devices found.</span>{/if}
                     {#each [...(usbList ?? []), ...(editing.usb ?? []).filter((id) => !(usbList ?? []).some((d) => d.id === id)).map((id) => ({ id, name: 'Not connected now' }))] as d (d.id)}
@@ -437,7 +438,7 @@
             {#if m.auto || m.iso}<button type="button" class="btn btn-wide" onclick={async () => { if (await run(() => (m.server ? Go.RedoServerMachineSetup(m.server, m.id) : Go.RedoMachineSetup(m.id)), m.auto ? 'The next start sets the system up again' : 'The next start begins from the disc')) { editing = null; reload() } }}>{m.auto ? 'Set up again (installs the desktop again)' : 'Start from the installer disc next time'}</button>{/if}
             <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks. The drive size is fixed once it is made.</p>
             {#if m.server}<p class="hint">These settings travel along with the machine, encrypted, so every computer starts it the same way.</p>{/if}
-            <div class="grid grid-cols-2 gap-1.5"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>
+            <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>
           </div>
         {/if}
       </section>

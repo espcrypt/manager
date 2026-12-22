@@ -48,7 +48,7 @@
   <Busy text="Reading settings…" />
 {:else}
   <PageHead title="Settings" sub="How espcrypt behaves" />
-  <div class="min-h-0 flex-1 overflow-y-auto pb-4">
+  <div class="min-h-0 flex-1 overflow-y-auto pb-8">
     <h2 class="head !pt-1">Background</h2>
     <div class="group">
       <Toggle label="Keep running when closed" hint="Applies after a restart" checked={!!settings.runInBackground} onchange={(v) => set('runInBackground', v)} />
@@ -82,10 +82,10 @@
       <Row title="Activity log" onclick={() => (app.screen = 'activity')} />
     </div>
 
-    <div class="mx-3 mt-4 grid grid-cols-2 gap-1.5">
+    <div class="mx-6 mt-6 grid grid-cols-2 gap-2">
       <button type="button" class="btn" onclick={() => run(() => Go.HideWindow())}>Hide window</button>
       <button type="button" class="btn" onclick={() => Go.QuitApp()}>Quit espcrypt</button>
     </div>
-    <p class="hint mt-3 px-4 text-center">{mod}K search · {mod}L lock · {mod}R refresh · {mod}1–9 pages · {mod}W hide</p>
+    <p class="hint mt-4 px-6 text-center">{mod}K search · {mod}L lock · {mod}R refresh · {mod}1–9 pages · {mod}W hide</p>
   </div>
 {/if}

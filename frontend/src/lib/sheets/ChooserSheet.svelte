@@ -15,9 +15,9 @@
 
 <Sheet title="Which keyfile opens it?" onclose={close} onsubmit={open}>
   <p class="hint break-all">{path.split(/[\\/]/).pop()}</p>
-  <div class="-mx-4 divide-y divide-line border-y border-line">
+  <div class="-mx-5 divide-y divide-line border-y border-line">
     {#each choices as choice}
-      <label class="item item-press"><input type="radio" class="accent-accent" value={choice.id} bind:group={pick} /><span class="title">{choice.label}</span></label>
+      <label class="item !px-5 item-press"><input type="radio" class="accent-accent" value={choice.id} bind:group={pick} /><span class="title">{choice.label}</span></label>
     {/each}
   </div>
   {#snippet footer()}

@@ -14,6 +14,7 @@
   import Busy from '../lib/ui/Busy.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
   import UnlockFields from '../lib/shell/UnlockFields.svelte'
+  import Empty from '../lib/ui/Empty.svelte'
   import Home from './Home.svelte'
   import Offline from '../lib/ui/Offline.svelte'
   import { recentIds, used } from '../lib/recent.js'
@@ -29,7 +30,7 @@
   let recents = $state(recentIds())
   let searchBox
 
-  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Passwords & 2FA', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certificates', passkeys: 'Passkeys' }
+  const titles = { home: 'Home', vaults: 'Vaults', codes: 'Passwords & 2FA', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certs', passkeys: 'Passkeys' }
   const inTab = { home: ['vaults', 'accounts', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['accounts', 'codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
   let tab = $derived(app.tab in inTab ? app.tab : 'home')
   let vsub = $derived(app.vaultTab === 'keyfiles' ? 'keyfiles' : 'vaults')
@@ -393,16 +394,23 @@
   $effect(() => { if (index >= 0) document.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' }) })
 
   const empty = {
-    home: 'Nothing here yet. Add an account, key or vault.', codes: 'No accounts yet. Add one, or import an export from your password manager.', accounts: 'No accounts yet. Add one, or import an export from your password manager.', keys: 'No static keys yet.', vaults: 'No vaults yet.',
-    ssh: 'No SSH keys yet.', rsa: 'No keys yet. Import a .pem or other key file, or generate an RSA, Ed25519 or ECDSA key on the espvault.', passkeys: 'No passkeys yet. Create one on a website and choose security key.', keyfiles: 'No keyfiles yet.',
+    home: ['grid', 'Nothing here yet', 'Add an account, key or vault.'],
+    codes: ['clock', 'No BOOT codes yet', 'A code or password the board types for you when you press BOOT.', 'Add a code', { type: 'slot', kind: 'totp' }],
+    accounts: ['password', 'No accounts yet', 'Add one, or import an export from your password manager.', 'Add account', { type: 'account' }],
+    keys: ['code', 'No static keys yet', 'Keep API keys and tokens on your espvault.', 'New key', { type: 'key' }],
+    vaults: ['disk', 'No vaults yet', 'An encrypted drive that only opens with your espvault.', 'New vault', { type: 'vault' }],
+    ssh: ['terminal', 'No SSH keys yet', 'The key is made on the espvault and never leaves it.', 'New SSH key', { type: 'ssh' }],
+    rsa: ['shield', 'No keys yet', 'Import a .pem or other key file, or generate an RSA, Ed25519 or ECDSA key on the espvault.', 'Generate', { type: 'rsa-generate' }],
+    passkeys: ['key', 'No passkeys yet', 'Create one on a website and choose security key.'],
+    keyfiles: ['file', 'No keyfiles yet', 'A small secret file that opens a VeraCrypt vault.', 'Generate', { type: 'keyfile' }],
   }
 </script>
 
 {#snippet line(row)}
           {@const on = flat[index]?.id === row.id}
           <div class="flex items-center gap-1 pr-1.5 {on ? 'item-on' : row.press ? 'item-press' : ''}" data-selected={on ? '' : undefined}>
-            <button type="button" class="item min-w-0 flex-1 pr-1 {row.compact ? '!min-h-[36px]' : ''} {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
-              <span class="mark">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
+            <button type="button" class="item min-w-0 flex-1 pr-1 {row.compact ? '!min-h-[46px]' : ''} {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
+              <span class="mark {row.brand || row.note || ['disk', 'server', 'folder'].includes(row.icon) ? 'mark-dim' : ''}">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
               <span class="min-w-0 {row.value !== undefined ? 'min-w-40 max-w-[55%] shrink-0' : 'flex-1'}">
                 <span class="title block">{row.title}</span>
                 {#if copied === row.id}<span class="sub block text-ok">{row.public ? 'Copied' : 'Copied, clears in 30 s'}</span>
@@ -445,28 +453,29 @@
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'ssh' })}><Icon name="plus" /> New SSH key</button>
   {:else if tab === 'rsa' && app.status.rsaKeys}
     <button type="button" class="btn" onclick={() => add({ type: 'pgp-verify' })}><Icon name="check" /> Verify message</button>
-    {#if app.status.certificates}<button type="button" class="btn" onclick={() => add({ type: 'cert-verify' })}><Icon name="shield" /> Check certificate</button>{/if}
+    {#if app.status.certificates}<button type="button" class="btn" onclick={() => add({ type: 'cert-verify' })}><Icon name="shield" /> Check cert</button>{/if}
     <button type="button" class="btn" onclick={() => add({ type: 'rsa-import' })}><Icon name="upload" /> Import</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'rsa-generate' })}><Icon name="plus" /> Generate</button>
   {/if}
 </PageHead>
-<div class="relative shrink-0 px-4 pb-1.5">
-  <Icon name="search" class="pointer-events-none absolute top-[10px] left-7 h-3.5 w-3.5 text-faint" />
-  <input bind:this={searchBox} bind:value={query} onkeydown={key} data-search class="input pl-9" placeholder={tab === 'home' ? 'Search everything' : 'Search, then ↵ to copy or open'} autocomplete="off" spellcheck="false" />
+<div class="relative shrink-0 px-6 pb-4">
+  <Icon name="search" class="pointer-events-none absolute top-[10px] left-9 h-4 w-4 text-faint" />
+  <input bind:this={searchBox} bind:value={query} onkeydown={key} data-search class="input !pl-9" placeholder={tab === 'home' ? 'Search everything' : 'Search, then ↵ to copy or open'} autocomplete="off" spellcheck="false" />
 </div>
 
-<div class="min-h-0 flex-1 overflow-y-auto pb-4">
+<div class="min-h-0 flex-1 overflow-y-auto pb-8">
   {#if overview}
     <Home {sections} {recents} {copied} />
   {:else if phase === 'locked'}
-    <div class="mx-4 mb-1 space-y-2 rounded-lg bg-surface p-4">
-      <p class="text-center text-[12.5px] text-mute">Your espvault is locked</p>
-      <UnlockFields />
+    <div class="card mx-6 mb-4 px-6 py-7">
+      <span class="mark mark-lg mx-auto"><Icon name="lock" class="h-5 w-5" /></span>
+      <p class="mt-3 text-center text-[15px] font-semibold text-ink">Your espvault is locked</p>
+      <div class="mx-auto mt-4 max-w-sm space-y-2.5"><UnlockFields /></div>
     </div>
   {:else if phase === 'searching' || phase === 'boot' || phase === 'reading'}
     <Busy text={phase === 'searching' ? (app.search.connecting ? `Connecting to ${app.search.connecting}…` : 'Looking on Wi-Fi…') : 'Reading your espvault…'} />
   {:else if phase === 'setup' || phase === 'storage'}
-    <div class="mx-4 mb-1 rounded-lg bg-surface p-4 text-center">
+    <div class="mx-6 mb-1 card p-6 text-center">
       <p class="text-[13.5px] text-ink">{phase === 'storage' ? 'Prepare the storage first' : 'Choose a passphrase first'}</p>
       <button type="button" class="btn btn-primary mt-3" onclick={() => go('security')}>Continue</button>
     </div>
@@ -481,25 +490,29 @@
   {/if}
 
   {#each overview ? [] : shown as section (section.id)}
-    <div class="flex items-center gap-2 pr-4 ">
-      <h2 class="head">{section.label}</h2>
-      {#if section.id === 'accounts' && tab === 'codes' && (accounts.data ?? []).length > 10}
-        <div class="seg mt-2 ml-auto" role="group" aria-label="Group accounts">
-          {#each [['site', 'Site'], ['folder', 'Folder'], ['none', 'None']] as [id, label]}<button type="button" aria-pressed={accGroup === id} onclick={() => (accGroup = id)}>{label}</button>{/each}
-        </div>
-        {#if accGroup !== 'none'}<button type="button" class="btn btn-quiet mt-2" onclick={() => (accOpen = accOpen.size ? new Set() : new Set(section.groups.map((g) => g.key)))}>{accOpen.size ? 'Collapse all' : 'Expand all'}</button>{/if}
-      {/if}
-      {#if section.id === 'vaults' && section.rows.filter((r) => r.button?.label === 'Lock').length > 1}<button type="button" class="btn mt-2 ml-auto" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
-    </div>
+    {@const tools = section.id === 'accounts' && tab === 'codes' && (accounts.data ?? []).length > 10}
+    {@const lockAll = section.id === 'vaults' && section.rows.filter((r) => r.button?.label === 'Lock').length > 1}
+    {#if shown.length > 1 || tools || lockAll}
+      <div class="flex items-center gap-2 px-6 pb-2 {section === shown[0] ? 'min-h-8' : 'pt-6'}">
+        <h2 class="label flex-1">{shown.length === 1 && lockAll ? `${section.rows.filter((r) => r.button?.label === 'Lock').length} open` : section.label}</h2>
+        {#if tools}
+          <div class="seg" role="group" aria-label="Group accounts">
+            {#each [['site', 'Site'], ['folder', 'Folder'], ['none', 'None']] as [id, label]}<button type="button" aria-pressed={accGroup === id} onclick={() => (accGroup = id)}>{label}</button>{/each}
+          </div>
+          {#if accGroup !== 'none'}<button type="button" class="btn btn-quiet" onclick={() => (accOpen = accOpen.size ? new Set() : new Set(section.groups.map((g) => g.key)))}>{accOpen.size ? 'Collapse all' : 'Expand all'}</button>{/if}
+        {/if}
+        {#if lockAll}<button type="button" class="btn" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
+      </div>
+    {/if}
     {#if section.groups && section.groups.length}
       <div class="group">
         {#each section.groups as g (g.key)}
           {#if !g.plain}
-            <button type="button" class="flex h-8 w-full items-center gap-2 border-t border-line px-3 text-left first:border-t-0 hover:bg-raised" aria-expanded={g.open} onclick={() => toggleGroup(g.key)}>
+            <button type="button" class="flex h-10 w-full items-center gap-2.5 bg-[#ffffff05] px-3.5 text-left transition-colors hover:bg-[#ffffff0d]" aria-expanded={g.open} onclick={() => toggleGroup(g.key)}>
               <Icon name="chevron" class="h-3.5 w-3.5 text-mute transition-transform {g.open ? 'rotate-90' : ''}" />
               {#if g.brand}<Brand slug={g.brand} class="h-3.5 w-3.5" />{/if}
-              <span class="title flex-1 !text-[12.5px] !font-medium">{g.key}</span>
-              <span class="text-[11.5px] text-mute tabular-nums">{g.count}</span>
+              <span class="title flex-1">{g.key}</span>
+              <span class="text-[12px] text-mute tabular-nums">{g.count}</span>
             </button>
           {/if}
           {#each g.rows as row (row.id)}
@@ -507,7 +520,7 @@
           {/each}
         {/each}
       </div>
-      {#if section.more > 0}<div class="px-4 pt-2"><button type="button" class="btn w-full" onclick={() => (accLimit += 100)}>Show {Math.min(100, section.more)} more of {section.more}</button></div>{/if}
+      {#if section.more > 0}<div class="px-6 pt-3"><button type="button" class="btn w-full" onclick={() => (accLimit += 100)}>Show {Math.min(100, section.more)} more of {section.more}</button></div>{/if}
     {:else if section.rows.length}
       <div class="group">
         {#each section.rows as row (row.id)}
@@ -515,12 +528,16 @@
         {/each}
       </div>
     {:else}
-      <p class="hint px-6 py-4 text-center">{query ? `Nothing matches “${query}”.` : empty[section.id]}</p>
+      {#if query}{#if !flat.length && section === shown[0]}<Empty icon="search" title="Nothing found" text={`Nothing matches “${query}”.`} />{/if}
+      {:else if tab === 'codes' && section.id === 'codes'}<p class="hint mx-6 card px-4 py-4">{empty.codes[2]} <button type="button" class="font-medium text-accent hover:underline" onclick={() => add(empty.codes[4])}>{empty.codes[3]}</button></p>
+      {:else}{@const [icon, title, text, label, sheet] = empty[section.id]}
+        <Empty {icon} {title} {text}>{#if label}<button type="button" class="btn btn-primary" onclick={() => add(sheet)}><Icon name="plus" /> {label}</button>{/if}</Empty>
+      {/if}
     {/if}
   {/each}
 
   {#if !overview && loading && reachable}<Busy rows={3} text="Reading from your espvault…" />{/if}
-  {#if !overview && nothing && tab === 'home' && reachable}<p class="hint px-6 py-8 text-center">{query ? `Nothing matches “${query}”.` : empty.home}</p>{/if}
-  {#if phase === 'locked' && tab !== 'home' && !flat.length && (tab !== 'vaults' || vsub === 'keyfiles')}<p class="hint px-6 py-6 text-center">Unlock to see these.</p>{/if}
+  {#if !overview && nothing && tab === 'home' && reachable}<Empty icon={query ? 'search' : 'grid'} title={query ? 'Nothing found' : empty.home[1]} text={query ? `Nothing matches “${query}”.` : empty.home[2]} />{/if}
+  
 </div>
 {/if}

@@ -48,10 +48,10 @@
       <label class="seg-chip {codes ? 'on' : ''}"><input type="checkbox" class="sr-only" bind:checked={codes} /><Icon name="clock" class="h-3.5 w-3.5" /> 2FA codes <span class="text-faint">{counts.codes}</span></label>
       <span class="ml-auto flex gap-1"><button type="button" class="btn btn-quiet" onclick={() => all(true)}>All</button><button type="button" class="btn btn-quiet" onclick={() => all(false)}>None</button></span>
     </div>
-    <div class="-mx-4 max-h-72 divide-y divide-line overflow-y-auto border-y border-line">
+    <div class="-mx-5 max-h-72 divide-y divide-line overflow-y-auto border-y border-line">
       {#each rows as row, i (row.index)}
         {@const usable = (passwords && (row.hasPassword || row.username || row.email)) || (codes && row.hasTotp)}
-        <label class="item {usable ? '' : 'opacity-40'}">
+        <label class="item !px-5 {usable ? '' : 'opacity-40'}">
           <input type="checkbox" class="accent-accent" bind:checked={rows[i].on} disabled={!usable} />
           <span class="min-w-0 flex-1">
             <span class="title block">{row.title}</span>

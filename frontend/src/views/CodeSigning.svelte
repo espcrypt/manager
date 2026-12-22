@@ -47,15 +47,15 @@
   <button type="button" class="btn" onclick={checkOne}><Icon name="check" /> Check a program</button>
 </PageHead>
 
-<div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4">
+<div class="page min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-8">
   {#if phase !== 'unlocked'}
     <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">{phase === 'locked' ? 'Unlock' : 'Connect'} your espvault to sign.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={askUnlock}>Unlock</button>{/if}</div>
   {:else if !app.status.certificates}
     <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">This espvault's firmware has no certificates yet. Update its firmware first.</span><button type="button" class="btn h-7" onclick={() => go('esp32')}>Firmware</button></div>
   {:else if keys === null}
-    <p class="text-mute flex items-center gap-2 text-sm"><Spinner class="h-3.5 w-3.5" /> Reading keys…</p>
+    <p class="flex items-center gap-2 text-sm text-mute"><Spinner class="h-3.5 w-3.5" /> Reading keys…</p>
   {:else}
-    <section class="space-y-2.5 rounded-lg bg-surface p-3">
+    <section class="space-y-2.5 card p-4">
       {#if usable.length}
         <label class="field"><span>Sign with</span>
           <select class="input" bind:value={keyId} disabled={busy}>
@@ -90,7 +90,7 @@
         <h2 class="pb-1.5 text-[11.5px] font-semibold text-mute">Signed</h2>
         <div class="space-y-1">
           {#each results as r (r.path)}
-            <div class="flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-sm" title={r.path}>
+            <div class="flex items-center gap-2 card px-3 py-2 text-sm" title={r.path}>
               <Icon name={r.ok ? 'check' : 'warning'} class="h-4 w-4 shrink-0 {r.ok ? 'text-ok' : 'text-bad'}" />
               <span class="min-w-0 flex-1 truncate"><b>{r.name}</b> · {r.message}{r.ok && r.timestamped ? ' · timestamped' : ''}</span>
             </div>
