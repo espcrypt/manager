@@ -168,7 +168,8 @@ func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(s
 		stop()
 		return "", nil, err
 	}
-	opts := fmt.Sprintf("vers=3,tcp,port=%d,mountport=%d,nolocks,noresvport,soft,intr,actimeo=0", port, port)
+	// nobrowse keeps this inner share out of Finder; only the vault itself shows.
+	opts := fmt.Sprintf("vers=3,tcp,port=%d,mountport=%d,nolocks,noresvport,soft,intr,actimeo=0,nobrowse", port, port)
 	mount := exec.CommandContext(ctx, "/sbin/mount_nfs", "-o", opts, "127.0.0.1:/", dir)
 	out, err := mount.CombinedOutput()
 	if err != nil {
