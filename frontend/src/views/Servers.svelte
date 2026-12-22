@@ -157,6 +157,7 @@
             <p class="truncate text-[15px] font-semibold text-ink">{s.name}</p>
             <p class="hint truncate">{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? 'connected' : s.error ? s.error : 'not connected'}{s.connected && used(s) ? ' · ' + used(s) : ''}</p>
           </div>
+          <span class="flex shrink-0 items-center gap-2">
           {#if !s.connected}<button type="button" class="btn" disabled={!!checking[s.id] || phase !== 'unlocked'} onclick={() => check(s.id)}>{#if checking[s.id]}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if} Connect</button>{/if}
           <Menu items={[
             { icon: 'refresh', label: 'Check again', run: () => check(s.id) },
@@ -166,6 +167,7 @@
             { icon: 'wifi', label: 'Change address', run: () => move(s) },
             { icon: 'trash', label: 'Remove server', danger: true, run: () => askRemove(s) },
           ]} />
+          </span>
         </div>
         {#if busy === s.id}<p class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> {app.progress?.text || 'Working…'}</p>{/if}
         <p class="hint truncate" title={s.fingerprint}>Folder {s.folder} · signs in with a key on {s.board || 'your espvault'} · host key {s.fingerprint}</p>
@@ -204,12 +206,14 @@
               <div class="flex items-center gap-3 py-2.5">
                 <span class="mark {c.mounted ? '' : 'mark-dim'}"><Icon name={c.mounted ? 'unlock' : 'disk'} class="h-4 w-4" /></span>
                 <span class="min-w-0 flex-1 text-sm"><span class="title block">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
+                <span class="flex shrink-0 items-center gap-2">
                 {#if c.mounted}
-                  <button type="button" class="btn min-w-20" disabled={working} onclick={() => lockVault({ id: c.vaultId, name: c.name, mounted: true })}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>
+                  <button type="button" class="btn min-w-[84px]" disabled={working} onclick={() => lockVault({ id: c.vaultId, name: c.name, mounted: true })}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>
                 {:else}
-                  <button type="button" class="btn min-w-20 {elsewhere ? '' : 'btn-primary'}" disabled={working || phase !== 'unlocked'} title={elsewhere ? `Open on ${c.owner.pc || 'another computer'}` : ''} onclick={() => openServerVault(s, c)}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Unlock'}</button>
+                  <button type="button" class="btn min-w-[84px] {elsewhere ? '' : 'btn-primary'}" disabled={working || phase !== 'unlocked'} title={elsewhere ? `Open on ${c.owner.pc || 'another computer'}` : ''} onclick={() => openServerVault(s, c)}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}{elsewhere ? 'Take over' : 'Unlock'}</button>
                 {/if}
                 {#if !working && phase === 'unlocked'}<Menu items={serverVaultMenu(s, c)} />{:else}<span class="w-8 shrink-0"></span>{/if}
+                </span>
               </div>
               {#if c.mounted && !working}<Live kind="vault" server={s.id} id={c.id} class="-mt-1.5 pb-2.5 pl-11 box-content" />{/if}
               </div>
@@ -218,13 +222,15 @@
               <div class="flex items-center gap-3 py-2.5">
                 <span class="mark {f.open ? '' : 'mark-dim'}"><Icon name={f.open ? 'unlock' : 'folder'} class="h-4 w-4" /></span>
                 <button type="button" class="min-w-0 flex-1 text-left text-sm" onclick={() => browseVault(s, f)}><span class="title block">{f.name}</span>{#if f.error}<span class="block text-[12px] text-warn">{f.error}</span>{/if}</button>
-                <button type="button" class="btn min-w-20 btn-primary" disabled={busy === f.id || phase !== 'unlocked'} onclick={() => browseVault(s, f)}>{#if busy === f.id}<Spinner class="h-3.5 w-3.5" />{/if}Open</button>
+                <span class="flex shrink-0 items-center gap-2">
+                <button type="button" class="btn min-w-[84px] btn-primary" disabled={busy === f.id || phase !== 'unlocked'} onclick={() => browseVault(s, f)}>{#if busy === f.id}<Spinner class="h-3.5 w-3.5" />{/if}Open</button>
                 <Menu items={[
                   ...(f.open ? [{ icon: 'lock', label: 'Close', run: () => closeVault(s, f) }] : []),
                   { icon: 'edit', label: 'Rename', run: () => renameVault(s, f) },
                   { icon: 'key', label: 'Show key for gocryptfs', run: () => showKey(s, f) },
                   { icon: 'trash', label: 'Delete', danger: true, run: () => deleteVault(s, f) },
                 ]} />
+                </span>
               </div>
               {#if shownKey?.id === f.id}
                 <div class="space-y-1 well p-2.5 text-[12px]">

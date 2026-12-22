@@ -344,6 +344,7 @@
         <div class="flex items-center gap-3">
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {m.running ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" class="h-5 w-5" />{/if}</span>
           <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os)} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
+          <span class="flex shrink-0 items-center gap-2">
           {#if m.setup}
             <Spinner class="h-4 w-4" />
           {:else if m.running}
@@ -360,6 +361,7 @@
               ...(!busy ? [{ icon: 'trash', label: 'Delete…', danger: true, run: () => (removing = removing === m.id ? null : m.id) }] : []),
             ]} />
           {/if}
+          </span>
         </div>
         {#if m.server && busy === m.id && app.progress}<p class="hint truncate">{app.progress.text}</p>{/if}
         {#if m.file && !m.server}

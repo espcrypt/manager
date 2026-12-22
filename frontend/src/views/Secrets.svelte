@@ -411,7 +411,7 @@
 {#snippet line(row)}
           {@const on = flat[index]?.id === row.id}
           <div class={on ? 'item-on' : row.press ? 'item-press' : ''} data-selected={on ? '' : undefined}>
-          <div class="flex items-center gap-1 pr-1.5">
+          <div class="flex items-center gap-2 pr-3.5">
             <button type="button" class="item min-w-0 flex-1 pr-1 {row.compact ? '!min-h-[46px]' : ''} {row.press ? '' : 'cursor-default'}" title={row.copyable ? 'Click to copy' : ''} onclick={() => row.press?.()}>
               <span class="mark {row.brand || row.note || ['disk', 'server', 'folder'].includes(row.icon) ? 'mark-dim' : ''}">{#if row.busy}<Spinner class="h-3.5 w-3.5" />{:else if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
               <span class="min-w-0 {row.value !== undefined ? 'min-w-40 max-w-[55%] shrink-0' : 'flex-1'}">
@@ -424,7 +424,7 @@
                 <span class="secret shrink-0 {row.stale ? '!text-faint' : row.progress < 0.2 ? '!text-warn' : ''}">{row.code.length === 6 ? `${row.code.slice(0, 3)} ${row.code.slice(3)}` : row.code}</span>
               {/if}
             </button>
-            {#if row.button}<button type="button" class="btn {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
+            {#if row.button}<button type="button" class="btn min-w-[84px] {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
             <Menu items={row.menu} />
           </div>
           {#if row.live}<Live kind="vault" {...row.live} class="-mt-1 pr-3.5 pb-2.5 pl-[58px] box-content" />{/if}
