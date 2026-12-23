@@ -72,6 +72,8 @@ export function CloseServerSetup():Promise<void>;
 
 export function CloseServerVault(arg1:string,arg2:string):Promise<void>;
 
+export function CloseWindow():Promise<void>;
+
 export function CodeSigningKeys():Promise<Array<main.CodeSigningKey>>;
 
 export function CommitPasswordImport(arg1:Array<number>,arg2:boolean,arg3:boolean):Promise<main.ImportSummary>;

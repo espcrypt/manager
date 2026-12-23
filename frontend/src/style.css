@@ -47,7 +47,23 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
 ::-webkit-scrollbar-thumb { background: #ffffff1f; border: 3px solid transparent; border-radius: 5px; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: #ffffff3d; border: 3px solid transparent; background-clip: content-box; }
 
+/* The title bar is ours on every system; what covers the window stays below it. */
+:root { --bar: 36px; }
+.framed body::after { content: ''; position: fixed; inset: 0; z-index: 80; border: 1px solid var(--color-edge); pointer-events: none; }
+
 @layer components {
+  .under-bar { position: fixed; inset: var(--bar) 0 0; }
+  .titlebar { @apply relative z-[70] flex shrink-0 items-center border-b border-line bg-rail; }
+  .titlebar.is-back > * { opacity: 0.55; }
+  .control { @apply grid h-full w-[46px] place-items-center text-mute transition-colors duration-100 hover:bg-[#ffffff14] hover:text-ink active:bg-[#ffffff0d]; }
+  .control svg { @apply h-2.5 w-2.5; }
+  .control-close { @apply hover:bg-[#d93a3a] hover:text-white active:bg-[#b83030]; }
+  .lights { @apply flex h-full shrink-0 items-center gap-2 pr-4 pl-3.5; }
+  .light { @apply grid h-3 w-3 place-items-center rounded-full text-black/70; background: var(--light); }
+  .light svg { @apply h-2.5 w-2.5 opacity-0; }
+  .lights:hover svg { @apply opacity-100; }
+  .is-back .lights:not(:hover) .light { background: #ffffff38; }
+
   .btn { @apply inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-sm bg-raised px-3 text-[13px] font-medium whitespace-nowrap text-ink transition-colors duration-100 hover:bg-hover disabled:pointer-events-none disabled:opacity-40; box-shadow: inset 0 0 0 1px #ffffff0f, 0 1px 2px #0000003d; }
   .btn:active { transform: translateY(0.5px); }
   .btn svg { @apply h-4 w-4 shrink-0; }

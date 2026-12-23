@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -93,9 +94,8 @@ type Screen struct {
 	token string
 	port  int
 
-	mu   sync.Mutex
-	ctx  context.Context
-	full bool
+	mu  sync.Mutex
+	ctx context.Context
 }
 
 type ScreenInfo struct {
@@ -110,12 +110,14 @@ func (s *Screen) Info() ScreenInfo {
 func (s *Screen) Fullscreen() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.full = !s.full; s.full {
+	// The system can leave full screen by itself, so ask it.
+	full := !runtime.WindowIsFullscreen(s.ctx)
+	if full {
 		runtime.WindowFullscreen(s.ctx)
 	} else {
 		runtime.WindowUnfullscreen(s.ctx)
 	}
-	return s.full
+	return full
 }
 
 func (s *Screen) Clipboard() (string, error) { return runtime.ClipboardGetText(s.ctx) }
@@ -214,12 +216,13 @@ func runScreen() int {
 		}
 	}()
 	err = wails.Run(&options.App{
-		Title: s.job.Name, Width: 1100, Height: 760, MinWidth: 480, MinHeight: 360,
+		Title: s.job.Name, Width: 1100, Height: 760, MinWidth: 620, MinHeight: 360,
 		AssetServer:      &assetserver.Options{Assets: assets},
 		BackgroundColour: &options.RGBA{R: 14, G: 14, B: 17, A: 1},
-		OnStartup:        func(ctx context.Context) { s.mu.Lock(); s.ctx = ctx; s.mu.Unlock() },
+		Frameless:        goruntime.GOOS != "darwin",
+		OnStartup:        func(ctx context.Context) { s.mu.Lock(); s.ctx = ctx; s.mu.Unlock(); ownTitleBar() },
 		Windows:          &windows.Options{WebviewUserDataPath: filepath.Join(vault.ConfigDir(), "screen-window")},
-		Mac:              &mac.Options{Appearance: mac.NSAppearanceNameDarkAqua},
+		Mac:              &mac.Options{TitleBar: mac.TitleBarHidden(), Appearance: mac.NSAppearanceNameDarkAqua},
 		Bind:             []interface{}{s},
 	})
 	if err != nil {

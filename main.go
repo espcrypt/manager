@@ -62,6 +62,8 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
+		// The page draws the title bar. On macOS see ownTitleBar.
+		Frameless:        goruntime.GOOS != "darwin",
 		BackgroundColour: &options.RGBA{R: 14, G: 14, B: 17, A: 1},
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
@@ -73,7 +75,7 @@ func main() {
 		// and slots work; opening espcrypt again shows the window.
 		StartHidden: startedInBackground(os.Args[1:]),
 
-		Mac: &mac.Options{OnFileOpen: app.openVaultFromOS, TitleBar: mac.TitleBarHiddenInset(), Appearance: mac.NSAppearanceNameDarkAqua},
+		Mac: &mac.Options{OnFileOpen: app.openVaultFromOS, TitleBar: mac.TitleBarHidden(), Appearance: mac.NSAppearanceNameDarkAqua},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: instanceID,
 			OnSecondInstanceLaunch: func(d options.SecondInstanceData) {

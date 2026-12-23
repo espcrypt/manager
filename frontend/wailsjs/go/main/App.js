@@ -118,6 +118,10 @@ export function CloseServerVault(arg1, arg2) {
   return window['go']['main']['App']['CloseServerVault'](arg1, arg2);
 }
 
+export function CloseWindow() {
+  return window['go']['main']['App']['CloseWindow']();
+}
+
 export function CodeSigningKeys() {
   return window['go']['main']['App']['CodeSigningKeys']();
 }

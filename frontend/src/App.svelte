@@ -7,6 +7,7 @@
   import { canSSH } from './lib/actions.js'
   import Icon from './lib/ui/Icon.svelte'
   import Logo from './lib/ui/Logo.svelte'
+  import TitleBar from './lib/ui/TitleBar.svelte'
   import Spinner from './lib/ui/Spinner.svelte'
   import Jobs from './lib/ui/Jobs.svelte'
   import PinSheet from './lib/shell/PinSheet.svelte'
@@ -21,7 +22,6 @@
   import Machines from './views/Machines.svelte'
   import Servers from './views/Servers.svelte'
 
-  const mac = /Mac/.test(navigator.userAgent)
   const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults', 'Storage'], ['servers', 'server', 'Servers'], ['machines', 'vm', 'Virtual machines'], ['codes', 'password', 'Passwords & 2FA', 'Secrets'], ['passkeys', 'key', 'Passkeys'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing']]
   const bottom = [['device', 'chip', 'Device'], ['settings', 'sliders', 'Settings']]
 
@@ -106,11 +106,13 @@
   </button>
 {/snippet}
 
-<div class="flex h-full bg-rail">
+<div class="flex h-full flex-col bg-rail">
+<TitleBar class="h-(--bar)" onclose={() => run(() => Go.CloseWindow())}>
+  <Logo class="h-4 w-auto text-accent" /><span class="truncate text-[13px] font-semibold text-ink">espcrypt</span>
+</TitleBar>
+<div class="flex min-h-0 flex-1">
   <aside class="flex w-[196px] shrink-0 flex-col border-r border-line" style="--wails-draggable:drag">
-    {#if mac}<div class="h-11 shrink-0"></div>
-    {:else}<div class="flex h-14 shrink-0 items-center gap-2.5 px-5"><Logo class="h-[18px] w-auto text-accent" /><span class="text-[14.5px] font-semibold text-ink">espcrypt</span></div>{/if}
-    <nav class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2.5 pb-2">
+    <nav class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2.5 py-2.5">
       {#each visible as item (item[0])}{@render navButton(item)}{/each}
     </nav>
     <div class="shrink-0 space-y-px px-2.5 py-2">{#each bottom as item (item[0])}{@render navButton(item)}{/each}</div>
@@ -151,6 +153,7 @@
 
       <Jobs class="px-6" />
     </main>
+</div>
 </div>
 
 {#if (phase === 'storage' || phase === 'setup' || app.setupRunning) && !app.setupDone}

@@ -196,6 +196,7 @@ func (a *App) loadSettings() {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	ownTitleBar()
 	if len(a.settings.Vaults) > 0 {
 		a.vm.Migrate(a.settings.Vaults)
 		a.mu.Lock()

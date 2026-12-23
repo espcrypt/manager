@@ -66,7 +66,7 @@
   }
 </script>
 
-<div class="fixed inset-0 z-20 flex flex-col bg-bg">
+<div class="under-bar z-20 flex flex-col bg-bg">
   <div class="flex items-center justify-center gap-1.5 pt-6">
     {#each names as n, i}<span class="h-1.5 rounded-full transition-all {i === step ? 'w-6 bg-accent' : i < step ? 'w-1.5 bg-accent/60' : 'w-1.5 bg-edge'}" title={n}></span>{/each}
   </div>

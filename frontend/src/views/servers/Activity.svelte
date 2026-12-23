@@ -51,7 +51,7 @@
 <svelte:window onkeydown={(e) => { if (conflict.open && e.key === 'Escape') { e.preventDefault(); choose('') } }} />
 
 {#if conflict.open}
-  <div class="fixed inset-0 z-40 grid place-items-center fade bg-black/60 backdrop-blur-[3px] p-4" role="presentation">
+  <div class="under-bar z-40 grid place-items-center fade bg-black/60 backdrop-blur-[3px] p-4" role="presentation">
     <div class="rise w-[400px] max-w-full space-y-3 rounded-[16px] border border-edge bg-surface p-5 shadow-2xl" role="dialog" aria-modal="true">
       <h2 class="font-semibold">{conflict.open.names.length === 1 ? `${conflict.open.names[0]} is there already` : `${conflict.open.names.length} items are there already`}</h2>
       {#if conflict.open.names.length > 1}<p class="hint max-h-24 overflow-y-auto">{conflict.open.names.join(', ')}</p>{/if}

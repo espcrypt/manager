@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import RFB from '@novnc/novnc'
   import Icon from './lib/ui/Icon.svelte'
+  import TitleBar from './lib/ui/TitleBar.svelte'
   import Spinner from './lib/ui/Spinner.svelte'
   import { typeText } from './lib/typeText.js'
 
@@ -57,14 +58,14 @@
 </script>
 
 <div class="flex h-full flex-col bg-black text-ink">
-  <header class="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
+  <TitleBar class="h-11" bind:full onclose={() => Go.Close()}>
     <Icon name="vm" class="h-4 w-4 text-accent" />
     <p class="min-w-0 truncate text-[13px] font-semibold">{name}</p>
     <span class="hint min-w-0 flex-1 truncate" role="status">{note || (status === 'connected' ? '' : status === 'connecting' ? 'Connecting…' : 'Not running')}</span>
     <button type="button" class="btn h-7" disabled={status !== 'connected'} title="Type the text on your clipboard into the machine (US keyboard)" onclick={paste}><Icon name="copy" /> Type clipboard</button>
     <button type="button" class="btn h-7" disabled={status !== 'connected'} title="Send Ctrl+Alt+Del to the machine" onclick={() => { rfb.sendCtrlAltDel(); rfb.focus() }}>Ctrl+Alt+Del</button>
     <button type="button" class="btn h-7" aria-pressed={full} onclick={fullscreen}><Icon name="vm" /> {full ? 'Leave full screen' : 'Full screen'}</button>
-  </header>
+  </TitleBar>
   <div class="relative min-h-0 flex-1">
     <div class="absolute inset-0" bind:this={area}></div>
     {#if status !== 'connected'}
