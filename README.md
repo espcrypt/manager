@@ -11,8 +11,8 @@ you and keeps itself up to date.
 
 | | |
 | --- | --- |
-| ![Home: the board, what is on it and what you used last](docs/app-home.webp) | ![Vaults: open and lock encrypted vaults](docs/app-vaults.webp) |
-| ![Codes: two-factor codes and passwords](docs/app-codes.webp) | ![Passkeys on the board](docs/app-passkeys.webp) |
+| ![Home: the board, what is on it and your vaults](docs/app-home.webp) | ![Vaults: open and lock encrypted vaults](docs/app-vaults.webp) |
+| ![Passwords and two-factor codes, sorted by tag](docs/app-codes.webp) | ![Passkeys on the board](docs/app-passkeys.webp) |
 
 The data in these pictures is made up. The manual is on
 [espcrypt.org](https://espcrypt.org).
@@ -78,6 +78,8 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 - **Codes and passwords:** up to eight TOTP codes and passwords; on an ESP32-S3
   a BOOT press pattern types them. Imports otpauth links from authenticator
   exports.
+- **Browser extension:** fills in passwords and codes in Chrome, Edge and Brave,
+  and makes new passwords with the random generator of the chip.
 - **Static keys:** API keys and tokens, encrypted on the board.
 - **Backup and sync:** keep a second board with the same vault keys, static keys
   and SSH keys, over USB or Wi-Fi, or make an encrypted backup file.
@@ -118,6 +120,10 @@ Both firmwares ask for a press of the BOOT button to confirm sensitive changes
 (Wi-Fi settings, pairing); the LED blinks white while it waits. The app restarts a board into its firmware
 after every ROM action (Identify, install, update), and it refuses firmware
 images that the bootloader could not start.
+
+Installing and updating goes over USB. An update keeps everything on the board,
+and one that breaks off is finished the next time you plug the board in. A board
+holds 2.4 MB of your data.
 
 ## Getting started
 
