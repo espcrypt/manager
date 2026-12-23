@@ -16,6 +16,30 @@
   let url = ''
   let tries = 0
   let noteTimer
+  const mac = /Mac/.test(navigator.userAgent)
+  // In full screen the bar goes away. It comes back when the mouse rests
+  // against the top, in the middle: the corners belong to the machine.
+  let bar = $state(true)
+  let barBox
+  $effect(() => {
+    bar = true
+    if (!full || status !== 'connected') return
+    let want, timer
+    const aim = (show, wait) => {
+      if (want === show) return
+      want = show
+      clearTimeout(timer)
+      timer = setTimeout(() => (bar = show), wait)
+    }
+    aim(false, 3500)
+    const move = (e) => {
+      const middle = e.clientX > innerWidth / 4 && e.clientX < (innerWidth * 3) / 4
+      if (bar) middle && e.clientY < barBox.getBoundingClientRect().bottom + 24 ? aim(true, 0) : aim(false, 600)
+      else middle && e.clientY <= 1 && !e.buttons ? aim(true, 250) : aim(false, 0)
+    }
+    window.addEventListener('mousemove', move, true)
+    return () => { clearTimeout(timer); window.removeEventListener('mousemove', move, true) }
+  })
 
   function say(text) {
     note = text
@@ -57,15 +81,17 @@
   }
 </script>
 
-<div class="flex h-full flex-col bg-black text-ink">
+<div class="relative flex h-full flex-col overflow-hidden bg-black text-ink">
+  <div bind:this={barBox} class={full ? `bar-float ${mac ? 'top-16' : 'top-2'} ${bar ? '' : 'is-away'}` : 'shrink-0'} inert={full && !bar}>
   <TitleBar class="h-11" bind:full onclose={() => Go.Close()}>
     <Icon name="vm" class="h-4 w-4 text-accent" />
     <p class="min-w-0 truncate text-[13px] font-semibold">{name}</p>
-    <span class="hint min-w-0 flex-1 truncate" role="status">{note || (status === 'connected' ? '' : status === 'connecting' ? 'Connecting…' : 'Not running')}</span>
+    <span class="hint min-w-0 flex-1 truncate" role="status">{note || (status === 'connected' ? (full ? 'Move the mouse to the top for this bar' : '') : status === 'connecting' ? 'Connecting…' : 'Not running')}</span>
     <button type="button" class="btn h-7" disabled={status !== 'connected'} title="Type the text on your clipboard into the machine (US keyboard)" onclick={paste}><Icon name="copy" /> Type clipboard</button>
     <button type="button" class="btn h-7" disabled={status !== 'connected'} title="Send Ctrl+Alt+Del to the machine" onclick={() => { rfb.sendCtrlAltDel(); rfb.focus() }}>Ctrl+Alt+Del</button>
     <button type="button" class="btn h-7" aria-pressed={full} onclick={fullscreen}><Icon name="vm" /> {full ? 'Leave full screen' : 'Full screen'}</button>
   </TitleBar>
+  </div>
   <div class="relative min-h-0 flex-1">
     <div class="absolute inset-0" bind:this={area}></div>
     {#if status !== 'connected'}

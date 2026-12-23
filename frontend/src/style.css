@@ -55,6 +55,10 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
   .under-bar { position: fixed; inset: var(--bar) 0 0; }
   .titlebar { @apply relative z-[70] flex shrink-0 items-center border-b border-line bg-rail; }
   .titlebar.is-back > * { opacity: 0.55; }
+  /* The bar over a machine in full screen. */
+  .bar-float { @apply absolute left-1/2 z-[70] w-[780px] max-w-[96%] overflow-hidden rounded-lg border border-edge shadow-2xl shadow-black/70; transform: translateX(-50%); transition: transform 0.16s ease-out, opacity 0.16s; }
+  .bar-float .titlebar { @apply border-b-0; }
+  .bar-float.is-away { opacity: 0; transform: translate(-50%, -140px); pointer-events: none; }
   .control { @apply grid h-full w-[46px] place-items-center text-mute transition-colors duration-100 hover:bg-[#ffffff14] hover:text-ink active:bg-[#ffffff0d]; }
   .control svg { @apply h-2.5 w-2.5; }
   .control-close { @apply hover:bg-[#d93a3a] hover:text-white active:bg-[#b83030]; }
