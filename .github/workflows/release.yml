@@ -45,7 +45,7 @@ jobs:
         run: |
           jq --arg v "${{ needs.version.outputs.version }}" '.info.productVersion = $v' wails.json > w.json && mv w.json wails.json
       - name: Build universal app
-        run: wails build -platform darwin/universal -clean -ldflags "-X main.appVersion=${{ needs.version.outputs.version }}"
+        run: wails build -platform darwin/universal -clean -ldflags "-X espcrypt/internal/app.appVersion=${{ needs.version.outputs.version }}"
       - name: Apple Silicon and Intel apps
         run: |
           for a in arm64 x86_64; do
@@ -142,7 +142,7 @@ jobs:
         shell: pwsh
         run: |
           $env:Path += ";C:\Program Files (x86)\NSIS"
-          wails build -platform windows/amd64 -clean -nsis -ldflags "-X main.appVersion=${{ needs.version.outputs.version }}"
+          wails build -platform windows/amd64 -clean -nsis -ldflags "-X espcrypt/internal/app.appVersion=${{ needs.version.outputs.version }}"
           $v = "${{ needs.version.outputs.version }}"
           Move-Item "build/bin/espcrypt-app.exe" "build/bin/espcrypt-$v-windows-x64.exe"
           Get-ChildItem build/bin/*installer*.exe | ForEach-Object { Move-Item $_.FullName "build/bin/espcrypt-$v-windows-x64-setup.exe" }

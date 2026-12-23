@@ -2,7 +2,7 @@
   import { app } from '../store.svelte.js'
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
-  import { ConfirmOnBoard } from '../../../wailsjs/go/main/App.js'
+  import { ConfirmOnBoard } from '../../../wailsjs/go/app/App.js'
   import Password from '../ui/Password.svelte'
 
   // 'idle' → 'waiting' (board asked) → done; 'screen' = board cannot, use the button.

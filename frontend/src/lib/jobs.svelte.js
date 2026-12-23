@@ -1,6 +1,6 @@
 // Work that takes a while, and the bar that shows it. Every call to the app that
 // has a name below is a job; progress events belong to the job that causes them.
-import * as raw from '../../wailsjs/go/main/App.js'
+import * as raw from '../../wailsjs/go/app/App.js'
 
 // What the bar says until the app itself reports more. An empty name stays
 // hidden until then: those calls first open a window to choose a file, or their

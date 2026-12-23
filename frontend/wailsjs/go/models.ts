@@ -1,414 +1,4 @@
-export namespace certs {
-	
-	export class Check {
-	    valid: boolean;
-	    subject: string;
-	    chain: string[];
-	    problem: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new Check(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.valid = source["valid"];
-	        this.subject = source["subject"];
-	        this.chain = source["chain"];
-	        this.problem = source["problem"];
-	    }
-	}
-	export class Request {
-	    commonName: string;
-	    organization: string;
-	    unit: string;
-	    country: string;
-	    province: string;
-	    locality: string;
-	    dns: string;
-	    ips: string;
-	    emails: string;
-	    days: number;
-	    ca: boolean;
-	    usage: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new Request(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.commonName = source["commonName"];
-	        this.organization = source["organization"];
-	        this.unit = source["unit"];
-	        this.country = source["country"];
-	        this.province = source["province"];
-	        this.locality = source["locality"];
-	        this.dns = source["dns"];
-	        this.ips = source["ips"];
-	        this.emails = source["emails"];
-	        this.days = source["days"];
-	        this.ca = source["ca"];
-	        this.usage = source["usage"];
-	    }
-	}
-	export class View {
-	    commonName: string;
-	    subject: string;
-	    issuer: string;
-	    serial: string;
-	    notBefore: string;
-	    notAfter: string;
-	    daysLeft: number;
-	    expired: boolean;
-	    selfSigned: boolean;
-	    isCA: boolean;
-	    names: string[];
-	    usage: string[];
-	    sigAlg: string;
-	    fingerprint: string;
-	    pem: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new View(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.commonName = source["commonName"];
-	        this.subject = source["subject"];
-	        this.issuer = source["issuer"];
-	        this.serial = source["serial"];
-	        this.notBefore = source["notBefore"];
-	        this.notAfter = source["notAfter"];
-	        this.daysLeft = source["daysLeft"];
-	        this.expired = source["expired"];
-	        this.selfSigned = source["selfSigned"];
-	        this.isCA = source["isCA"];
-	        this.names = source["names"];
-	        this.usage = source["usage"];
-	        this.sigAlg = source["sigAlg"];
-	        this.fingerprint = source["fingerprint"];
-	        this.pem = source["pem"];
-	    }
-	}
-
-}
-
-export namespace esp {
-	
-	export class PortInfo {
-	    name: string;
-	    vid: string;
-	    pid: string;
-	    serial: string;
-	    product: string;
-	    kind: string;
-	    likely: boolean;
-	    usbJtag: boolean;
-	    passkey: boolean;
-	    vault: boolean;
-	    known: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new PortInfo(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.name = source["name"];
-	        this.vid = source["vid"];
-	        this.pid = source["pid"];
-	        this.serial = source["serial"];
-	        this.product = source["product"];
-	        this.kind = source["kind"];
-	        this.likely = source["likely"];
-	        this.usbJtag = source["usbJtag"];
-	        this.passkey = source["passkey"];
-	        this.vault = source["vault"];
-	        this.known = source["known"];
-	    }
-	}
-
-}
-
-export namespace espcrypt {
-	
-	export class Usage {
-	    uses: number;
-	    lastUsed: number;
-	    lastVia: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new Usage(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.uses = source["uses"];
-	        this.lastUsed = source["lastUsed"];
-	        this.lastVia = source["lastVia"];
-	    }
-	}
-	export class DataObject {
-	    id: number;
-	    fid: string;
-	    label: string;
-	    app: string;
-	    private: boolean;
-	    size: number;
-	    usage: Usage;
-	
-	    static createFrom(source: any = {}) {
-	        return new DataObject(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.fid = source["fid"];
-	        this.label = source["label"];
-	        this.app = source["app"];
-	        this.private = source["private"];
-	        this.size = source["size"];
-	        this.usage = this.convertValues(source["usage"], Usage);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class LEDSettings {
-	    adjustable: boolean;
-	    switchable: boolean;
-	    default: number;
-	    brightness: Record<string, number>;
-	
-	    static createFrom(source: any = {}) {
-	        return new LEDSettings(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.adjustable = source["adjustable"];
-	        this.switchable = source["switchable"];
-	        this.default = source["default"];
-	        this.brightness = source["brightness"];
-	    }
-	}
-	export class PinStatus {
-	    verified: boolean;
-	    retries: number;
-	    blocked: boolean;
-	    notInitialized: boolean;
-	    text: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new PinStatus(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.verified = source["verified"];
-	        this.retries = source["retries"];
-	        this.blocked = source["blocked"];
-	        this.notInitialized = source["notInitialized"];
-	        this.text = source["text"];
-	    }
-	}
-	export class RadioClient {
-	    kid: string;
-	    label: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new RadioClient(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.kid = source["kid"];
-	        this.label = source["label"];
-	    }
-	}
-	export class RadioStatus {
-	    supported: boolean;
-	    name: string;
-	    features: Record<string, boolean>;
-	    ssid: string;
-	    wifiConnected: boolean;
-	    ip: string;
-	    port: number;
-	    wifiActive: boolean;
-	    passkeySupported: boolean;
-	    safeMode: boolean;
-	    clients?: RadioClient[];
-	
-	    static createFrom(source: any = {}) {
-	        return new RadioStatus(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.supported = source["supported"];
-	        this.name = source["name"];
-	        this.features = source["features"];
-	        this.ssid = source["ssid"];
-	        this.wifiConnected = source["wifiConnected"];
-	        this.ip = source["ip"];
-	        this.port = source["port"];
-	        this.wifiActive = source["wifiActive"];
-	        this.passkeySupported = source["passkeySupported"];
-	        this.safeMode = source["safeMode"];
-	        this.clients = this.convertValues(source["clients"], RadioClient);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class SSHKeyRecord {
-	    id: number;
-	    label: string;
-	    pub?: string;
-	    ssh?: string;
-	    key?: boolean;
-	    alg?: string;
-	    bits?: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new SSHKeyRecord(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.label = source["label"];
-	        this.pub = source["pub"];
-	        this.ssh = source["ssh"];
-	        this.key = source["key"];
-	        this.alg = source["alg"];
-	        this.bits = source["bits"];
-	    }
-	}
-	export class Storage {
-	    usedEntries: number;
-	    freeEntries: number;
-	    totalEntries: number;
-	    entryBytes: number;
-	    partitionBytes: number;
-	    containerBytes: number;
-	    maxContainerBytes: number;
-	    maxObjects: number;
-	    maxObjectBytes: number;
-	    objects: number;
-	    pagesUsed: number;
-	    pageBytes: number;
-	    eraseCycles: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new Storage(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.usedEntries = source["usedEntries"];
-	        this.freeEntries = source["freeEntries"];
-	        this.totalEntries = source["totalEntries"];
-	        this.entryBytes = source["entryBytes"];
-	        this.partitionBytes = source["partitionBytes"];
-	        this.containerBytes = source["containerBytes"];
-	        this.maxContainerBytes = source["maxContainerBytes"];
-	        this.maxObjects = source["maxObjects"];
-	        this.maxObjectBytes = source["maxObjectBytes"];
-	        this.objects = source["objects"];
-	        this.pagesUsed = source["pagesUsed"];
-	        this.pageBytes = source["pageBytes"];
-	        this.eraseCycles = source["eraseCycles"];
-	    }
-	}
-	export class TriggerStatus {
-	    seq: number;
-	    presses: number;
-	    holdMs: number;
-	    result: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new TriggerStatus(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.seq = source["seq"];
-	        this.presses = source["presses"];
-	        this.holdMs = source["holdMs"];
-	        this.result = source["result"];
-	    }
-	}
-
-}
-
-export namespace gitsign {
-	
-	export class Status {
-	    git: boolean;
-	    email: string;
-	    key: string;
-	    format: string;
-	    sign: boolean;
-	    agent: string;
-	    envSet: boolean;
-	    envLine: string;
-	    os: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new Status(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.git = source["git"];
-	        this.email = source["email"];
-	        this.key = source["key"];
-	        this.format = source["format"];
-	        this.sign = source["sign"];
-	        this.agent = source["agent"];
-	        this.envSet = source["envSet"];
-	        this.envLine = source["envLine"];
-	        this.os = source["os"];
-	    }
-	}
-
-}
-
-export namespace main {
+export namespace app {
 	
 	export class AccountView {
 	    id: number;
@@ -1872,6 +1462,416 @@ export namespace main {
 	        this.waiting = source["waiting"];
 	        this.paired = source["paired"];
 	        this.problem = source["problem"];
+	    }
+	}
+
+}
+
+export namespace certs {
+	
+	export class Check {
+	    valid: boolean;
+	    subject: string;
+	    chain: string[];
+	    problem: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Check(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.valid = source["valid"];
+	        this.subject = source["subject"];
+	        this.chain = source["chain"];
+	        this.problem = source["problem"];
+	    }
+	}
+	export class Request {
+	    commonName: string;
+	    organization: string;
+	    unit: string;
+	    country: string;
+	    province: string;
+	    locality: string;
+	    dns: string;
+	    ips: string;
+	    emails: string;
+	    days: number;
+	    ca: boolean;
+	    usage: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Request(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.commonName = source["commonName"];
+	        this.organization = source["organization"];
+	        this.unit = source["unit"];
+	        this.country = source["country"];
+	        this.province = source["province"];
+	        this.locality = source["locality"];
+	        this.dns = source["dns"];
+	        this.ips = source["ips"];
+	        this.emails = source["emails"];
+	        this.days = source["days"];
+	        this.ca = source["ca"];
+	        this.usage = source["usage"];
+	    }
+	}
+	export class View {
+	    commonName: string;
+	    subject: string;
+	    issuer: string;
+	    serial: string;
+	    notBefore: string;
+	    notAfter: string;
+	    daysLeft: number;
+	    expired: boolean;
+	    selfSigned: boolean;
+	    isCA: boolean;
+	    names: string[];
+	    usage: string[];
+	    sigAlg: string;
+	    fingerprint: string;
+	    pem: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new View(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.commonName = source["commonName"];
+	        this.subject = source["subject"];
+	        this.issuer = source["issuer"];
+	        this.serial = source["serial"];
+	        this.notBefore = source["notBefore"];
+	        this.notAfter = source["notAfter"];
+	        this.daysLeft = source["daysLeft"];
+	        this.expired = source["expired"];
+	        this.selfSigned = source["selfSigned"];
+	        this.isCA = source["isCA"];
+	        this.names = source["names"];
+	        this.usage = source["usage"];
+	        this.sigAlg = source["sigAlg"];
+	        this.fingerprint = source["fingerprint"];
+	        this.pem = source["pem"];
+	    }
+	}
+
+}
+
+export namespace esp {
+	
+	export class PortInfo {
+	    name: string;
+	    vid: string;
+	    pid: string;
+	    serial: string;
+	    product: string;
+	    kind: string;
+	    likely: boolean;
+	    usbJtag: boolean;
+	    passkey: boolean;
+	    vault: boolean;
+	    known: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PortInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.vid = source["vid"];
+	        this.pid = source["pid"];
+	        this.serial = source["serial"];
+	        this.product = source["product"];
+	        this.kind = source["kind"];
+	        this.likely = source["likely"];
+	        this.usbJtag = source["usbJtag"];
+	        this.passkey = source["passkey"];
+	        this.vault = source["vault"];
+	        this.known = source["known"];
+	    }
+	}
+
+}
+
+export namespace espcrypt {
+	
+	export class Usage {
+	    uses: number;
+	    lastUsed: number;
+	    lastVia: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Usage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.uses = source["uses"];
+	        this.lastUsed = source["lastUsed"];
+	        this.lastVia = source["lastVia"];
+	    }
+	}
+	export class DataObject {
+	    id: number;
+	    fid: string;
+	    label: string;
+	    app: string;
+	    private: boolean;
+	    size: number;
+	    usage: Usage;
+	
+	    static createFrom(source: any = {}) {
+	        return new DataObject(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.fid = source["fid"];
+	        this.label = source["label"];
+	        this.app = source["app"];
+	        this.private = source["private"];
+	        this.size = source["size"];
+	        this.usage = this.convertValues(source["usage"], Usage);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class LEDSettings {
+	    adjustable: boolean;
+	    switchable: boolean;
+	    default: number;
+	    brightness: Record<string, number>;
+	
+	    static createFrom(source: any = {}) {
+	        return new LEDSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.adjustable = source["adjustable"];
+	        this.switchable = source["switchable"];
+	        this.default = source["default"];
+	        this.brightness = source["brightness"];
+	    }
+	}
+	export class PinStatus {
+	    verified: boolean;
+	    retries: number;
+	    blocked: boolean;
+	    notInitialized: boolean;
+	    text: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PinStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.verified = source["verified"];
+	        this.retries = source["retries"];
+	        this.blocked = source["blocked"];
+	        this.notInitialized = source["notInitialized"];
+	        this.text = source["text"];
+	    }
+	}
+	export class RadioClient {
+	    kid: string;
+	    label: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RadioClient(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kid = source["kid"];
+	        this.label = source["label"];
+	    }
+	}
+	export class RadioStatus {
+	    supported: boolean;
+	    name: string;
+	    features: Record<string, boolean>;
+	    ssid: string;
+	    wifiConnected: boolean;
+	    ip: string;
+	    port: number;
+	    wifiActive: boolean;
+	    passkeySupported: boolean;
+	    safeMode: boolean;
+	    clients?: RadioClient[];
+	
+	    static createFrom(source: any = {}) {
+	        return new RadioStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
+	        this.name = source["name"];
+	        this.features = source["features"];
+	        this.ssid = source["ssid"];
+	        this.wifiConnected = source["wifiConnected"];
+	        this.ip = source["ip"];
+	        this.port = source["port"];
+	        this.wifiActive = source["wifiActive"];
+	        this.passkeySupported = source["passkeySupported"];
+	        this.safeMode = source["safeMode"];
+	        this.clients = this.convertValues(source["clients"], RadioClient);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SSHKeyRecord {
+	    id: number;
+	    label: string;
+	    pub?: string;
+	    ssh?: string;
+	    key?: boolean;
+	    alg?: string;
+	    bits?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHKeyRecord(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.pub = source["pub"];
+	        this.ssh = source["ssh"];
+	        this.key = source["key"];
+	        this.alg = source["alg"];
+	        this.bits = source["bits"];
+	    }
+	}
+	export class Storage {
+	    usedEntries: number;
+	    freeEntries: number;
+	    totalEntries: number;
+	    entryBytes: number;
+	    partitionBytes: number;
+	    containerBytes: number;
+	    maxContainerBytes: number;
+	    maxObjects: number;
+	    maxObjectBytes: number;
+	    objects: number;
+	    pagesUsed: number;
+	    pageBytes: number;
+	    eraseCycles: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Storage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.usedEntries = source["usedEntries"];
+	        this.freeEntries = source["freeEntries"];
+	        this.totalEntries = source["totalEntries"];
+	        this.entryBytes = source["entryBytes"];
+	        this.partitionBytes = source["partitionBytes"];
+	        this.containerBytes = source["containerBytes"];
+	        this.maxContainerBytes = source["maxContainerBytes"];
+	        this.maxObjects = source["maxObjects"];
+	        this.maxObjectBytes = source["maxObjectBytes"];
+	        this.objects = source["objects"];
+	        this.pagesUsed = source["pagesUsed"];
+	        this.pageBytes = source["pageBytes"];
+	        this.eraseCycles = source["eraseCycles"];
+	    }
+	}
+	export class TriggerStatus {
+	    seq: number;
+	    presses: number;
+	    holdMs: number;
+	    result: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new TriggerStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.seq = source["seq"];
+	        this.presses = source["presses"];
+	        this.holdMs = source["holdMs"];
+	        this.result = source["result"];
+	    }
+	}
+
+}
+
+export namespace gitsign {
+	
+	export class Status {
+	    git: boolean;
+	    email: string;
+	    key: string;
+	    format: string;
+	    sign: boolean;
+	    agent: string;
+	    envSet: boolean;
+	    envLine: string;
+	    os: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Status(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.git = source["git"];
+	        this.email = source["email"];
+	        this.key = source["key"];
+	        this.format = source["format"];
+	        this.sign = source["sign"];
+	        this.agent = source["agent"];
+	        this.envSet = source["envSet"];
+	        this.envLine = source["envLine"];
+	        this.os = source["os"];
 	    }
 	}
 
