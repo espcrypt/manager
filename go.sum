@@ -125,8 +125,6 @@ github.com/wailsapp/mimetype v1.4.1 h1:pQN9ycO7uo4vsUUuPeHEYoUkLVkaRntMnHJxVwYhw
 github.com/wailsapp/mimetype v1.4.1/go.mod h1:9aV5k31bBOv5z6u+QP8TltzvNGJPmNJD4XlAL3U+j3o=
 github.com/wailsapp/wails/v2 v2.13.0 h1:S7OgXWpj72V91unF8iDWJKbcS9ZpwCT3R0QVru4v2Mg=
 github.com/wailsapp/wails/v2 v2.13.0/go.mod h1:nVr/wSIEZ7xxKPkzK65mjpKpaOPQI2k4pvLwGR/i4kc=
-github.com/willscott/go-nfs v0.1.0 h1:JIKQz0V9avsb4oYOIzTQBazh3FFYExCGuXqM1BaA/ns=
-github.com/willscott/go-nfs v0.1.0/go.mod h1:HEkMWMzgrEKpF6pmcfNzv3bx8BXHRGeHXnO/3fBLv6E=
 github.com/willscott/go-nfs-client v0.0.0-20261119163802-435f28074572 h1:5rTDLNB6qC0mEnGfzFu9G/gQx7kUvqJQ1VLZpWACM1E=
 github.com/willscott/go-nfs-client v0.0.0-20261119163802-435f28074572/go.mod h1:Tq++Lr/FgiS3X48q5FETemXiSLGuYMQT2sPjYNPJSwA=
 github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e h1:JVG44RsyaB9T2KIHavMF/ppJZNG9ZpyihvCd0w101no=

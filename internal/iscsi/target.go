@@ -86,6 +86,7 @@ func (t *Target) Listen() (int, error) {
 			t.wg.Add(1)
 			go func() {
 				defer t.wg.Done()
+				ackAtOnce(c)
 				s := &conn{t: t, c: c}
 				if err := s.run(); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 					t.logf("iSCSI connection ended: %v", err)
@@ -331,14 +332,15 @@ func (s *conn) login() error {
 			case "InitialR2T":
 				reply = append(reply, [2]string{k, "Yes"})
 			case "ImmediateData":
-				reply = append(reply, [2]string{k, "No"})
+				// Small writes come along with their command, without asking.
+				reply = append(reply, [2]string{k, v})
 			case "MaxRecvDataSegmentLength":
 				s.theirMax = num(v, 8192)
 			case "MaxBurstLength":
 				s.maxBurst = min(num(v, ourMaxBurst), ourMaxBurst)
 				reply = append(reply, [2]string{k, strconv.Itoa(s.maxBurst)})
 			case "FirstBurstLength":
-				reply = append(reply, [2]string{k, strconv.Itoa(min(num(v, 65536), 65536))})
+				reply = append(reply, [2]string{k, strconv.Itoa(min(num(v, 65536), ourMaxBurst))})
 			case "DefaultTime2Wait":
 				reply = append(reply, [2]string{k, strconv.Itoa(max(num(v, 2), 2))})
 			case "DefaultTime2Retain":
@@ -564,10 +566,14 @@ func (s *conn) command(cmd *pdu) error {
 		b := binary.BigEndian.AppendUint64(nil, uint64(s.blocks()-1))
 		b = binary.BigEndian.AppendUint32(b, BlockSize)
 		return s.dataIn(cmd, append(b, make([]byte, 20)...))
+	// DPOFUA is set and the caching page says there is a write cache, so
+	// Windows asks for a flush, or for FUA, when data must be safe.
 	case 0x1a: // MODE SENSE(6)
-		return s.dataIn(cmd, trim([]byte{3, 0, 0, 0}, int(cdb[4])))
+		page := cachingPage(cdb[2])
+		return s.dataIn(cmd, trim(append([]byte{byte(3 + len(page)), 0, 0x10, 0}, page...), int(cdb[4])))
 	case 0x5a: // MODE SENSE(10)
-		return s.dataIn(cmd, trim([]byte{0, 6, 0, 0, 0, 0, 0, 0}, int(binary.BigEndian.Uint16(cdb[7:]))))
+		page := cachingPage(cdb[2])
+		return s.dataIn(cmd, trim(append([]byte{0, byte(6 + len(page)), 0, 0x10, 0, 0, 0, 0}, page...), int(binary.BigEndian.Uint16(cdb[7:]))))
 	case 0xa0: // REPORT LUNS
 		b := binary.BigEndian.AppendUint32(nil, 8)
 		return s.dataIn(cmd, trim(append(b, make([]byte, 12)...), int(binary.BigEndian.Uint32(cdb[6:]))))
@@ -581,6 +587,19 @@ func (s *conn) command(cmd *pdu) error {
 		return s.rw(cmd, cdb)
 	}
 	return s.respond(cmd, badOpcode, 0)
+}
+
+// cachingPage is mode page 8 with the write cache on, when it is asked for.
+func cachingPage(ask byte) []byte {
+	if code := ask & 0x3f; code != 0x08 && code != 0x3f {
+		return nil
+	}
+	page := make([]byte, 20)
+	page[0], page[1] = 0x08, 18
+	if ask>>6 != 1 { // 1 asks which bits can be changed: none
+		page[2] = 0x04
+	}
+	return page
 }
 
 func trim(b []byte, n int) []byte {
@@ -636,6 +655,12 @@ func (s *conn) rw(cmd *pdu, cdb []byte) error {
 		s.t.logf("write at block %d failed: %v", lba, err)
 		return s.respond(cmd, writeFail, 0)
 	}
+	if fua := cdb[0] != 0x0a && cdb[1]&0x08 != 0; fua {
+		if err := s.t.Disk.Flush(); err != nil {
+			s.t.logf("flush failed: %v", err)
+			return s.respond(cmd, writeFail, 0)
+		}
+	}
 	return s.respond(cmd, nil, 0)
 }
 
@@ -674,7 +699,7 @@ func (s *conn) inquiry(cmd *pdu, cdb []byte, lun uint64) error {
 		page = append([]byte{0x02, 0x01, 0, byte(len(id))}, id...)
 	case 0xb0:
 		page = make([]byte, 60)
-		binary.BigEndian.PutUint16(page[2:], 8)                           // optimal transfer granularity: 4 KiB
+		binary.BigEndian.PutUint16(page[2:], 8)                            // optimal transfer granularity: 4 KiB
 		binary.BigEndian.PutUint32(page[4:], uint32(s.maxBurst/BlockSize)) // maximum transfer length
 	default:
 		return s.respond(cmd, badField, 0)

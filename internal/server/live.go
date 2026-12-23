@@ -26,7 +26,9 @@ type LiveDisk struct {
 
 	mu     sync.Mutex
 	nbd    *nbdClient
+	tries  int // failed since the last request that worked
 	closed bool
+	writes *writeBack
 	// closing is when closing began, in Unix seconds; 0 before that.
 	closing atomic.Int64
 }
@@ -69,6 +71,7 @@ func (m *Manager) AttachLive(ctx context.Context, server, id string, take bool) 
 		return nil, err
 	}
 	d := &LiveDisk{m: m, r: r, lease: lease, server: server, id: id, Config: c}
+	d.writes = newWriteBack(d.send)
 	if err := d.connect(ctx, false); err != nil {
 		_ = lease.Release(context.WithoutCancel(ctx))
 		return nil, err
@@ -121,72 +124,113 @@ func (d *LiveDisk) connect(ctx context.Context, again bool) error {
 
 func (d *LiveDisk) Size() int64 { return d.size }
 
-// do runs one block request, reconnecting while the server is briefly gone.
-// Block reads and writes are safe to repeat.
-func (d *LiveDisk) do(fn func(*nbdClient) error) error {
+// client gives the connection to the disk, making it again when it is gone.
+// One caller does that; the others wait for it.
+func (d *LiveDisk) client(start time.Time) (*nbdClient, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed {
-		return ErrClosed
-	}
-	var err error
-	start := time.Now()
-	over := func(tries int) bool {
+	over := func() bool {
 		if since := d.closing.Load(); since > 0 && time.Since(time.Unix(since, 0)) > liveRetryClosing {
 			return true
 		}
 		// Time spent asleep counts too, so also ask for a few real tries.
-		return tries >= 8 && time.Since(start) > liveRetry
+		return d.tries >= 8 && time.Since(start) > liveRetry
 	}
-	tries := 0
 	for wait := 250 * time.Millisecond; ; wait = min(wait*2, 4*time.Second) {
-		if d.nbd != nil {
-			if err = fn(d.nbd); err == nil {
-				return nil
-			}
-			_ = d.nbd.conn.Close()
-			d.nbd = nil
-			d.m.logf("warn", "[Server] The connection to %s broke: %v", d.Config.Name, err)
+		if d.closed {
+			return nil, ErrClosed
 		}
-		if tries++; over(tries) {
-			return err
+		if d.nbd != nil {
+			return d.nbd, nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		if cerr := d.connect(ctx, true); cerr != nil {
-			err = cerr
-			if errors.Is(cerr, ErrLost) {
-				cancel()
-				return cerr
-			}
-		}
+		err := d.connect(ctx, true)
 		cancel()
-		if d.nbd == nil {
-			time.Sleep(wait)
+		if err == nil {
+			return d.nbd, nil
 		}
+		if d.tries++; errors.Is(err, ErrLost) || over() {
+			return nil, err
+		}
+		time.Sleep(wait)
 	}
+}
+
+// do runs one block request, reconnecting while the server is briefly gone.
+// Block reads and writes are safe to repeat.
+func (d *LiveDisk) do(fn func(*nbdClient) error) error {
+	start := time.Now()
+	for {
+		c, err := d.client(start)
+		if err != nil {
+			return err
+		}
+		err = fn(c)
+		var refused nbdError
+		answered := err == nil || errors.As(err, &refused)
+		d.mu.Lock()
+		if answered {
+			d.tries = 0
+			d.mu.Unlock()
+			return err
+		}
+		first := d.nbd == c
+		if first {
+			_ = c.conn.Close()
+			d.nbd = nil
+			d.tries++
+		}
+		since := d.closing.Load()
+		stop := d.tries >= 8 && time.Since(start) > liveRetry || since > 0 && time.Since(time.Unix(since, 0)) > liveRetryClosing
+		d.mu.Unlock()
+		if first {
+			d.m.logf("warn", "[Server] The connection to %s broke: %v", d.Config.Name, err)
+		}
+		if stop {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (d *LiveDisk) send(p []byte, off int64) error {
+	return d.do(func(c *nbdClient) error { _, err := c.WriteAt(p, off); return err })
 }
 
 func (d *LiveDisk) ReadAt(p []byte, off int64) (int, error) {
-	err := d.do(func(c *nbdClient) error { _, err := c.ReadAt(p, off); return err })
+	done, err := d.writes.read(p, off)
+	if err == nil && !done {
+		err = d.do(func(c *nbdClient) error { _, err := c.ReadAt(p, off); return err })
+	}
 	if err != nil {
 		return 0, err
 	}
 	return len(p), nil
 }
 
+// WriteAt returns before the server has the data; Flush waits for it.
 func (d *LiveDisk) WriteAt(p []byte, off int64) (int, error) {
-	err := d.do(func(c *nbdClient) error { _, err := c.WriteAt(p, off); return err })
-	if err != nil {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if err := d.writes.write(p, off); err != nil {
 		return 0, err
 	}
 	return len(p), nil
 }
 
-func (d *LiveDisk) Flush() error { return d.do(func(c *nbdClient) error { return c.Flush() }) }
+// Flush makes everything written before it durable on the server.
+func (d *LiveDisk) Flush() error {
+	if err := d.writes.flush(); err != nil {
+		return err
+	}
+	return d.do(func(c *nbdClient) error { return c.Flush() })
+}
 
 // Close makes every write durable on the server and gives the vault free.
 func (d *LiveDisk) Close(ctx context.Context) error {
 	d.closing.Store(time.Now().Unix())
+	d.writes.end()
 	err := d.Flush()
 	d.mu.Lock()
 	if d.nbd != nil {

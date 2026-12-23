@@ -73,10 +73,9 @@ func (f *nfsDisk) Create(p string) (billy.File, error) {
 }
 
 type nfsFile struct {
-	disk  *LiveDisk
-	mu    sync.Mutex
-	pos   int64
-	dirty bool
+	disk *LiveDisk
+	mu   sync.Mutex
+	pos  int64
 }
 
 func (f *nfsFile) Name() string { return liveFileName }
@@ -111,7 +110,6 @@ func (f *nfsFile) Read(p []byte) (int, error) {
 func (f *nfsFile) Write(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.dirty = true
 	n, err := f.WriteAt(p, f.pos)
 	f.pos += int64(n)
 	return n, err
@@ -131,12 +129,10 @@ func (f *nfsFile) Seek(off int64, whence int) (int64, error) {
 	f.pos = off
 	return off, nil
 }
-func (f *nfsFile) Close() error {
-	if !f.dirty {
-		return nil // the share opens and closes the file for every read
-	}
-	return f.disk.Flush()
-}
+
+// Close does not save: the share opens and closes the file for every block.
+// macOS asks for that with COMMIT, which calls Sync.
+func (f *nfsFile) Close() error              { return nil }
 func (f *nfsFile) Sync() error               { return f.disk.Flush() }
 func (f *nfsFile) Lock() error               { return nil }
 func (f *nfsFile) Unlock() error             { return nil }

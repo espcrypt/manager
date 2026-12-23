@@ -73,3 +73,5 @@ require (
 	golang.org/x/exp v0.0.0-20260727155853-b88d891fe743 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
+
+replace github.com/willscott/go-nfs => ./third_party/go-nfs
