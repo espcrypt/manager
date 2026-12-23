@@ -167,6 +167,7 @@ func (r *Remote) List(ctx context.Context, serverID string) ([]ServerMachine, er
 				if st, up := s.Status(); up {
 					m.Running, m.Here, m.State, m.StateText = true, true, st.State, st.Text
 					m.Setup, m.SetupText = st.State == runSetup, st.Text
+					m.Screen = s.Screen != ""
 				} else if mine {
 					m.Owner = nil
 				}
@@ -786,7 +787,7 @@ func (r *Remote) Start(ctx context.Context, serverID, id string, take bool) erro
 		board = b.Serial()
 	}
 	err = spawn(job{VM: vm, ServerID: rec.ID, ServerName: rec.Name, Session: rec.Session(server.Machines, id, token, seed), ConfigKey: rec.Derive("config", id),
-		DiskKey: disk, VarsKey: vars, Blank: used < blankBelow, Shares: r.Local.shares(vm), Board: board})
+		DiskKey: disk, VarsKey: vars, Blank: used < blankBelow, Shares: r.Local.shares(vm), Board: board, InApp: r.Local.InApp})
 	if err != nil {
 		if _, up := findRun(id); !up {
 			_ = lease.Release(context.WithoutCancel(ctx))

@@ -42,6 +42,8 @@ type Manager struct {
 	Progress func(stage string, done, total int64)
 	Log      func(level, format string, args ...any)
 	OnChange func()
+	// InApp: the app shows the screens, so QEMU opens no window itself.
+	InApp bool
 
 	mu         sync.Mutex
 	running    map[string]*proc
@@ -56,6 +58,7 @@ type proc struct {
 	cmd    *exec.Cmd
 	qmp    *monitor
 	seed   *http.Server
+	screen *screen
 	done   chan struct{}
 }
 
@@ -67,6 +70,7 @@ type Status struct {
 	VaultName string   `json:"vaultName"`
 	Setup     bool     `json:"setup"`
 	SetupText string   `json:"setupText"`
+	Screen    bool     `json:"screen"`
 	File      string   `json:"file"`
 	Exists    bool     `json:"exists"`
 	Size      int64    `json:"size"`
@@ -127,6 +131,7 @@ func (m *Manager) List() []Status {
 		st := Status{VM: vm}
 		p, ok := m.running[vm.ID]
 		st.Running = ok
+		st.Screen = ok && p.screen != nil
 		if ok && p.setup {
 			st.Setup, st.SetupText = true, setupText(p)
 		}
@@ -484,11 +489,15 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		}
 		return err
 	}
+	if m.InApp {
+		p.screen = launch.screenOf()
+	}
 	cmd := noConsole(exec.Command(WindowBinary(launch.Binary, vm), WindowArgs(launch.Binary, launch.Args)...))
 	if p.qmp, err = attachMonitor(cmd, nil); err == nil {
 		err = cmd.Start()
 	}
 	if err != nil {
+		p.screen.close()
 		if p.seed != nil {
 			_ = p.seed.Close()
 		}
@@ -511,6 +520,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	go func() {
 		_ = cmd.Wait()
 		close(p.done)
+		p.screen.close()
 		if p.seed != nil {
 			_ = p.seed.Close()
 		}
@@ -544,7 +554,7 @@ func (m *Manager) finishSetup(id string, p *proc) {
 	}()
 	vm.Seeded = true
 	_ = m.commit(&vm)
-	m.logf("info", "[VM] %s is set up; opening its window", vm.Name)
+	m.logf("info", "[VM] %s is set up; restarting into it", vm.Name)
 	_ = p.qmp.run("system_powerdown")
 	select {
 	case <-p.done:

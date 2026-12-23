@@ -302,6 +302,8 @@ export function OpenBackup():Promise<main.BackupOutline>;
 
 export function OpenMachineFile(arg1:string,arg2:number):Promise<vmachine.OpenResult>;
 
+export function OpenMachineScreen(arg1:string):Promise<void>;
+
 export function OpenPath(arg1:string):Promise<void>;
 
 export function OpenServerContainer(arg1:string,arg2:string,arg3:boolean,arg4:string):Promise<vault.View>;

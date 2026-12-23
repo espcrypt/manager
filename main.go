@@ -36,6 +36,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == vmachine.RunnerArg {
 		os.Exit(vmachine.RunRunner())
 	}
+	if len(os.Args) > 1 && os.Args[1] == screenArg {
+		os.Exit(runScreen())
+	}
 	app := NewApp()
 	app.loadSettings()
 	app.handleArgs(os.Args[1:])

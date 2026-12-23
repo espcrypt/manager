@@ -226,7 +226,7 @@
   }
 </script>
 
-<PageHead title="Virtual machines" sub="Whole computers inside a window, each on its own encrypted drive">
+<PageHead title="Virtual machines" sub="Whole computers inside espcrypt, each on its own encrypted drive">
   {#if ov?.qemu.installed && !creating}<button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}>{#if app.busy.machine}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="folder" />{/if} Open file</button><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
 </PageHead>
 
@@ -369,6 +369,7 @@
           {#if m.setup}
             <Spinner class="h-4 w-4" />
           {:else if m.running}
+            {#if m.screen && !m.setup}<button type="button" class="btn btn-primary" title="Show its screen in a window of its own" onclick={() => run(() => Go.OpenMachineScreen(m.id))}><Icon name="vm" /> Connect</button>{/if}
             <button type="button" class="btn" title="Shut down the machine first to edit it" onclick={() => stop(m, false)}><Icon name="power" /> Shut down</button>
             <button type="button" class="btn btn-danger" title="Cut the power, like pulling the plug" onclick={() => stop(m, true)}>Force stop</button>
           {:else}
@@ -396,7 +397,7 @@
         {#each m.notes ?? [] as note}<p class="hint">On this computer: {note.charAt(0).toLowerCase() + note.slice(1)}.</p>{/each}
         {#if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">Setting up {m.distro || 'the system'}{m.desktop ? ' with its desktop' : ''}…</p><p class="hint truncate">{m.setupText}</p><p class="hint">The window opens by itself when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p></div>{/if}
         {#if m.running && !m.setup && m.os === 'linux' && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
-        {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; the window shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
+        {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; its screen shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
         {#if removing === m.id && m.server}
           <div class="space-y-2 well p-3 text-sm">
             <p><b>Delete {m.name}?</b></p>

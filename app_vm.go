@@ -29,6 +29,7 @@ func (a *App) machines() *vmachine.Manager {
 	defer a.mu.Unlock()
 	if a.vmm == nil {
 		m := vmachine.NewManager(a.vm)
+		m.InApp = true
 		m.Progress = func(stage string, done, total int64) {
 			a.progress("vm", int(done>>10), int(total>>10), stage)
 		}
@@ -53,6 +54,15 @@ func (a *App) CreateMachine(r vmachine.Request) (vmachine.VM, error) {
 }
 
 func (a *App) StartMachine(id string) error { return a.machines().Start(a.ctxOrBg(), id) }
+
+// OpenMachineScreen shows the screen of a running machine in its own window.
+func (a *App) OpenMachineScreen(id string) error {
+	name, path, err := a.machines().Screen(id)
+	if err != nil {
+		return err
+	}
+	return showScreen(id, name, path)
+}
 
 func (a *App) StopMachine(id string, force bool) error { return a.machines().Stop(id, force) }
 

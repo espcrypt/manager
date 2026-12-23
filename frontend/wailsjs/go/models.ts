@@ -3153,6 +3153,7 @@ export namespace vmachine {
 	    vaultName: string;
 	    setup: boolean;
 	    setupText: string;
+	    screen: boolean;
 	    file: string;
 	    exists: boolean;
 	    size: number;
@@ -3218,6 +3219,7 @@ export namespace vmachine {
 	        this.vaultName = source["vaultName"];
 	        this.setup = source["setup"];
 	        this.setupText = source["setupText"];
+	        this.screen = source["screen"];
 	        this.file = source["file"];
 	        this.exists = source["exists"];
 	        this.size = source["size"];
@@ -3297,6 +3299,7 @@ export namespace vmachine {
 	    vaultName: string;
 	    setup: boolean;
 	    setupText: string;
+	    screen: boolean;
 	    file: string;
 	    exists: boolean;
 	    size: number;
@@ -3354,6 +3357,7 @@ export namespace vmachine {
 	        this.vaultName = source["vaultName"];
 	        this.setup = source["setup"];
 	        this.setupText = source["setupText"];
+	        this.screen = source["screen"];
 	        this.file = source["file"];
 	        this.exists = source["exists"];
 	        this.size = source["size"];

@@ -47,6 +47,7 @@ type job struct {
 	Blank      bool           `json:"blank"`
 	Shares     []Share        `json:"shares"`
 	Board      string         `json:"board"`
+	InApp      bool           `json:"inApp"`
 }
 
 type RunState struct {
@@ -60,6 +61,7 @@ type RunState struct {
 	Qemu       int    `json:"qemu"`
 	Port       int    `json:"port"`
 	Token      string `json:"token"`
+	Screen     string `json:"screen"`
 	Started    int64  `json:"started"`
 }
 
@@ -428,6 +430,10 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if r.job.InApp {
+		p.screen = launch.screenOf()
+		defer p.screen.close()
+	}
 	args, secrets, err := r.arguments(launch.Args)
 	if err != nil {
 		return false, err
@@ -450,7 +456,7 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	p.cmd = cmd
 	r.mu.Lock()
 	r.proc, r.stopping, r.held = p, false, false
-	r.run.Qemu = cmd.Process.Pid
+	r.run.Qemu, r.run.Screen = cmd.Process.Pid, p.screen.name()
 	_ = writeJSON(runFile(r.run.ID), r.run)
 	r.mu.Unlock()
 	var exit error
@@ -481,7 +487,7 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 		case <-seeded:
 			seeded = nil
 			again = true
-			r.logf("the system is set up; opening its window")
+			r.logf("the system is set up; restarting into it")
 			r.job.VM.Seeded, r.job.Blank = true, false
 			r.save(ctx)
 			go func() {

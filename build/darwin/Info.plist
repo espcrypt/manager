@@ -59,6 +59,11 @@
           {{end}}
         </array>
         {{end}}
+        <key>NSAppTransportSecurity</key>
+        <dict>
+            <key>NSAllowsLocalNetworking</key>
+            <true/>
+        </dict>
         <key>NSLocalNetworkUsageDescription</key>
         <string>espcrypt finds and connects to your espvault on the local network to keep a mirrored espvault in sync over Wi-Fi.</string>
     </dict>

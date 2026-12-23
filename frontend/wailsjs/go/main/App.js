@@ -578,6 +578,10 @@ export function OpenMachineFile(arg1, arg2) {
   return window['go']['main']['App']['OpenMachineFile'](arg1, arg2);
 }
 
+export function OpenMachineScreen(arg1) {
+  return window['go']['main']['App']['OpenMachineScreen'](arg1);
+}
+
 export function OpenPath(arg1) {
   return window['go']['main']['App']['OpenPath'](arg1);
 }
