@@ -2,7 +2,7 @@ import { pick, getSettings, saveSettings, Direct, dropCache } from './lib/backen
 import { code as totpCode } from './lib/totp.js'
 import { matches, passkeyMatches } from './lib/domain.js'
 import { generatePassword } from './lib/generate.js'
-import { icon, brandIcon } from './lib/icons.js'
+import { icon, brandIcon, withEye } from './lib/icons.js'
 import { brandFor } from './lib/brands.js'
 
 const view = document.getElementById('view')
@@ -114,7 +114,7 @@ function locked(s) {
     button.disabled = true
     button.textContent = 'Unlocking…'
     try { await backend.unlock(input.value); input.value = ''; await show() } catch (error) { status.textContent = error.message.replace(/^VAULT_LOCKED:?\s*/, ''); button.disabled = false; button.textContent = 'Unlock' }
-  } }, input, button, status)
+  } }, withEye(input), button, status)
   render(note('Locked', 'Enter the passphrase of your espvault.'), form)
   input.focus()
 }
@@ -243,7 +243,7 @@ async function edit(a) {
   const f = {
     title: el('input', { value: full.title }), url: el('input', { value: full.urls[0] ?? (a ? '' : (() => { try { return new URL(tabUrl).hostname } catch { return '' } })()) }),
     username: el('input', { value: full.username }), email: el('input', { value: full.email }),
-    password: el('input', { type: 'password', value: full.password, autocomplete: 'off' }), secret: el('input', { value: full.totp?.secret ?? '', placeholder: 'Optional' }), notes: el('textarea', {}, full.notes),
+    password: el('input', { type: 'password', value: full.password, autocomplete: 'off' }), secret: el('input', { type: 'password', autocomplete: 'off', value: full.totp?.secret ?? '', placeholder: 'Optional' }), notes: el('textarea', {}, full.notes),
   }
   const status = el('p', { class: 'err' })
   const generate = el('button', { type: 'button', title: 'Strong password from the random generator of the espvault chip', onclick: async () => {
@@ -266,7 +266,7 @@ async function edit(a) {
     } catch (error) { status.textContent = error.message; save.disabled = false }
   } },
   label('Name', f.title), label('Website', f.url), el('div', { class: 'row2' }, label('Username', f.username), label('Email', f.email)),
-  label('Password', f.password), generate, label('One-time code secret', f.secret), label('Notes', f.notes), status,
+  label('Password', withEye(f.password)), generate, label('One-time code secret', withEye(f.secret)), label('Notes', f.notes), status,
   el('div', { class: 'row2' }, el('button', { type: 'button', onclick: () => drawList() }, 'Cancel'), save),
   a ? el('button', { type: 'button', class: 'quiet', onclick: async () => { if (confirm(`Delete ${a.title}?`)) { await backend.remove(a.id); await refresh() } } }, 'Delete account') : null)
   render(form)

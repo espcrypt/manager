@@ -4,6 +4,7 @@
   import Icon from '../lib/ui/Icon.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import Toggle from '../lib/ui/Toggle.svelte'
+  import Password from '../lib/ui/Password.svelte'
 
   let { finish } = $props()
   let step = $state(0)
@@ -99,8 +100,8 @@
     {:else if step === 2}
       <form class="space-y-4" onsubmit={setPin}>
         <div class="text-center"><h1 class="text-2xl font-semibold">Lock it with a passphrase</h1><p class="mt-1 text-mute">Pick something you can remember. There is no way to recover it.</p></div>
-        <input class="input input-lg" type="password" autocomplete="new-password" placeholder="Passphrase (4 or more characters)" bind:value={pin.first} disabled={!!busy} />
-        <input class="input input-lg" type="password" autocomplete="new-password" placeholder="Type it again" bind:value={pin.repeat} disabled={!!busy} />
+        <Password class="input input-lg" autocomplete="new-password" placeholder="Passphrase (4 or more characters)" bind:value={pin.first} disabled={!!busy} />
+        <Password class="input input-lg" autocomplete="new-password" placeholder="Type it again" bind:value={pin.repeat} disabled={!!busy} />
         <button class="btn btn-primary btn-wide btn-lg" disabled={!!busy || byteLength(pin.first) < 4 || byteLength(pin.first) > 64 || phase === 'storage'}>{#if busy === 'pin'}<Spinner class="h-4 w-4" />{/if}Set passphrase</button>
         {#if canSkipPin}
           <button type="button" class="btn btn-quiet btn-wide" disabled={!!busy} onclick={skipPin}>{#if busy === 'skip'}<Spinner class="h-3.5 w-3.5" /> Press BOOT on the board…{:else}Skip: use without a passphrase{/if}</button>

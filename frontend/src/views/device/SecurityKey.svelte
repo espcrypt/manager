@@ -8,6 +8,7 @@
   import { remember, remembered } from '../../lib/resource.svelte.js'
   let { back } = $props()
   import Toggle from '../../lib/ui/Toggle.svelte'
+  import Password from '../../lib/ui/Password.svelte'
 
   let devices = $state(remembered('securitykeys') ?? [])
   let port = $state('')
@@ -96,9 +97,9 @@
     </div>
     <h2 class="head">{st.pinSet ? 'Change PIN' : 'Set a PIN'}</h2>
     <form class="card mx-6 mt-1 space-y-3 p-4" onsubmit={savePIN}>
-      {#if st.pinSet}<input class="input" type="password" autocomplete="off" placeholder="Current PIN" bind:value={pin.old} />{/if}
-      <input class="input" type="password" autocomplete="off" placeholder="New PIN (4–63)" bind:value={pin.first} />
-      <input class="input" type="password" autocomplete="off" placeholder="Repeat new PIN" bind:value={pin.repeat} />
+      {#if st.pinSet}<Password class="input" autocomplete="off" placeholder="Current PIN" bind:value={pin.old} />{/if}
+      <Password class="input" autocomplete="off" placeholder="New PIN (4–63)" bind:value={pin.first} />
+      <Password class="input" autocomplete="off" placeholder="Repeat new PIN" bind:value={pin.repeat} />
       <button class="btn btn-primary btn-wide" disabled={!!busy || pin.first.length < 4 || pin.first.length > 63 || (st.pinSet && !pin.old)}>{#if busy === 'pin'}<Spinner class="h-3.5 w-3.5" />{/if}{st.pinSet ? 'Change PIN' : 'Set PIN'}</button>
     </form>
     <div class="px-6 pt-4"><button type="button" class="btn btn-quiet btn-wide text-bad" disabled={!!busy} onclick={reset}>{busy === 'reset' ? 'Press BOOT…' : 'Erase security key'}</button></div>

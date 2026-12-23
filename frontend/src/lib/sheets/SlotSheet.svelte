@@ -6,6 +6,7 @@
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
   import Disclosure from '../ui/Disclosure.svelte'
+  import Password from '../ui/Password.svelte'
 
   const MAX = 8
   const slot = app.sheet.slot
@@ -63,10 +64,7 @@
     {/if}
   {:else if form.kind === 'password'}
     <div class="field"><span>Password</span>
-      <div class="flex gap-1.5">
-        <input class="input" type={form.show ? 'text' : 'password'} bind:value={form.password} maxlength="64" autocomplete="new-password" spellcheck="false" placeholder={slot ? 'Empty keeps the current one' : 'Up to 64 characters'} aria-label="Password" />
-        <button type="button" class="btn w-8 px-0" title={form.show ? 'Hide' : 'Show'} onclick={() => (form.show = !form.show)}><Icon name="eye" /></button>
-      </div>
+      <Password bind:value={form.password} maxlength="64" autocomplete="new-password" placeholder={slot ? 'Empty keeps the current one' : 'Up to 64 characters'} aria-label="Password" />
     </div>
     {#if canType}<label class="check"><input type="checkbox" bind:checked={form.enter} /> Press Enter after typing</label>{/if}
   {/if}

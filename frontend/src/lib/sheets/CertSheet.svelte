@@ -3,6 +3,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
+  import Password from '../ui/Password.svelte'
 
   // app.sheet: { type: 'cert-new', key, mode: 'self'|'ca'|'csr'|'issue'|'sign-csr', keys }
   //            { type: 'cert-view', key } · { type: 'cert-import', key }
@@ -157,8 +158,8 @@
 {:else if sheet.type === 'p12'}
   <Sheet title={`Export .p12 · ${key.label}`} onclose={close} onsubmit={submit}>
     <p class="leading-relaxed">The private key, its certificate and the CA certificates above it go into one .p12 file, for Windows, macOS, browsers and mail programs. The file is protected with this password.</p>
-    <label class="field"><span>Password for the file</span><input class="input" type="password" bind:value={password} autocomplete="new-password" disabled={busy} /></label>
-    <label class="field"><span>Again</span><input class="input" type="password" bind:value={password2} autocomplete="new-password" disabled={busy} /></label>
+    <label class="field"><span>Password for the file</span><Password class="input" bind:value={password} autocomplete="new-password" disabled={busy} /></label>
+    <label class="field"><span>Again</span><Password class="input" bind:value={password2} autocomplete="new-password" disabled={busy} /></label>
     <p class="hint">After you choose where to save it, confirm on the espvault: press BOOT, then hold BOOT for 2 seconds.</p>
     {#if busy}<p class="hint text-accent">Waiting for the board…</p>{/if}
     {#if error}<p class="note note-warn">{error}</p>{/if}

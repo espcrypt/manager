@@ -6,6 +6,7 @@
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
   import SshChoice from '../ui/SshChoice.svelte'
+  import Password from '../ui/Password.svelte'
 
   const { machine: m, done } = app.sheet
   let mode = $state(m.ssh || 'key')
@@ -55,7 +56,7 @@
       <label class="field"><span>User name in the machine</span><input class="input" bind:value={user} autocapitalize="off" spellcheck="false" placeholder="found automatically" disabled={busy} /></label>
     {/if}
     {#if mode === 'password'}
-      <label class="field"><span>New password (empty keeps the one it has)</span><input class="input" type="password" autocomplete="new-password" bind:value={password} disabled={busy} /></label>
+      <label class="field"><span>New password (empty keeps the one it has)</span><Password class="input" autocomplete="new-password" bind:value={password} disabled={busy} /></label>
     {/if}
     {#if command}
       <div class="space-y-2 well p-3">

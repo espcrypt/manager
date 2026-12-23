@@ -16,6 +16,7 @@
   import Busy from '../lib/ui/Busy.svelte'
   import Locked from '../lib/ui/Locked.svelte'
   import SshChoice from '../lib/ui/SshChoice.svelte'
+  import Password from '../lib/ui/Password.svelte'
 
   let phase = $derived(boardState())
   let ov = $state(null)
@@ -292,7 +293,7 @@
         {#if autoOK}
           <label class="flex items-start gap-2 well px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.auto} /><span><b>Install automatically</b><br /><span class="text-mute">No installer to click through: the system sets itself up, with the user you choose.</span></span></label>
           {#if form.auto}
-            <div class="grid grid-cols-2 gap-2"><label class="field"><span>User name</span><input class="input" bind:value={form.user} autocapitalize="off" /></label>{#if form.ssh !== 'open'}<label class="field"><span>Password</span><input class="input" type="password" bind:value={form.password} autocomplete="new-password" /></label>{/if}</div>
+            <div class="grid grid-cols-2 gap-2"><label class="field"><span>User name</span><input class="input" bind:value={form.user} autocapitalize="off" /></label>{#if form.ssh !== 'open'}<label class="field"><span>Password</span><Password class="input" bind:value={form.password} autocomplete="new-password" /></label>{/if}</div>
             <SshChoice bind:value={form.ssh} account={form.user || 'Your account'} />
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={form.desktop} /> With a desktop (takes a few more minutes the first time)</label>
           {/if}

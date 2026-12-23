@@ -4,9 +4,14 @@
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
+  import Combo from '../ui/Combo.svelte'
   import Disclosure from '../ui/Disclosure.svelte'
+  import Password from '../ui/Password.svelte'
 
   const existing = app.sheet.account
+  // Tags used before, as suggestions. The board keeps the tag in the place of
+  // what was a folder in earlier versions.
+  let used = $state([])
   let form = $state({ id: 0, title: '', username: '', email: '', password: '', notes: '', folder: '', url: '', secret: '', algorithm: 'SHA1', digits: 6, period: 30, show: false, more: false })
   let extra = { urls: [], fields: [] }
   let loading = $state(!!existing)
@@ -15,6 +20,7 @@
   const close = () => { if (!busy) app.sheet = null }
 
   onMount(async () => {
+    Go.ListAccounts().then((list) => { used = [...new Set((list ?? []).map((a) => a.folder).filter(Boolean))].sort((x, y) => x.localeCompare(y)) }).catch(() => {})
     if (!existing) return
     const a = await run(() => Go.GetAccount(existing.id))
     if (!a) return close()
@@ -66,12 +72,11 @@
     </div>
     <div class="field"><span>Password</span>
       <div class="flex gap-1.5">
-        <input class="input" type={form.show ? 'text' : 'password'} bind:value={form.password} autocomplete="new-password" spellcheck="false" aria-label="Password" />
-        <button type="button" class="btn w-8 px-0" title={form.show ? 'Hide' : 'Show'} onclick={() => (form.show = !form.show)}><Icon name="eye" /></button>
+        <Password bind:value={form.password} autocomplete="new-password" aria-label="Password" bind:show={form.show} />
         <button type="button" class="btn w-8 px-0" title={fromChip ? "Made by the chip of your espvault" : "Make a strong password with the random generator of your espvault"} onclick={generate}><Icon name="refresh" /></button>
       </div>
     </div>
-    <label class="field"><span>One-time code secret</span><input class="input" bind:value={form.secret} autocomplete="off" spellcheck="false" placeholder="Optional: the key behind the QR code" /></label>
+    <label class="field"><span>One-time code secret</span><Password bind:value={form.secret} autocomplete="off" placeholder="Optional: the key behind the QR code" /></label>
     {#if form.secret.trim()}
       <Disclosure label="Code settings" bind:open={form.more} />
       {#if form.more}
@@ -82,6 +87,9 @@
         </div>
       {/if}
     {/if}
+    <div class="field"><span>Tag</span>
+      <Combo label="Tag" bind:value={form.folder} options={used} placeholder="Optional, e.g. Work" />
+    </div>
     <label class="field"><span>Notes</span><textarea class="input !h-20 py-1.5" bind:value={form.notes}></textarea></label>
   {/if}
   {#snippet footer()}

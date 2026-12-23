@@ -4,6 +4,7 @@
   import { Go, run, boardState, askUnlock } from '../../lib/store.svelte.js'
   import Icon from '../../lib/ui/Icon.svelte'
   import Spinner from '../../lib/ui/Spinner.svelte'
+  import Password from '../../lib/ui/Password.svelte'
 
   let { done, cancel } = $props()
 
@@ -98,10 +99,10 @@
         </div>
       </div>
       {#if form.method === 'password'}
-        <label class="field"><span>Password (used once, never saved)</span><input class="input" type="password" bind:value={form.password} autocomplete="off" /></label>
+        <label class="field"><span>Password (used once, never saved)</span><Password class="input" bind:value={form.password} autocomplete="off" /></label>
       {:else if form.method === 'keyfile'}
         <div class="flex items-center gap-2"><button type="button" class="btn" onclick={() => pickKey(form)}><Icon name="key" /> Choose key file…</button><span class="hint min-w-0 flex-1 truncate">{form.keyPath || 'For example ~/.ssh/id_ed25519'}</span></div>
-        <label class="field"><span>Passphrase of the key file, if it has one</span><input class="input" type="password" bind:value={form.keyPassphrase} autocomplete="off" /></label>
+        <label class="field"><span>Passphrase of the key file, if it has one</span><Password class="input" bind:value={form.keyPassphrase} autocomplete="off" /></label>
       {:else}
         <label class="field"><span>SSH key on your espvault that this server already knows</span>
           <select class="input" bind:value={form.useKey}><option value="">Choose…</option>{#each boardKeys as k}<option value={k.line}>{k.label} · {k.type}</option>{/each}</select>
@@ -152,14 +153,14 @@
           </div>
           {#if answer.method === 'keyfile'}
             <div class="flex items-center gap-2"><button type="button" class="btn" onclick={() => pickKey(answer)}><Icon name="key" /> Choose key file…</button><span class="hint min-w-0 flex-1 truncate">{answer.keyPath}</span></div>
-            <input class="input" type="password" placeholder="Passphrase, if it has one" bind:value={answer.keyPassphrase} autocomplete="off" />
+            <Password class="input" placeholder="Passphrase, if it has one" bind:value={answer.keyPassphrase} autocomplete="off" />
           {:else}
-            <input class="input" type="password" placeholder="Password" bind:value={answer.password} autocomplete="off" />
+            <Password class="input" placeholder="Password" bind:value={answer.password} autocomplete="off" />
           {/if}
         {:else if need === 'passphrase'}
-          <input class="input" type="password" placeholder="Passphrase of the key file" bind:value={answer.keyPassphrase} autocomplete="off" />
+          <Password class="input" placeholder="Passphrase of the key file" bind:value={answer.keyPassphrase} autocomplete="off" />
         {:else if need === 'sudo'}
-          <input class="input" type="password" placeholder="sudo password" bind:value={answer.sudoPassword} autocomplete="off" />
+          <Password class="input" placeholder="sudo password" bind:value={answer.sudoPassword} autocomplete="off" />
         {:else if need === 'folder'}
           <input class="input" placeholder="Another folder, e.g. espcrypt-2" bind:value={answer.folder} autocapitalize="off" spellcheck="false" />
         {:else if need === 'root'}

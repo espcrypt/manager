@@ -4,6 +4,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import KeyLength from '../ui/KeyLength.svelte'
+  import Password from '../ui/Password.svelte'
 
   const { id, name, server = null, hasPassword, mounted } = app.sheet
   let size = $state(64)
@@ -28,7 +29,7 @@
 <Sheet title="New keyfile for {name}" onclose={close} onsubmit={save}>
   <p>Your espvault makes a new keyfile, the vault starts using it and the old one is deleted. Your files stay as they are.</p>
   <KeyLength bind:value={size} disabled={busy} />
-  {#if hasPassword}<label class="field"><span>Password of this vault</span><input class="input" type="password" autocomplete="off" bind:value={password} disabled={busy} /></label>{/if}
+  {#if hasPassword}<label class="field"><span>Password of this vault</span><Password class="input" autocomplete="off" bind:value={password} disabled={busy} /></label>{/if}
   <p class="note note-warn">{server ? 'A copy of this vault that you or your server made earlier' : 'A copy of the vault file that you made yourself'} no longer opens afterwards: it needs the old keyfile.</p>
   {#if mounted}<p class="hint">The vault is open. It locks for a moment and opens again, so save and close the files in it first.</p>{/if}
   {#snippet footer()}

@@ -4,6 +4,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
+  import Password from '../ui/Password.svelte'
 
   // 'ssh' (make), 'ssh-import', 'ssh-server', 'git-sign', 'ssh-cert'
   const type = app.sheet.type
@@ -146,7 +147,7 @@
     </label>
     {#if info}
       {#if info.error}<p class="note note-warn">{info.error}</p>
-      {:else if info.needsPassphrase}<label class="field"><span>Passphrase of the key file</span><input class="input" type="password" bind:value={passphrase} autocomplete="off" disabled={busy} /></label>
+      {:else if info.needsPassphrase}<label class="field"><span>Passphrase of the key file</span><Password class="input" bind:value={passphrase} autocomplete="off" disabled={busy} /></label>
       {:else}<p class="hint {info.private ? 'text-ok' : 'text-warn'}">{info.algName} {info.private ? 'private key' : 'public key only: an SSH key needs its private key'}</p>{/if}
     {/if}
     <label class="field"><span>Name</span><input class="input" bind:value={name} maxlength="64" placeholder="Name on the espvault" disabled={busy} /></label>

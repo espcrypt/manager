@@ -10,6 +10,7 @@
   let { back } = $props()
   import Sheet from '../../lib/ui/Sheet.svelte'
   import Toggle from '../../lib/ui/Toggle.svelte'
+  import Password from '../../lib/ui/Password.svelte'
 
   let ms = $state(remembered('mirror') ?? { configured: false })
   let loaded = $state(!!remembered('mirror'))
@@ -282,7 +283,7 @@
   <Sheet title={`Restore to ${short(rs.target)}`} onclose={() => { if (!rs.busy) closeRestore() }} onsubmit={(e) => (rs.step === 'pass' ? decryptBackup(e) : doRestore())}>
     <p class="hint break-all">{rs.outline.fileName} · {rs.outline.created?.slice(0, 10)} · {kb(rs.outline.bytes)}</p>
     {#if rs.step === 'pass'}
-      <input class="input input-lg" type="password" placeholder="Passphrase of the backup" bind:value={rs.pass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />
+      <Password class="input input-lg" placeholder="Passphrase of the backup" bind:value={rs.pass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />
       {#if rs.busy}<Busy text="Opening the backup…" />{/if}
       {#if tooBig}<p class="text-[12px] text-warn">Too large for this espvault ({kb(rs.budget.bytes)}); you choose what to restore next.</p>{/if}
     {:else}
@@ -299,8 +300,8 @@
       </div>
       {#if rs.outline.passkeys}<label class="check {rs.budget?.passkeys ? '' : 'opacity-45'}"><input type="checkbox" bind:checked={rs.passkeys} disabled={!rs.budget?.passkeys} /> Passkeys{rs.budget?.passkeys ? '' : ' (need an S3)'}</label>{/if}
       {#if rs.outline.slots}<label class="check {rs.budget?.slots ? '' : 'opacity-45'}"><input type="checkbox" bind:checked={rs.slots} disabled={!rs.budget?.slots} /> {rs.outline.slots} codes and passwords{rs.budget?.slots ? '' : ' (need an S3)'}</label>{/if}
-      {#if !rs.budget?.noPass}<input class="input" type="password" placeholder={rs.budget?.hasPass !== false ? 'Passphrase of this espvault' : 'New passphrase'} bind:value={rs.tpass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />{/if}
-      {#if rs.budget?.hasPass === false}<input class="input" type="password" placeholder="Repeat it" bind:value={rs.tpass2} autocomplete="off" disabled={rs.busy} />{/if}
+      {#if !rs.budget?.noPass}<Password class="input" placeholder={rs.budget?.hasPass !== false ? 'Passphrase of this espvault' : 'New passphrase'} bind:value={rs.tpass} autocomplete="off" disabled={rs.busy} oninput={() => (rs.err = '')} />{/if}
+      {#if rs.budget?.hasPass === false}<Password class="input" placeholder="Repeat it" bind:value={rs.tpass2} autocomplete="off" disabled={rs.busy} />{/if}
       <label class="field"><span>Everything on it is replaced. Type RESTORE.</span><input class="input" bind:value={rs.confirm} autocomplete="off" disabled={rs.busy} /></label>
     {/if}
     {#if rs.err}<p class="text-[12px] text-bad">{rs.err}</p>{/if}

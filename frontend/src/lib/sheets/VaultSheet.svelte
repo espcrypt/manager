@@ -6,6 +6,7 @@
   import Busy from '../ui/Busy.svelte'
   import KeyLength from '../ui/KeyLength.svelte'
   import Disclosure from '../ui/Disclosure.svelte'
+  import Password from '../ui/Password.svelte'
 
   const sizes = [[100, '100 MB'], [1024, '1 GB'], [5120, '5 GB'], [20480, '20 GB'], [0, 'Other']]
   let info = $state(null)
@@ -70,8 +71,8 @@
     {#if form.size === 0}<label class="field"><span>Size in MB</span><input class="input" type="number" min="5" bind:value={form.customSize} /></label>{/if}
     <label class="check"><input type="checkbox" bind:checked={usePassword} /> Also require a password</label>
     {#if usePassword}
-      <input class="input" type="password" placeholder="Password" autocomplete="new-password" bind:value={form.password} />
-      <input class="input" type="password" placeholder="Repeat password" autocomplete="new-password" bind:value={form.password2} />
+      <Password class="input" placeholder="Password" autocomplete="new-password" bind:value={form.password} />
+      <Password class="input" placeholder="Repeat password" autocomplete="new-password" bind:value={form.password2} />
     {/if}
     <KeyLength bind:value={form.keyfileSize} disabled={!!creating} />
     {#if servers.length}

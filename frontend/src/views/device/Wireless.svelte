@@ -8,6 +8,7 @@
   import { remember, remembered, forgetCached } from '../../lib/resource.svelte.js'
   let { back } = $props()
   import Icon from '../../lib/ui/Icon.svelte'
+  import Password from '../../lib/ui/Password.svelte'
 
   let dev = $derived(activeDevice())
   // Over Wi-Fi the settings can be read, but changing them,
@@ -140,7 +141,7 @@
       <div class="seg">{#each modes as m (m.id)}<button type="button" aria-pressed={form.mode === m.id} disabled={!!busy || wireless} onclick={() => (form.mode = m.id)}>{m.label}</button>{/each}</div>
       {#if form.mode === 'wifi'}
         <input class="input" disabled={!!busy || wireless} bind:value={form.ssid} placeholder="Network name (2.4 GHz)" autocomplete="off" spellcheck="false" aria-label="Network name" />
-        <input class="input" type="password" disabled={!!busy || wireless} bind:value={form.password} oninput={() => (dirtyPassword = true)} placeholder={radio.ssid ? 'Password unchanged' : 'Wi-Fi password'} autocomplete="off" aria-label="Wi-Fi password" />
+        <Password class="input" disabled={!!busy || wireless} bind:value={form.password} oninput={() => (dirtyPassword = true)} placeholder={radio.ssid ? 'Password unchanged' : 'Wi-Fi password'} autocomplete="off" aria-label="Wi-Fi password" />
       {/if}
       {#if changed}
         <button type="button" class="btn btn-primary btn-wide" disabled={needsNetwork || !!busy || wireless} onclick={save}>{#if busy === 'save'}<Spinner class="h-3.5 w-3.5" />{/if}Save</button>

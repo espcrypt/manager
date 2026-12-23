@@ -61,3 +61,12 @@ label { display:block; font-size:12px; color:var(--mute); }
 label > input, label > select, label > textarea { margin-top:4px; }
 .hint { font-size:12px; color:var(--mute); }
 .empty { padding:16px 10px; text-align:center; color:var(--mute); font-size:12.5px; }
+
+.pw { position:relative; display:block; width:100%; }
+label > .pw { margin-top:5px; }
+.pw input { padding-right:36px; color:var(--ink); }
+.pw input[style*=center] { padding-left:36px; }
+.pw button { position:absolute; inset:0 0 0 auto; width:34px; height:auto; min-width:0; padding:0; margin:0; border:0; background:none; color:var(--faint); display:grid; place-items:center; box-shadow:none; }
+.pw button:hover { color:var(--ink); background:none; }
+.pw button svg { width:16px; height:16px; }
+input::-ms-reveal { display:none; }

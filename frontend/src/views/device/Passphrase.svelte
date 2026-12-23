@@ -5,6 +5,7 @@
   import Spinner from '../../lib/ui/Spinner.svelte'
   import Busy from '../../lib/ui/Busy.svelte'
   import Row from '../../lib/ui/Row.svelte'
+  import Password from '../../lib/ui/Password.svelte'
   let { back } = $props()
 
   let pin = $state({ first: '', repeat: '' })
@@ -85,8 +86,8 @@
     {:else if needsPIN}
       <form class="space-y-2" onsubmit={setupPIN}>
         <p class="hint">4 to 64 characters. There is no recovery.</p>
-        <input class="input input-lg" type="password" autocomplete="new-password" placeholder="Passphrase" bind:value={pin.first} disabled={!!busy} />
-        <input class="input input-lg" type="password" autocomplete="new-password" placeholder="Repeat passphrase" bind:value={pin.repeat} disabled={!!busy} />
+        <Password class="input input-lg" autocomplete="new-password" placeholder="Passphrase" bind:value={pin.first} disabled={!!busy} />
+        <Password class="input input-lg" autocomplete="new-password" placeholder="Repeat passphrase" bind:value={pin.repeat} disabled={!!busy} />
         <button class="btn btn-primary btn-wide" disabled={!!busy || byteLength(pin.first) < 4 || byteLength(pin.first) > 64}>{#if busy === 'setup'}<Spinner class="h-3.5 w-3.5" /> Setting…{:else}Set passphrase{/if}</button>
       </form>
       {#if options}
@@ -95,21 +96,21 @@
     {:else if st.noPassphrase}
       <p class="note">This espvault has no passphrase: whoever has it can use it. Set one to protect it.</p>
       <form class="space-y-2" onsubmit={passphraseOn}>
-        <input class="input" type="password" autocomplete="new-password" placeholder="New passphrase" bind:value={pin.first} disabled={!!busy} />
-        <input class="input" type="password" autocomplete="new-password" placeholder="Repeat passphrase" bind:value={pin.repeat} disabled={!!busy} />
+        <Password class="input" autocomplete="new-password" placeholder="New passphrase" bind:value={pin.first} disabled={!!busy} />
+        <Password class="input" autocomplete="new-password" placeholder="Repeat passphrase" bind:value={pin.repeat} disabled={!!busy} />
         <button class="btn btn-primary btn-wide" disabled={!!busy || !options || byteLength(pin.first) < 4 || byteLength(pin.first) > 64}>{#if busy === 'on'}<Spinner class="h-3.5 w-3.5" /> Confirm on the board…{:else}Set passphrase{/if}</button>
       </form>
     {:else}
       <form class="space-y-2" onsubmit={changePIN}>
-        <input class="input" type="password" autocomplete="current-password" placeholder="Current passphrase" bind:value={change.old} disabled={!!busy} />
-        <input class="input" type="password" autocomplete="new-password" placeholder="New passphrase" bind:value={change.first} disabled={!!busy} />
-        <input class="input" type="password" autocomplete="new-password" placeholder="Repeat new passphrase" bind:value={change.repeat} disabled={!!busy} />
+        <Password class="input" autocomplete="current-password" placeholder="Current passphrase" bind:value={change.old} disabled={!!busy} />
+        <Password class="input" autocomplete="new-password" placeholder="New passphrase" bind:value={change.first} disabled={!!busy} />
+        <Password class="input" autocomplete="new-password" placeholder="Repeat new passphrase" bind:value={change.repeat} disabled={!!busy} />
         <button class="btn btn-primary btn-wide" disabled={!!busy || !change.old || byteLength(change.first) < 4 || byteLength(change.first) > 64}>{#if busy === 'change'}<Spinner class="h-3.5 w-3.5" /> Re-encrypting…{:else}Change passphrase{/if}</button>
       </form>
       {#if options}
         <form class="space-y-2 pt-3" onsubmit={passphraseOff}>
           <p class="hint">Or use this espvault without a passphrase:</p>
-          <input class="input" type="password" autocomplete="current-password" placeholder="Current passphrase" bind:value={off} disabled={!!busy} />
+          <Password class="input" autocomplete="current-password" placeholder="Current passphrase" bind:value={off} disabled={!!busy} />
           <button class="btn btn-danger btn-wide" disabled={!!busy || byteLength(off) < 4}>{#if busy === 'off'}<Spinner class="h-3.5 w-3.5" /> Confirm on the board…{:else}Turn passphrase off{/if}</button>
         </form>
       {/if}

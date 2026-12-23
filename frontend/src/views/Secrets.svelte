@@ -154,7 +154,7 @@
       menu: [{ icon: 'copy', label: 'Copy', run: press }, { icon: 'edit', label: 'Edit', run: () => (app.sheet = { type: 'slot', slot: s }) }, { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeSlot(s) }],
     }
   }
-  let accGroup = $state(localStorage.getItem('accGroup') || 'site')
+  let accGroup = $state(localStorage.getItem('accGroup')?.replace('folder', 'tag') || 'site')
   let accOpen = $state(new Set())
   let accLimit = $state(100)
   $effect(() => { localStorage.setItem('accGroup', accGroup) })
@@ -183,7 +183,7 @@
     }
     const map = new Map()
     for (const r of rows) {
-      const key = (accGroup === 'site' ? r.site : r.folder) || (accGroup === 'site' ? 'No website' : 'No folder')
+      const key = (accGroup === 'site' ? r.site : r.tag) || (accGroup === 'site' ? 'No website' : 'No tag')
       if (!map.has(key)) map.set(key, [])
       map.get(key).push(r)
     }
@@ -211,8 +211,8 @@
     const site = a.urls[0] ? (a.urls[0].includes('://') ? a.urls[0] : 'https://' + a.urls[0]) : ''
     const who = a.username || a.email
     return {
-      id, icon: 'password', title: a.title, press, copyable: true, compact: true, site: siteOf(a), folder: a.folder || '', brand: brandFor(a.urls, a.title),
-      sub: [who, a.hasTotp && left > 0 ? `${left} s` : '', a.hasTotp && left <= 0 ? 'Updating…' : ''].filter(Boolean).join(' · ') || (a.hasPassword ? 'Password' : ''),
+      id, icon: 'password', title: a.title, press, copyable: true, compact: true, site: siteOf(a), tag: a.folder || '', brand: brandFor(a.urls, a.title),
+      sub: [a.folder && accGroup !== 'tag' ? `#${a.folder}` : '', who, a.hasTotp && left > 0 ? `${left} s` : '', a.hasTotp && left <= 0 ? 'Updating…' : ''].filter(Boolean).join(' · ') || (a.hasPassword ? 'Password' : ''),
       code: a.hasTotp ? a.code : null, stale: a.hasTotp && left <= 0, progress: a.hasTotp ? left / a.period : null,
       menu: [
         ...(a.hasPassword ? [{ icon: 'copy', label: 'Copy password', run: () => copy(id, () => Go.CopyAccountField(a.id, 'password')) }] : []),
@@ -477,7 +477,7 @@
   {/if}
 
   {#each overview ? [] : shown as section (section.id)}
-    {@const tools = section.id === 'accounts' && tab === 'codes' && (accounts.data ?? []).length > 10 && !section.folded}
+    {@const tools = section.id === 'accounts' && tab === 'codes' && ((accounts.data ?? []).length > 10 || (accounts.data ?? []).some((a) => a.folder)) && !section.folded}
     {@const lockAll = section.id === 'vaults' && section.rows.filter((r) => r.button?.label === 'Lock').length > 1}
     {#if shown.length > 1 || tools || lockAll || (tab === 'codes' && (section.id === 'codes' || section.fold))}
       <div class="flex items-center gap-2 px-6 pb-2 {section === shown[0] ? 'min-h-8' : 'pt-6'}">
@@ -490,7 +490,7 @@
         {:else}<h2 class="label flex-1">{shown.length === 1 && lockAll ? `${section.rows.filter((r) => r.button?.label === 'Lock').length} open` : section.label}</h2>{/if}
         {#if tools}
           <div class="seg" role="group" aria-label="Group accounts">
-            {#each [['site', 'Site'], ['folder', 'Folder'], ['none', 'None']] as [id, label]}<button type="button" aria-pressed={accGroup === id} onclick={() => (accGroup = id)}>{label}</button>{/each}
+            {#each [['site', 'Site'], ['tag', 'Tag'], ['none', 'None']] as [id, label]}<button type="button" aria-pressed={accGroup === id} onclick={() => (accGroup = id)}>{label}</button>{/each}
           </div>
           {#if accGroup !== 'none'}<button type="button" class="btn btn-quiet" onclick={() => (accOpen = accOpen.size ? new Set() : new Set(section.groups.map((g) => g.key)))}>{accOpen.size ? 'Collapse all' : 'Expand all'}</button>{/if}
         {/if}

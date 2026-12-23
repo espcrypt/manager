@@ -2,6 +2,7 @@
   import { app, Go, isUnlocking, refreshStatus, cleanError } from '../store.svelte.js'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
+  import Password from '../ui/Password.svelte'
 
   let { deviceId = undefined, label = 'your espvault', auto = false, done = () => {} } = $props()
   let asked = false
@@ -72,7 +73,7 @@
   <button type="button" class="btn btn-primary btn-wide !h-9" data-focus disabled={busy || !here} onclick={saved}>{#if busy}<Spinner class="h-4 w-4" /> Unlocking…{:else}<Icon name="shield" /> Unlock with {quick.name}{/if}</button>
   <p class="hint text-center">or type your passphrase</p>
 {/if}
-<input class="input input-lg text-center" type="password" bind:value data-focus={quick?.saved ? undefined : ''} placeholder="Passphrase" autocomplete="off" disabled={busy} oninput={() => (error = '')} onkeydown={key} aria-label="Passphrase" />
+<Password class="input input-lg text-center" bind:value data-focus={quick?.saved ? undefined : ''} placeholder="Passphrase" autocomplete="off" disabled={busy} oninput={() => (error = '')} onkeydown={key} aria-label="Passphrase" />
 {#if error}<p class="text-center text-[12px] text-bad">{error}</p>{/if}
 {#if !here}<p class="text-center text-[12px] text-warn">Connect {label} first.</p>{/if}
 {#if value || !quick?.saved}

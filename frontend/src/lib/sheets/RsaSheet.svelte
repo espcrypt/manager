@@ -3,6 +3,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
+  import Password from '../ui/Password.svelte'
 
   const generate = app.sheet.type === 'rsa-generate'
   let name = $state('')
@@ -104,7 +105,7 @@
     {#if info}
       {#if info.error}<p class="note note-warn">{info.error}</p>
       {:else if info.needsPassphrase}
-        <label class="field"><span>Passphrase of the key file</span><input class="input" type="password" bind:value={passphrase} autocomplete="off" disabled={busy} /></label>
+        <label class="field"><span>Passphrase of the key file</span><Password class="input" bind:value={passphrase} autocomplete="off" disabled={busy} /></label>
       {:else}<p class="hint text-ok">{info.algName} {info.private ? 'private key' : 'public key'}{info.hasCert ? ' with its certificate' : ''}</p>{/if}
       {#if info.private && !info.error}<p class="hint">The private key is kept in the encrypted storage of your espvault (passphrase and, on boards with a chip key, the chip). Remove the file afterwards if you no longer need it.</p>{/if}
     {/if}
