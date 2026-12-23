@@ -103,22 +103,23 @@ func (a *App) Health() (HealthView, error) {
 	v := HealthView{Label: entry.Info.Label}
 	s := st.Storage
 
-	// Storage: the encrypted container and the places in it, and the
-	// flash entries (passkeys, codes and settings live there too).
-	if s.MaxContainerBytes > 0 {
-		used := max(pct(s.ContainerBytes, s.MaxContainerBytes), pct(s.Objects, s.MaxObjects))
-		item := HealthItem{Key: "storage", Title: "Storage", Percent: used, Level: levelFor(used, 75, 90),
-			Value:  fmt.Sprintf("%d%% full", used),
-			Detail: fmt.Sprintf("%d of %d keyfiles and keys · %.1f of %d KB", s.Objects, s.MaxObjects, float64(s.ContainerBytes)/1024, s.MaxContainerBytes/1024)}
-		if st.Unlocked || s.ContainerBytes > 0 {
-			if flash := pct(s.UsedEntries, s.TotalEntries); flash > used && s.TotalEntries > 0 {
-				item.Percent, item.Level = flash, levelFor(flash, 80, 92)
-				item.Value = fmt.Sprintf("%d%% full", flash)
-				item.Detail += fmt.Sprintf(" · flash %d%% used", flash)
+	// Storage: one encrypted flash for keys, keyfiles, passwords, passkeys
+	// and settings.
+	if s.TotalEntries > 0 || s.MaxContainerBytes > 0 {
+		used, total := s.UsedEntries*32, s.TotalEntries*32
+		if total == 0 {
+			used, total = s.ContainerBytes, s.MaxContainerBytes
+		}
+		full := pct(used, total)
+		item := HealthItem{Key: "storage", Title: "Storage", Percent: full, Level: levelFor(full, 80, 92),
+			Value:  fmt.Sprintf("%d%% full", full),
+			Detail: fmt.Sprintf("%d of %d KB used · keys, keyfiles, passwords and passkeys together", (used+512)/1024, total/1024)}
+		// Keys and keyfiles stop at a limit of their own, also with room left.
+		if own := max(pct(s.ContainerBytes, s.MaxContainerBytes), pct(s.Objects, s.MaxObjects)); own >= 85 {
+			if level := levelFor(own, 85, 95); level != "ok" && item.Level == "ok" {
+				item.Level = level
 			}
-			if s.TotalEntries > 0 {
-				item.Detail += fmt.Sprintf(" · %d KB free for passwords and passkeys", s.FreeEntries*32/1024)
-			}
+			item.Detail += fmt.Sprintf(" · keys and keyfiles are at %d%% of what a board can hold of them", own)
 		}
 		if item.Level != "ok" {
 			item.Detail += " · delete what you no longer use"

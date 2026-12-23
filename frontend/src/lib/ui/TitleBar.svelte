@@ -3,7 +3,8 @@
   // done by the runtime, from the CSS property --wails-draggable.
   import { onMount } from 'svelte'
 
-  let { class: cls = 'h-9', full = $bindable(false), onclose, children } = $props()
+  // fixed: the window has one size, so only minimise and close.
+  let { class: cls = 'h-9', full = $bindable(false), fixed = false, onclose, children } = $props()
   const rt = window.runtime
   const mac = /Mac/.test(navigator.userAgent)
   const linux = /Linux/.test(navigator.userAgent)
@@ -20,7 +21,7 @@
     // corner then reaches the close button.
     const flags = window.wails?.flags
     if (!flags) return
-    flags.enableResize = !full && !big
+    flags.enableResize = !fixed && !full && !big
     if (!flags.enableResize && flags.resizeEdge) {
       flags.resizeEdge = undefined
       document.documentElement.style.cursor = ''
@@ -37,7 +38,7 @@
   })
 
   const minimise = () => rt.WindowMinimise()
-  const maximise = () => { if (!full) rt.WindowToggleMaximise() }
+  const maximise = () => { if (!full && !fixed) rt.WindowToggleMaximise() }
   const fullscreen = () => (full ? rt.WindowUnfullscreen() : rt.WindowFullscreen())
   // What has the keyboard keeps it.
   const keep = (e) => e.preventDefault()
@@ -66,14 +67,14 @@
     <div class="lights">
       {@render light('Close', 'var(--color-bad)', 'M3.5 3.5l5 5M8.5 3.5l-5 5', onclose)}
       {@render light('Minimise', 'var(--color-warn)', 'M3 6h6', minimise)}
-      {@render light(full ? 'Leave full screen' : 'Full screen', 'var(--color-fast)', 'M6 3v6M3 6h6', fullscreen)}
+      {#if !fixed}{@render light(full ? 'Leave full screen' : 'Full screen', 'var(--color-fast)', 'M6 3v6M3 6h6', fullscreen)}{/if}
     </div>
   {/if}
   <div class="flex min-w-0 flex-1 items-center gap-2 {mac ? 'pr-3' : 'pr-2 pl-3.5'}">{@render children()}</div>
   {#if !mac && !full}
     <div class="flex h-full shrink-0">
       {@render control('Minimise', 'M0 5.5h10', minimise)}
-      {@render control(big ? 'Restore' : 'Maximise', big ? 'M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2' : 'M.5.5h9v9h-9z', maximise)}
+      {#if !fixed}{@render control(big ? 'Restore' : 'Maximise', big ? 'M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2' : 'M.5.5h9v9h-9z', maximise)}{/if}
       {@render control('Close', 'M.5.5l9 9M9.5.5l-9 9', onclose, 'control-close')}
     </div>
   {:else if !mac}<div class="w-3 shrink-0"></div>{/if}

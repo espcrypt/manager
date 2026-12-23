@@ -1,7 +1,7 @@
 <script>
   import Icon from '../lib/ui/Icon.svelte'
   import { app, Go, run, boardState, firmwareName, shortPort, refreshStatus } from '../lib/store.svelte.js'
-  import { kb, storageRows, fullest } from '../lib/storage.js'
+  import { kb, storage } from '../lib/storage.js'
   import { canSSH } from '../lib/actions.js'
   import Row from '../lib/ui/Row.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
@@ -20,7 +20,7 @@
   let connected = $derived(['reading', 'storage', 'setup', 'locked', 'unlocked'].includes(phase))
   let st = $derived(app.status)
   let active = $derived(app.devices.find((d) => d.active))
-  let space = $derived(fullest(storageRows(st.storage)))
+  let space = $derived(storage(st.storage))
   const open = (id) => (app.screen = id)
   const back = () => (app.screen = '')
   async function disconnect() {

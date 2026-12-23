@@ -396,8 +396,8 @@ func statusCmd(a []string, bs []*board) error {
 		} else if b.st.Unlocked {
 			state = "unlocked"
 		}
-		rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%d/%d entries\t%s %s\t%s", b.st.DeviceID, b.st.Chip, state,
-			b.st.Storage.UsedEntries, b.st.Storage.TotalEntries, firmware.DisplayName(firmware.Of(b.st)), b.st.Version, b.port))
+		rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%s\t%s %s\t%s", b.st.DeviceID, b.st.Chip, state,
+			b.st.Storage.Text(), firmware.DisplayName(firmware.Of(b.st)), b.st.Version, b.port))
 	}
 	return table("BOARD\tCHIP\tSTATE\tSTORAGE\tFIRMWARE\tCONNECTION", rows)
 }

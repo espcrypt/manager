@@ -107,7 +107,7 @@
 {/snippet}
 
 <div class="flex h-full flex-col bg-rail">
-<TitleBar class="h-(--bar)" onclose={() => run(() => Go.CloseWindow())}>
+<TitleBar class="h-(--bar)" fixed onclose={() => run(() => Go.CloseWindow())}>
   <Logo class="h-4 w-auto text-accent" /><span class="truncate text-[13px] font-semibold text-ink">espcrypt</span>
 </TitleBar>
 <div class="flex min-h-0 flex-1">

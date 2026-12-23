@@ -294,6 +294,12 @@ type Storage struct {
 	EraseCycles int `json:"eraseCycles"`
 }
 
+// Text says how full the storage is; keys, keyfiles, passwords and passkeys
+// share it.
+func (s Storage) Text() string {
+	return fmt.Sprintf("%d of %d KB", (s.UsedEntries*32+512)/1024, s.TotalEntries*32/1024)
+}
+
 type DataObject struct {
 	ID      int    `json:"id"`
 	FID     string `json:"fid"`

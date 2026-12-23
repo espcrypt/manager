@@ -1,6 +1,6 @@
 <script>
   import { app, Go, run, refreshStatus, boardState, ask } from '../../lib/store.svelte.js'
-  import { kb, storageRows } from '../../lib/storage.js'
+  import { kb, storage } from '../../lib/storage.js'
   import Screen from '../../lib/ui/Screen.svelte'
   import Spinner from '../../lib/ui/Spinner.svelte'
   import Busy from '../../lib/ui/Busy.svelte'
@@ -13,7 +13,7 @@
   let st = $derived(app.status)
   let needsStorage = $derived(boardState() === 'storage')
   let needsPIN = $derived(boardState() === 'setup')
-  let rows = $derived(storageRows(st.storage))
+  let space = $derived(storage(st.storage))
   const byteLength = (value) => new TextEncoder().encode(value).length
 
   async function withBusy(name, fn, message) {
@@ -131,15 +131,13 @@
     </div>
     {#if overWifi}<p class="hint px-6 pt-3">Connect the espvault with USB to change these.</p>{/if}
   {/if}
-  {#if rows.length}
+  {#if space}
     <h2 class="head">Storage</h2>
     <div class="group">
-      {#each rows as r}
-        <div class="px-4 py-3.5">
-          <div class="flex justify-between text-[12px]"><span>{r.label}</span><span class="text-mute tabular-nums">{kb(r.used)} of {kb(r.max)}</span></div>
-          <div class="meter mt-1.5"><div class={r.pct >= 0.9 ? '!bg-warn' : ''} style="width:{Math.max(1, r.pct * 100)}%"></div></div>
-        </div>
-      {/each}
+      <div class="px-4 py-3.5">
+        <div class="flex justify-between text-[12px]"><span>Keys, passwords and passkeys together</span><span class="text-mute tabular-nums">{kb(space.used)} of {kb(space.max)}</span></div>
+        <div class="meter mt-1.5"><div class={space.pct >= 0.9 ? '!bg-warn' : ''} style="width:{Math.max(1, space.pct * 100)}%"></div></div>
+      </div>
     </div>
   {/if}
   <p class="hint px-6 pt-3">{st.noPassphrase ? 'Without a passphrase, keys and codes are protected only by having the board' + (st.chipKey === 'on' ? ' and its chip key.' : '.') : 'Keys and codes are encrypted with your passphrase.'} The flash itself is not hardware-encrypted: keep the espvault with you.</p>

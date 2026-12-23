@@ -162,7 +162,7 @@ func (m *model) boardRows() []row {
 			state += " · " + sWarn.Render(v+" available")
 		}
 		fw := firmware.DisplayName(firmware.Of(b.St))
-		detail := fmt.Sprintf("%s · %d/%d entries · %s %s · %s", state, b.St.Storage.UsedEntries, b.St.Storage.TotalEntries, fw, b.St.Version, b.Port)
+		detail := fmt.Sprintf("%s · %s · %s %s · %s", state, b.St.Storage.Text(), fw, b.St.Version, b.Port)
 		r = append(r, row{label: b.label() + via(b), detail: detail,
 			enter: func(m *model) tea.Cmd {
 				switch {
@@ -218,7 +218,7 @@ func boardDetails(b boardView) string {
 		"Secure boot   " + yes[st.SecureBoot],
 		"Chip key      " + chipKeyLabel(st),
 		"Flash enc.    " + yes[st.FlashEncrypted],
-		fmt.Sprintf("Storage       %d/%d entries", st.Storage.UsedEntries, st.Storage.TotalEntries),
+		"Storage       " + st.Storage.Text(),
 		fmt.Sprintf("Data rev      %d  %s", st.Rev, st.ContainerHash),
 		"Passkeys      " + yes[st.Passkey],
 		"SSH keys      " + yes[st.SSH || st.Firmware == "espcrypt" || st.Firmware == "vaultkey"],

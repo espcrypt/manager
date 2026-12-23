@@ -29,6 +29,8 @@ func startedInBackground(args []string) bool {
 	return false
 }
 
+const windowWidth, windowHeight = 1000, 720
+
 func main() {
 	if isNativeHostLaunch(os.Args[1:]) {
 		runNativeHost(os.Args[1:])
@@ -53,12 +55,16 @@ func main() {
 	}
 
 	err := wails.Run(&options.App{
-		Title:     "espcrypt",
-		Width:     1000,
-		Height:    720,
-		MinWidth:  840,
-		MinHeight: 600,
-		Menu:      appMenu,
+		Title:  "espcrypt",
+		Width:  windowWidth,
+		Height: windowHeight,
+		// One size: the pages are made for it.
+		MinWidth:      windowWidth,
+		MinHeight:     windowHeight,
+		MaxWidth:      windowWidth,
+		MaxHeight:     windowHeight,
+		DisableResize: true,
+		Menu:          appMenu,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
