@@ -40,8 +40,10 @@
       {:else}<span class="live-tone font-semibold">Offline</span>{/if}
       <span class="sr-only">{delayWord[signal]}</span>
     </span>
-    {@render speed('Download', t.down, t.read, 'down')}
-    {@render speed('Upload', t.up, t.written, 'up')}
+    {#if t.on}
+      {@render speed('Download', t.down, t.read, 'down')}
+      {@render speed('Upload', t.up, t.written, 'up')}
+    {:else}<span class="truncate text-mute">Connecting again…</span>{/if}
     <svg viewBox="0 0 {BARS * 5} 24" preserveAspectRatio="none" class="ml-auto h-7 max-w-[340px] min-w-0 flex-1" role="img" aria-label="Speed of the last {BARS} seconds">
       <title>Last {BARS} seconds: download above, upload below</title>
       <rect x="0" y="11.75" width={BARS * 5} height="0.5" fill="#ffffff24" />

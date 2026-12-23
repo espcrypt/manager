@@ -21,6 +21,7 @@
     usb: 'M12 3v15m0 0a2 2 0 1 0 0 .01M9 6l3-3 3 3M7 10v3l5 3m5-8v5l-5 3',
     cog: 'M4 7h10m4 0h2M4 17h2m4 0h10M14 4v6M6 14v6',
     list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+    external: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
     search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm5-2l4 4',
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
     check: 'M5 12l5 5L20 7',

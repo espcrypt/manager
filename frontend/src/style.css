@@ -69,6 +69,7 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
   .input-lg { @apply h-10 text-[14px]; }
   .field { @apply block min-w-0; }
   .field > span:first-child { @apply mb-1.5 block text-[12.5px] font-medium text-mute; }
+  .note > span:first-child::first-letter, .toast-text::first-letter { text-transform: uppercase; }
   .hint { @apply text-[12.5px] leading-[1.45] text-mute; }
   .check { @apply flex items-center gap-2.5 text-[13px]; }
 

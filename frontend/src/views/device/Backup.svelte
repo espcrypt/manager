@@ -206,10 +206,10 @@
   <h2 class="head">Daily backup</h2>
   <div class="card mx-6 mt-1 space-y-3 p-4">
     {#if auto}
-      <div class="group"><Toggle label="Back up every day" hint="While the app is open and the espvault is unlocked, a backup file is saved by itself." checked={auto.enabled} disabled={!!busy} onchange={(v) => saveAuto({ enabled: v })} /></div>
+      <div class="-mx-3.5 -mt-1.5"><Toggle label="Back up every day" hint="While the app is open and the espvault is unlocked, a backup file is saved by itself." checked={auto.enabled} disabled={!!busy} onchange={(v) => saveAuto({ enabled: v })} /></div>
       {#if auto.enabled}
         <button type="button" class="btn btn-wide" onclick={pickFolder}>Folder: {auto.folder}</button>
-        <label class="flex items-center justify-between gap-3 px-1 text-sm"><span>Keep the last</span><input class="input w-20 text-center" type="number" min="1" max="365" value={auto.keep} onchange={(e) => saveAuto({ keep: e.currentTarget.value })} /></label>
+        <label class="flex items-center justify-between gap-3 text-[13.5px] font-medium"><span>Backups to keep</span><input class="input !w-20 text-center" type="number" min="1" max="365" value={auto.keep} onchange={(e) => saveAuto({ keep: e.currentTarget.value })} /></label>
         <p class="hint">{auto.last ? `Last backup ${auto.last}` : 'No backup yet'}{auto.next ? ` · next ${auto.next}` : ''} · {auto.files} file{auto.files === 1 ? '' : 's'} in the folder</p>
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" class="btn" disabled={!!busy} onclick={backupNow}>{#if busy === 'now'}<Spinner class="h-3.5 w-3.5" />{/if}Back up now</button>

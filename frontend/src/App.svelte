@@ -125,7 +125,7 @@
         <span class="grid w-4 shrink-0 place-items-center">{#if phase === 'searching' || phase === 'reading' || isUnlocking()}<Spinner class="h-3.5 w-3.5" />{:else}<span class="h-2 w-2 rounded-full {dots[phase]}"></span>{/if}</span>
         <span class="min-w-0 flex-1">
           <span class="block truncate text-[13px] font-medium text-ink">{isUnlocking() ? 'Unlocking' : names[phase]}</span>
-          {#if active}<span class="block truncate text-[11.5px] text-mute">{active.chip} · {active.transport === 'wifi' ? 'Wi-Fi' : 'USB'}</span>{/if}
+          {#if active && phase !== 'none'}<span class="block truncate text-[11.5px] text-mute">{active.chip} · {active.transport === 'wifi' ? 'Wi-Fi' : 'USB'}</span>{/if}
         </span>
         {#if phase === 'unlocked'}<Icon name="lock" class="h-4 w-4 text-mute" />{:else if phase === 'locked'}<Icon name="unlock" class="h-4 w-4 text-mute" />{/if}
       </button>

@@ -238,7 +238,7 @@
         ...(a.username ? [{ icon: 'copy', label: 'Copy username', run: () => copy(id, () => Go.CopyAccountField(a.id, 'username')) }] : []),
         ...(a.email ? [{ icon: 'copy', label: 'Copy email', run: () => copy(id, () => Go.CopyAccountField(a.id, 'email')) }] : []),
         ...(a.hasTotp ? [{ icon: 'copy', label: 'Copy code', run: () => copy(id, () => Go.CopyAccountField(a.id, 'code')) }] : []),
-        ...(site ? [{ icon: 'folder', label: 'Open site', run: () => BrowserOpenURL(site) }] : []),
+        ...(site ? [{ icon: 'external', label: 'Open site', run: () => BrowserOpenURL(site) }] : []),
         { icon: 'edit', label: 'Edit', run: () => (app.sheet = { type: 'account', account: a }) },
         { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeAccount(a) },
       ],
@@ -329,7 +329,7 @@
     return {
       id: 'p' + c.id, icon: 'key', title: c.rpId, sub: [name, protect, usage].filter(Boolean).join(' · '), press: null,
       menu: [
-        ...(site ? [{ icon: 'folder', label: 'Open site', run: () => BrowserOpenURL(site) }] : []),
+        ...(site ? [{ icon: 'external', label: 'Open site', run: () => BrowserOpenURL(site) }] : []),
         { icon: 'copy', label: 'Copy site name', run: () => run(() => Go.CopyText(c.rpId), 'Copied') },
         ...(app.status.passkeyRename ? [{ icon: 'edit', label: 'Rename', run: () => actions.renamePasskey(c.port, c) }] : []),
         { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removePasskey(c.port, c) },
@@ -384,7 +384,7 @@
   let loading = $derived(sections.some((s) => s.source.pending))
   let failed = $derived(sections.find((s) => s.source.error))
   // A section is only called empty when it could be read.
-  let shown = $derived(sections.filter((s) => s.rows.length || (unlocked && tab !== 'home' && !s.source.pending)))
+  let shown = $derived(sections.filter((s) => s.rows.length || (unlocked && tab !== 'home' && !s.source.pending && !s.source.error)))
   let gated = $derived(!overview && !unlocked && !flat.length)
   let count = $derived(sections.reduce((n, s) => n + (s.total ?? s.rows.filter((r) => !r.note).length), 0))
   let nothing = $derived(!loading && !flat.length)
@@ -440,7 +440,7 @@
 {#if offline}
   <Offline searching={phase === 'searching'} />
 {:else}
-<PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : gated || (!unlocked && tab !== 'vaults' && tab !== 'ssh') ? (phase === 'locked' ? 'Locked' : 'No espvault') : `${count} item${count === 1 ? '' : 's'}`}>
+<PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : gated || (!unlocked && tab !== 'vaults' && tab !== 'ssh') ? (phase === 'locked' ? 'Locked' : 'No espvault') : failed && !count ? 'Could not be read' : `${count} item${count === 1 ? '' : 's'}`}>
   {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'add' })}><Icon name="plus" /> Add</button>
   {:else if tab === 'vaults'}
     <div class="seg" role="group" aria-label="Show">

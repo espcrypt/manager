@@ -127,7 +127,7 @@
   {:else if info && radio}
     <div class="group mt-1">
       <Row title={radio.name} sub={radio.wifiConnected ? `On ${radio.ssid} · ${radio.ip}` : radio.features?.wifiMirror ? 'Not on the network yet' : 'Wi-Fi off'}>
-        {#snippet right()}<button type="button" class="btn btn-quiet h-7" disabled={!!busy || wireless} onclick={newName}>New name</button>{/snippet}
+        {#snippet right()}<button type="button" class="btn" disabled={!!busy || wireless} onclick={newName}>New name</button>{/snippet}
       </Row>
     </div>
     {#if wireless}<p class="note">Connected over Wi-Fi. Changing these needs the espvault on USB.</p>{/if}
