@@ -332,6 +332,7 @@ func (a *App) CommitPasswordImport(indexes []int, passwords, codes bool) (Import
 		if acc.Password == "" && acc.TOTP == nil && !(passwords && (acc.Username != "" || acc.Email != "")) {
 			continue
 		}
+		acc.Folder = "" // the app has no folders for accounts
 		switch db.Merge(acc, now) {
 		case pwdb.Added:
 			sum.Added++

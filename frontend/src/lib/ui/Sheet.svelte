@@ -36,7 +36,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="under-bar grid place-items-center fade bg-black/60 p-4 backdrop-blur-[3px] {z}" role="presentation">
+<div class="under-bar grid grid-rows-[minmax(0,1fr)] place-items-center fade bg-black/60 p-4 backdrop-blur-[3px] {z}" role="presentation">
   <form bind:this={form} data-sheet class="rise flex max-h-full w-[440px] max-w-full flex-col rounded-[16px] border border-edge bg-surface shadow-2xl shadow-black/60 outline-none focus:outline-none" tabindex="-1" onsubmit={submit}>
     <header class="flex shrink-0 items-center gap-2 pt-4 pr-3 pb-3 pl-5">
       <h2 class="min-w-0 flex-1 truncate text-[16px] font-semibold text-ink">{title}</h2>

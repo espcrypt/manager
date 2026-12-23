@@ -20,7 +20,7 @@
     if (!a) return close()
     extra = { urls: a.urls.slice(1), fields: a.fields }
     form = { ...form, id: a.id, title: a.title, username: a.username, email: a.email, password: a.password, notes: a.notes, folder: a.folder, url: a.urls[0] ?? '',
-      secret: a.totp?.secret ?? '', algorithm: a.totp?.algorithm ?? 'SHA1', digits: a.totp?.digits ?? 6, period: a.totp?.period ?? 30, more: !!(a.notes || a.folder) }
+      secret: a.totp?.secret ?? '', algorithm: a.totp?.algorithm ?? 'SHA1', digits: a.totp?.digits ?? 6, period: a.totp?.period ?? 30, more: false }
     loading = false
   })
 
@@ -72,18 +72,17 @@
       </div>
     </div>
     <label class="field"><span>One-time code secret</span><input class="input" bind:value={form.secret} autocomplete="off" spellcheck="false" placeholder="Optional: the key behind the QR code" /></label>
-    <Disclosure label="More" bind:open={form.more} />
-    {#if form.more}
-      {#if form.secret.trim()}
+    {#if form.secret.trim()}
+      <Disclosure label="Code settings" bind:open={form.more} />
+      {#if form.more}
         <div class="grid grid-cols-3 gap-2">
           <label class="field"><span>Algorithm</span><select class="input" bind:value={form.algorithm}><option>SHA1</option><option>SHA256</option><option>SHA512</option></select></label>
           <label class="field"><span>Digits</span><select class="input" bind:value={form.digits}><option value={6}>6</option><option value={7}>7</option><option value={8}>8</option></select></label>
           <label class="field"><span>Seconds</span><input class="input" type="number" min="15" max="120" bind:value={form.period} /></label>
         </div>
       {/if}
-      <label class="field"><span>Folder</span><input class="input" bind:value={form.folder} /></label>
-      <label class="field"><span>Notes</span><textarea class="input !h-20 py-1.5" bind:value={form.notes}></textarea></label>
     {/if}
+    <label class="field"><span>Notes</span><textarea class="input !h-20 py-1.5" bind:value={form.notes}></textarea></label>
   {/if}
   {#snippet footer()}
     <button type="button" class="btn" disabled={busy} onclick={close}>Cancel</button>
