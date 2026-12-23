@@ -65,14 +65,12 @@ func parsePublic(b64 string) (*ecdsa.PublicKey, error) {
 }
 
 func (d *Device) ListSSHKeys() ([]SSHKey, error) {
-	var out struct {
-		Keys []sshKeyWire `json:"keys"`
-	}
-	if err := d.call(request{Command: "ssh_list"}, &out); err != nil {
+	wires, err := d.listKeys("ssh_list")
+	if err != nil {
 		return nil, err
 	}
-	keys := make([]SSHKey, 0, len(out.Keys))
-	for _, k := range out.Keys {
+	keys := make([]SSHKey, 0, len(wires))
+	for _, k := range wires {
 		pub, err := parsePublic(k.Pub)
 		if err != nil {
 			return nil, err

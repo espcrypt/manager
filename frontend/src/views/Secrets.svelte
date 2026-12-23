@@ -38,8 +38,8 @@
   const wants = (id) => (tab === 'vaults' ? id === vsub : inTab[tab].includes(id))
   let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}`).join(','))
   const vaults = resource('vaults', () => Go.ListVaults(), { watch: () => '', stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => tab === 'vaults' || tab === 'home' })
-  const accounts = resource('accounts', () => Go.ListAccounts(), { stamp: contentStamp, ready: () => unlocked && wants('accounts') })
-  const slots = resource('slots', () => Go.ListTOTPSlots(), { stamp: contentStamp, ready: () => unlocked && wants('codes') })
+  const accounts = resource('accounts', () => Go.ListAccounts(), { stamp: contentStamp, ready: () => unlocked && !!app.status.accounts && wants('accounts') })
+  const slots = resource('slots', () => Go.ListTOTPSlots(), { stamp: contentStamp, ready: () => unlocked && !!app.status.slots && wants('codes') })
   const keys = resource('keys', () => Go.ListStaticKeys(), { stamp: contentStamp, ready: () => unlocked && wants('keys') })
   const ssh = resource('ssh', () => Go.ListSSHKeys(), { stamp: () => phase + contentStamp(), ready: () => reachable && actions.canSSH() && wants('ssh') })
   const rsa = resource('rsa', () => Go.ListRSAKeys(), { stamp: contentStamp, ready: () => unlocked && !!app.status.rsaKeys && wants('rsa') })
@@ -358,8 +358,8 @@
     const match = (row) => !q || `${row.title} ${row.sub ?? ''}`.toLowerCase().includes(q)
     const all = [
       { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...localRows.map(vaultRow), ...remoteRows] },
-      { id: 'accounts', label: 'Accounts', source: accounts, open: unlocked, make: () => (accounts.data ?? []).map(accountRow) },
-      { id: 'codes', label: 'BOOT codes and passwords', source: slots, open: unlocked, make: () => (slots.data ?? []).map(slotRow) },
+      { id: 'accounts', label: 'Accounts', source: accounts, open: unlocked && !!app.status.accounts, make: () => (accounts.data ?? []).map(accountRow) },
+      { id: 'codes', label: 'BOOT codes and passwords', source: slots, open: unlocked && !!app.status.slots, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
       { id: 'ssh', label: 'SSH keys', source: ssh, open: reachable && actions.canSSH(), make: () => (ssh.data ?? []).map(sshRow) },
       { id: 'rsa', label: 'Keys & certificates', source: rsa, open: unlocked && !!app.status.rsaKeys, make: () => (rsa.data ?? []).map(rsaRow) },
@@ -383,6 +383,8 @@
   let offline = $derived((phase === 'none' || phase === 'searching') && !(tab === 'vaults' && openVaults))
   let loading = $derived(sections.some((s) => s.source.pending))
   let failed = $derived(sections.find((s) => s.source.error))
+  // What the firmware on the board is too old for: trying again does not help.
+  let old = $derived(!unlocked || !app.status.connected ? '' : tab === 'codes' && !app.status.accounts ? 'accounts' : tab === 'rsa' && !app.status.rsaKeys ? 'keys and certificates' : '')
   // A section is only called empty when it could be read.
   let shown = $derived(sections.filter((s) => s.rows.length || (unlocked && tab !== 'home' && !s.source.pending && !s.source.error)))
   let gated = $derived(!overview && !unlocked && !flat.length)
@@ -440,7 +442,7 @@
 {#if offline}
   <Offline searching={phase === 'searching'} />
 {:else}
-<PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : gated || (!unlocked && tab !== 'vaults' && tab !== 'ssh') ? (phase === 'locked' ? 'Locked' : 'No espvault') : failed && !count ? 'Could not be read' : `${count} item${count === 1 ? '' : 's'}`}>
+<PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : gated || (!unlocked && tab !== 'vaults' && tab !== 'ssh') ? (phase === 'locked' ? 'Locked' : 'No espvault') : failed && !count ? 'Could not be read' : old && !count ? 'Needs newer firmware' : `${count} item${count === 1 ? '' : 's'}`}>
   {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'add' })}><Icon name="plus" /> Add</button>
   {:else if tab === 'vaults'}
     <div class="seg" role="group" aria-label="Show">
@@ -454,7 +456,7 @@
       <button type="button" class="btn btn-primary" onclick={() => add({ type: 'vault' })}><Icon name="plus" /> New vault</button>
     {/if}
   {:else if gated}
-  {:else if tab === 'codes'}
+  {:else if tab === 'codes' && app.status.accounts}
     <button type="button" class="btn" onclick={() => add({ type: 'password-import' })}><Icon name="download" /> Import</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'account' })}><Icon name="plus" /> Account</button>
   {:else if tab === 'keys'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'key' })}><Icon name="plus" /> New key</button>
@@ -481,18 +483,18 @@
     <Locked small={!gated} class={gated ? '' : 'mb-4'} text={lockedText[tab === 'vaults' ? vsub : tab] ?? ''} />
   {/if}
 
-  {#if tab === 'rsa' && unlocked && app.status.connected && !app.status.rsaKeys}
-    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">This espvault's firmware has no keys and certificates yet. Update its firmware first.</span><button type="button" class="btn h-7" onclick={() => go('esp32')}>Firmware</button></div>
+  {#if old}
+    <div class="note note-warn mb-4 flex items-center gap-3"><span class="min-w-0 flex-1">Update the firmware of this espvault to keep {old} on it.{app.status.firmwareVersion ? ` It runs version ${app.status.firmwareVersion} now.` : ''} Everything on it stays.</span><button type="button" class="btn btn-primary" onclick={() => go('esp32')}>Update firmware</button></div>
   {/if}
 
   {#if failed}
-    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1 break-words">{failed.source.error}</span><button type="button" class="btn h-7" onclick={changed}>Retry</button></div>
+    <div class="note note-warn mb-4 flex items-center gap-2"><span class="min-w-0 flex-1 break-words">{failed.source.error}</span><button type="button" class="btn h-7" onclick={changed}>Retry</button></div>
   {/if}
 
   {#each overview ? [] : shown as section (section.id)}
     {@const tools = section.id === 'accounts' && tab === 'codes' && (accounts.data ?? []).length > 10}
     {@const lockAll = section.id === 'vaults' && section.rows.filter((r) => r.button?.label === 'Lock').length > 1}
-    {#if shown.length > 1 || tools || lockAll}
+    {#if shown.length > 1 || tools || lockAll || (tab === 'codes' && section.id === 'codes')}
       <div class="flex items-center gap-2 px-6 pb-2 {section === shown[0] ? 'min-h-8' : 'pt-6'}">
         <h2 class="label flex-1">{shown.length === 1 && lockAll ? `${section.rows.filter((r) => r.button?.label === 'Lock').length} open` : section.label}</h2>
         {#if tools}

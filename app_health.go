@@ -103,13 +103,13 @@ func (a *App) Health() (HealthView, error) {
 	v := HealthView{Label: entry.Info.Label}
 	s := st.Storage
 
-	// Storage: the encrypted container and the 32 places in it, and the
+	// Storage: the encrypted container and the places in it, and the
 	// flash entries (passkeys, codes and settings live there too).
 	if s.MaxContainerBytes > 0 {
 		used := max(pct(s.ContainerBytes, s.MaxContainerBytes), pct(s.Objects, s.MaxObjects))
 		item := HealthItem{Key: "storage", Title: "Storage", Percent: used, Level: levelFor(used, 75, 90),
 			Value:  fmt.Sprintf("%d%% full", used),
-			Detail: fmt.Sprintf("%d of %d places · %.1f of %d KB", s.Objects, s.MaxObjects, float64(s.ContainerBytes)/1024, s.MaxContainerBytes/1024)}
+			Detail: fmt.Sprintf("%d of %d keyfiles and keys · %.1f of %d KB", s.Objects, s.MaxObjects, float64(s.ContainerBytes)/1024, s.MaxContainerBytes/1024)}
 		if st.Unlocked || s.ContainerBytes > 0 {
 			if flash := pct(s.UsedEntries, s.TotalEntries); flash > used && s.TotalEntries > 0 {
 				item.Percent, item.Level = flash, levelFor(flash, 80, 92)
@@ -117,7 +117,7 @@ func (a *App) Health() (HealthView, error) {
 				item.Detail += fmt.Sprintf(" · flash %d%% used", flash)
 			}
 			if s.TotalEntries > 0 {
-				item.Detail += fmt.Sprintf(" · passwords and passkeys use the flash: %d KB free", s.FreeEntries*32/1024)
+				item.Detail += fmt.Sprintf(" · %d KB free for passwords and passkeys", s.FreeEntries*32/1024)
 			}
 		}
 		if item.Level != "ok" {

@@ -1540,6 +1540,8 @@ export namespace main {
 	    passkey: boolean;
 	    ssh: boolean;
 	    rsaKeys: boolean;
+	    accounts: boolean;
+	    slots: boolean;
 	    rsaExport: boolean;
 	    keyTypes: string[];
 	    certificates: boolean;
@@ -1582,6 +1584,8 @@ export namespace main {
 	        this.passkey = source["passkey"];
 	        this.ssh = source["ssh"];
 	        this.rsaKeys = source["rsaKeys"];
+	        this.accounts = source["accounts"];
+	        this.slots = source["slots"];
 	        this.rsaExport = source["rsaExport"];
 	        this.keyTypes = source["keyTypes"];
 	        this.certificates = source["certificates"];

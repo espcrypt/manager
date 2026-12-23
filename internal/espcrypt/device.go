@@ -769,20 +769,49 @@ func (d *Device) NewKeyfileBytes(size int) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(out.Data)
 }
 
+// listAll reads a list in the parts the board sends it in. Firmware before
+// 0.1.69 sends all of it at once.
+func (d *Device) listAll(command string, part func(json.RawMessage) error) error {
+	for from := 0; ; {
+		var raw json.RawMessage
+		if err := d.call(request{Command: command, Offset: &from}, &raw); err != nil {
+			return err
+		}
+		if err := part(raw); err != nil {
+			return err
+		}
+		var more struct {
+			Next int `json:"next"`
+		}
+		if err := json.Unmarshal(raw, &more); err != nil {
+			return err
+		}
+		if more.Next <= from {
+			return nil
+		}
+		from = more.Next
+	}
+}
+
 func (d *Device) ListDataObjects() ([]*DataObject, error) {
-	var out struct {
-		Objects []struct {
-			DataObject
-			Usage
-		} `json:"objects"`
-	}
-	err := d.call(request{Command: "list"}, &out)
-	objects := make([]*DataObject, 0, len(out.Objects))
-	for _, o := range out.Objects {
-		obj := o.DataObject
-		obj.Usage = o.Usage
-		objects = append(objects, &obj)
-	}
+	objects := []*DataObject{}
+	err := d.listAll("list", func(raw json.RawMessage) error {
+		var out struct {
+			Objects []struct {
+				DataObject
+				Usage
+			} `json:"objects"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return err
+		}
+		for _, o := range out.Objects {
+			obj := o.DataObject
+			obj.Usage = o.Usage
+			objects = append(objects, &obj)
+		}
+		return nil
+	})
 	return objects, err
 }
 

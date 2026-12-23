@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -136,15 +137,28 @@ func (w rsaKeyWire) key() (RSAKey, error) {
 	return k, nil
 }
 
+func (d *Device) listKeys(command string) ([]rsaKeyWire, error) {
+	var keys []rsaKeyWire
+	err := d.listAll(command, func(raw json.RawMessage) error {
+		var out struct {
+			Keys []rsaKeyWire `json:"keys"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return err
+		}
+		keys = append(keys, out.Keys...)
+		return nil
+	})
+	return keys, err
+}
+
 func (d *Device) ListRSAKeys() ([]RSAKey, error) {
-	var out struct {
-		Keys []rsaKeyWire `json:"keys"`
-	}
-	if err := d.call(request{Command: "rsa_list"}, &out); err != nil {
+	wires, err := d.listKeys("rsa_list")
+	if err != nil {
 		return nil, err
 	}
-	keys := make([]RSAKey, 0, len(out.Keys))
-	for _, w := range out.Keys {
+	keys := make([]RSAKey, 0, len(wires))
+	for _, w := range wires {
 		k, err := w.key()
 		if err != nil {
 			return nil, err

@@ -119,6 +119,7 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
   .pill-warn { @apply bg-warn/15 text-warn; }
 
   .note { @apply mx-6 mt-2 rounded-lg bg-surface px-3.5 py-2.5 text-[12.5px] text-text; box-shadow: inset 0 0 0 1px var(--color-line); }
+  .note + :is(.group, .card, .note) { @apply mt-4; }
   .note-warn { @apply bg-warn/10 text-[#f3c678]; box-shadow: inset 0 0 0 1px #ecaf4533; }
   .note-bad { @apply bg-bad/10 text-[#ff9a9a]; box-shadow: inset 0 0 0 1px #ee626233; }
   :is(.page, .card, form) .note, .page [role=status] > .group { margin-inline: 0; }
