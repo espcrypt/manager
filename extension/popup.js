@@ -83,7 +83,7 @@ async function show() {
 function offline(s) {
   const direct = backend instanceof Direct
   const nodes = [note(direct ? 'Connect your espvault' : 'espcrypt app', s.error || 'No espvault found.')]
-  if (!direct) nodes.push(el('button', { class: 'primary', onclick: () => saveSettings({ mode: 'direct' }).then(() => location.reload()) }, 'Connect directly instead'))
+  if (!direct) nodes.push(el('button', { class: 'primary', onclick: () => location.reload() }, 'Try again'))
   else nodes.push(connectPanel())
   render(...nodes)
 }
@@ -275,7 +275,7 @@ async function edit(a) {
 
 async function settingsView() {
   const s = await getSettings()
-  const mode = el('select', {}, ...[['auto', 'Use the espcrypt app when it runs, else connect directly'], ['direct', 'Always connect directly'], ['manager', 'Only through the espcrypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
+  const mode = el('select', {}, ...[['auto', 'Through the espcrypt app; directly only without it'], ['direct', 'Always connect directly'], ['manager', 'Only through the espcrypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
   const link = el('select', {}, ...[['wifi', 'Wi-Fi'], ['usb', 'USB']].map(([v, t]) => el('option', { value: v, selected: s.link === v }, t)))
   const minutes = el('input', { type: 'number', min: 1, max: 120, value: s.autoLock })
   const forget = el('button', { class: 'quiet', onclick: async () => { await saveSettings({ pairing: null, host: '' }); await dropCache(); location.reload() } }, 'Forget the Wi-Fi pairing of this browser')

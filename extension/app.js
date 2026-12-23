@@ -271,7 +271,7 @@ function generatorView() {
 
 function settingsView() {
   const s = settings
-  const mode = el('select', {}, ...[['auto', 'Use the espcrypt app when it runs, else connect directly'], ['direct', 'Always connect directly'], ['manager', 'Only through the espcrypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
+  const mode = el('select', {}, ...[['auto', 'Through the espcrypt app; directly only without it'], ['direct', 'Always connect directly'], ['manager', 'Only through the espcrypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
   const link = el('select', {}, ...[['wifi', 'Wi-Fi'], ['usb', 'USB']].map(([v, t]) => el('option', { value: v, selected: s.link === v }, t)))
   const host = el('input', { value: s.host, placeholder: 'espcrypt-xxxxxxxxxxxx.local' })
   const minutes = el('input', { type: 'number', min: 1, max: 120, value: s.autoLock })

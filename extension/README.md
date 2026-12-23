@@ -7,6 +7,9 @@ Open `chrome://extensions`, turn on developer mode, choose "Load unpacked" and p
 (the espcrypt app writes it for you: Settings, Browser extension, Install the extension).
 
 ## Two ways to connect
+The app always goes first when it is on this computer: it is started when it does not run, and the
+extension never takes the USB port or Wi-Fi session from it.
+
 - With the espcrypt app: the extension talks to the app (native messaging). The app unlocks the
   espvault (fingerprint or passphrase), asks you to allow the extension for 15 minutes, and
   nothing is kept in the browser.

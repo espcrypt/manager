@@ -16,7 +16,12 @@ async function touch(kind, key) {
   used[kind] = Object.fromEntries(keep)
   await chrome.storage.local.set({ used })
 }
-const getBackend = async () => (backend ??= await pick())
+
+async function getBackend() {
+  // The app can have been started, or the board plugged in, since the last time.
+  if (backend && (await backend.state()).state === 'offline') { await backend.close(); backend = null }
+  return (backend ??= await pick())
+}
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.settings) { backend?.close?.(); backend = null }
@@ -128,7 +133,7 @@ async function handle(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || !message?.type || false) return false
+  if (sender.id !== chrome.runtime.id || !message?.type || message.target) return false
   handle(message, sender).then((result) => respond({ ok: true, result }), (error) => respond({ ok: false, error: error.message }))
   return true
 })

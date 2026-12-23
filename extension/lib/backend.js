@@ -1,14 +1,18 @@
 import { b64, unb64, sleep, withTimeout } from './util.js'
 import { decode, encode, emptyDb, addAccount, removeAccount, normalize } from './codec.js'
 import { code as totpCode } from './totp.js'
-import { WifiLink, SerialLink, grantedPorts } from './transport.js'
+import { WifiLink, UsbLink, NO_PORT } from './transport.js'
 
 export const HOST_NAME = 'com.espcrypt.manager'
 const DEFAULTS = { mode: 'auto', link: 'wifi', host: '', pairing: null, autoLock: 5 }
 
 export async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings')
-  return { ...DEFAULTS, ...(settings ?? {}) }
+  const now = { ...DEFAULTS, ...(settings ?? {}) }
+  // Before 0.2.1 the panel offered "directly" whenever the app could not be
+  // found, and it could never be found on Windows. The app goes first again.
+  if (settings && !settings.appFirst && now.mode === 'direct') now.mode = 'auto'
+  return { ...now, appFirst: true }
 }
 
 export async function saveSettings(patch) {
@@ -47,13 +51,12 @@ export class Direct {
     if (this.kept) return this.kept
     let link
     if (this.settings.link === 'usb') {
-      const ports = await grantedPorts()
-      if (!ports.length) throw new Error('Connect the espvault by USB from the espcrypt popup first')
-      link = new SerialLink(ports[0])
+      link = new UsbLink()
       try {
         await link.open()
       } catch (error) {
         await link.close().catch(() => {})
+        if (error.message === NO_PORT) throw error
         if (this.settings.pairing && this.settings.host) {
           this.settings = { ...this.settings, link: 'wifi' }
           return this.link()
@@ -224,11 +227,15 @@ export class Manager {
     return msg.result
   }
 
-  async available() {
+  // Whether the app is on this computer. When it is, it is the only way: it
+  // holds the USB port and the Wi-Fi session of the board. It is started when
+  // it does not run, which takes a while.
+  async installed() {
     try {
-      await this.call('hello', {}, 2500)
+      await this.call('hello', {}, 25000)
       return true
-    } catch {
+    } catch (error) {
+      if (!/host not found|failed to start|forbidden/i.test(error.message)) return true
       this.port?.disconnect()
       this.port = null
       return false
@@ -260,8 +267,7 @@ export async function pick() {
   const settings = await getSettings()
   if (settings.mode !== 'direct') {
     const manager = new Manager()
-    if (await manager.available()) return manager
-    if (settings.mode === 'manager') return manager
+    if (settings.mode === 'manager' || (await manager.installed())) return manager
   }
   return new Direct(settings)
 }

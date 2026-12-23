@@ -178,7 +178,7 @@ func boards() ([]*board, error) {
 			}
 			continue
 		}
-		if espcrypt.SupportedChip(st.Chip) {
+		if espcrypt.SupportedChip(st.Chip) && !st.Recovery {
 			out = append(out, &board{port: p.Name, dev: d, st: st})
 		} else {
 			d.Close()

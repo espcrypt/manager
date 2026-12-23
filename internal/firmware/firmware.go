@@ -426,6 +426,12 @@ var ErrTooOldForSealed = errors.New("this firmware is too old for this espvault:
 // ErrTooOldForItems: the board keeps its items one by one.
 var ErrTooOldForItems = errors.New("this firmware is too old for this espvault: it could not open the keys and keyfiles on it. Install the newest version")
 
+// ErrTooOldForLayout: older firmware does not know where this board keeps
+// most of its data.
+var ErrTooOldForLayout = errors.New("this firmware is too old for this espvault: it does not know its storage. Install the newest version")
+
+var layoutMarker = []byte("espcrypt:one-slot:v1:ok!")
+
 var itemStoreMarker = []byte("espcrypt:item-store:ok!!")
 
 // Reads is nil when this firmware can open what is on the board.
@@ -435,6 +441,9 @@ func Reads(st espcrypt.DeviceStatus, app []byte) error {
 	}
 	if st.ItemStore && st.Initialized && !bytes.Contains(app, itemStoreMarker) {
 		return ErrTooOldForItems
+	}
+	if (st.RecoveryUpdates || st.Recovery) && !bytes.Contains(app, layoutMarker) {
+		return ErrTooOldForLayout
 	}
 	return nil
 }

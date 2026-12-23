@@ -681,6 +681,18 @@ func updateCmd(a []string, bs []*board) error {
 	file, sel := arg(a, 0), arg(a, 1)
 	b, err := pickUSB(bs, sel)
 	if err != nil {
+		// A board whose update broke off waits in its recovery.
+		rec, st, none := firmware.FindRecovery("", 0)
+		if none != nil {
+			return err
+		}
+		defer rec.Close()
+		fmt.Fprintln(os.Stderr, st.DeviceID+" is in its recovery; putting the firmware back. Its data stays.")
+		err = firmware.Restore(rec, st, func(done, total int) { report("Uploading signed firmware…", done, total) })
+		endReport()
+		if err == nil {
+			fmt.Println("Firmware put back; the board restarts")
+		}
 		return err
 	}
 	var data []byte

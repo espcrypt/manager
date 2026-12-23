@@ -298,7 +298,7 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 }
 
 func (a *App) waitForPasskeyFirmware(firmware string) error {
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(40 * time.Second)
 	romSeen := false
 	for time.Now().Before(deadline) {
 		ports, err := esp.ListPorts()
@@ -340,6 +340,9 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	if entry == nil {
 		return errors.New("select a connected espvault first")
 	}
+	if isRemotePort(entry.Info.Port) {
+		return errors.New("firmware updates only go over USB: plug the espvault in with a cable")
+	}
 	dev := entry.Device
 	status, err := dev.Status()
 	if err != nil {
@@ -369,7 +372,19 @@ func (a *App) UpdateVaultFirmware(file string) error {
 		return fmt.Errorf("could not lock open vaults before update: %w", err)
 	}
 	a.progress("vaultupdate", 0, len(data), "Uploading signed firmware…")
-	if err := dev.UpdateFirmware(data, func(done, total int) {
+	// Nothing may open its port again while the recovery is on it.
+	left := func() {
+		a.mu.Lock()
+		if a.vaultdevs[entry.Info.ID] == entry {
+			delete(a.vaultdevs, entry.Info.ID)
+		}
+		if a.activeVaultID == entry.Info.ID {
+			a.activeVaultID = ""
+		}
+		a.mu.Unlock()
+		dev.Retire()
+	}
+	if err := firmware.Update(dev, status, data, left, func(done, total int) {
 		a.progress("vaultupdate", done, total, "Uploading signed firmware…")
 	}); err != nil {
 		if errors.Is(err, espcrypt.ErrNoUpdateReply) {
@@ -407,7 +422,8 @@ func (a *App) confirmUpdate(id string, image []byte) error {
 	a.mu.Unlock()
 	a.romBusy.Add(-1)
 	defer a.romBusy.Add(1)
-	for deadline := time.Now().Add(25 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+	// The first start with the new layout moves things around in flash.
+	for deadline := time.Now().Add(75 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
 		e := a.vaultEntry(id)
 		if e == nil {
 			continue

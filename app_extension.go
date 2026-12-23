@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"errors"
 	"io/fs"
@@ -39,6 +40,24 @@ func (a *App) writeExtension() (string, error) {
 		return os.WriteFile(target, data, 0o644)
 	})
 	return dir, err
+}
+
+// refreshExtension brings the folder the browser loads the extension from to
+// this version of the app. The browser uses it from its next start on.
+func (a *App) refreshExtension() {
+	dir := filepath.Join(vault.ConfigDir(), "extension")
+	have, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return
+	}
+	if want, err := extensionFiles.ReadFile("extension/manifest.json"); err != nil || bytes.Equal(have, want) {
+		return
+	}
+	if _, err := a.writeExtension(); err != nil {
+		a.logf("warn", "Could not update the browser extension: %v", err)
+		return
+	}
+	a.logf("info", "Browser extension updated; it is used after a restart of the browser")
 }
 
 func (a *App) GetExtensionInfo() ExtensionInfo {

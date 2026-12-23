@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 
 	"espcrypt/internal/esp"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/firmware"
 )
 
 // Plugging in or unplugging an espvault shows within about two seconds: the
@@ -108,6 +110,11 @@ func (a *App) autoConnectOnce(failed map[string]time.Time, connect bool) {
 
 		probe := &espcrypt.Device{Port: p.Name}
 		st, err := probe.Status()
+		if err == nil && st.Recovery {
+			a.restoreFirmware(probe, st)
+			failed[p.Name] = time.Now()
+			continue
+		}
 		if err != nil || (!espcrypt.SupportedChip(st.Chip)) {
 			probe.Close()
 			failed[p.Name] = time.Now()
@@ -134,6 +141,34 @@ func (a *App) autoConnectOnce(failed map[string]time.Time, connect bool) {
 		}
 	}
 }
+
+// restoreFirmware puts the firmware back on a board that stays in its
+// recovery: an update broke off, or its firmware is damaged. The first sight
+// of it is left alone, since another program may be updating it.
+func (a *App) restoreFirmware(dev *espcrypt.Device, st espcrypt.DeviceStatus) {
+	defer dev.Close()
+	first, seen := recoverySeen[st.DeviceID]
+	if !seen || time.Since(first) > 10*time.Minute {
+		recoverySeen[st.DeviceID] = time.Now()
+		return
+	}
+	if time.Since(first) < 20*time.Second {
+		return
+	}
+	a.romBusy.Add(1)
+	defer a.romBusy.Add(-1)
+	a.logf("warn", "[ESP32] %s is in its recovery; putting the firmware back (its data stays)", st.DeviceID)
+	err := firmware.Restore(dev, st, func(done, total int) { a.progress("vaultupdate", done, total, "Putting the firmware back…") })
+	delete(recoverySeen, st.DeviceID)
+	if err != nil && !errors.Is(err, espcrypt.ErrNoUpdateReply) {
+		a.logf("error", "[ESP32] Could not put the firmware back on %s: %v", st.DeviceID, err)
+		return
+	}
+	a.logf("info", "[ESP32] Firmware put back on %s; it restarts", st.DeviceID)
+}
+
+// Only used by the port watch loop.
+var recoverySeen = map[string]time.Time{}
 
 func (a *App) dropVanishedDevices(present map[string]bool) {
 	type gone struct {

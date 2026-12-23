@@ -198,6 +198,11 @@ type DeviceStatus struct {
 	// ItemStore: the board keeps every item on its own (firmware 0.1.69 on)
 	// and makes a backup itself, which it can only do unlocked.
 	ItemStore bool `json:"itemStore"`
+	// RecoveryUpdates: the board has one place for its firmware and a small
+	// recovery that writes it, over USB (0.1.70+). Recovery: that is what
+	// answers now, and there is no firmware or an update was asked for.
+	RecoveryUpdates bool `json:"recoveryUpdates"`
+	Recovery        bool `json:"recovery"`
 	SkipConfirm  bool `json:"skipConfirm"`
 	// SSHKeyTypes: the key types that can be SSH keys (0.1.59+); without it
 	// only the original ECDSA P-256 SSH keys.
@@ -232,7 +237,9 @@ func (s DeviceStatus) Sealed() bool {
 	}
 	switch s.ChipKey.State {
 	case "", "absent":
-		return s.ChipKey.Block != nil
+		// 255 is no key block: firmware from 0.1.70 on names it to keep app
+		// versions before 0.0.102 from writing over its storage.
+		return s.ChipKey.Block != nil && *s.ChipKey.Block != 255
 	}
 	return true
 }
@@ -724,6 +731,10 @@ func (d *Device) Lock() error {
 func (d *Device) ChangePIN(oldPIN, newPIN string) error {
 	return d.call(request{Command: "change_pin", PIN: oldPIN, NewPIN: newPIN}, nil)
 }
+
+// StartRecovery restarts the board into its recovery, which then waits for an
+// update over USB.
+func (d *Device) StartRecovery() error { return d.call(request{Command: "recovery"}, nil) }
 
 func (d *Device) UpdateFirmware(image []byte, progress func(done, total int)) error {
 	if len(image) < 32 {

@@ -64,6 +64,7 @@ func (a *App) startBridge() {
 		return
 	}
 	a.registerNativeHost()
+	a.refreshExtension()
 	go func() {
 		for {
 			c, err := ln.Accept()

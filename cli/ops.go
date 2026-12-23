@@ -589,6 +589,9 @@ func latestFor(list []firmware.Release, st espcrypt.DeviceStatus) (firmware.Rele
 
 // updateFirmware installs a signed update; nil is the latest release.
 func updateFirmware(ctx context.Context, vm *vault.Manager, b *board, data []byte) (string, error) {
+	if remote(b) {
+		return "", errors.New("firmware updates only go over USB: plug the espvault in with a cable")
+	}
 	st, err := b.dev.Status()
 	if err != nil {
 		return "", err
@@ -615,7 +618,7 @@ func updateFirmware(ctx context.Context, vm *vault.Manager, b *board, data []byt
 		return "", err
 	}
 	_, built := firmware.AppDescription(data)
-	err = b.dev.UpdateFirmware(data, func(done, total int) { report("Uploading signed firmware…", done, total) })
+	err = firmware.Update(b.dev, st, data, b.dev.Close, func(done, total int) { report("Uploading signed firmware…", done, total) })
 	if errors.Is(err, espcrypt.ErrNoUpdateReply) {
 		b.dev.Close()
 		report("Waiting for the board to restart…", 0, 0)
@@ -634,7 +637,7 @@ var errOldFirmware = errors.New("the board came back with its old firmware; the 
 
 func cameBackWith(d *espcrypt.Device, built string) error {
 	clean := func(s string) string { return strings.Join(strings.Fields(s), " ") }
-	for deadline := time.Now().Add(25 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+	for deadline := time.Now().Add(75 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
 		st, err := d.Status()
 		if err != nil {
 			d.Close()
