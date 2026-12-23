@@ -315,7 +315,7 @@ func (s *Setup) Close(ctx context.Context) {
 			if s.first != nil {
 				_ = removeKey(ctx, s.first, s.record.Key)
 			}
-			if err := s.record.board.DeleteDataObject(byte(k.ID)); err == nil {
+			if err := s.record.board.DeleteDataObject(k.ID); err == nil {
 				s.m.logf("info", "[Server] The unused SSH key of %s was taken off your espvault", s.req.Host)
 			}
 		}

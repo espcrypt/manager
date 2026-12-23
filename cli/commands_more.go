@@ -1152,7 +1152,7 @@ func rsaCmd(a []string, bs []*board) error {
 		if err := sureOn(b, what); err != nil {
 			return err
 		}
-		if err := b.dev.DeleteDataObject(byte(k.ID)); err != nil {
+		if err := b.dev.DeleteDataObject(k.ID); err != nil {
 			return err
 		}
 		fmt.Println("Key", k.Label, "deleted")

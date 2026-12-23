@@ -410,7 +410,7 @@ func (s VaultStore) List() ([]Entry, error) {
 		if object.App != App {
 			continue
 		}
-		data, err := vault.Peek(s.D, byte(object.ID))
+		data, err := vault.Peek(s.D, object.ID)
 		if err != nil {
 			if strings.HasPrefix(err.Error(), vault.ErrDeviceLocked) || strings.HasPrefix(err.Error(), "VAULT_LOCKED") {
 				return nil, err
@@ -433,14 +433,14 @@ func (s VaultStore) Write(id int, label string, data []byte) error {
 		return err
 	}
 	if id > 0 {
-		if err := s.D.DeleteDataObject(byte(id)); err != nil {
+		if err := s.D.DeleteDataObject(id); err != nil {
 			return fmt.Errorf("the changed slot was saved, but the old one could not be removed: %w", err)
 		}
 	}
 	return nil
 }
 
-func (s VaultStore) Remove(id int) error { return s.D.DeleteDataObject(byte(id)) }
+func (s VaultStore) Remove(id int) error { return s.D.DeleteDataObject(id) }
 
 // Slot is one slot as a list shows it, with the current code of a TOTP slot.
 type Slot struct {
@@ -488,7 +488,7 @@ func moveVaultSlots(dev *espcrypt.Device, log func(level, format string, args ..
 		if object.App != App {
 			continue
 		}
-		data, err := dev.ReadDataObject(byte(object.ID))
+		data, err := dev.ReadDataObject(object.ID)
 		if err != nil {
 			continue
 		}
@@ -498,7 +498,7 @@ func moveVaultSlots(dev *espcrypt.Device, log func(level, format string, args ..
 			log("warn", "Could not move slot %q out of the vault: %v", object.Label, err)
 			continue
 		}
-		if err := dev.DeleteDataObject(byte(object.ID)); err != nil {
+		if err := dev.DeleteDataObject(object.ID); err != nil {
 			log("warn", "Slot %q was copied, but the old copy in the vault could not be removed: %v", object.Label, err)
 			continue
 		}

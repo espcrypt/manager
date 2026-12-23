@@ -93,7 +93,7 @@ func (m *Manager) rekeyBoard(v Vault) (KeyStore, error) {
 }
 
 func readBack(d KeyStore, id int, want []byte) error {
-	got, err := d.ReadDataObject(byte(id))
+	got, err := d.ReadDataObject(id)
 	if err != nil {
 		return fmt.Errorf("the new keyfile could not be read back from your espvault: %w", err)
 	}
@@ -125,14 +125,14 @@ func (m *Manager) Rekey(v Vault, home Home, password string, size int) (Vault, s
 	}
 	var old []byte
 	if oldErr == nil {
-		if old, oldErr = d.ReadDataObject(byte(oldID)); oldErr == nil {
+		if old, oldErr = d.ReadDataObject(oldID); oldErr == nil {
 			defer clearKeyBytes(old)
 			secrets = append(secrets, with(old))
 		}
 	}
 	var next []byte
 	if o := objectAt(d, v.NextKeyfileID); v.NextKeyfileID > 0 && o != nil && o.Label == v.keyLabel() && o.FID == v.NextKeyfileFID {
-		if next, err = d.ReadDataObject(byte(o.ID)); err != nil {
+		if next, err = d.ReadDataObject(o.ID); err != nil {
 			return v, "", err
 		}
 		secrets = append([]veracrypt.Secret{with(next)}, secrets...)
@@ -176,7 +176,7 @@ func (m *Manager) Rekey(v Vault, home Home, password string, size int) (Vault, s
 			err = home.Save(noted)
 		}
 		if err != nil {
-			_ = d.DeleteDataObject(byte(id))
+			_ = d.DeleteDataObject(id)
 			return v, "", err
 		}
 		v = noted
@@ -239,7 +239,7 @@ func (m *Manager) dropOld(d KeyStore, v Vault, inUse int) string {
 	if o == nil || o.ID == inUse || o.Label != v.keyLabel() {
 		return ""
 	}
-	if err := d.DeleteDataObject(byte(o.ID)); err != nil {
+	if err := d.DeleteDataObject(o.ID); err != nil {
 		return "the old keyfile could not be removed from your espvault"
 	}
 	return ""
@@ -308,7 +308,7 @@ func (m *Manager) rekeyWithVeraCrypt(ctx context.Context, v Vault, home Home, pa
 	if err != nil {
 		return "", err
 	}
-	old, err := d.ReadDataObject(byte(oldID))
+	old, err := d.ReadDataObject(oldID)
 	if err != nil {
 		return "", err
 	}
@@ -344,7 +344,7 @@ func (m *Manager) rekeyWithVeraCrypt(ctx context.Context, v Vault, home Home, pa
 		err = home.Save(v)
 	}
 	if err != nil {
-		_ = d.DeleteDataObject(byte(id))
+		_ = d.DeleteDataObject(id)
 		return "", err
 	}
 	m.progress("Giving the vault its new keyfile…")
@@ -353,7 +353,7 @@ func (m *Manager) rekeyWithVeraCrypt(ctx context.Context, v Vault, home Home, pa
 		if after, herr := headers(home); herr == nil && bytes.Equal(before, after) {
 			// Nothing was written, so the vault is as it was.
 			if home.Save(was) == nil {
-				_ = d.DeleteDataObject(byte(id))
+				_ = d.DeleteDataObject(id)
 			}
 		}
 		// Otherwise both keyfiles stay: the next unlock finds out which one it is.

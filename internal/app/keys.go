@@ -114,7 +114,7 @@ func (a *App) ExportDataObject(id int, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b, err := d.ReadDataObject(byte(id))
+	b, err := d.ReadDataObject(id)
 	if err != nil {
 		return "", err
 	}
@@ -127,7 +127,7 @@ func (a *App) DeleteDataObject(id int) error {
 	if err != nil {
 		return err
 	}
-	if err := d.DeleteDataObject(byte(id)); err != nil {
+	if err := d.DeleteDataObject(id); err != nil {
 		return err
 	}
 	a.logf("warn", "VeraCrypt keyfile %d deleted", id)
@@ -142,5 +142,5 @@ func (a *App) RenameDataObject(id int, label string) error {
 	if err != nil {
 		return err
 	}
-	return d.RenameDataObject(byte(id), label)
+	return d.RenameDataObject(id, label)
 }

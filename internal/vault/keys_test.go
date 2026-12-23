@@ -23,14 +23,14 @@ func (b *testBoard) PinVerified() bool                                { return !
 func (b *testBoard) Serial() string                                   { return b.serial }
 func (b *testBoard) NewKeyfileBytes(n int) ([]byte, error)            { return bytes.Repeat([]byte{7}, n), nil }
 func (b *testBoard) ListDataObjects() ([]*espcrypt.DataObject, error) { return b.objects, nil }
-func (b *testBoard) ReadDataObject(byte) ([]byte, error)              { return []byte("key"), nil }
-func (b *testBoard) RenameDataObject(byte, string) error              { return nil }
+func (b *testBoard) ReadDataObject(int) ([]byte, error)              { return []byte("key"), nil }
+func (b *testBoard) RenameDataObject(int, string) error              { return nil }
 func (b *testBoard) CreateDataObject(label, app string, private bool, _ []byte) (int, error) {
 	id := len(b.objects) + 1
 	b.objects = append(b.objects, &espcrypt.DataObject{ID: id, FID: fmt.Sprintf("EV%04X", id), Label: label, App: app, Private: private})
 	return id, nil
 }
-func (b *testBoard) DeleteDataObject(id byte) error {
+func (b *testBoard) DeleteDataObject(id int) error {
 	for i, o := range b.objects {
 		if o.ID == int(id) {
 			b.objects = append(b.objects[:i], b.objects[i+1:]...)

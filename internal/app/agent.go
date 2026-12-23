@@ -301,7 +301,7 @@ func (a *App) RenameSSHKey(deviceID string, id int, label string) error {
 	if err != nil {
 		return err
 	}
-	if err := entry.Device.RenameDataObject(byte(id), strings.TrimSpace(label)); err != nil {
+	if err := entry.Device.RenameDataObject(id, strings.TrimSpace(label)); err != nil {
 		return err
 	}
 	a.refreshSSHCache(entry)
@@ -313,7 +313,7 @@ func (a *App) DeleteSSHKey(deviceID string, id int) error {
 	if err != nil {
 		return err
 	}
-	if err := entry.Device.DeleteDataObject(byte(id)); err != nil {
+	if err := entry.Device.DeleteDataObject(id); err != nil {
 		return err
 	}
 	a.refreshSSHCache(entry)

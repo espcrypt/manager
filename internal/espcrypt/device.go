@@ -847,11 +847,11 @@ func (d *Device) CreateDataObject(label, app string, private bool, content []byt
 	return out.ID, err
 }
 
-func (d *Device) ReadDataObject(id byte) ([]byte, error) {
+func (d *Device) ReadDataObject(id int) ([]byte, error) {
 	var out struct {
 		Data string `json:"data"`
 	}
-	if err := d.call(request{Command: "read", IDValue: int(id)}, &out); err != nil {
+	if err := d.call(request{Command: "read", IDValue: id}, &out); err != nil {
 		return nil, err
 	}
 	return base64.StdEncoding.DecodeString(out.Data)
@@ -897,12 +897,12 @@ func (d *Device) DeleteSlot(id int) error {
 	return slotStoreErr(d.call(request{Command: "slot_delete", IDValue: id}, nil))
 }
 
-func (d *Device) DeleteDataObject(id byte) error {
-	return d.call(request{Command: "delete", IDValue: int(id)}, nil)
+func (d *Device) DeleteDataObject(id int) error {
+	return d.call(request{Command: "delete", IDValue: id}, nil)
 }
 
-func (d *Device) RenameDataObject(id byte, label string) error {
-	return d.call(request{Command: "rename", IDValue: int(id), Label: label}, nil)
+func (d *Device) RenameDataObject(id int, label string) error {
+	return d.call(request{Command: "rename", IDValue: id, Label: label}, nil)
 }
 
 func (d *Device) Command(command, label, data, pin, newPIN string, dst any) error {

@@ -388,7 +388,7 @@ func (m *model) sshRows() []row {
 								if err != nil {
 									return "", err
 								}
-								return "Renamed", b.dev.RenameDataObject(byte(k.Key.ID), strings.TrimSpace(v[0]))
+								return "Renamed", b.dev.RenameDataObject(k.Key.ID, strings.TrimSpace(v[0]))
 							}))
 						}}
 					f.fields[0].input.SetValue(k.Key.Label)
@@ -403,7 +403,7 @@ func (m *model) sshRows() []row {
 								if err != nil {
 									return "", err
 								}
-								return "Key deleted", b.dev.DeleteDataObject(byte(k.Key.ID))
+								return "Key deleted", b.dev.DeleteDataObject(k.Key.ID)
 							}))
 						}})
 				},
@@ -502,7 +502,7 @@ func (m *model) keyfileRows() []row {
 								if err != nil {
 									return "", err
 								}
-								return "Keyfile deleted", b.dev.DeleteDataObject(byte(kf.Obj.ID))
+								return "Keyfile deleted", b.dev.DeleteDataObject(kf.Obj.ID)
 							}))
 						}})
 				},

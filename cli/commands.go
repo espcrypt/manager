@@ -540,7 +540,7 @@ func renameObject(b *board, id int, rest []string) error {
 	if name == "" {
 		return errors.New("give the old and the new name")
 	}
-	if err := b.dev.RenameDataObject(byte(id), name); err != nil {
+	if err := b.dev.RenameDataObject(id, name); err != nil {
 		return err
 	}
 	fmt.Println("Renamed to", name)
@@ -626,7 +626,7 @@ func keyfilesCmd(a []string, bs []*board) error {
 		if err := sureOn(b, msg); err != nil {
 			return err
 		}
-		if err := b.dev.DeleteDataObject(byte(o.ID)); err != nil {
+		if err := b.dev.DeleteDataObject(o.ID); err != nil {
 			return err
 		}
 		fmt.Println("Keyfile", o.Label, "deleted")

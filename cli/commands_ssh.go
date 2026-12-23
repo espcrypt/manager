@@ -107,7 +107,7 @@ func sshCmd(a []string, bs []*board) error {
 	if err := sureOn(b, "SSH key "+k.Label+" is erased from "+b.label()+". It exists nowhere else: servers that only trust it no longer let you in."); err != nil {
 		return err
 	}
-	if err := b.dev.DeleteDataObject(byte(k.ID)); err != nil {
+	if err := b.dev.DeleteDataObject(k.ID); err != nil {
 		return err
 	}
 	fmt.Println("SSH key", k.Label, "deleted")

@@ -283,7 +283,7 @@ func (a *App) RenameRSAKey(id int, label string) error {
 	if err != nil {
 		return err
 	}
-	return entry.Device.RenameDataObject(byte(id), label)
+	return entry.Device.RenameDataObject(id, label)
 }
 
 func (a *App) DeleteRSAKey(id int) error {
@@ -291,7 +291,7 @@ func (a *App) DeleteRSAKey(id int) error {
 	if err != nil {
 		return err
 	}
-	if err := entry.Device.DeleteDataObject(byte(id)); err != nil {
+	if err := entry.Device.DeleteDataObject(id); err != nil {
 		return err
 	}
 	a.logf("warn", "%s key %q deleted from %s", k.AlgName(), k.Label, entry.Info.Label)

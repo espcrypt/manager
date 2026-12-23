@@ -201,7 +201,7 @@ func exportKeyfile(d *espcrypt.Device, id int, path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return errors.New(path + " already exists")
 	}
-	data, err := d.ReadDataObject(byte(id))
+	data, err := d.ReadDataObject(id)
 	if err != nil {
 		return err
 	}

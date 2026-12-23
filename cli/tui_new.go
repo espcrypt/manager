@@ -249,7 +249,7 @@ func (m *model) renameObject(what string, k kfEntry) tea.Cmd {
 				if err != nil {
 					return "", err
 				}
-				return "Renamed", b.dev.RenameDataObject(byte(k.Obj.ID), name)
+				return "Renamed", b.dev.RenameDataObject(k.Obj.ID, name)
 			}))
 		}}
 	f.fields[0].input.SetValue(k.Obj.Label)

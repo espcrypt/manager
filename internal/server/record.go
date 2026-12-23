@@ -270,7 +270,7 @@ func (s *Records) onBoard(b Board) ([]Record, error) {
 		if o == nil || o.App != App {
 			continue
 		}
-		data, err := vault.Peek(b, byte(o.ID))
+		data, err := vault.Peek(b, o.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -351,7 +351,7 @@ func (s *Records) save(r *Record) error {
 	}
 	r.object = id
 	if old != 0 && old != id {
-		if err := r.board.DeleteDataObject(byte(old)); err != nil {
+		if err := r.board.DeleteDataObject(old); err != nil {
 			return fmt.Errorf("the old copy of this server stays on your espvault: %w", err)
 		}
 	}
@@ -367,14 +367,14 @@ func (s *Records) Rename(id, name string) error {
 		return errors.New("give the server a name")
 	}
 	defer s.Forget()
-	return r.board.RenameDataObject(byte(r.object), name)
+	return r.board.RenameDataObject(r.object, name)
 }
 
 func (s *Records) remove(r Record, sshKey bool) error {
 	defer s.Forget()
 	if sshKey {
 		if k, err := r.sshKey(); err == nil {
-			if err := r.board.DeleteDataObject(byte(k.ID)); err != nil {
+			if err := r.board.DeleteDataObject(k.ID); err != nil {
 				return err
 			}
 			objects, err := r.board.ListDataObjects()
@@ -387,7 +387,7 @@ func (s *Records) remove(r Record, sshKey bool) error {
 			}
 		}
 	}
-	return r.board.DeleteDataObject(byte(r.object))
+	return r.board.DeleteDataObject(r.object)
 }
 
 func wipe(b []byte) {

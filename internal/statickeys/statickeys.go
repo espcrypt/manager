@@ -98,7 +98,7 @@ func ListValues(d vault.KeyStore) ([]Key, error) {
 		return nil, err
 	}
 	for i := range keys {
-		data, err := vault.Peek(d, byte(keys[i].ID))
+		data, err := vault.Peek(d, keys[i].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -113,7 +113,7 @@ func Value(d vault.KeyStore, id int) (string, error) {
 	if _, err := find(d, id); err != nil {
 		return "", err
 	}
-	data, err := d.ReadDataObject(byte(id))
+	data, err := d.ReadDataObject(id)
 	if err != nil {
 		return "", err
 	}
@@ -127,5 +127,5 @@ func Delete(d vault.KeyStore, id int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return k.Label, d.DeleteDataObject(byte(id))
+	return k.Label, d.DeleteDataObject(id)
 }

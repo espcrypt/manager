@@ -13,11 +13,11 @@ type Usage struct {
 
 // PeekDataObject reads a data object only to show it (a list of static
 // keys); the board does not count it as a use.
-func (d *Device) PeekDataObject(id byte) ([]byte, error) {
+func (d *Device) PeekDataObject(id int) ([]byte, error) {
 	var out struct {
 		Data string `json:"data"`
 	}
-	if err := d.call(request{Command: "read", IDValue: int(id), Peek: true}, &out); err != nil {
+	if err := d.call(request{Command: "read", IDValue: id, Peek: true}, &out); err != nil {
 		return nil, err
 	}
 	return base64.StdEncoding.DecodeString(out.Data)

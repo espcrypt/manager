@@ -85,40 +85,40 @@ func (b *Board) CreateDataObject(label, app string, private bool, data []byte) (
 	return id, nil
 }
 
-func (b *Board) ReadDataObject(id byte) ([]byte, error) {
+func (b *Board) ReadDataObject(id int) ([]byte, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if d, ok := b.data[int(id)]; ok {
+	if d, ok := b.data[id]; ok {
 		return bytes.Clone(d), nil
 	}
 	return nil, errors.New("no such object")
 }
 
-func (b *Board) DeleteDataObject(id byte) error {
+func (b *Board) DeleteDataObject(id int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i, o := range b.objects {
-		if o.ID == int(id) {
+		if o.ID == id {
 			b.objects = append(b.objects[:i:i], b.objects[i+1:]...)
-			delete(b.data, int(id))
+			delete(b.data, id)
 			return nil
 		}
 	}
 	for i, k := range b.keys {
-		if k.ID == int(id) {
+		if k.ID == id {
 			b.keys = append(b.keys[:i:i], b.keys[i+1:]...)
-			delete(b.private, int(id))
+			delete(b.private, id)
 			return nil
 		}
 	}
 	return errors.New("no such object")
 }
 
-func (b *Board) RenameDataObject(id byte, label string) error {
+func (b *Board) RenameDataObject(id int, label string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, o := range b.objects {
-		if o.ID == int(id) {
+		if o.ID == id {
 			o.Label = label
 			return nil
 		}

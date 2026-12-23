@@ -15,7 +15,7 @@ type fakeStore struct {
 func (f *fakeStore) PinVerified() bool                   { return true }
 func (f *fakeStore) Serial() string                      { return "test" }
 func (f *fakeStore) NewKeyfileBytes(int) ([]byte, error) { return nil, nil }
-func (f *fakeStore) RenameDataObject(byte, string) error { return nil }
+func (f *fakeStore) RenameDataObject(int, string) error { return nil }
 
 func (f *fakeStore) ListDataObjects() ([]*espcrypt.DataObject, error) { return f.objects, nil }
 
@@ -26,11 +26,11 @@ func (f *fakeStore) CreateDataObject(label, app string, _ bool, content []byte) 
 	return f.next, nil
 }
 
-func (f *fakeStore) ReadDataObject(id byte) ([]byte, error) {
+func (f *fakeStore) ReadDataObject(id int) ([]byte, error) {
 	return append([]byte(nil), f.data[int(id)]...), nil
 }
 
-func (f *fakeStore) DeleteDataObject(id byte) error {
+func (f *fakeStore) DeleteDataObject(id int) error {
 	for i, o := range f.objects {
 		if o.ID == int(id) {
 			f.objects = append(f.objects[:i], f.objects[i+1:]...)

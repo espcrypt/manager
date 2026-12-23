@@ -176,15 +176,15 @@ type KeyStore interface {
 	NewKeyfileBytes(int) ([]byte, error)
 	ListDataObjects() ([]*espcrypt.DataObject, error)
 	CreateDataObject(string, string, bool, []byte) (int, error)
-	ReadDataObject(byte) ([]byte, error)
-	DeleteDataObject(byte) error
-	RenameDataObject(byte, string) error
+	ReadDataObject(int) ([]byte, error)
+	DeleteDataObject(int) error
+	RenameDataObject(int, string) error
 }
 
 // Peek reads a data object only to show it, so the board's usage log does
 // not count it (when the store can say so).
-func Peek(d KeyStore, id byte) ([]byte, error) {
-	if p, ok := d.(interface{ PeekDataObject(byte) ([]byte, error) }); ok {
+func Peek(d KeyStore, id int) ([]byte, error) {
+	if p, ok := d.(interface{ PeekDataObject(int) ([]byte, error) }); ok {
 		return p.PeekDataObject(id)
 	}
 	return d.ReadDataObject(id)
@@ -451,7 +451,7 @@ func (m *Manager) readKeyfiles(v Vault) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	kf, err := d.ReadDataObject(byte(id))
+	kf, err := d.ReadDataObject(id)
 	if err != nil {
 		return nil, fmt.Errorf("the keyfile for this vault is not on this espvault: %w", err)
 	}
@@ -673,7 +673,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 	defer func() { clearKeyBytes(kfs...) }()
 	removeKeyfiles := func() {
 		if source == nil {
-			_ = d.DeleteDataObject(byte(key.id))
+			_ = d.DeleteDataObject(key.id)
 		}
 	}
 	paths, cleanup, err := veracrypt.TempKeyfiles(kfs)
@@ -719,7 +719,7 @@ func (m *Manager) keyfileFor(d KeyStore, name string, source *Vault, size int) (
 		if err != nil {
 			return keyfile{}, err
 		}
-		data, err := d.ReadDataObject(byte(id))
+		data, err := d.ReadDataObject(id)
 		if err != nil {
 			return keyfile{}, fmt.Errorf("reading the keyfile from your espvault failed: %w", err)
 		}
@@ -1416,7 +1416,7 @@ func (m *Manager) dropKeyfile(v Vault) string {
 	if v.NextKeyfileID != 0 {
 		for _, o := range objs {
 			if o != nil && o.ID == v.NextKeyfileID && o.Label == v.keyLabel() && o.ID != v.KeyfileID {
-				_ = d.DeleteDataObject(byte(o.ID))
+				_ = d.DeleteDataObject(o.ID)
 			}
 		}
 	}
@@ -1429,7 +1429,7 @@ func (m *Manager) dropKeyfile(v Vault) string {
 	if target < 0 {
 		return "its keyfile was not found on " + board
 	}
-	if err := d.DeleteDataObject(byte(target)); err != nil {
+	if err := d.DeleteDataObject(target); err != nil {
 		return "its keyfile could not be removed from " + board
 	}
 	return ""
