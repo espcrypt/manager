@@ -363,8 +363,8 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	if !hasAppDescriptor(data) {
 		return notBootableError(fmt.Sprintf("The %s update for %s", fw, status.Chip))
 	}
-	if status.Sealed() && !firmware.KnowsChipKey(data) {
-		return firmware.ErrTooOldForSealed
+	if err := firmware.Reads(status, data); err != nil {
+		return err
 	}
 	if err := dev.Lock(); err != nil {
 		return fmt.Errorf("could not lock Vault before update: %w", err)

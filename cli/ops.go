@@ -617,8 +617,8 @@ func updateFirmware(ctx context.Context, vm *vault.Manager, b *board, data []byt
 	if !firmware.HasAppDescriptor(data) {
 		return "", firmware.NotBootableError("The " + firmware.DisplayName(fw) + " update for " + st.Chip)
 	}
-	if st.Sealed() && !firmware.KnowsChipKey(data) {
-		return "", firmware.ErrTooOldForSealed
+	if err := firmware.Reads(st, data); err != nil {
+		return "", err
 	}
 	if err := lockBoard(ctx, vm, b); err != nil {
 		return "", err

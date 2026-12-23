@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/vault"
 )
 
@@ -421,6 +422,22 @@ var (
 // ErrTooOldForSealed is the app's own copy of the board's refusal, given
 // before anything is sent.
 var ErrTooOldForSealed = errors.New("this firmware is too old for this espvault: its data is sealed with its chip, and older firmware cannot read it. Install the newest version")
+
+// ErrTooOldForItems: the board keeps its items one by one.
+var ErrTooOldForItems = errors.New("this firmware is too old for this espvault: it could not open the keys and keyfiles on it. Install the newest version")
+
+var itemStoreMarker = []byte("espcrypt:item-store:ok!!")
+
+// Reads is nil when this firmware can open what is on the board.
+func Reads(st espcrypt.DeviceStatus, app []byte) error {
+	if st.Sealed() && !KnowsChipKey(app) {
+		return ErrTooOldForSealed
+	}
+	if st.ItemStore && st.Initialized && !bytes.Contains(app, itemStoreMarker) {
+		return ErrTooOldForItems
+	}
+	return nil
+}
 
 // KnowsChipKey reports firmware that reads data sealed with the chip.
 func KnowsChipKey(app []byte) bool {

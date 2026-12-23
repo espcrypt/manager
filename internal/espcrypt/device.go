@@ -195,6 +195,9 @@ type DeviceStatus struct {
 	// turned off; NoPassphrase and SkipConfirm say whether they are.
 	BoardOptions bool `json:"boardOptions"`
 	NoPassphrase bool `json:"noPassphrase"`
+	// ItemStore: the board keeps every item on its own (firmware 0.1.69 on)
+	// and makes a backup itself, which it can only do unlocked.
+	ItemStore bool `json:"itemStore"`
 	SkipConfirm  bool `json:"skipConfirm"`
 	// SSHKeyTypes: the key types that can be SSH keys (0.1.59+); without it
 	// only the original ECDSA P-256 SSH keys.
@@ -233,6 +236,9 @@ func (s DeviceStatus) Sealed() bool {
 	}
 	return true
 }
+
+// LeavesUnlocked: what is on the board only leaves it while it is unlocked.
+func (s DeviceStatus) LeavesUnlocked() bool { return s.ItemStore || s.Sealed() }
 
 // Hardened reports a board with secure boot or a chip key.
 func (s DeviceStatus) Hardened() bool { return s.SecureBoot || s.FlashEncrypted || s.Sealed() }

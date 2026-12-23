@@ -84,8 +84,8 @@ func (a *App) setMirrorError(err error) {
 var mirrorMu sync.Mutex
 
 // sealedLocked names the board that has to be unlocked before the data can
-// be copied the way side says: a board that keeps its data sealed with its
-// chip only lets it out unlocked, and the board written to is saved first.
+// be copied the way side says: a board only lets its data out unlocked
+// (older firmware also locked, without a chip key), and the board written to is saved first.
 func sealedLocked(side string, m, b espcrypt.DeviceStatus, mLabel, bLabel string) string {
 	if side != "main" && side != "backup" {
 		return ""
@@ -94,10 +94,10 @@ func sealedLocked(side string, m, b espcrypt.DeviceStatus, mLabel, bLabel string
 	if side == "backup" {
 		src, dst, srcLabel, dstLabel = b, m, bLabel, mLabel
 	}
-	if src.Sealed() && !src.Unlocked {
+	if src.LeavesUnlocked() && !src.Unlocked {
 		return srcLabel
 	}
-	if dst.Sealed() && !dst.Unlocked && dst.Initialized {
+	if dst.LeavesUnlocked() && !dst.Unlocked && dst.Initialized {
 		return dstLabel
 	}
 	return ""
