@@ -46,6 +46,11 @@ type Vault struct {
 	Created      string `json:"created"`
 	DeviceSerial string `json:"deviceSerial"`
 	Hash         string `json:"hash,omitempty"`
+	PIM          int    `json:"pim,omitempty"`
+
+	// The keyfile that a change that was cut off was giving this vault.
+	NextKeyfileID  int    `json:"nextKeyfileId,omitempty"`
+	NextKeyfileFID string `json:"nextKeyfileFid,omitempty"`
 
 	Letter   string `json:"letter,omitempty"`
 	MountDir string `json:"mountDir,omitempty"`
@@ -88,6 +93,8 @@ type CreateRequest struct {
 	PIM        int    `json:"pim"`
 	FullFormat bool   `json:"fullFormat"`
 	KeyfileOf  string `json:"-"`
+	// KeyfileSize is one of KeyfileSizes; 0 for the usual one.
+	KeyfileSize int `json:"keyfileSize"`
 }
 
 type KeyfileChoice struct {
@@ -180,6 +187,9 @@ type Manager struct {
 	OnChange   func()
 	BeforeLock func(ctx context.Context, id string) error
 	AfterLock  func(ctx context.Context, v Vault) error
+	// UsedElsewhere says why the keyfile of v must stay (a vault on a server
+	// uses it too), or nothing.
+	UsedElsewhere func(v Vault) string
 
 	mu   sync.Mutex
 	file string
@@ -680,7 +690,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 	if err := veracrypt.CanFormat(r.Filesystem); err != nil {
 		return View{}, err
 	}
-	key, err := m.keyfileFor(d, r.Name, source)
+	key, err := m.keyfileFor(d, r.Name, source, r.KeyfileSize)
 	if err != nil {
 		return View{}, err
 	}
@@ -711,7 +721,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		m.log("error", "[Vault] Create failed: %v", err)
 		return View{}, err
 	}
-	v := Vault{ID: m.freshID(r.Path), Name: r.Name, Path: r.Path, KeyfileID: key.id, KeyfileFID: key.fid, KeyLabel: key.label, Hash: r.Hash,
+	v := Vault{ID: m.freshID(r.Path), Name: r.Name, Path: r.Path, KeyfileID: key.id, KeyfileFID: key.fid, KeyLabel: key.label, Hash: r.Hash, PIM: r.PIM,
 		HasPassword: r.Password != "", Created: time.Now().Format("2006-01-02 15:04"), DeviceSerial: key.serial}
 	if err := m.save(append(without(m.Registry(), v), v)); err != nil {
 		return View{}, err
@@ -728,7 +738,7 @@ type keyfile struct {
 	data   []byte
 }
 
-func (m *Manager) keyfileFor(d KeyStore, name string, source *Vault) (keyfile, error) {
+func (m *Manager) keyfileFor(d KeyStore, name string, source *Vault, size int) (keyfile, error) {
 	if source != nil {
 		id, err := m.keyfileIDOn(d, *source)
 		if err != nil {
@@ -741,7 +751,11 @@ func (m *Manager) keyfileFor(d KeyStore, name string, source *Vault) (keyfile, e
 		return keyfile{id: source.KeyfileID, fid: source.KeyfileFID, label: source.keyLabel(), serial: source.DeviceSerial, data: data}, nil
 	}
 	m.progress("Generating a keyfile on your espvault…")
-	data, err := d.NewKeyfileBytes(64)
+	size, err := keyfileSize(size)
+	if err != nil {
+		return keyfile{}, err
+	}
+	data, err := d.NewKeyfileBytes(size)
 	if err != nil {
 		return keyfile{}, err
 	}
@@ -814,6 +828,18 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 	if _, err := os.Stat(v.Path); err != nil && !strings.HasPrefix(v.Path, `\Device\`) {
 		return View{}, fmt.Errorf("vault file not found: %s", v.Path)
 	}
+	if v.NextKeyfileID != 0 && v.Server == "" {
+		// Finish a new keyfile that was cut off. When this does not work, the
+		// vault may still open below.
+		if home, done, err := m.homeOf(v); err == nil {
+			if n, _, err := m.Rekey(v, home, password, 0); err == nil {
+				v.KeyfileID, v.KeyfileFID, v.KeyLabel, v.DeviceSerial, v.NextKeyfileID, v.NextKeyfileFID = n.KeyfileID, n.KeyfileFID, n.KeyLabel, n.DeviceSerial, 0, ""
+			} else {
+				m.log("warn", "[Vault] The new keyfile of %q is not finished: %v", v.Name, err)
+			}
+			done()
+		}
+	}
 	kfs, err := m.readKeyfiles(v)
 	if err != nil {
 		return View{}, err
@@ -843,12 +869,28 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 			m.log("info", "[Vault] Cleaned up %d leftover mount(s) of %q", n, v.Name)
 		}
 	}
-	options := veracrypt.MountOptions{Path: v.Path, Target: target, Password: password, Keyfiles: paths, Hash: v.Hash}
+	options := veracrypt.MountOptions{Path: v.Path, Target: target, Password: password, Keyfiles: paths, Hash: v.Hash, PIM: v.PIM}
 	_, err = veracrypt.Mount(ctx, info, options)
 	if err != nil && runtime.GOOS != "windows" && strings.Contains(strings.ToLower(err.Error()), "already") {
 		if n, _ := veracrypt.ReapGhosts(ctx, info, v.Path); n > 0 {
 			m.log("info", "[Vault] Cleaned up %d leftover mount(s) of %q, trying again", n, v.Name)
 			_, err = veracrypt.Mount(ctx, info, options)
+		}
+	}
+	if err != nil && v.NextKeyfileID != 0 {
+		n := v
+		n.KeyfileID, n.KeyfileFID = v.NextKeyfileID, v.NextKeyfileFID
+		if more, kerr := m.readKeyfiles(n); kerr == nil {
+			defer clearKeyBytes(more...)
+			if options.Keyfiles, cleanup, kerr = veracrypt.TempKeyfiles(more); kerr == nil {
+				_, kerr = veracrypt.Mount(ctx, info, options)
+				cleanup()
+			}
+			if kerr == nil {
+				err = m.update(v.ID, func(x *Vault) {
+					x.KeyfileID, x.KeyfileFID, x.NextKeyfileID, x.NextKeyfileFID = n.KeyfileID, n.KeyfileFID, 0, ""
+				})
+			}
 		}
 	}
 	if err != nil {
@@ -932,7 +974,8 @@ func (v Vault) Portable() Vault {
 }
 
 func (v Vault) SameKeyfile(o Vault) bool {
-	return o.DeviceSerial == v.DeviceSerial && o.KeyfileID == v.KeyfileID && o.keyLabel() == v.keyLabel()
+	return o.DeviceSerial == v.DeviceSerial && o.keyLabel() == v.keyLabel() &&
+		(o.KeyfileID == v.KeyfileID || o.KeyfileFID != "" && o.KeyfileFID == v.KeyfileFID)
 }
 
 func (m *Manager) Ready(v Vault) error {
@@ -1008,16 +1051,20 @@ func (m *Manager) Forget(id string) error {
 	return m.save(vs)
 }
 
-// CanChangePassword: VeraCrypt has no command for it on Windows.
-func CanChangePassword() error {
-	if runtime.GOOS == "windows" {
-		return errors.New("Windows cannot change the password of a vault from here; use VeraCrypt > Volumes > Change Volume Password")
-	}
-	return nil
-}
-
 // ChangeOn changes the password of a vault that is not mounted.
 func (m *Manager) ChangeOn(ctx context.Context, v Vault, oldPassword, newPassword string) error {
+	if home, done, err := m.homeOf(v); err == nil {
+		err = m.ChangeHeader(v, home, oldPassword, newPassword)
+		done()
+		if !errors.Is(err, veracrypt.ErrHeader) {
+			return err
+		}
+	} else if runtime.GOOS == "windows" {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		return fmt.Errorf("wrong current password? Otherwise: %w", errOtherCipher)
+	}
 	kfs, err := m.readKeyfiles(v)
 	if err != nil {
 		return err
@@ -1030,7 +1077,7 @@ func (m *Manager) ChangeOn(ctx context.Context, v Vault, oldPassword, newPasswor
 	defer cleanup()
 	m.progress("Changing the vault password…")
 	if _, err := veracrypt.Change(ctx, veracrypt.Detect(), veracrypt.ChangeOptions{Path: v.Path,
-		OldPassword: oldPassword, NewPassword: newPassword, OldKeyfiles: paths, NewKeyfiles: paths}); err != nil {
+		OldPassword: oldPassword, NewPassword: newPassword, OldPIM: v.PIM, NewPIM: v.PIM, OldKeyfiles: paths, NewKeyfiles: paths}); err != nil {
 		return fmt.Errorf("could not change the password (wrong current password?): %w", err)
 	}
 	m.log("info", "[Vault] Password of %q changed", v.Name)
@@ -1111,9 +1158,6 @@ func (m *Manager) ChangePassword(ctx context.Context, id, oldPassword, newPasswo
 		return err
 	}
 	if _, err := m.keyDevice(v); err != nil {
-		return err
-	}
-	if err := CanChangePassword(); err != nil {
 		return err
 	}
 	vv, _ := m.Get(id)
@@ -1352,10 +1396,8 @@ func (m *Manager) ownBoard(v Vault) KeyStore {
 }
 
 func (m *Manager) dropKeyfile(v Vault) string {
-	for _, o := range m.Registry() {
-		if o.ID != v.ID && v.SameKeyfile(o) {
-			return fmt.Sprintf("its keyfile stays, because %q uses it too", o.Name)
-		}
+	if why := m.usedBy(v); why != "" {
+		return "its keyfile stays, " + why
 	}
 	board := "its espvault"
 	if v.DeviceSerial != "" {
@@ -1371,6 +1413,13 @@ func (m *Manager) dropKeyfile(v Vault) string {
 	objs, err := d.ListDataObjects()
 	if err != nil {
 		return "its keyfile stays on " + board + ", which did not answer"
+	}
+	if v.NextKeyfileID != 0 {
+		for _, o := range objs {
+			if o != nil && o.ID == v.NextKeyfileID && o.Label == v.keyLabel() && o.ID != v.KeyfileID {
+				_ = d.DeleteDataObject(byte(o.ID))
+			}
+		}
 	}
 	target := -1
 	for _, o := range objs {

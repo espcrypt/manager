@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/xml"
@@ -300,7 +301,7 @@ func TestWindowsOnArmScreen(t *testing.T) {
 		t.Skip("qemu-system-aarch64 is not installed")
 	}
 	for gpu, want := range map[string]string{"std": "ramfb", "virtio": "ramfb", "vga": "VGA"} {
-		l, err := BuildLaunch(VM{Name: "w", OS: "windows", Arch: "aarch64", GPU: gpu}, Paths{Disk: "/a,b/d.qcow2", ISO: "/w.iso", Unattend: "/u"}, 1, 0, false, "")
+		l, err := BuildLaunch(VM{Name: "w", OS: "windows", Arch: "aarch64", GPU: gpu}, Paths{Disk: "/a,b/d.qcow2", ISO: "/w.iso", Unattend: "/u"}, 0, false, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -349,15 +350,11 @@ func TestQEMUAcceptsEveryLaunch(t *testing.T) {
 					if _, err := runTool(context.Background(), "qemu-img", "create", "-q", "-f", "qcow2", disk, "1G"); err != nil {
 						t.Fatal(err)
 					}
-					port, err := freePort()
-					if err != nil {
-						t.Fatal(err)
-					}
 					paths := Paths{Disk: disk, ISO: disc, Vars: prepareVars(own, arch, fw), UEFI: fw, DiscFirst: first}
 					if system == "windows" && first {
 						paths.Unattend = stick
 					}
-					l, err := BuildLaunch(VM{Name: "try, me", OS: system, Arch: arch, CPUs: 2, MemoryMB: 512, Network: "nat", GPU: "std"}, paths, port, 0, false, "")
+					l, err := BuildLaunch(VM{Name: "try, me", OS: system, Arch: arch, CPUs: 2, MemoryMB: 512, Network: "nat", GPU: "std"}, paths, 0, false, "")
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -393,22 +390,31 @@ func TestKeysStopWhenTheDiscLoads(t *testing.T) {
 			}
 			fmt.Fprintln(c, `{"QMP": {"version": {}, "capabilities": []}}`)
 			for in := bufio.NewScanner(c); in.Scan(); {
+				var q struct {
+					ID int64 `json:"id"`
+				}
+				_ = json.Unmarshal(in.Bytes(), &q)
 				fmt.Fprintln(c, `{"event": "RTC_CHANGE", "data": {}}`)
 				switch {
 				case strings.Contains(in.Text(), "query-blockstats"):
-					fmt.Fprintf(c, `{"return": [{"device": "disk0", "stats": {"rd_bytes": 99999999}}, {"device": "cd0", "stats": {"rd_bytes": %d}}]}`+"\n", read.Load())
+					fmt.Fprintf(c, `{"return": [{"device": "disk0", "stats": {"rd_bytes": 99999999}}, {"device": "cd0", "stats": {"rd_bytes": %d}}], "id": %d}`+"\n", read.Load(), q.ID)
 				case strings.Contains(in.Text(), "send-key"):
 					presses.Add(1)
-					fmt.Fprintln(c, `{"return": {}}`)
+					fmt.Fprintf(c, `{"return": {}, "id": %d}`+"\n", q.ID)
 				default:
-					fmt.Fprintln(c, `{"return": {}}`)
+					fmt.Fprintf(c, `{"return": {}, "id": %d}`+"\n", q.ID)
 				}
 			}
 			_ = c.Close()
 		}
 	}()
 	stopped := make(chan struct{})
-	go func() { pressAnyKey(l.Addr().(*net.TCPAddr).Port, make(chan struct{})); close(stopped) }()
+	c, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	go func() { pressAnyKey(newMonitor(c, c, nil), make(chan struct{})); close(stopped) }()
 	select {
 	case <-stopped:
 		t.Fatal("stopped before the disc was read")

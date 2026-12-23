@@ -28,7 +28,7 @@ var helperRaw []byte
 var helperScript = bytes.ReplaceAll(helperRaw, []byte{'\r', '\n'}, []byte{'\n'})
 
 const (
-	helperName       = "server-1.sh"
+	helperName       = "server-2.sh"
 	dialTimeout      = 12 * time.Second
 	handshakeTimeout = 45 * time.Second
 	keepAlive        = 10 * time.Second

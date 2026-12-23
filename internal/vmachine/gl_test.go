@@ -20,15 +20,18 @@ func TestGPUModes(t *testing.T) {
 		_ = exec.Command(Locate("qemu-img"), "create", "-f", "qcow2", disk, "1G").Run()
 		vars := filepath.Join(dir, "vars.fd")
 		_ = makeVars(info.HostArch, vars, map[string]int64{"aarch64": armFlash, "x86_64": 540672}[info.HostArch])
-		port, _ := freePort()
 		vm := VM{Name: "g", OS: "linux", Arch: info.HostArch, MemoryMB: 1024, CPUs: 2, Network: "nat", GPU: gpu}
-		l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars}, port, 0, false, "")
+		l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars}, 0, false, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.Command(l.Binary, l.Args...)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
+		q, err := attachMonitor(cmd, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -39,7 +42,7 @@ func TestGPUModes(t *testing.T) {
 			t.Logf("%s: exited early: %v: %s", gpu, err, stderr.String())
 		case <-time.After(6 * time.Second):
 			t.Logf("%s: still running after 6s", gpu)
-			_ = qmpCommand(port, "quit")
+			_ = q.run("quit")
 			<-done
 		}
 	}

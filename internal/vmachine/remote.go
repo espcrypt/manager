@@ -27,7 +27,7 @@ const (
 	varsImage   = 80 << 20
 	diskExtra   = 64 << 20
 	blankBelow  = 1 << 30
-	fastUnlock  = "encrypt.iter-time=100"
+	fastUnlock  = "iter-time=100"
 	oldCopyMark = " old copy"
 )
 
@@ -121,7 +121,7 @@ func (r *Remote) read(ctx context.Context, rec server.Record, conn *server.Conn,
 	if f.Format != fileFormat {
 		return f, errors.New("the settings of this machine are damaged")
 	}
-	if f.Version > fileVersion {
+	if f.Version > layoutSafe {
 		return f, errors.New("this machine was saved by a newer espcrypt; update espcrypt to open it")
 	}
 	return f, nil
@@ -241,13 +241,36 @@ type images struct {
 	lease   *server.Lease
 	disk    *server.Bridge
 	vars    *server.Bridge
+	old     map[string]server.Disk
 	diskKey string
 	varsKey string
 	stop    context.CancelFunc
 }
 
+// How the disks of a machine on a server are made. In the old layout the data
+// was encrypted, but not the tables of the disk (see server.OldImage). Now
+// everything is: qcow2 inside LUKS.
+const (
+	layoutOld  = 1
+	layoutSafe = 2
+
+	oldDisk = "disk"
+	oldVars = "vars"
+	newDisk = "disk2"
+	newVars = "vars2"
+
+	luksRoom = 16 << 20
+)
+
+// ErrOldLayout starts with a word the pages look for.
+var ErrOldLayout = errors.New("MACHINE_UPGRADE: this machine was made by an older espcrypt and needs a safer disk first")
+
 func keys(rec server.Record, id string) (string, string) {
-	return hex.EncodeToString(rec.Derive("disk", id)), hex.EncodeToString(rec.Derive("vars", id))
+	return hex.EncodeToString(rec.Derive(newDisk, id)), hex.EncodeToString(rec.Derive(newVars, id))
+}
+
+func diskSpec(b *server.Bridge, secret, token string, reconnect int) string {
+	return fmt.Sprintf("driver=qcow2,file.driver=luks,file.key-secret=%s,%s,file.file.reconnect-delay=%d", secret, b.Options("file.file.", token), reconnect)
 }
 
 func (r *Remote) images(ctx context.Context, rec server.Record, conn *server.Conn, id string, take bool) (*images, error) {
@@ -257,22 +280,7 @@ func (r *Remote) images(ctx context.Context, rec server.Record, conn *server.Con
 	}
 	x := &images{r: r, lease: lease}
 	x.diskKey, x.varsKey = keys(rec, id)
-	disks, err := lease.Serve(ctx)
-	for _, d := range disks {
-		if err != nil {
-			break
-		}
-		switch d.Name {
-		case "disk":
-			x.disk, err = lease.Bridge(d)
-		case "vars":
-			x.vars, err = lease.Bridge(d)
-		}
-	}
-	if err == nil && (x.disk == nil || x.vars == nil) {
-		err = errors.New("the disk of this machine is not complete on the server")
-	}
-	if err != nil {
+	if err := x.serve(ctx); err != nil {
 		x.close()
 		return nil, err
 	}
@@ -293,6 +301,36 @@ func (r *Remote) images(ctx context.Context, rec server.Record, conn *server.Con
 	return x, nil
 }
 
+// serve connects the disks that the server has.
+func (x *images) serve(ctx context.Context) error {
+	disks, err := x.lease.Serve(ctx)
+	if err != nil {
+		return err
+	}
+	x.old = map[string]server.Disk{}
+	for _, d := range disks {
+		switch d.Name {
+		case oldDisk, oldVars:
+			x.old[d.Name] = d
+		case newDisk:
+			x.disk, err = x.lease.Bridge(d)
+		case newVars:
+			x.vars, err = x.lease.Bridge(d)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (x *images) complete() error {
+	if x.disk == nil || x.vars == nil {
+		return errors.New("the disk of this machine is not complete on the server")
+	}
+	return nil
+}
+
 func (x *images) close() {
 	if x.stop != nil {
 		x.stop()
@@ -311,23 +349,28 @@ func (x *images) close() {
 }
 
 func (x *images) spec(b *server.Bridge) string {
-	return "driver=qcow2,encrypt.format=luks,encrypt.key-secret=ec,file.reconnect-delay=20," + b.Options(x.lease.Session)
+	return diskSpec(b, "ec", x.lease.Session, 20)
 }
 
 func (x *images) tool(ctx context.Context, key, stage string, args ...string) error {
+	return x.toolWith(ctx, []string{"ec", key}, stage, args...)
+}
+
+func (x *images) toolWith(ctx context.Context, secrets []string, stage string, args ...string) error {
 	bin := Locate("qemu-img")
 	if bin == "" {
 		return errors.New("qemu-img is not installed")
 	}
 	cmd := noConsole(exec.CommandContext(ctx, bin))
-	secrets := []string{"ec", key}
 	done, err := giveSecrets(cmd, secrets)
 	if err != nil {
 		return err
 	}
 	defer done()
 	secret := secretArgs(cmd, secrets)
-	secret[0] = "--object"
+	for i := 0; i < len(secret); i += 2 {
+		secret[i] = "--object"
+	}
 	cmd.Args = append(cmd.Args, args[0])
 	cmd.Args = append(cmd.Args, secret...)
 	cmd.Args = append(cmd.Args, args[1:]...)
@@ -373,13 +416,26 @@ func (x *images) tool(ctx context.Context, key, stage string, args ...string) er
 
 func (x *images) format(ctx context.Context, diskGB int, vars int64) error {
 	x.r.progress("Preparing the encrypted disk on the server", 0, 0)
-	make := func(b *server.Bridge, key, size string) error {
-		return x.tool(ctx, key, "", "create", "-q", "-f", "qcow2", "-o", "encrypt.format=luks,encrypt.key-secret=ec,"+fastUnlock, b.URL(x.lease.Session), size)
-	}
-	if err := make(x.disk, x.diskKey, fmt.Sprintf("%dG", diskGB)); err != nil {
+	dir, err := os.MkdirTemp("", "ec")
+	if err != nil {
 		return err
 	}
-	return make(x.vars, x.varsKey, fmt.Sprint(vars))
+	defer os.RemoveAll(dir)
+	make := func(b *server.Bridge, key string, image, size int64) error {
+		if err := x.tool(ctx, key, "", "create", "-q", "-f", "luks", "-o", "key-secret=ec,"+fastUnlock, b.URL(x.lease.Session), fmt.Sprint(image-luksRoom)); err != nil {
+			return err
+		}
+		empty := filepath.Join(dir, "empty")
+		if err := x.tool(ctx, key, "", "create", "-q", "-f", "qcow2", empty, fmt.Sprint(size)); err != nil {
+			return err
+		}
+		return x.tool(ctx, key, "", "convert", "-n", "-f", "raw", "--target-image-opts", empty,
+			"driver=luks,key-secret=ec,"+b.Options("file.", x.lease.Session))
+	}
+	if err := make(x.disk, x.diskKey, imageSize(diskGB), int64(diskGB)<<30); err != nil {
+		return err
+	}
+	return make(x.vars, x.varsKey, varsImage, vars)
 }
 
 func fileSpec(format, name string) string {
@@ -391,8 +447,12 @@ func (x *images) fill(ctx context.Context, b *server.Bridge, key, stage, format,
 }
 
 func (x *images) same(ctx context.Context, b *server.Bridge, key, format, file string) error {
+	return x.equal(ctx, []string{"ec", key}, fileSpec(format, file), x.spec(b))
+}
+
+func (x *images) equal(ctx context.Context, secrets []string, one, two string) error {
 	x.r.progress("Checking the copy", 0, 0)
-	if err := x.tool(ctx, key, "Checking the copy", "compare", "-p", "--image-opts", fileSpec(format, file), x.spec(b)); err != nil {
+	if err := x.toolWith(ctx, secrets, "Checking the copy", "compare", "-p", "--image-opts", one, two); err != nil {
 		return fmt.Errorf("the copy is not the same as the original: %w", err)
 	}
 	return nil
@@ -451,9 +511,9 @@ func (r *Remote) build(ctx context.Context, rec server.Record, conn *server.Conn
 			r.logf("warn", "[VM] An unfinished disk stays on the server: %v", err)
 		}
 	}
-	err = r.Servers.MakeImage(ctx, conn, server.Machines, vm.ID, "disk", imageSize(vm.DiskGB))
+	err = r.Servers.MakeImage(ctx, conn, server.Machines, vm.ID, newDisk, imageSize(vm.DiskGB))
 	if err == nil {
-		err = r.Servers.MakeImage(ctx, conn, server.Machines, vm.ID, "vars", varsImage)
+		err = r.Servers.MakeImage(ctx, conn, server.Machines, vm.ID, newVars, varsImage)
 	}
 	if err != nil {
 		drop()
@@ -464,10 +524,14 @@ func (r *Remote) build(ctx context.Context, rec server.Record, conn *server.Conn
 		drop()
 		return err
 	}
-	if err = x.format(ctx, vm.DiskGB, size); err == nil {
+	if err = x.complete(); err == nil {
+		err = x.format(ctx, vm.DiskGB, size)
+	}
+	if err == nil {
 		err = fill(x)
 	}
 	x.close()
+	vm.Layout = layoutSafe
 	if err == nil {
 		err = r.commit(ctx, rec, conn, vm)
 	}
@@ -605,11 +669,20 @@ func portFree(port int) bool {
 	return true
 }
 
+// localPart is what this computer decides about a machine on a server: its own
+// hardware, files and vaults.
 type localPart struct {
-	ISO     string   `json:"iso"`
-	PCI     []string `json:"pci"`
-	Bridge  string   `json:"bridge"`
-	SSHPort int      `json:"sshPort"`
+	ISO      string   `json:"iso"`
+	PCI      []string `json:"pci"`
+	Bridge   string   `json:"bridge"`
+	SSHPort  int      `json:"sshPort"`
+	USB      []string `json:"usb,omitempty"`
+	Forwards []string `json:"forwards,omitempty"`
+	CPUModel string   `json:"cpuModel,omitempty"`
+	Threads  int      `json:"threads,omitempty"`
+	MAC      string   `json:"mac,omitempty"`
+	Extra    string   `json:"extra,omitempty"`
+	Shares   []string `json:"shares,omitempty"`
 }
 
 func localPartFile() string { return filepath.Join(vault.ConfigDir(), "server-machines.json") }
@@ -626,7 +699,8 @@ func (r *Remote) remember(vm VM) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	parts := localParts()
-	parts[vm.ID] = localPart{ISO: vm.ISO, PCI: vm.PCI, Bridge: vm.Bridge, SSHPort: vm.SSHPort}
+	parts[vm.ID] = localPart{ISO: vm.ISO, PCI: vm.PCI, Bridge: vm.Bridge, SSHPort: vm.SSHPort, USB: vm.USB, Forwards: vm.Forwards,
+		CPUModel: vm.CPUModel, Threads: vm.Threads, MAC: vm.MAC, Extra: vm.Extra, Shares: vm.Shares}
 	_ = os.MkdirAll(vault.ConfigDir(), 0o700)
 	_ = writeJSON(localPartFile(), parts)
 }
@@ -634,7 +708,9 @@ func (r *Remote) remember(vm VM) {
 func (f driveFile) here(id string) VM {
 	part := localParts()[id]
 	vm := f.Machine.apply(VM{ID: id, ISO: part.ISO, SSHPort: part.SSHPort}, "")
-	vm.PCI, vm.Bridge = part.PCI, part.Bridge
+	vm.PCI, vm.Bridge, vm.USB, vm.Forwards = part.PCI, part.Bridge, part.USB, part.Forwards
+	vm.CPUModel, vm.Threads, vm.MAC, vm.Extra, vm.Shares = part.CPUModel, part.Threads, part.MAC, part.Extra, part.Shares
+	vm.Layout = max(f.Version, layoutOld)
 	vm.Rev, vm.Changed = f.Rev, f.Changed
 	return vm
 }
@@ -672,6 +748,9 @@ func (r *Remote) Start(ctx context.Context, serverID, id string, take bool) erro
 		return err
 	}
 	vm := f.here(id)
+	if vm.Layout < layoutSafe {
+		return ErrOldLayout
+	}
 	if !info.has(vm.Arch) {
 		return fmt.Errorf("this machine needs qemu-system-%s, which is not installed on this computer (%s)", vm.Arch, info.Install)
 	}
@@ -707,7 +786,7 @@ func (r *Remote) Start(ctx context.Context, serverID, id string, take bool) erro
 		board = b.Serial()
 	}
 	err = spawn(job{VM: vm, ServerID: rec.ID, ServerName: rec.Name, Session: rec.Session(server.Machines, id, token, seed), ConfigKey: rec.Derive("config", id),
-		DiskKey: disk, VarsKey: vars, Blank: used < blankBelow, Shares: r.Local.shares(), Board: board})
+		DiskKey: disk, VarsKey: vars, Blank: used < blankBelow, Shares: r.Local.shares(vm), Board: board})
 	if err != nil {
 		if _, up := findRun(id); !up {
 			_ = lease.Release(context.WithoutCancel(ctx))
@@ -830,6 +909,7 @@ func (r *Remote) Update(ctx context.Context, serverID string, vm VM) error {
 	}
 	cur.MemoryMB, cur.CPUs, cur.Bypass = min(max(vm.MemoryMB, 512), 1<<20), min(max(vm.CPUs, 1), 256), vm.Bypass
 	cur.Network, cur.Bridge, cur.GPU, cur.PCI, cur.ISO = vm.Network, vm.Bridge, vm.GPU, vm.PCI, vm.ISO
+	cur.Shares = vm.Shares
 	if err := applyExpert(&cur, vm); err != nil {
 		return err
 	}
@@ -986,6 +1066,7 @@ func (r *Remote) MoveToLocal(ctx context.Context, serverID, id, folder, storage 
 		return VM{}, err
 	}
 	vm := f.here(id)
+	layout := vm.Layout
 	for _, m := range r.Local.Store.All() {
 		if m.ID == id || strings.EqualFold(m.Name, vm.Name) {
 			return VM{}, errors.New("a machine with this name exists already on this computer")
@@ -1001,6 +1082,11 @@ func (r *Remote) MoveToLocal(ctx context.Context, serverID, id, folder, storage 
 			x.close()
 		}
 	}()
+	from, err := x.source(ctx, rec, id, layout)
+	if err != nil {
+		return VM{}, err
+	}
+	defer from.close()
 	size := driveSizeMB(vm.DiskGB)
 	if err := roomFor(folder, size); err != nil {
 		return VM{}, err
@@ -1030,22 +1116,24 @@ func (r *Remote) MoveToLocal(ctx context.Context, serverID, id, folder, storage 
 		return VM{}, err
 	}
 	disk := inDrive(view.MountPoint, diskName)
-	if err := x.tool(ctx, x.diskKey, "Copying the machine to this computer", "convert", "-p", "-W", "-m", "16", "--image-opts", "-O", "qcow2", x.spec(x.disk), disk); err != nil {
+	if err := x.tool(ctx, from.diskKey, "Copying the machine to this computer", "convert", "-p", "-W", "-m", "16", "--image-opts", "-O", "qcow2", from.disk, disk); err != nil {
 		return fail(err)
 	}
-	if err := x.same(ctx, x.disk, x.diskKey, "qcow2", disk); err != nil {
+	if err := x.equal(ctx, []string{"ec", from.diskKey}, fileSpec("qcow2", disk), from.disk); err != nil {
 		return fail(err)
 	}
 	if bytes, err := varsFor(vm.Arch); err == nil {
-		if err := x.tool(ctx, x.varsKey, "", "convert", "--image-opts", "-O", "raw", x.spec(x.vars), varsFile(view.MountPoint, bytes)); err != nil {
+		if err := x.tool(ctx, from.varsKey, "", "convert", "--image-opts", "-O", "raw", from.vars, varsFile(view.MountPoint, bytes)); err != nil {
 			return fail(err)
 		}
 	}
+	from.close()
 	x.close()
 	closed = true
 	if keepOld {
 		vm.ID = newID()
 	}
+	vm.Layout = 0
 	vm.VaultID = view.ID
 	if err := r.Local.commit(&vm); err != nil {
 		return fail(err)

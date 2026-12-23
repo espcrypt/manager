@@ -98,7 +98,9 @@ Vaults
   close <vault>|--all             dismount (close <vault> --force: even when in use)
   vault new <name>                --size 1GB --password --path --encryption --hash
                                   --filesystem --pim --full
+                                  --keyfile 32|64|256   length of its keyfile in bytes (usual: 64)
   vault rename|remove|password|show <vault>
+  vault rekey <vault>             a new keyfile, the old one is deleted; --keyfile 32|64|256
   veracrypt [install]             the VeraCrypt on this computer
   filetypes [on|off]              Linux: open .hc32 and .vm32 files from the file manager
 
@@ -424,6 +426,7 @@ func manager(bs []*board) *vault.Manager {
 		return out
 	}
 	m.SameData = mirrorPartners
+	m.UsedElsewhere = func(v vault.Vault) string { return servers(bs).drives.UsesKeyfile(v) }
 	m.Progress = func(s string) { report(s, 0, 0) }
 	m.Step = func(done, total int, s string) { report(s, done, total) }
 	return m

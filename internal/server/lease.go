@@ -230,7 +230,7 @@ func (r Record) items(out string) []Item {
 	var items []Item
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.Fields(l)
-		if len(f) == 4 && f[0] == "item" {
+		if len(f) == 4 && f[0] == "item" && idExpression.MatchString(f[1]) {
 			used, _ := strconv.ParseInt(f[3], 10, 64)
 			items = append(items, Item{ID: f[1], Version: f[2], Used: used})
 		} else if len(items) > 0 {

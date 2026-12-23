@@ -73,9 +73,11 @@ func (m *Manager) AttachLive(ctx context.Context, server, id string, take bool) 
 		_ = lease.Release(context.WithoutCancel(ctx))
 		return nil, err
 	}
-	d.size = d.nbd.size
-	if d.size <= 0 {
-		d.size = c.Size
+	// The size is in the sealed settings; the server does not get to say it.
+	if d.size = c.Size; d.size <= 0 || d.nbd.size < d.size {
+		_ = d.nbd.Close()
+		_ = lease.Release(context.WithoutCancel(ctx))
+		return nil, errors.New("the vault file on the server is not complete")
 	}
 	m.keepLease(r, lease)
 	m.changed()

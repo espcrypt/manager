@@ -34,18 +34,21 @@ func bootISO(t *testing.T, osName string) string {
 		vars = filepath.Join(dir, "vars.fd")
 		_ = os.WriteFile(vars, make([]byte, 64<<20), 0o600)
 	}
-	port, _ := freePort()
 	serial := filepath.Join(dir, "serial.log")
 	vm := VM{Name: "t", OS: osName, Arch: info.HostArch, MemoryMB: 1024, CPUs: 2, Network: "nat", GPU: "none"}
-	l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars, ISO: iso}, port, 0, false, serial)
+	l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars, ISO: iso}, 0, false, serial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(l.Binary, l.Args...)
+	q, err := attachMonitor(cmd, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = qmpCommand(port, "quit"); _ = cmd.Wait() }()
+	defer func() { _ = q.run("quit"); _ = cmd.Wait() }()
 	var data []byte
 	for i := 0; i < 60; i++ {
 		time.Sleep(time.Second)

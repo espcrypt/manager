@@ -108,18 +108,17 @@ export async function serverVaultHome(s, c) {
   loadServer(s.id)
 }
 
-// VeraCrypt cannot change a password from outside its own window on Windows.
-const windows = /Windows/.test(navigator.userAgent)
+export const newKeyfile = (v) => { app.sheet = { type: 'rekey', id: v.id, name: v.name, hasPassword: v.hasPassword, mounted: v.mounted } }
 
 // The menu of a server vault, the same on every page.
 export const serverVaultMenu = (s, c) => [
   ...(c.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => run(() => Go.OpenPath(c.mountPoint)) }] : []),
   { icon: 'edit', label: 'Rename', run: () => renameServerVault(s, c) },
-  ...(windows ? [] : [{ icon: 'key', label: c.hasPassword ? 'Change password' : 'Add password', run: () => changeServerVaultPassword(s, c) }]),
+  { icon: 'password', label: c.hasPassword ? 'Change password' : 'Add password', run: () => changeServerVaultPassword(s, c) },
+  { icon: 'key', label: 'New keyfile', run: () => { app.sheet = { type: 'rekey', id: c.id, server: { id: s.id }, name: c.name, hasPassword: c.hasPassword, mounted: c.mounted } } },
   { icon: 'download', label: 'Bring to this computer', run: () => serverVaultHome(s, c) },
   { icon: 'trash', label: 'Delete', danger: true, run: () => deleteServerVault(s, c) },
 ]
-export const canChangePassword = !windows
 
 export async function renameVault(v) {
   const name = await promptText('Rename vault', v.name)

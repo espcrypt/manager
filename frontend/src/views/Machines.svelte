@@ -3,6 +3,7 @@
   import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, choose, boardState, askUnlock, toast, fmtBytes, fmtAgo, go } from '../lib/store.svelte.js'
+  import { remote as serverVaults } from '../lib/serverVaults.svelte.js'
   import { openMachine, openMachineFile } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
@@ -135,9 +136,29 @@
     busy = ''
     if (ok) { creating = false; form = blank(); form.arch = ov?.qemu.hostArch ?? ''; reload() }
   }
+  // Machines on a server made by an older version: the server could tamper with
+  // the layout of their disk.
+  async function upgrade(m) {
+    if (!(await ask({ title: `${m.name} needs a safer disk first`, confirmText: 'Make it safer',
+      message: `This machine was made by an older version. Its files were encrypted, but not the table of contents of its disk, so a hacked server could change that. The disk is copied to a new one that is encrypted completely, checked, and then the old one is deleted. This happens once and can take a while; it needs free space on ${m.serverName} for a second copy.` }))) return false
+    busy = m.id
+    const ok = await run(() => Go.UpgradeServerMachine(m.server, m.id).then(() => true), `${m.name} has its safer disk`)
+    busy = ''
+    reload()
+    return ok
+  }
+  // The vaults a machine can be allowed to use, by the key it is saved with.
+  let localVaults = $state([])
+  let shareable = $derived.by(() => {
+    const drives = new Set(all.map((m) => m.vaultId).filter(Boolean))
+    return [...localVaults.filter((v) => !v.server && !drives.has(v.id)).map((v) => ({ key: v.id, name: v.name, where: 'this computer' })),
+      ...serverVaults.servers.flatMap((s) => (s.items ?? []).map((c) => ({ key: `${s.id}/${c.id}`, name: c.name, where: s.name })))]
+  })
+  $effect(() => { if (editing) Go.ListVaults().then((l) => (localVaults = l ?? [])).catch(() => {}) })
   async function start(m, take = false) {
     if (take && !(await ask({ title: `Take ${m.name} over from ${m.owner?.pc}?`, danger: true, confirmText: 'Take over',
       message: `Only do this when ${m.owner?.pc} crashed, lost its network or is off. If it still runs there, it stops at once and what it did not write to the disk yet is lost. Last heard from it ${fmtAgo(Math.floor(Date.now() / 1000) - (m.owner?.quiet ?? 0))}.` }))) return
+    if (m.server && !(m.layout >= 2) && !(await upgrade(m))) return
     busy = m.id
     await run(() => (m.server ? Go.StartServerMachine(m.server, m.id, take) : Go.StartMachine(m.id)))
     busy = ''
@@ -410,6 +431,16 @@
             <div class="field"><span>Installer disc (ISO)</span>
               <div class="flex items-center gap-2"><button type="button" class="btn" onclick={async () => { const f = await run(() => Go.ChooseISO()); if (typeof f === 'string') editing.iso = f }}><Icon name="file" /> {editing.iso ? 'Change…' : 'Select ISO…'}</button><span class="hint min-w-0 flex-1 truncate">{editing.iso || 'No disc inserted'}</span>{#if editing.iso}<button type="button" class="btn btn-icon" onclick={() => (editing.iso = '')} aria-label="Eject"><Icon name="x" /></button>{/if}</div>
             </div>
+            {#if m.os === 'linux' && ov.hostOs !== 'windows'}
+              <div class="field"><span>Vaults this machine can use</span>
+                <div class="space-y-1 card p-2 text-sm">
+                  {#each [...shareable, ...(editing.shares ?? []).filter((k) => !shareable.some((x) => x.key === k)).map((k) => ({ key: k, name: 'A vault that is not here now', where: '' }))] as v (v.key)}
+                    <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.shares ?? []).includes(v.key)} onchange={(e) => (editing.shares = e.currentTarget.checked ? [...(editing.shares ?? []), v.key] : (editing.shares ?? []).filter((x) => x !== v.key))} /> <span class="min-w-0 flex-1 truncate">{v.name}</span> <span class="hint">{v.where}</span></label>
+                  {:else}<span class="hint">You have no vaults yet.</span>{/each}
+                </div>
+                <p class="hint">The machine can read and change everything in a vault you tick, when that vault is open before the machine starts. Nothing is shared unless you tick it.</p>
+              </div>
+            {/if}
             <details class="well p-2.5">
               <summary class="cursor-pointer text-sm font-medium">Expert settings</summary>
               <div class="mt-2 space-y-2">

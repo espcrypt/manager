@@ -558,6 +558,14 @@ export function NewSSHKey(arg1, arg2, arg3) {
   return window['go']['main']['App']['NewSSHKey'](arg1, arg2, arg3);
 }
 
+export function NewServerContainerKeyfile(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['NewServerContainerKeyfile'](arg1, arg2, arg3, arg4);
+}
+
+export function NewVaultKeyfile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['NewVaultKeyfile'](arg1, arg2, arg3);
+}
+
 export function NotificationsStatus() {
   return window['go']['main']['App']['NotificationsStatus']();
 }
@@ -968,6 +976,10 @@ export function UpdateSlot(arg1, arg2, arg3, arg4, arg5, arg6) {
 
 export function UpdateVaultFirmware(arg1) {
   return window['go']['main']['App']['UpdateVaultFirmware'](arg1);
+}
+
+export function UpgradeServerMachine(arg1, arg2) {
+  return window['go']['main']['App']['UpgradeServerMachine'](arg1, arg2);
 }
 
 export function UseKeyForSSH(arg1, arg2) {

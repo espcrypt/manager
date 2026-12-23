@@ -212,7 +212,7 @@ func (r *runner) main(say func(answer)) int {
 		return fail(err)
 	}
 	defer r.link.Close()
-	disk, err := server.NewBridge(r.link.DialDisk("disk"))
+	disk, err := server.NewBridge(r.link.DialDisk(newDisk))
 	if err != nil {
 		return fail(err)
 	}
@@ -220,7 +220,7 @@ func (r *runner) main(say func(answer)) int {
 	r.disk = disk
 	r.mu.Unlock()
 	defer r.disk.Close()
-	if r.vars, err = server.NewBridge(r.link.DialDisk("vars")); err != nil {
+	if r.vars, err = server.NewBridge(r.link.DialDisk(newVars)); err != nil {
 		return fail(err)
 	}
 	defer r.vars.Close()
@@ -318,7 +318,7 @@ func (r *runner) stop(how string) {
 		return
 	}
 	force := func() {
-		_ = qmpCommand(p.qmp, "quit")
+		_ = p.qmp.run("quit")
 		select {
 		case <-p.done:
 		case <-time.After(3 * time.Second):
@@ -329,7 +329,7 @@ func (r *runner) stop(how string) {
 		force()
 		return
 	}
-	_ = qmpCommand(p.qmp, "system_powerdown")
+	_ = p.qmp.run("system_powerdown")
 	if how == "lock" {
 		select {
 		case <-p.done:
@@ -345,8 +345,8 @@ func (r *runner) arguments(args []string) ([]string, []string, error) {
 	if r.nvme() {
 		delay, flags = reconnectLong, ""
 	}
-	disk := fmt.Sprintf("driver=qcow2,encrypt.format=luks,encrypt.key-secret=ecdisk,%s,file.reconnect-delay=%d%s", r.disk.Options(r.job.Session.Token), delay, flags)
-	vars := fmt.Sprintf("driver=qcow2,encrypt.format=luks,encrypt.key-secret=ecvars,%s,file.reconnect-delay=%d", r.vars.Options(r.job.Session.Token), reconnectLong)
+	disk := diskSpec(r.disk, "ecdisk", r.job.Session.Token, delay) + flags
+	vars := diskSpec(r.vars, "ecvars", r.job.Session.Token, reconnectLong)
 	out := make([]string, 0, len(args)+4)
 	found := 0
 	for _, a := range args {
@@ -400,11 +400,7 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	if paths.UEFI.Code != "" && paths.UEFI.VarsSize > 0 {
 		paths.Vars = varsMark
 	}
-	qmp, err := freePort()
-	if err != nil {
-		return false, err
-	}
-	p := &proc{done: make(chan struct{}), qmp: qmp, since: time.Now()}
+	p := &proc{done: make(chan struct{}), since: time.Now()}
 	launchVM, notes := thisHost(info).fit(vm)
 	for _, n := range notes {
 		r.logf("%s", n)
@@ -428,7 +424,7 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 			defer os.Remove(serial)
 		}
 	}
-	launch, err := BuildLaunch(launchVM, paths, qmp, seedPort, first, serial)
+	launch, err := BuildLaunch(launchVM, paths, seedPort, first, serial)
 	if err != nil {
 		return false, err
 	}
@@ -444,7 +440,10 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	defer done()
 	cmd.Args = append(cmd.Args, append(WindowArgs(launch.Binary, args), secretArgs(cmd, secrets)...)...)
 	var said tail
-	cmd.Stderr, cmd.Stdout = &said, &said
+	cmd.Stderr = &said
+	if p.qmp, err = attachMonitor(cmd, &said); err != nil {
+		return false, err
+	}
 	if err := cmd.Start(); err != nil {
 		return false, err
 	}
@@ -467,7 +466,7 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	}
 	ready()
 	if vm.OS == "windows" && paths.ISO != "" && paths.DiscFirst {
-		go pressAnyKey(qmp, p.done)
+		go pressAnyKey(p.qmp, p.done)
 	}
 	if vm.BootDisc {
 		r.job.VM.BootDisc = false
@@ -486,11 +485,11 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 			r.job.VM.Seeded, r.job.Blank = true, false
 			r.save(ctx)
 			go func() {
-				_ = qmpCommand(p.qmp, "system_powerdown")
+				_ = p.qmp.run("system_powerdown")
 				select {
 				case <-p.done:
 				case <-time.After(90 * time.Second):
-					_ = qmpCommand(p.qmp, "quit")
+					_ = p.qmp.run("quit")
 				}
 			}()
 		case err := <-r.dead:
@@ -553,7 +552,7 @@ func (r *runner) boot(p *proc, said *tail) error {
 			return err
 		case <-time.After(150 * time.Millisecond):
 		}
-		if s := qemuStatus(p.qmp); s != "" {
+		if s := p.qmp.status(); s != "" {
 			return nil
 		}
 		if time.Now().After(till) {
@@ -562,20 +561,6 @@ func (r *runner) boot(p *proc, said *tail) error {
 			return errors.New("QEMU did not answer")
 		}
 	}
-}
-
-func qemuStatus(port int) string {
-	text, err := qmpRaw(port, `{"execute":"query-status"}`)
-	if err != nil {
-		return ""
-	}
-	var a struct {
-		Return struct {
-			Status string `json:"status"`
-		} `json:"return"`
-	}
-	_ = json.Unmarshal([]byte(text), &a)
-	return a.Return.Status
 }
 
 func (r *runner) save(ctx context.Context) {
@@ -627,11 +612,11 @@ func (r *runner) watchDisk(ctx context.Context, p *proc, setup bool) {
 				r.mu.Lock()
 				r.held = true
 				r.mu.Unlock()
-				go func() { _ = qmpCommand(p.qmp, "stop") }()
+				go func() { _ = p.qmp.run("stop") }()
 			}
 			continue
 		}
-		status := qemuStatus(p.qmp)
+		status := p.qmp.status()
 		switch {
 		case status == "io-error" || held && status == "paused":
 			tries++
@@ -646,7 +631,7 @@ func (r *runner) watchDisk(ctx context.Context, p *proc, setup bool) {
 					continue
 				}
 			}
-			_, _ = qmpRaw(p.qmp, `{"execute":"cont"}`)
+			_ = p.qmp.run("cont")
 		case status == "running":
 			tries = 0
 			normal()
@@ -655,7 +640,7 @@ func (r *runner) watchDisk(ctx context.Context, p *proc, setup bool) {
 }
 
 func driveOf(vm VM) driveFile {
-	return driveFile{Format: fileFormat, Version: fileVersion, Rev: vm.Rev, Changed: vm.Changed, Machine: configOf(vm)}
+	return driveFile{Format: fileFormat, Version: max(vm.Layout, layoutOld), Rev: vm.Rev, Changed: vm.Changed, Machine: configOf(vm)}
 }
 
 func (s RunState) call(method, path string, into any) error {

@@ -152,7 +152,7 @@ func (c *computer) runOnce(t *testing.T, id string) {
 	}
 	var err error
 	for i := 0; i < 40; i++ {
-		if err = qmpCommand(p.qmp, "query-status"); err == nil {
+		if err = p.qmp.run("query-status"); err == nil {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)

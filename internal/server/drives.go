@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"espcrypt/internal/vault"
+	"espcrypt/internal/veracrypt"
 )
 
 // liveVault is a server vault that is open live on this computer.
@@ -243,6 +244,15 @@ func (d *Drives) open(ctx context.Context, server, id string, take bool, passwor
 	}
 	if v.HasPassword && password == "" {
 		return vault.View{}, errors.New(vault.ErrPasswordReq + ": this vault also has a password")
+	}
+	if v.NextKeyfileID != 0 {
+		// A new keyfile that was cut off: finish it first.
+		if _, err := d.rekey(ctx, v, server, id, password, 0, take); err != nil {
+			return vault.View{}, err
+		}
+		if v, err = d.meta(ctx, server, id); err != nil {
+			return vault.View{}, err
+		}
 	}
 	if liveLocal {
 		// Never fall back to downloading the vault: say what is wrong instead.
@@ -637,16 +647,6 @@ func (d *Drives) Delete(ctx context.Context, server, id string, force bool) (str
 	if verr != nil {
 		return "its keyfile stays on your espvault", nil
 	}
-	list, err := d.Servers.Containers(ctx, server)
-	if err != nil {
-		return "its keyfile stays on your espvault", nil
-	}
-	for _, c := range list {
-		var other vault.Vault
-		if json.Unmarshal(c.Meta, &other) == nil && other.SameKeyfile(v) {
-			return fmt.Sprintf("its keyfile stays, because %q uses it too", c.Name), nil
-		}
-	}
 	return d.Vaults.DropKeyfile(v), nil
 }
 
@@ -674,30 +674,27 @@ func (d *Drives) Rename(ctx context.Context, server, id, name string) error {
 // ChangePassword changes the password of a server vault. An open vault is
 // locked first and opened again afterwards.
 func (d *Drives) ChangePassword(ctx context.Context, server, id, old, next string) error {
-	if err := vault.CanChangePassword(); err != nil {
-		return err
-	}
-	if !liveLocal {
-		return errors.New("changing the password of a server vault is not possible on this computer")
-	}
 	defer d.one(server, id)()
-	wasOpen := false
-	for _, v := range d.here(server, id) {
-		wasOpen = wasOpen || v.Mounted
-	}
-	if err := d.close(ctx, server, id, false); err != nil {
-		return err
-	}
-	v, err := d.meta(ctx, server, id)
+	v, wasOpen, err := d.lockFor(ctx, server, id)
 	if err != nil {
 		return err
 	}
-	open, err := d.attach(ctx, v, server, id, false)
+	home, err := d.home(ctx, server, id, false)
 	if err != nil {
 		return err
 	}
-	v.Path = open.device
-	err = d.Vaults.ChangeOn(ctx, v, old, next)
+	err = d.Vaults.ChangeHeader(v, home, old, next)
+	if errors.Is(err, veracrypt.ErrHeader) && liveLocal && runtime.GOOS != "windows" {
+		// Another cipher than AES: VeraCrypt itself has to do it.
+		d.closeLive(ctx, server, id, false)
+		var open *liveVault
+		if open, err = d.attach(ctx, v, server, id, false); err == nil {
+			v.Path = open.device
+			err = d.Vaults.ChangeOn(ctx, v, old, next)
+		}
+	} else if errors.Is(err, veracrypt.ErrHeader) {
+		err = errors.New("wrong current password? Otherwise this vault uses another encryption than AES, and then it only works on a Mac or Linux computer")
+	}
 	password := old
 	if err == nil {
 		password = next
@@ -713,6 +710,104 @@ func (d *Drives) ChangePassword(ctx context.Context, server, id, old, next strin
 		}
 	}
 	return err
+}
+
+// lockFor locks a server vault to change its header; wasOpen tells to open it
+// again afterwards.
+func (d *Drives) lockFor(ctx context.Context, server, id string) (v vault.Vault, wasOpen bool, err error) {
+	for _, h := range d.here(server, id) {
+		wasOpen = wasOpen || h.Mounted
+	}
+	if err = d.close(ctx, server, id, false); err == nil {
+		v, err = d.meta(ctx, server, id)
+	}
+	return v, wasOpen, err
+}
+
+// home takes a locked server vault, without connecting it as a drive. Give it
+// free with closeLive.
+func (d *Drives) home(ctx context.Context, server, id string, take bool) (vault.Home, error) {
+	disk, err := d.Servers.AttachLive(ctx, server, id, take)
+	if err != nil {
+		return vault.Home{}, err
+	}
+	liveMu.Lock()
+	liveOpen[liveKey(server, id)] = &liveVault{disk: disk, detach: func() error { return nil }}
+	liveMu.Unlock()
+	return vault.Home{Disk: disk, Size: disk.Size(), Save: func(v vault.Vault) error {
+		meta, err := json.Marshal(v.Portable())
+		if err != nil {
+			return err
+		}
+		return d.Servers.SaveMeta(ctx, server, id, meta)
+	}}, nil
+}
+
+// NewKeyfile gives a server vault a new keyfile. Only the header on the server
+// is written again. It returns what was left behind.
+func (d *Drives) NewKeyfile(ctx context.Context, server, id, password string, size int) (string, error) {
+	defer d.one(server, id)()
+	v, err := d.meta(ctx, server, id)
+	if err != nil {
+		return "", err
+	}
+	if err := d.Vaults.Ready(v); err != nil {
+		return "", err
+	}
+	if v.HasPassword && password == "" {
+		return "", errors.New(vault.ErrPasswordReq + ": this vault also has a password")
+	}
+	v, wasOpen, err := d.lockFor(ctx, server, id)
+	if err != nil {
+		return "", err
+	}
+	left, err := d.rekey(ctx, v, server, id, password, size, false)
+	if wasOpen {
+		if _, oerr := d.open(ctx, server, id, false, password); err == nil && oerr != nil {
+			err = fmt.Errorf("the vault has its new keyfile, but did not open again: %w", oerr)
+		}
+	}
+	return left, err
+}
+
+func (d *Drives) rekey(ctx context.Context, v vault.Vault, server, id, password string, size int, take bool) (string, error) {
+	home, err := d.home(ctx, server, id, take)
+	if err != nil {
+		return "", err
+	}
+	defer d.closeLive(ctx, server, id, false)
+	_, left, err := d.Vaults.Rekey(v, home, password, size)
+	if errors.Is(err, veracrypt.ErrHeader) {
+		if v.HasPassword {
+			return "", errors.New("could not unlock: wrong password?")
+		}
+		return "", errors.New("this vault uses another encryption than AES. Bring it to a Mac or Linux computer to give it a new keyfile")
+	}
+	return left, err
+}
+
+// UsesKeyfile tells why the keyfile of v must stay: another vault on a server
+// uses it, or a server does not say.
+func (d *Drives) UsesKeyfile(v vault.Vault) string {
+	list, err := d.Servers.List()
+	if err != nil {
+		return "because your servers could not be checked for a copy of this vault"
+	}
+	for _, s := range list {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		vaults, err := d.Servers.Containers(ctx, s.ID)
+		cancel()
+		if err != nil {
+			return fmt.Sprintf("because %s does not answer and may have a copy of this vault", s.Name)
+		}
+		for _, c := range vaults {
+			var other vault.Vault
+			if (c.Server != v.Server || c.ID != v.ServerItem) && json.Unmarshal(c.Meta, &other) == nil && other.SameKeyfile(v) {
+				return fmt.Sprintf("because %q on %s uses it too", c.Name, s.Name)
+			}
+		}
+	}
+	return ""
 }
 
 func (d *Drives) Recover(ctx context.Context, server string) error {

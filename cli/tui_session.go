@@ -116,6 +116,7 @@ func newSession() *session {
 		return out
 	}
 	s.vm.SameData = mirrorPartners
+	s.vm.UsedElsewhere = func(v vault.Vault) string { return servers(s.list()).drives.UsesKeyfile(v) }
 	s.vm.Log = func(level, f string, a ...any) { s.logf(level, f, a...) }
 	return s
 }

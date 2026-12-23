@@ -405,6 +405,7 @@ func (m *model) vaultRows() []row {
 					return m.openForm(f)
 				},
 				"p": func(m *model) tea.Cmd { return m.changeVaultPassword(v) },
+				"k": func(m *model) tea.Cmd { return m.rekeyVault(v) },
 				"s": func(m *model) tea.Cmd { revealPath(v.Path); return nil },
 				"d": func(m *model) tea.Cmd {
 					return m.ask(&confirm{title: "Remove " + v.Name + " from the list?",
@@ -559,6 +560,7 @@ func (m *model) newVault() tea.Cmd {
 			{label: "Filesystem", options: options("default", vc.Filesystems), showIf: more},
 			{label: "PIM", input: newInput("empty = default", false), showIf: func(f *form) bool { return more(f) && vc.CanCreatePIM }},
 			{label: "Full format (slower, hides how much is used)", options: []string{"no", "yes"}, showIf: more},
+			{label: "Keyfile length", options: keyfileLengths},
 		}
 		return m.openForm(&form{title: "New vault", note: "A keyfile is generated on your board. The password is optional.",
 			fields: fields,
@@ -575,7 +577,7 @@ func (m *model) newVault() tea.Cmd {
 					m.notify(err.Error(), false)
 					return nil
 				}
-				req := vault.CreateRequest{Name: v[0], SizeMB: mb, Password: v[3]}
+				req := vault.CreateRequest{Name: v[0], SizeMB: mb, Password: v[3], KeyfileSize: lengthOf(v[12])}
 				if v[5] == "yes" {
 					pick := func(s string) string { return strings.TrimPrefix(s, "default") }
 					req.Encryption, req.Hash, req.Filesystem = pick(v[7]), pick(v[8]), pick(v[9])
@@ -652,11 +654,37 @@ func (m *model) chooseKeyfile(path, pw string, choices []vault.KeyfileChoice) te
 		}})
 }
 
-func (m *model) changeVaultPassword(v vault.View) tea.Cmd {
-	if !m.snap.VC.CanChangePassword {
-		m.notify(errNoPasswordChange.Error(), false)
-		return nil
+var keyfileLengths = []string{"64 bytes, recommended", "32 bytes, short", "256 bytes, extra long"}
+
+func lengthOf(choice string) int {
+	n, _, _ := strings.Cut(choice, " ")
+	return atoi(n)
+}
+
+func (m *model) rekeyVault(v vault.View) tea.Cmd {
+	fields := []field{{label: "Length", options: keyfileLengths}}
+	if v.HasPassword {
+		fields = append(fields, field{label: "Password of the vault", input: newInput("", true)})
 	}
+	return m.needUnlocked(func(m *model) tea.Cmd {
+		return m.openForm(&form{title: "New keyfile: " + v.Name, note: "Your files stay as they are. The old keyfile is deleted: copies of the vault file you made yourself no longer open.", fields: fields,
+			submit: func(m *model, val []string) tea.Cmd {
+				password := ""
+				if v.HasPassword {
+					password = val[1]
+				}
+				return m.start("Making a new keyfile…", task(func(ctx context.Context) (string, error) {
+					left, err := m.s.vm.NewKeyfile(ctx, v.ID, password, lengthOf(val[0]))
+					if left != "" {
+						left = "; " + left
+					}
+					return v.Name + " has a new keyfile" + left, err
+				}))
+			}})
+	})
+}
+
+func (m *model) changeVaultPassword(v vault.View) tea.Cmd {
 	var fields []field
 	if v.HasPassword {
 		fields = append(fields, field{label: "Current password", input: newInput("", true)})

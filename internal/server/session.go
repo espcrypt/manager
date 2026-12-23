@@ -278,6 +278,7 @@ type Bridge struct {
 	stop  context.CancelFunc
 	conns sync.WaitGroup
 	moved moved
+	after func()
 }
 
 func NewBridge(dial func(context.Context) (net.Conn, error)) (*Bridge, error) {
@@ -335,11 +336,13 @@ func (b *Bridge) accept(ctx context.Context) {
 	}
 }
 
-func (b *Bridge) Options(export string) string {
+// Options are the QEMU options of this disk, each one starting with prefix.
+func (b *Bridge) Options(prefix, export string) string {
+	place := "server.type=unix," + prefix + "server.path=" + strings.ReplaceAll(b.l.Addr().String(), ",", ",,")
 	if a, ok := b.l.Addr().(*net.TCPAddr); ok {
-		return fmt.Sprintf("file.driver=nbd,file.server.type=inet,file.server.host=127.0.0.1,file.server.port=%d,file.export=%s", a.Port, export)
+		place = fmt.Sprintf("server.type=inet,%sserver.host=127.0.0.1,%sserver.port=%d", prefix, prefix, a.Port)
 	}
-	return "file.driver=nbd,file.server.type=unix,file.server.path=" + strings.ReplaceAll(b.l.Addr().String(), ",", ",,") + ",file.export=" + export
+	return prefix + "driver=nbd," + prefix + place + "," + prefix + "export=" + export
 }
 
 func (b *Bridge) URL(export string) string {
@@ -353,6 +356,9 @@ func (b *Bridge) Close() {
 	b.stop()
 	_ = b.l.Close()
 	b.conns.Wait()
+	if b.after != nil {
+		b.after()
+	}
 	if b.dir != "" {
 		_ = os.RemoveAll(b.dir)
 	}

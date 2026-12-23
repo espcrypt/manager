@@ -790,7 +790,7 @@ func (m *model) pageIntro() string {
 	case pageBoards:
 		return "espvaults on USB, and paired boards over Wi-Fi. enter unlock/lock · i details · p change passphrase · u update firmware (USB) · R search the air again"
 	case pageVaults:
-		return "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · d remove from list · i details · s show file · n new · o open file"
+		return "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · k new keyfile · d remove from list · i details · s show file · n new · o open file"
 	case pageSlots:
 		return "2FA codes and passwords; espcrypt on an ESP32-S3 types them when you press BOOT. enter copy · e edit · x delete · t add 2FA · a add password · m import 2FA file"
 	case pageStatic:

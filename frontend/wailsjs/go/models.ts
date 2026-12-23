@@ -2657,6 +2657,7 @@ export namespace vault {
 	    filesystem: string;
 	    pim: number;
 	    fullFormat: boolean;
+	    keyfileSize: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new CreateRequest(source);
@@ -2673,6 +2674,7 @@ export namespace vault {
 	        this.filesystem = source["filesystem"];
 	        this.pim = source["pim"];
 	        this.fullFormat = source["fullFormat"];
+	        this.keyfileSize = source["keyfileSize"];
 	    }
 	}
 	export class KeyfileChoice {
@@ -2699,6 +2701,9 @@ export namespace vault {
 	    created: string;
 	    deviceSerial: string;
 	    hash?: string;
+	    pim?: number;
+	    nextKeyfileId?: number;
+	    nextKeyfileFid?: string;
 	    letter?: string;
 	    mountDir?: string;
 	    keyLabel?: string;
@@ -2727,6 +2732,9 @@ export namespace vault {
 	        this.created = source["created"];
 	        this.deviceSerial = source["deviceSerial"];
 	        this.hash = source["hash"];
+	        this.pim = source["pim"];
+	        this.nextKeyfileId = source["nextKeyfileId"];
+	        this.nextKeyfileFid = source["nextKeyfileFid"];
 	        this.letter = source["letter"];
 	        this.mountDir = source["mountDir"];
 	        this.keyLabel = source["keyLabel"];
@@ -2783,6 +2791,9 @@ export namespace vault {
 	    created: string;
 	    deviceSerial: string;
 	    hash?: string;
+	    pim?: number;
+	    nextKeyfileId?: number;
+	    nextKeyfileFid?: string;
 	    letter?: string;
 	    mountDir?: string;
 	    keyLabel?: string;
@@ -2804,6 +2815,9 @@ export namespace vault {
 	        this.created = source["created"];
 	        this.deviceSerial = source["deviceSerial"];
 	        this.hash = source["hash"];
+	        this.pim = source["pim"];
+	        this.nextKeyfileId = source["nextKeyfileId"];
+	        this.nextKeyfileFid = source["nextKeyfileFid"];
 	        this.letter = source["letter"];
 	        this.mountDir = source["mountDir"];
 	        this.keyLabel = source["keyLabel"];
@@ -2825,7 +2839,6 @@ export namespace veracrypt {
 	    fuse: string;
 	    broken: boolean;
 	    brokenReason: string;
-	    canChangePassword: boolean;
 	    canHidden: boolean;
 	    canCreatePim: boolean;
 	    canList: boolean;
@@ -2847,7 +2860,6 @@ export namespace veracrypt {
 	        this.fuse = source["fuse"];
 	        this.broken = source["broken"];
 	        this.brokenReason = source["brokenReason"];
-	        this.canChangePassword = source["canChangePassword"];
 	        this.canHidden = source["canHidden"];
 	        this.canCreatePim = source["canCreatePim"];
 	        this.canList = source["canList"];
@@ -2943,6 +2955,8 @@ export namespace vmachine {
 	    threads: number;
 	    mac: string;
 	    extra: string;
+	    shares: string[];
+	    layout: number;
 	    rev: number;
 	    changed: number;
 	
@@ -2985,6 +2999,8 @@ export namespace vmachine {
 	        this.threads = source["threads"];
 	        this.mac = source["mac"];
 	        this.extra = source["extra"];
+	        this.shares = source["shares"];
+	        this.layout = source["layout"];
 	        this.rev = source["rev"];
 	        this.changed = source["changed"];
 	    }
@@ -3127,6 +3143,8 @@ export namespace vmachine {
 	    threads: number;
 	    mac: string;
 	    extra: string;
+	    shares: string[];
+	    layout: number;
 	    rev: number;
 	    changed: number;
 	    running: boolean;
@@ -3190,6 +3208,8 @@ export namespace vmachine {
 	        this.threads = source["threads"];
 	        this.mac = source["mac"];
 	        this.extra = source["extra"];
+	        this.shares = source["shares"];
+	        this.layout = source["layout"];
 	        this.rev = source["rev"];
 	        this.changed = source["changed"];
 	        this.running = source["running"];
@@ -3267,6 +3287,8 @@ export namespace vmachine {
 	    threads: number;
 	    mac: string;
 	    extra: string;
+	    shares: string[];
+	    layout: number;
 	    rev: number;
 	    changed: number;
 	    running: boolean;
@@ -3322,6 +3344,8 @@ export namespace vmachine {
 	        this.threads = source["threads"];
 	        this.mac = source["mac"];
 	        this.extra = source["extra"];
+	        this.shares = source["shares"];
+	        this.layout = source["layout"];
 	        this.rev = source["rev"];
 	        this.changed = source["changed"];
 	        this.running = source["running"];

@@ -534,6 +534,13 @@ func (a *App) ChangeServerContainerPassword(serverID, id, oldPassword, newPasswo
 	return inUse(err)
 }
 
+func (a *App) NewServerContainerKeyfile(serverID, id, password string, size int) (string, error) {
+	a.servers()
+	left, err := a.drives.NewKeyfile(a.ctxOrBg(), serverID, id, password, size)
+	a.emit("servers:changed", nil)
+	return left, inUse(err)
+}
+
 func (a *App) CreateServerContainer(serverID string, r vault.CreateRequest) error {
 	a.servers()
 	_, err := a.drives.Create(a.ctxOrBg(), serverID, r)
@@ -566,6 +573,12 @@ func (a *App) CreateServerMachine(serverID string, r vmachine.Request) (vmachine
 
 func (a *App) StartServerMachine(serverID, id string, take bool) error {
 	return a.remoteMachines().Start(a.ctxOrBg(), serverID, id, take)
+}
+
+// UpgradeServerMachine gives a machine of an older espcrypt a disk that is
+// encrypted completely.
+func (a *App) UpgradeServerMachine(serverID, id string) error {
+	return a.remoteMachines().Upgrade(a.ctxOrBg(), serverID, id)
 }
 
 func (a *App) StopServerMachine(id string, force bool) error {

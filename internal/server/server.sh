@@ -177,10 +177,23 @@ case "$c" in
     ;;
   image)
     place "$1" "$2"
-    case "$3" in disk | vars) ;; *) fail "bad name" ;; esac
+    case "$3" in disk | vars | disk2 | vars2) ;; *) fail "bad name" ;; esac
     case "$4" in '' | *[!0-9]*) fail "bad size" ;; esac
     mkdir -p "$D"
+    rm -f "$D/$3.img"
     truncate -s "$4" "$D/$3.img" || fail "the disk could not be made"
+    echo ok
+    ;;
+  prune)
+    place "$1" "$2"
+    locked "$2"
+    mine "$3"
+    [ -s "$D/disk2.img" ] && [ -s "$D/vars2.img" ] && [ -s "$D/disk.img" ] || fail "there is one disk only"
+    case "$4" in
+      old) rm -f "$D/disk.img" "$D/vars.img" "$D/disk.log" "$D/vars.log" || fail "it could not be deleted" ;;
+      new) rm -f "$D/disk2.img" "$D/vars2.img" "$D/disk2.log" "$D/vars2.log" || fail "it could not be deleted" ;;
+      *) fail "bad name" ;;
+    esac
     echo ok
     ;;
   swap)

@@ -23,6 +23,10 @@ func (a *App) newVaultManager() *vault.Manager {
 	m.Log = a.logf
 	m.SameData = a.mirrorPartners
 	m.AfterLock = a.vaultLocked
+	m.UsedElsewhere = func(v vault.Vault) string {
+		a.servers()
+		return a.drives.UsesKeyfile(v)
+	}
 	m.OnChange = func() {
 		if a.ctx != nil {
 			runtime.EventsEmit(a.ctx, "vaults:changed", nil)
@@ -125,6 +129,16 @@ func (a *App) ChangeVaultPassword(id, oldPassword, newPassword string) error {
 		return a.ChangeServerContainerPassword(v.Server, v.ServerItem, oldPassword, newPassword)
 	}
 	return a.vm.ChangePassword(a.ctxOrBg(), id, oldPassword, newPassword)
+}
+
+// NewVaultKeyfile gives a vault a new keyfile of size bytes and deletes the old
+// one. The files in the vault are not touched. It returns what was left behind.
+func (a *App) NewVaultKeyfile(id, password string, size int) (string, error) {
+	if v, err := a.vm.Find(id); err == nil && v.Server != "" {
+		return a.NewServerContainerKeyfile(v.Server, v.ServerItem, password, size)
+	}
+	left, err := a.vm.NewKeyfile(a.ctxOrBg(), id, password, size)
+	return left, inUse(err)
 }
 
 func (a *App) OpenVaultFile(path, password string, keyfileID int, hasPassword bool) (vault.OpenResult, error) {

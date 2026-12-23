@@ -33,15 +33,15 @@ import (
 // ---- vaults ----
 
 func vaultCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "new rename remove password show")
-	f, err := parseFlags(rest, "size path encryption hash filesystem pim", "password full")
+	cmd, rest := sub(a, "new rename remove password show rekey")
+	f, err := parseFlags(rest, "size path encryption hash filesystem pim keyfile", "password full")
 	if err != nil {
 		return err
 	}
 	ctx := context.Background()
 	switch cmd {
 	case "":
-		return errors.New("usage: espcrypt vault new|show|rename|remove|password <vault>")
+		return errors.New("usage: espcrypt vault new|show|rename|remove|password|rekey <vault>")
 	case "new":
 		return newVaultCmd(ctx, f, bs)
 	}
@@ -69,9 +69,6 @@ func vaultCmd(a []string, bs []*board) error {
 		}
 		fmt.Println(v.Name, "removed from the list; the vault file and its keyfile are kept")
 	case "password":
-		if !veracrypt.Detect().CanChangePassword {
-			return errNoPasswordChange
-		}
 		if bs, err = unlockFor(v, bs); err != nil {
 			return err
 		}
@@ -89,11 +86,40 @@ func vaultCmd(a []string, bs []*board) error {
 			return err
 		}
 		fmt.Println("Password changed")
+	case "rekey":
+		size, err := keyfileLength(f)
+		if err != nil {
+			return err
+		}
+		if bs, err = unlockFor(v, bs); err != nil {
+			return err
+		}
+		pw := ""
+		if v.HasPassword {
+			if pw, err = vaultPassword("Password of " + v.Name + ": "); err != nil {
+				return err
+			}
+		}
+		left, err := manager(bs).NewKeyfile(ctx, v.ID, pw, size)
+		endReport()
+		if err != nil {
+			return err
+		}
+		fmt.Println(v.Name, "has a new keyfile; nothing in it changed")
+		if left != "" {
+			fmt.Println(left)
+		}
 	}
 	return nil
 }
 
-var errNoPasswordChange = errors.New("VeraCrypt's command line cannot change passwords here; use VeraCrypt itself")
+func keyfileLength(f *flagSet) (int, error) {
+	n, err := f.number("keyfile", 0)
+	if err == nil && f.has("keyfile") && !slices.Contains(vault.KeyfileSizes, n) {
+		err = errors.New("--keyfile is 32, 64 or 256 (bytes)")
+	}
+	return n, err
+}
 
 func newVaultCmd(ctx context.Context, f *flagSet, bs []*board) error {
 	name := strings.Join(f.args, " ")
@@ -108,6 +134,10 @@ func newVaultCmd(ctx context.Context, f *flagSet, bs []*board) error {
 	if err != nil {
 		return err
 	}
+	keyfile, err := keyfileLength(f)
+	if err != nil {
+		return err
+	}
 	if !veracrypt.Detect().Installed {
 		return errors.New("vaults need VeraCrypt: run `espcrypt veracrypt install`")
 	}
@@ -116,7 +146,7 @@ func newVaultCmd(ctx context.Context, f *flagSet, bs []*board) error {
 		return err
 	}
 	req := vault.CreateRequest{Name: name, SizeMB: mb, Encryption: f.val["encryption"], Hash: f.val["hash"],
-		Filesystem: f.val["filesystem"], PIM: pim, FullFormat: f.has("full")}
+		Filesystem: f.val["filesystem"], PIM: pim, FullFormat: f.has("full"), KeyfileSize: keyfile}
 	if f.has("path") {
 		req.Path = absPath(f.val["path"])
 	}

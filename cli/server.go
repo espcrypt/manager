@@ -50,6 +50,7 @@ Vaults on a server
   server vault key <server> <vault>       the folder and password for the gocryptfs program
   server vault open <server> <vault> [--take-over]   mount a vault live; leave it running
   server vault close <server> <vault>     lock it
+  server vault rekey <server> <vault> [--keyfile 32|64|256]   a new keyfile, the old one is deleted
   server vault move <vault> --to <server> [--keep]   put a VeraCrypt vault of this computer on a server
   server vault fetch <server> <vault> [--to <file>] [--keep]   and back
 
@@ -409,7 +410,7 @@ func yes(f *flagSet, question string) error {
 
 func serverCmd(a []string, bs []*board) error {
 	cmd, rest := sub(a, "list add test rename address remove ls get put mkdir mv rm vaults vault")
-	f, err := parseFlags(rest, "name key folder fingerprint vault to password", "keep-key delete-files replace keep-both skip keep take-over yes force")
+	f, err := parseFlags(rest, "name key folder fingerprint vault to password keyfile", "keep-key delete-files replace keep-both skip keep take-over yes force")
 	if err != nil {
 		return err
 	}
@@ -588,9 +589,9 @@ func (l *link) listVaults(ctx context.Context, s server.View) error {
 }
 
 func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
-	cmd, args := sub(f.args, "new rename delete key open close move fetch")
+	cmd, args := sub(f.args, "new rename delete key open close move fetch rekey")
 	if cmd == "" {
-		return errors.New("usage: espcrypt server vault new|rename|delete|key|open|close|move|fetch (espcrypt server for details)")
+		return errors.New("usage: espcrypt server vault new|rename|delete|key|open|close|move|fetch|rekey (espcrypt server for details)")
 	}
 	if cmd == "move" {
 		name := strings.Join(args, " ")
@@ -691,6 +692,30 @@ func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
 		}
 		fmt.Printf("%s is open at %s, live on the server\nLeave this running. Lock it with Ctrl-C, or from another window: espcrypt server vault close %q %q\n", view.Name, view.MountPoint, s.Name, view.Name)
 		return l.keepOpen(ctx, s.ID, v.ID, view.Name)
+	case "rekey":
+		size, err := keyfileLength(f)
+		if err != nil {
+			return err
+		}
+		v, err := l.fileVault(ctx, s, name)
+		if err != nil {
+			return err
+		}
+		password := f.get("password", os.Getenv("ESPCRYPT_VAULT_PASSWORD"))
+		if v.HasPassword && password == "" {
+			if password, err = secret("Password of " + v.Name + ": "); err != nil {
+				return err
+			}
+		}
+		left, err := l.drives.NewKeyfile(ctx, s.ID, v.ID, password, size)
+		endReport()
+		if err != nil {
+			return err
+		}
+		fmt.Println(v.Name, "has a new keyfile; nothing in it changed")
+		if left != "" {
+			fmt.Println(left)
+		}
 	case "close":
 		v, err := l.fileVault(ctx, s, name)
 		if err != nil {

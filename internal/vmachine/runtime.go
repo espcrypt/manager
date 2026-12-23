@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +54,7 @@ type proc struct {
 	serial string
 	since  time.Time
 	cmd    *exec.Cmd
-	qmp    int
+	qmp    *monitor
 	seed   *http.Server
 	done   chan struct{}
 }
@@ -452,12 +452,8 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		return err
 	}
 	paths.Vars = prepareVars(view.MountPoint, vm.Arch, paths.UEFI)
-	qmp, err := freePort()
-	if err != nil {
-		return err
-	}
 	firstBoot := vm.Auto && !vm.Seeded
-	p := &proc{done: make(chan struct{}), qmp: qmp, since: time.Now()}
+	p := &proc{done: make(chan struct{}), since: time.Now()}
 	launchVM, notes := thisHost(info).fit(vm)
 	for _, n := range notes {
 		m.logf("info", "[VM] %s: %s", vm.Name, n)
@@ -480,8 +476,8 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 			p.serial = serial
 		}
 	}
-	paths.Shares = m.shares()
-	launch, err := BuildLaunch(launchVM, paths, qmp, seedPort, firstBoot, serial)
+	paths.Shares = m.shares(vm)
+	launch, err := BuildLaunch(launchVM, paths, seedPort, firstBoot, serial)
 	if err != nil {
 		if p.seed != nil {
 			_ = p.seed.Close()
@@ -489,7 +485,10 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		return err
 	}
 	cmd := noConsole(exec.Command(WindowBinary(launch.Binary, vm), WindowArgs(launch.Binary, launch.Args)...))
-	if err := cmd.Start(); err != nil {
+	if p.qmp, err = attachMonitor(cmd, nil); err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
 		if p.seed != nil {
 			_ = p.seed.Close()
 		}
@@ -507,7 +506,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	m.logf("info", "[VM] %s started", vm.Name)
 	m.changed()
 	if vm.OS == "windows" && paths.ISO != "" && paths.DiscFirst {
-		go pressAnyKey(qmp, p.done)
+		go pressAnyKey(p.qmp, p.done)
 	}
 	go func() {
 		_ = cmd.Wait()
@@ -546,11 +545,11 @@ func (m *Manager) finishSetup(id string, p *proc) {
 	vm.Seeded = true
 	_ = m.commit(&vm)
 	m.logf("info", "[VM] %s is set up; opening its window", vm.Name)
-	_ = qmpCommand(p.qmp, "system_powerdown")
+	_ = p.qmp.run("system_powerdown")
 	select {
 	case <-p.done:
 	case <-time.After(90 * time.Second):
-		_ = qmpCommand(p.qmp, "quit")
+		_ = p.qmp.run("quit")
 		select {
 		case <-p.done:
 		case <-time.After(5 * time.Second):
@@ -604,7 +603,9 @@ func setupText(p *proc) string {
 }
 
 func (m *Manager) seedServer(vm VM, port int, onDone func()) *http.Server {
-	ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", port))
+	// Only this computer: the page holds the password of the new system. The
+	// machine reaches it through its own network, at 10.0.2.2.
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		return nil
 	}
@@ -680,31 +681,6 @@ func UserData(vm VM, port int) string {
 	return b.String()
 }
 
-func qmpCommand(port int, command string) error {
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	r := bufio.NewReader(conn)
-	if _, err := r.ReadString('\n'); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(conn, "{\"execute\":\"qmp_capabilities\"}\n"); err != nil {
-		return err
-	}
-	if _, err := r.ReadString('\n'); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(conn, "{\"execute\":%q}\n", command)
-	if err != nil {
-		return err
-	}
-	_, err = r.ReadString('\n')
-	return err
-}
-
 func (m *Manager) Stop(id string, force bool) error {
 	vm, err := m.Store.Get(id)
 	if err != nil {
@@ -717,7 +693,7 @@ func (m *Manager) Stop(id string, force bool) error {
 		return errors.New("this machine is not running")
 	}
 	if force {
-		_ = qmpCommand(p.qmp, "quit")
+		_ = p.qmp.run("quit")
 		select {
 		case <-p.done:
 		case <-time.After(3 * time.Second):
@@ -725,7 +701,7 @@ func (m *Manager) Stop(id string, force bool) error {
 		}
 		return nil
 	}
-	return qmpCommand(p.qmp, "system_powerdown")
+	return p.qmp.run("system_powerdown")
 }
 
 func (m *Manager) isRunning(id string) bool {
@@ -840,6 +816,7 @@ func (m *Manager) Update(vm VM) error {
 		cur.BootDisc = true
 	}
 	cur.Network, cur.Bridge, cur.GPU, cur.PCI, cur.ISO, cur.LockAfter = vm.Network, vm.Bridge, vm.GPU, vm.PCI, vm.ISO, vm.LockAfter
+	cur.Shares = vm.Shares
 	if err := applyExpert(&cur, vm); err != nil {
 		return err
 	}
@@ -874,7 +851,7 @@ func drivePath(r Request) string {
 
 const discLoading = 32 << 20
 
-func pressAnyKey(port int, done chan struct{}) {
+func pressAnyKey(q *monitor, done chan struct{}) {
 	deadline := time.Now().Add(40 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
@@ -882,66 +859,29 @@ func pressAnyKey(port int, done chan struct{}) {
 			return
 		case <-time.After(600 * time.Millisecond):
 		}
-		if discRead(port) > discLoading {
+		if discRead(q) > discLoading {
 			return
 		}
-		_, _ = qmpRaw(port, `{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"spc"}]}}`)
+		_ = q.ask("send-key", map[string]any{"keys": []any{map[string]any{"type": "qcode", "data": "spc"}}}, nil)
 	}
 }
 
-func discRead(port int) int64 {
-	answer, err := qmpRaw(port, `{"execute":"query-blockstats"}`)
-	if err != nil {
+func discRead(q *monitor) int64 {
+	var drives []struct {
+		Device string `json:"device"`
+		Stats  struct {
+			Read int64 `json:"rd_bytes"`
+		} `json:"stats"`
+	}
+	if q.ask("query-blockstats", nil, &drives) != nil {
 		return 0
 	}
-	var r struct {
-		Return []struct {
-			Device string `json:"device"`
-			Stats  struct {
-				Read int64 `json:"rd_bytes"`
-			} `json:"stats"`
-		} `json:"return"`
-	}
-	if json.Unmarshal([]byte(answer), &r) != nil {
-		return 0
-	}
-	for _, b := range r.Return {
-		if b.Device == "cd0" {
-			return b.Stats.Read
+	for _, d := range drives {
+		if d.Device == "cd0" {
+			return d.Stats.Read
 		}
 	}
 	return 0
-}
-
-func qmpRaw(port int, request string) (string, error) {
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
-	if err != nil {
-		return "", err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-	r := bufio.NewReader(conn)
-	if _, err := r.ReadString('\n'); err != nil {
-		return "", err
-	}
-	for _, q := range []string{`{"execute":"qmp_capabilities"}`, request} {
-		if _, err := fmt.Fprintln(conn, q); err != nil {
-			return "", err
-		}
-		for {
-			line, err := r.ReadString('\n')
-			if err != nil {
-				return "", err
-			}
-			if strings.HasPrefix(line, `{"return"`) || strings.HasPrefix(line, `{"error"`) {
-				if q == request {
-					return line, nil
-				}
-				break
-			}
-		}
-	}
-	return "", nil
 }
 
 const shareScript = `#!/bin/sh
@@ -968,14 +908,23 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
-func (m *Manager) shares() []Share {
+// ShareKey names a vault in VM.Shares.
+func ShareKey(v vault.Vault) string {
+	if v.Server != "" {
+		return v.Server + "/" + v.ServerItem
+	}
+	return v.ID
+}
+
+// shares are the open vaults that the user lets this machine use.
+func (m *Manager) shares(vm VM) []Share {
 	hidden := map[string]bool{}
 	for _, v := range m.Store.All() {
 		hidden[v.VaultID] = true
 	}
 	var out []Share
 	for _, v := range m.Vaults.List() {
-		if hidden[v.ID] || !v.Mounted || v.MountPoint == "" {
+		if hidden[v.ID] || !v.Mounted || v.MountPoint == "" || !slices.Contains(vm.Shares, ShareKey(v.Vault)) {
 			continue
 		}
 		tag := "vault-" + strings.Trim(regexp.MustCompile(`[^A-Za-z0-9]+`).ReplaceAllString(v.Name, "-"), "-")

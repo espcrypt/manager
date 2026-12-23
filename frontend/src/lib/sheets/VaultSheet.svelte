@@ -4,6 +4,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Busy from '../ui/Busy.svelte'
+  import KeyLength from '../ui/KeyLength.svelte'
   import Disclosure from '../ui/Disclosure.svelte'
 
   const sizes = [[100, '100 MB'], [1024, '1 GB'], [5120, '5 GB'], [20480, '20 GB'], [0, 'Other']]
@@ -12,7 +13,7 @@
   let creating = $state('')
   let advanced = $state(false)
   let usePassword = $state(false)
-  let form = $state({ name: '', size: 1024, customSize: 2048, password: '', password2: '', path: '', encryption: 'AES', hash: 'sha512', filesystem: 'exFAT', pim: 0, fullFormat: false })
+  let form = $state({ name: '', size: 1024, customSize: 2048, password: '', password2: '', path: '', encryption: 'AES', hash: 'sha512', filesystem: 'exFAT', pim: 0, fullFormat: false, keyfileSize: 64 })
   let sizeMB = $derived(form.size === 0 ? +form.customSize : form.size)
   const today = new Date().toISOString().slice(0, 10)
   let name = $derived(form.name.trim() || `Vault ${today}`)
@@ -45,7 +46,7 @@
     if (!valid || creating) return
     if (usePassword && form.password !== form.password2) return run(() => Promise.reject('The passwords do not match'))
     const request = { name, path: form.path, sizeMb: sizeMB, password: usePassword ? form.password : '',
-      encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat }
+      encryption: form.encryption, hash: form.hash, filesystem: form.filesystem, pim: +form.pim, fullFormat: form.fullFormat, keyfileSize: form.keyfileSize }
     creating = name
     const done = where
       ? await withVaultPIN(() => Go.CreateServerContainer(where, request), `Vault “${request.name}” is on the server. It is in your list, ready to open.`).catch(() => {})
@@ -73,6 +74,7 @@
       <input class="input" type="password" placeholder="Password" autocomplete="new-password" bind:value={form.password} />
       <input class="input" type="password" placeholder="Repeat password" autocomplete="new-password" bind:value={form.password2} />
     {/if}
+    <KeyLength bind:value={form.keyfileSize} disabled={!!creating} />
     {#if servers.length}
       <label class="field"><span>Keep it on</span>
         <select class="input" bind:value={where} disabled={!!creating}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>Server {x.name}</option>{/each}</select>

@@ -29,7 +29,6 @@ type Info struct {
 	Broken       bool   `json:"broken"`
 	BrokenReason string `json:"brokenReason"`
 
-	CanChangePassword bool     `json:"canChangePassword"`
 	CanHidden         bool     `json:"canHidden"`
 	CanCreatePIM      bool     `json:"canCreatePim"`
 	CanList           bool     `json:"canList"`
@@ -183,7 +182,7 @@ func locate() Info {
 		if len(found) > 0 {
 			info.Installed, info.Path, info.FormatPath = true, found[0], found[0]
 		}
-		info.CanChangePassword, info.CanHidden, info.CanCreatePIM, info.CanList = true, true, true, true
+		info.CanHidden, info.CanCreatePIM, info.CanList = true, true, true
 		info.Hashes = []string{"sha512", "sha256", "whirlpool", "blake2s", "streebog", "argon2"}
 		info.Filesystems = []string{"exFAT", "APFS", "MacOsExt", "FAT", "none"}
 	case "linux":
@@ -193,7 +192,7 @@ func locate() Info {
 				break
 			}
 		}
-		info.CanChangePassword, info.CanHidden, info.CanCreatePIM, info.CanList = true, true, true, true
+		info.CanHidden, info.CanCreatePIM, info.CanList = true, true, true
 		info.Hashes = []string{"sha512", "sha256", "whirlpool", "blake2s", "streebog", "argon2"}
 		info.Filesystems = []string{"exFAT", "Ext4", "FAT", "NTFS", "none"}
 	}

@@ -292,6 +292,10 @@ export function MoveVaultToServer(arg1:string,arg2:string,arg3:boolean):Promise<
 
 export function NewSSHKey(arg1:string,arg2:string,arg3:number):Promise<main.SSHKeyView>;
 
+export function NewServerContainerKeyfile(arg1:string,arg2:string,arg3:string,arg4:number):Promise<string>;
+
+export function NewVaultKeyfile(arg1:string,arg2:string,arg3:number):Promise<string>;
+
 export function NotificationsStatus():Promise<string>;
 
 export function OpenBackup():Promise<main.BackupOutline>;
@@ -497,6 +501,8 @@ export function UpdateServerMachine(arg1:string,arg2:vmachine.VM):Promise<void>;
 export function UpdateSlot(arg1:number,arg2:string,arg3:string,arg4:boolean,arg5:number,arg6:number):Promise<void>;
 
 export function UpdateVaultFirmware(arg1:string):Promise<void>;
+
+export function UpgradeServerMachine(arg1:string,arg2:string):Promise<void>;
 
 export function UseKeyForSSH(arg1:number,arg2:boolean):Promise<void>;
 

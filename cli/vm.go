@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"espcrypt/internal/vmachine"
@@ -37,6 +38,8 @@ const vmUsage = `usage: espcrypt vm <command>
   vm start <name> [--take-over]    unlock its drive and start it; --take-over starts a server machine
                                    that another computer still holds (only after it crashed)
   vm stop <name> [--force]         shut it down
+  vm share <name> <vault>          let this Linux machine use a vault while it is open; --off stops it
+  vm upgrade <name>                a safer disk for a server machine of an older espcrypt (once)
   vm delete <name> [--keep-drive]  delete the machine, its encrypted drive and the keyfile on your espvault
                                    (without that espvault the keyfile stays behind on it)
   vm move <name> --to <server>     put a machine of this computer on a server
@@ -49,8 +52,8 @@ A machine on a server runs on this computer with its disk on the server, on one
 computer at a time.`
 
 func vmCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "list distros check install-qemu new open portable start stop delete move")
-	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher keyfile server to folder", "auto desktop force win11 keep-drive no-start take-over keep yes")
+	cmd, rest := sub(a, "list distros check install-qemu new open portable start stop delete move share upgrade")
+	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher keyfile server to folder", "auto desktop force win11 keep-drive no-start take-over keep yes off")
 	if err != nil {
 		return err
 	}
@@ -131,6 +134,8 @@ func vmCmd(a []string, bs []*board) error {
 	switch cmd {
 	case "open":
 		return vmOpen(ctx, name, f, bs)
+	case "share":
+		return vmShare(ctx, vmm, f, bs)
 	case "portable":
 		if err := machineBoard(vmm, name, bs); err != nil {
 			return err
@@ -148,6 +153,8 @@ func vmCmd(a []string, bs []*board) error {
 		return serverMachineCmd(ctx, cmd, name, f, bs)
 	}
 	switch cmd {
+	case "upgrade":
+		return errors.New(name + " is on this computer; only a machine on a server needs this")
 	case "start":
 		if err := machineBoard(vmm, name, bs); err != nil {
 			return err
@@ -169,6 +176,68 @@ func vmCmd(a []string, bs []*board) error {
 			left = "; " + left
 		}
 		fmt.Println(name, "deleted"+left)
+	}
+	return nil
+}
+
+// vmShare lets a machine use a vault, or no longer.
+func vmShare(ctx context.Context, vmm *vmachine.Manager, f *flagSet, bs []*board) error {
+	if len(f.args) != 2 {
+		return errors.New("usage: espcrypt vm share <name> <vault> [--off]")
+	}
+	key, vaultName := "", f.args[1]
+	for _, v := range vmm.Vaults.List() {
+		if v.ID == vaultName || strings.EqualFold(v.Name, vaultName) {
+			key, vaultName = vmachine.ShareKey(v.Vault), v.Name
+		}
+	}
+	var l *link
+	vm, err := vmm.Store.Get(f.args[0])
+	if key == "" || err != nil {
+		var lerr error
+		if l, lerr = serverLink(bs); lerr != nil {
+			return lerr
+		}
+		defer l.CloseAll()
+	}
+	if key == "" {
+		list, lerr := l.List()
+		if lerr != nil {
+			return lerr
+		}
+		for _, s := range list {
+			if v, verr := l.fileVault(ctx, s, vaultName); verr == nil {
+				key, vaultName = s.ID+"/"+v.ID, v.Name
+			}
+		}
+		if key == "" {
+			return fmt.Errorf("no vault %q", vaultName)
+		}
+	}
+	change := func(vm *vmachine.VM) {
+		vm.Shares = slices.DeleteFunc(slices.Clone(vm.Shares), func(k string) bool { return k == key })
+		if !f.has("off") {
+			vm.Shares = append(vm.Shares, key)
+		}
+	}
+	if err == nil {
+		change(&vm)
+		err = vmm.Update(vm)
+	} else {
+		var m vmachine.ServerMachine
+		if m, err = l.remote.Find(ctx, f.args[0]); err == nil {
+			vm = m.VM
+			change(&vm)
+			err = l.remote.Update(ctx, m.Server, vm)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if f.has("off") {
+		fmt.Printf("%s no longer uses %s\n", vm.Name, vaultName)
+	} else {
+		fmt.Printf("%s can read and change everything in %s, when that vault is open before the machine starts\n", vm.Name, vaultName)
 	}
 	return nil
 }

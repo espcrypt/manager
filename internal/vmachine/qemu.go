@@ -225,7 +225,6 @@ type Share struct{ Tag, Path string }
 type Launch struct {
 	Binary string
 	Args   []string
-	QMP    int
 	Seed   bool
 }
 
@@ -233,7 +232,7 @@ func isWindows(vm VM) bool { return vm.OS == "windows" }
 
 func inOption(path string) string { return strings.ReplaceAll(path, ",", ",,") }
 
-func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial string) (Launch, error) {
+func BuildLaunch(vm VM, p Paths, seedPort int, firstBoot bool, serial string) (Launch, error) {
 	bin := Locate("qemu-system-" + vm.Arch)
 	if bin == "" {
 		return Launch{}, fmt.Errorf("qemu-system-%s is not installed", vm.Arch)
@@ -440,9 +439,9 @@ func BuildLaunch(vm VM, p Paths, qmpPort, seedPort int, firstBoot bool, serial s
 	if serial != "" {
 		args = append(args, "-serial", "file:"+serial)
 	}
-	args = append(args, "-qmp", fmt.Sprintf("tcp:127.0.0.1:%d,server=on,wait=off", qmpPort))
+	args = append(args, "-qmp", "stdio")
 	args = append(args, SplitArgs(vm.Extra)...)
-	l := Launch{Binary: bin, QMP: qmpPort}
+	l := Launch{Binary: bin}
 	if firstBoot && vm.Auto && seedPort > 0 {
 		args = append(args, "-smbios", fmt.Sprintf("type=1,serial=ds=nocloud;s=http://10.0.2.2:%d/", seedPort))
 		l.Seed = true

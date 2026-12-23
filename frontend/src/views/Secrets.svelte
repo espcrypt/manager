@@ -3,7 +3,7 @@
   import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
-  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, openVaultPath, openVaultFile, moveVaultToServer, deleteVault, canChangePassword, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
+  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, newKeyfile, openVaultPath, openVaultFile, moveVaultToServer, deleteVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
   import { remote, loadServerVaults } from '../lib/serverVaults.svelte.js'
   import * as actions from '../lib/actions.js'
   import Icon from '../lib/ui/Icon.svelte'
@@ -135,7 +135,7 @@
         ...(v.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => Go.OpenPath(v.mountPoint) }] : []),
         ...(v.exists ? [{ icon: 'file', label: 'Show file', run: () => run(() => Go.RevealVault(v.id)) }] : []),
         { icon: 'edit', label: 'Rename', run: () => renameVault(v) },
-        ...(v.exists && canChangePassword ? [{ icon: 'key', label: v.hasPassword ? 'Change password' : 'Add password', run: () => changeVaultPassword(v) }] : []),
+        ...(v.exists ? [{ icon: 'password', label: v.hasPassword ? 'Change password' : 'Add password', run: () => changeVaultPassword(v) }, { icon: 'key', label: 'New keyfile', run: () => newKeyfile(v) }] : []),
         ...(v.exists && unlocked ? [{ icon: 'upload', label: 'Put on a server', run: () => moveVaultToServer(v) }] : []),
         ...(!v.mounted ? [{ icon: 'x', label: 'Remove from list', run: () => forgetVault(v) }] : []),
         ...(v.exists ? [{ icon: 'trash', label: 'Delete', danger: true, run: () => deleteVault(v) }] : []),

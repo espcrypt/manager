@@ -104,11 +104,22 @@ func serverMachineCmd(ctx context.Context, cmd, name string, f *flagSet, bs []*b
 		if m.Owner != nil && !m.Owner.Mine && !take {
 			return fmt.Errorf("%s is %s. Only when that computer crashed or is off: espcrypt vm start %q --take-over", m.Name, ownerText(m.Owner), m.Name)
 		}
-		if err := l.remote.Start(ctx, m.Server, m.ID, take); err != nil {
+		err := l.remote.Start(ctx, m.Server, m.ID, take)
+		if errors.Is(err, vmachine.ErrOldLayout) {
+			return fmt.Errorf("%s was made by an older espcrypt and needs a safer disk first: espcrypt vm upgrade %q", m.Name, m.Name)
+		}
+		if err != nil {
 			return err
 		}
 		endReport()
 		fmt.Printf("%s runs from %s; it keeps running when this command ends. Stop it with: espcrypt vm stop %q\n", m.Name, m.ServerName, m.Name)
+	case "upgrade":
+		err := l.remote.Upgrade(ctx, m.Server, m.ID)
+		endReport()
+		if err != nil {
+			return err
+		}
+		fmt.Println(m.Name, "has a disk now that is encrypted completely")
 	case "stop":
 		return l.remote.Stop(m.ID, f.has("force"))
 	case "delete":

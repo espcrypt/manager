@@ -46,6 +46,11 @@ type VM struct {
 	Threads  int      `json:"threads"`  // threads per core: 1 or 2
 	MAC      string   `json:"mac"`      // network card address; empty = QEMU picks
 	Extra    string   `json:"extra"`    // extra QEMU arguments, as typed
+	// Vaults this machine may use while they are open (see ShareKey). Only this
+	// computer decides that, so it is never read from a drive or a server.
+	Shares []string `json:"shares"`
+	// How the disks on a server are made; 0 for a machine of this computer.
+	Layout int `json:"layout"`
 	Rev       int      `json:"rev"`
 	Changed   int64    `json:"changed"`
 }

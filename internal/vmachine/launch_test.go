@@ -25,17 +25,14 @@ func TestLaunchAndQuit(t *testing.T) {
 	} else {
 		vars = ""
 	}
-	port, err := freePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars}, port, 0, false, "")
+	l, err := BuildLaunch(vm, Paths{Disk: disk, Vars: vars}, 0, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(l.Binary, l.Args...)
-	if out, err := cmd.StdoutPipe(); err == nil {
-		_ = out
+	q, err := attachMonitor(cmd, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -45,7 +42,7 @@ func TestLaunchAndQuit(t *testing.T) {
 	var qerr error
 	for i := 0; i < 40; i++ {
 		time.Sleep(250 * time.Millisecond)
-		if qerr = qmpCommand(port, "query-status"); qerr == nil {
+		if qerr = q.run("query-status"); qerr == nil {
 			break
 		}
 	}
@@ -53,7 +50,7 @@ func TestLaunchAndQuit(t *testing.T) {
 		_ = cmd.Process.Kill()
 		t.Fatalf("QMP never answered: %v (args %v)", qerr, l.Args)
 	}
-	if err := qmpCommand(port, "quit"); err != nil {
+	if err := q.run("quit"); err != nil {
 		t.Fatal(err)
 	}
 	select {
