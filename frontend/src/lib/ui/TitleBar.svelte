@@ -6,8 +6,9 @@
   // fixed: the window has one size, so only minimise and close.
   let { class: cls = 'h-9', full = $bindable(false), fixed = false, onclose, children } = $props()
   const rt = window.runtime
-  const mac = /Mac/.test(navigator.userAgent)
-  const linux = /Linux/.test(navigator.userAgent)
+  const web = !!window.espcryptWeb
+  const mac = !web && /Mac/.test(navigator.userAgent)
+  const linux = !web && /Linux/.test(navigator.userAgent)
   let big = $state(false)
   let front = $state(true)
 
@@ -73,8 +74,8 @@
   <div class="flex min-w-0 flex-1 items-center gap-2 {mac ? 'pr-3' : 'pr-2 pl-3.5'}">{@render children()}</div>
   {#if !mac && !full}
     <div class="flex h-full shrink-0">
-      {@render control('Minimise', 'M0 5.5h10', minimise)}
-      {#if !fixed}{@render control(big ? 'Restore' : 'Maximise', big ? 'M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2' : 'M.5.5h9v9h-9z', maximise)}{/if}
+      {#if !web}{@render control('Minimise', 'M0 5.5h10', minimise)}{/if}
+      {#if !fixed && !web}{@render control(big ? 'Restore' : 'Maximise', big ? 'M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2' : 'M.5.5h9v9h-9z', maximise)}{/if}
       {@render control('Close', 'M.5.5l9 9M9.5.5l-9 9', onclose, 'control-close')}
     </div>
   {:else if !mac}<div class="w-3 shrink-0"></div>{/if}

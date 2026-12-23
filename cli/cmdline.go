@@ -219,7 +219,7 @@ var lastReport struct {
 // report shows how far a long task is: in the terminal UI, or on one line of
 // the error output of a command.
 func report(text string, done, total int) {
-	if program != nil {
+	if program != nil && !onTerminal.Load() {
 		program.Send(progressMsg{Text: text, Done: done, Total: total})
 		return
 	}

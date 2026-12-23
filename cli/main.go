@@ -27,6 +27,9 @@ var version = "dev"
 const usage = `espcrypt - espcrypt from the command line
 
   espcrypt                        open the interactive terminal UI
+  espcrypt --web [port|ip:port]   the pages of the app in a browser: --web (this computer only,
+                                  port 7773), --web 3000, or --web 0.0.0.0:3000 for the whole
+                                  network, then with HTTPS
 
 Board
   status                          boards on USB and paired boards on Wi-Fi
@@ -35,11 +38,14 @@ Board
          --remember, --forget     keep the passphrase behind Windows Hello or Touch ID
   lock [board]                    close its vaults and lock the board
   setup [board]                   set the passphrase of a new board
-  passphrase [board]              change the passphrase
+  passphrase [on|off] [board]     change the passphrase, or work without one (USB, BOOT press)
+  confirm [on|off] [board]        ask for BOOT before dangerous steps, or not
+  health [board]                  storage, flash wear, connection and last backup
   led [state=percent ...|reset]   show or change how bright the LED is
 
 Virtual machines
-  vm list|new|open|start|stop|delete|move  machines on encrypted drives (QEMU), here or on a server;
+  vm list|new|open|start|stop|set|ssh|usb|redo|delete|move
+                                  machines on encrypted drives (QEMU), here or on a server;
                                   espcrypt vm for details
   open <file.vm32>                open and start a machine from its file
 
@@ -48,7 +54,10 @@ Servers
                                   over SSH; espcrypt server for details
 
 On the board
-  codes                           2FA codes and passwords; show|copy|delete <name>
+  passwords                       your logins: list, show, copy, add, edit, delete, import,
+                                  check for weak or leaked ones, generate;
+                                  espcrypt passwords help for details
+  codes                           2FA codes and passwords that the board can type; show|copy|delete <name>
   codes add <name>                a 2FA account (asks for the secret key)
          --password               a password instead; --enter on presses Enter after it
          --presses 1-8 --hold ms  the BOOT pattern that types it
@@ -61,9 +70,12 @@ On the board
   ssh                             public SSH keys; rename <old> <new>, delete <name>
   ssh new <name> [--type t]       make one: ed25519 (default), p256, p384, rsa2048/3072/4096 (RSA accelerator)
   ssh import <file> [--name n]    store an existing private key (id_ed25519, id_rsa, .pem) as SSH key
+  ssh add <key> <server|user@host>  put it on a server, where you sign in once with a password
+         --key <file> --fingerprint SHA256:...   or a key file; the host key you expect
   ssh use|unuse <key>             let the agent offer a key from 'espcrypt rsa', or stop
   ssh cert <ca> <key.pub> --principals a,b [--host] [--days 30]   sign an SSH certificate
-  ssh git-sign <key> [--email e]  sign Git commits and tags with this key; git-unsign stops
+  ssh git-sign <key> [--email e]  sign Git commits and tags with this key; git-unsign stops,
+                                  git-status tells how it is set up
   secure-boot [status|chip-key|enable]  ESP32-S3 or C3 over USB: burn the chip key, then turn
                                   on secure boot (each permanent, needs a BOOT press)
   rsa                             keys in the encrypted storage (RSA, Ed25519, ECDSA P-256/384);
@@ -85,7 +97,8 @@ On the board
   codesign <key> <program>...     sign Windows programs (.exe, .dll, .sys) with Authenticode;
                                   [--no-timestamp] [--tsa <url>] [--desc <text>];
                                   check <program>
-  agent [status]                  run the SSH agent in this terminal until Ctrl+C
+  agent [status|env]              run the SSH agent in this terminal until Ctrl+C;
+                                  env points SSH_AUTH_SOCK of new programs at it (Windows)
   ssh-config [on|off]             let ssh use the espcrypt agent (~/.ssh/config)
   passkeys                        passkeys; delete <site> [account], rename <site> <name>
                                   [account], pin, touch on|off, blink, erase
@@ -100,7 +113,8 @@ Vaults
   vault new <name>                --size 1GB --password --path --encryption --hash
                                   --filesystem --pim --full
                                   --keyfile 32|64|256   length of its keyfile in bytes (usual: 64)
-  vault rename|remove|password|show <vault>
+  vault rename|remove|password|show <vault>   remove only takes it off the list
+  vault delete <vault> [--force]  delete the file and its keyfile, for good
   vault rekey <vault>             a new keyfile, the old one is deleted; --keyfile 32|64|256
   veracrypt [install]             the VeraCrypt on this computer
   filetypes [on|off]              Linux: open .hc32 and .vm32 files from the file manager
@@ -122,6 +136,9 @@ Mirror and backup
   mirror keep main|backup         choose a side when both changed
   sync                            copy the newer side of the mirror to the other
   backup [file|folder]            save a board to a file
+  backup daily                    save it now in the folder for daily backups, and remove the
+                                  oldest ones there (settings auto-backup on does it every day,
+                                  while the app, espcrypt or espcrypt --web is open)
   backup show <file>              what is in a backup
   restore <file>                  put a backup back; --only a,b --no-passkeys --no-codes
 
@@ -277,6 +294,13 @@ func main() {
 		}
 		return
 	}
+	if os.Args[1] == "--web" || os.Args[1] == "web" {
+		if err := webCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	args := takeFlags(os.Args[1:])
 	if len(args) == 0 {
 		args = []string{"status"}
@@ -298,62 +322,14 @@ func arg(a []string, i int) string {
 	return ""
 }
 
-// run does one command. Those in the first switch find their own board, or
-// need none.
+// run does one command. runAlone has those that find their own board, or need
+// none.
 func run(cmd string, a []string) error {
-	switch cmd {
-	case "version", "--version", "-v":
-		fmt.Println("espcrypt", version)
-		return nil
-	case "help", "--help", "-h":
-		fmt.Println(usage)
-		return nil
-	case "vaults":
-		return listVaults()
-	case "paired":
-		return pairedCmd()
-	case "scan":
-		return scanCmd()
-	case "agent":
-		return agentCmd(a)
-	case "pam":
-		return pamCmd(a)
-	case "ssh-config":
-		return sshConfigCmd(a)
-	case "veracrypt":
-		return veracryptCmd(a)
-	case "filetypes":
-		return fileTypesCmd(a)
-	case "ports":
-		return portsCmd()
-	case "chip":
-		return chipCmd(a)
-	case "firmware":
-		return releasesCmd()
-	case "install", "flash":
-		return installCmd(a)
-	case "settings":
-		return settingsCmd(a)
-	case "self-update":
-		return selfUpdateCmd(a)
-	case "app-update":
-		return appUpdateCmd()
-	case "backup":
-		if name, rest := sub(a, "show"); name == "show" {
-			return backupShowCmd(rest)
-		}
+	done, err := runAlone(cmd, a)
+	if done {
+		return err
 	}
-	withBoards := map[string]func(a []string, bs []*board) error{
-		"status": statusCmd, "info": infoCmd, "unlock": unlockCmd, "lock": lockCmd, "setup": setupCmd,
-		"passphrase": passphraseCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
-		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "codesign": codesignCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "usage": usageCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
-		"wifi": wifiCmd, "vm": vmCmd, "server": serverCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
-		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1), "") },
-		"sync":    func(_ []string, bs []*board) error { return mirrorCmd(true, bs) },
-		"pair":    func(a []string, bs []*board) error { return pairCmd(bs, arg(a, 0)) },
-		"unpair":  func(a []string, bs []*board) error { return unpairCmd(bs, arg(a, 0)) },
-	}
-	do := withBoards[cmd]
+	do := boardCommand(cmd)
 	if do == nil {
 		return fmt.Errorf("unknown command %q (espcrypt help)", cmd)
 	}
@@ -363,6 +339,71 @@ func run(cmd string, a []string) error {
 	}
 	defer closeAll(bs)
 	return do(a, bs)
+}
+
+func runAlone(cmd string, a []string) (done bool, err error) {
+	switch cmd {
+	case "version", "--version", "-v":
+		fmt.Println("espcrypt", version)
+		return true, nil
+	case "help", "--help", "-h":
+		fmt.Println(usage)
+		return true, nil
+	case "vaults":
+		return true, listVaults()
+	case "paired":
+		return true, pairedCmd()
+	case "scan":
+		return true, scanCmd()
+	case "agent":
+		return true, agentCmd(a)
+	case "pam":
+		return true, pamCmd(a)
+	case "ssh-config":
+		return true, sshConfigCmd(a)
+	case "veracrypt":
+		return true, veracryptCmd(a)
+	case "filetypes":
+		return true, fileTypesCmd(a)
+	case "ports":
+		return true, portsCmd()
+	case "chip":
+		return true, chipCmd(a)
+	case "firmware":
+		return true, releasesCmd()
+	case "install", "flash":
+		return true, installCmd(a)
+	case "settings":
+		return true, settingsCmd(a)
+	case "passwords":
+		if name, _ := sub(a, "help"); name == "help" {
+			fmt.Println(passwordsUsage)
+			return true, nil
+		}
+	case "self-update":
+		return true, selfUpdateCmd(a)
+	case "app-update":
+		return true, appUpdateCmd()
+	case "backup":
+		if name, rest := sub(a, "show"); name == "show" {
+			return true, backupShowCmd(rest)
+		}
+	}
+	return false, nil
+}
+
+// boardCommand is a command that uses the boards, or nil.
+func boardCommand(cmd string) func(a []string, bs []*board) error {
+	return map[string]func(a []string, bs []*board) error{
+		"status": statusCmd, "info": infoCmd, "unlock": unlockCmd, "lock": lockCmd, "setup": setupCmd,
+		"passphrase": passphraseCmd, "confirm": confirmCmd, "health": healthCmd, "passwords": passwordsCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
+		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "codesign": codesignCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "usage": usageCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
+		"wifi": wifiCmd, "vm": vmCmd, "server": serverCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
+		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1), "") },
+		"sync":    func(_ []string, bs []*board) error { return mirrorCmd(true, bs) },
+		"pair":    func(a []string, bs []*board) error { return pairCmd(bs, arg(a, 0)) },
+		"unpair":  func(a []string, bs []*board) error { return unpairCmd(bs, arg(a, 0)) },
+	}[cmd]
 }
 
 func statusCmd(a []string, bs []*board) error {

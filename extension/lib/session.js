@@ -105,14 +105,17 @@ export class SocketLines {
       ws.onerror = () => { this.error = new Error('Cannot reach the espvault over Wi-Fi'); reject(this.error); this.wake() }
       ws.onclose = () => { this.error ??= new Error('The connection to the espvault closed'); this.wake() }
       ws.onmessage = (event) => { this.queue.push(String(event.data)); this.wake() }
-    }), timeout, 'The espvault did not answer over Wi-Fi')
+    }), timeout, 'The espvault did not answer over Wi-Fi').catch((error) => { this.close(); throw error })
   }
 
   wake() {
     if (this.waiting) { const w = this.waiting; this.waiting = null; w() }
   }
 
-  writeLine(text) { this.ws.send(text) }
+  writeLine(text) {
+    if (this.error) throw this.error
+    this.ws.send(text)
+  }
 
   async readLine(timeout) {
     const deadline = Date.now() + timeout
@@ -120,7 +123,10 @@ export class SocketLines {
       if (this.error) throw this.error
       const left = deadline - Date.now()
       if (left <= 0) throw new Error('The espvault did not answer in time')
-      await Promise.race([new Promise((r) => { this.waiting = r }), new Promise((r) => setTimeout(r, left))])
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, left)
+        this.waiting = () => { clearTimeout(timer); resolve() }
+      })
     }
     return this.queue.shift()
   }

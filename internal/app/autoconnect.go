@@ -6,11 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/esp"
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
+	"espcrypt/internal/front"
 )
 
 // Plugging in or unplugging an espvault shows within about two seconds: the
@@ -207,6 +206,6 @@ func (a *App) dropVanishedDevices(present map[string]bool) {
 		g.entry.Device.Retire()
 		a.logf("warn", "%s was unplugged from %s", g.entry.Info.Label, g.entry.Info.Port)
 	}
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", !activeGone)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", !activeGone)
 }

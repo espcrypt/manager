@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/front"
 	"espcrypt/internal/server"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/vmachine"
@@ -19,7 +18,7 @@ import (
 
 func (a *App) emit(name string, data any) {
 	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, name, data)
+		front.Emit(name, data)
 	}
 }
 
@@ -257,13 +256,20 @@ func (a *App) CloseServerSetup() {
 
 func (a *App) ServerBoardKeys() ([]server.BoardKey, error) { return a.servers().BoardKeys() }
 
+// AddKeyToServer puts the public key of an SSH key on a server and tries it.
+func (a *App) AddKeyToServer(q server.AddKeyRequest) (server.AddedKey, error) {
+	ctx, cancel := context.WithTimeout(a.ctxOrBg(), 3*time.Minute)
+	defer cancel()
+	return a.servers().AddKey(ctx, q)
+}
+
 func (a *App) ChooseServerKey() (string, error) {
 	home, _ := os.UserHomeDir()
 	dir := filepath.Join(home, ".ssh")
 	if _, err := os.Stat(dir); err != nil {
 		dir = home
 	}
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose the private key you use for this server", DefaultDirectory: dir, ShowHiddenFiles: true})
+	path, err := front.OpenFile(front.Files{Title: "Choose the private key you use for this server", Folder: dir, Hidden: true, Later: true})
 	if err != nil || path == "" {
 		return "", errors.New("cancelled")
 	}
@@ -380,13 +386,13 @@ func (a *App) ClearTransfers() { a.servers().ClearTransfers() }
 
 func (a *App) ChooseUploads(folder bool) ([]string, error) {
 	if folder {
-		path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose a folder to upload"})
+		path, err := front.OpenFolder(front.Files{Title: "Choose a folder to upload"})
 		if err != nil || path == "" {
 			return nil, errors.New("cancelled")
 		}
 		return []string{path}, nil
 	}
-	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose files to upload"})
+	paths, err := front.OpenFiles(front.Files{Title: "Choose files to upload", Later: true})
 	if err != nil || len(paths) == 0 {
 		return nil, errors.New("cancelled")
 	}
@@ -399,7 +405,7 @@ func (a *App) ChooseDownloadFolder() (string, error) {
 	if _, err := os.Stat(dir); err != nil {
 		dir = home
 	}
-	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Where should the files go?", DefaultDirectory: dir, CanCreateDirectories: true})
+	path, err := front.OpenFolder(front.Files{Title: "Where should the files go?", Folder: dir})
 	if err != nil || path == "" {
 		return "", errors.New("cancelled")
 	}

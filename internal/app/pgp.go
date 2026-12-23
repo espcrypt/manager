@@ -6,8 +6,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/front"
 	"espcrypt/internal/pgpkey"
 )
 
@@ -60,13 +59,13 @@ func (a *App) VerifyFileWithRSAKey(id int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	file, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose the signed file"})
+	file, err := front.OpenFile(front.Files{Title: "Choose the signed file"})
 	if err != nil || file == "" {
 		return "", errors.New("cancelled")
 	}
 	sigPath := file + ".sig"
 	if _, err := os.Stat(sigPath); err != nil {
-		sigPath, err = runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose its signature (.sig)"})
+		sigPath, err = front.OpenFile(front.Files{Title: "Choose its signature (.sig)"})
 		if err != nil || sigPath == "" {
 			return "", errors.New("cancelled")
 		}

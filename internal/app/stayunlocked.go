@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"espcrypt/internal/front"
 )
 
 var pins = struct {
@@ -50,6 +50,27 @@ func (a *App) forgetPIN(deviceID string) {
 	pins.Unlock()
 }
 
+// holdAll forgets every remembered passphrase, also of a board that is not
+// connected now: it would open again by itself when it comes back.
+func holdAll(connected []*vaultDeviceConnection) {
+	pins.Lock()
+	defer pins.Unlock()
+	for id := range pins.m {
+		pins.held[id] = true
+	}
+	clear(pins.m)
+	for _, e := range connected {
+		pins.held[strings.ToUpper(e.Info.Serial)] = true
+	}
+}
+
+func remembered(id string) bool {
+	pins.Lock()
+	defer pins.Unlock()
+	_, ok := pins.m[id]
+	return ok
+}
+
 func (a *App) keepUnlocked(e *vaultDeviceConnection) {
 	id := strings.ToUpper(e.Info.Serial)
 	pins.Lock()
@@ -74,11 +95,17 @@ func (a *App) keepUnlocked(e *vaultDeviceConnection) {
 		a.logf("warn", "%s locked itself and the remembered passphrase no longer opens it: %v", e.Info.Label, err)
 		return
 	}
+	if !remembered(id) {
+		// It was locked on purpose while this was unlocking it.
+		holdLocked(e.Info.Serial)
+		_ = e.Device.Lock()
+		return
+	}
 	why := "restart, sleep or USB reset"
 	if st.ResetReason != "" {
 		why = "restarted " + time.Duration(st.Uptime*float64(time.Second)).Round(time.Second).String() + " ago, reason: " + st.ResetReason
 	}
 	a.logf("info", "%s had locked itself (%s); unlocked it again", e.Info.Label, why)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", true)
 }

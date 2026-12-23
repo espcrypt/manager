@@ -34,6 +34,7 @@ func (d *Device) HardenState() (HardenState, error) {
 // current one, empty on a board that was never set up) or on again with
 // newPIN. Both ask for BOOT pressed and then held on the board.
 func (d *Device) SetPassphrase(on bool, pin, newPIN string) error {
+	defer d.forgetStatus()
 	mode := "off"
 	if on {
 		mode = "on"
@@ -44,6 +45,7 @@ func (d *Device) SetPassphrase(on bool, pin, newPIN string) error {
 // SetBoardConfirm turns the BOOT confirmation of dangerous steps on or off
 // (off asks for BOOT one last time). eFuse steps always ask.
 func (d *Device) SetBoardConfirm(on bool) error {
+	defer d.forgetStatus()
 	mode := "off"
 	if on {
 		mode = "on"

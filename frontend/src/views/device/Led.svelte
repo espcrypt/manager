@@ -26,6 +26,7 @@
   let loading = $state(false)
   let failed = $state('')
   let board = $derived(app.status.connected ? app.status.port : '')
+  let chip = $derived(app.devices.find((d) => d.active)?.chip)
 
   function show(settings) {
     led = settings
@@ -54,7 +55,7 @@
     else show(led)
     saving = false
   }
-  // A board with one LED of one colour (ESP32-C3 Super Mini): on or off per
+  // A board with one LED of one colour: on or off per
   // state. The board always blinks while it waits for BOOT.
   const switches = actions.filter(([id]) => id !== 'bootConfirm')
   let anyOn = $derived(switches.some(([id]) => values[id] > 0))
@@ -74,7 +75,7 @@
     <div class="group">
       {#each actions as [id, label, color] (id)}
         <label class="item">
-          <span class="mark mark-dim"><span class="h-3 w-3 rounded-full" style="background: {color}"></span></span>
+          <span class="mark mark-dim"><span class="h-3 w-3 rounded-full" style="background: {led.colors?.[id] ?? color}"></span></span>
           <span class="title w-40 shrink-0">{label}</span>
           <input type="range" min="0" max="100" class="min-w-0 flex-1" style="--fill: {values[id]}%" disabled={saving} bind:value={values[id]} onchange={() => save({ [id]: level(values[id]) })} />
           <span class="secret w-12 shrink-0 text-right">{values[id]}%</span>
@@ -97,6 +98,6 @@
   {:else if failed}
     <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">{failed}</span><button type="button" class="btn h-7" onclick={() => load(board)}>Retry</button></div>
   {:else}
-    <p class="hint px-6 py-8 text-center">{#if !board}Connect your espvault first.{:else}This board has no LED to set. If it does have one, update its firmware first.{/if}</p>
+    <p class="hint px-6 py-8 text-center">{#if !board}Connect your espvault first.{:else}This board has no LED to set.{#if !['ESP32-C3', 'ESP32-C6'].includes(chip)}&nbsp;If it does have one, update its firmware first.{/if}{/if}</p>
   {/if}
 </Screen>

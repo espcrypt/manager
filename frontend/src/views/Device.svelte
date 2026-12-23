@@ -21,6 +21,8 @@
   let st = $derived(app.status)
   let active = $derived(app.devices.find((d) => d.active))
   let space = $derived(storage(st.storage))
+  // Only the ESP32-S3 uses its LED.
+  const hasLED = (chip) => !['ESP32-C3', 'ESP32-C6'].includes(chip)
   const open = (id) => (app.screen = id)
   const back = () => (app.screen = '')
   async function disconnect() {
@@ -60,7 +62,7 @@
       <Row icon="chip" title="Firmware" sub="Update, or set up a new board" onclick={() => open('firmware')} />
       <Row icon="wifi" title="Wireless" sub={active?.transport === 'wifi' ? 'Connected over Wi-Fi' : 'Wi-Fi and paired computers'} disabled={!connected} onclick={() => open('wireless')} />
       <Row icon="sync" title="Backup and sync" sub="Backup file or a second espvault" onclick={() => open('backup')} />
-      <Row icon="bolt" title="LED" sub="On, off and brightness per state" disabled={!connected} onclick={() => open('led')} />
+      {#if hasLED(active?.chip)}<Row icon="bolt" title="LED" sub="On, off and brightness per state" disabled={!connected} onclick={() => open('led')} />{/if}
     </div>
 
     <h2 class="head">Sign in with it</h2>

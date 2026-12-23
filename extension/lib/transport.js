@@ -1,4 +1,4 @@
-import { enc, dec, withTimeout } from './util.js'
+import { enc, oneByOne, withTimeout } from './util.js'
 import { handshake, SocketLines } from './session.js'
 
 let counter = Math.floor(Math.random() * 1e6)
@@ -14,7 +14,7 @@ export class Link {
 }
 
 export class WifiLink extends Link {
-  constructor(host, pairing) { super('Wi-Fi'); this.host = host; this.pairing = pairing }
+  constructor(host, pairing) { super('Wi-Fi'); this.host = host; this.pairing = pairing; this.turn = oneByOne() }
 
   async open() {
     const lines = new SocketLines(`ws://${this.host.includes(':') ? this.host : this.host + ':7531'}/`)
@@ -27,13 +27,22 @@ export class WifiLink extends Link {
     }
   }
 
-  async exchange(request, id, timeout) {
-    await this.session.writeLine(JSON.stringify(request))
-    for (;;) {
-      const line = await withTimeout(this.session.readLine(timeout), timeout, 'The espvault did not answer in time')
-      const reply = JSON.parse(line)
-      if (reply.id === id) return reply
-    }
+  // One at a time: the messages are numbered, and an answer that another
+  // command reads is lost.
+  exchange(request, id, timeout) {
+    return this.turn(async () => {
+      try {
+        await this.session.writeLine(JSON.stringify(request))
+        const until = Date.now() + timeout
+        for (;;) {
+          const reply = JSON.parse(await this.session.readLine(Math.max(1, until - Date.now())))
+          if (reply.id === id) return reply
+        }
+      } catch (error) {
+        this.close()
+        throw error
+      }
+    })
   }
 
   close() { this.session?.close() }
@@ -50,11 +59,12 @@ export class SerialLink extends Link {
   }
 
   async pump() {
+    const text = new TextDecoder()
     try {
       for (;;) {
         const { value, done } = await this.reader.read()
         if (done) break
-        this.buffer += dec.decode(value, { stream: true })
+        this.buffer += text.decode(value, { stream: true })
         let at
         while ((at = this.buffer.indexOf('\n')) >= 0) {
           const line = this.buffer.slice(0, at).trim()
@@ -73,8 +83,10 @@ export class SerialLink extends Link {
   }
 
   exchange(request, id, timeout) {
-    const reply = new Promise((resolve) => this.pending.set(id, resolve))
-    this.writer.write(enc.encode(JSON.stringify(request) + '\n')).catch(() => {})
+    const reply = new Promise((resolve, reject) => {
+      this.pending.set(id, resolve)
+      this.writer.write(enc.encode(JSON.stringify(request) + '\n')).catch(() => reject(new Error('The espvault was unplugged')))
+    })
     return withTimeout(reply, timeout, 'The espvault did not answer. Is the espcrypt firmware running?').finally(() => this.pending.delete(id))
   }
 

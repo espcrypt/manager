@@ -1,4 +1,4 @@
-package app
+package desktop
 
 import (
 	"bufio"
@@ -19,7 +19,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -27,6 +26,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"espcrypt/internal/front"
 	"espcrypt/internal/vault"
 )
 
@@ -141,48 +141,16 @@ func (s *Screen) serve() error {
 		return err
 	}
 	s.port = l.Addr().(*net.TCPAddr).Port
-	up := websocket.Upgrader{ReadBufferSize: 32 << 10, WriteBufferSize: 64 << 10, CheckOrigin: func(q *http.Request) bool {
+	allowed := func(q *http.Request) bool {
 		o := q.Header.Get("Origin")
 		return strings.HasPrefix(o, "wails://") || o == "http://wails.localhost" || o == "https://wails.localhost"
-	}}
+	}
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(q.URL.Path), []byte("/"+s.token)) != 1 {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		vm, err := net.DialTimeout("unix", s.job.Path, 5*time.Second)
-		if err != nil {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		defer vm.Close()
-		page, err := up.Upgrade(w, q, nil)
-		if err != nil {
-			return
-		}
-		defer page.Close()
-		go func() {
-			defer vm.Close()
-			for {
-				_, data, err := page.ReadMessage()
-				if err != nil {
-					return
-				}
-				if _, err := vm.Write(data); err != nil {
-					return
-				}
-			}
-		}()
-		buf := make([]byte, 64<<10)
-		for {
-			n, err := vm.Read(buf)
-			if n > 0 && page.WriteMessage(websocket.BinaryMessage, buf[:n]) != nil {
-				return
-			}
-			if err != nil {
-				return
-			}
-		}
+		front.PassScreen(w, q, s.job.Path, allowed)
 	})}
 	go func() { _ = srv.Serve(l) }()
 	return nil

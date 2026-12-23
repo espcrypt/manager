@@ -680,7 +680,7 @@ K=$HOME/.ssh/authorized_keys
 mkdir -p "$HOME/.ssh" || exit 1
 [ -L "$K" ] && K=$(readlink -f "$K")
 [ -e "$K" ] || : > "$K"
-if ! grep -qF -- "$1" "$K"; then
+if grep -qF -- "$1" "$K"; then echo already; else
   if [ -s "$K" ] && [ "$(tail -c 1 "$K" | od -An -tx1 | tr -d ' ')" != 0a ]; then echo >> "$K"; fi
   echo "$1 $2" >> "$K" || exit 1
 fi

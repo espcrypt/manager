@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"espcrypt/internal/quickunlock"
@@ -28,6 +29,8 @@ var appSettings = func() []appSetting {
 		{"stay-unlocked", "stayUnlocked", "Stay unlocked, also after a restart", false, false},
 		{"confirm-sign", "confirmSign", "Ask before every SSH signature", false, false},
 		{"lock-on-remove", "lockOnRemove", "Close vaults when a board is unplugged or gone", true, false},
+		{"lock-on-screen-lock", "lockOnScreenLock", "Lock when the screen is locked", false, false},
+		{"lock-on-sleep", "lockOnSleep", "Lock when the computer goes to sleep", false, false},
 		{"open-after-unlock", "openAfterUnlock", "Show the folder of an opened vault", true, false},
 		{"agent-autostart", "agentAutostart", "Start the SSH agent with the app", false, false},
 		{"auto-connect", "autoConnect", "Connect boards by itself", true, false},
@@ -35,6 +38,8 @@ var appSettings = func() []appSetting {
 		{"background", "runInBackground", "Keep the app in the background", true, false},
 		{"start-at-login", "noStartAtLogin", "Start the app at sign-in", false, true},
 		{"auto-update", "noAutoUpdate", "Look for app updates by itself", false, true},
+		{"auto-backup", "autoBackup", "Save every unlocked board to a file once a day", false, false},
+		{"browser-extension", "noBrowserExtension", "Work with the browser extension", false, true},
 	}
 	if quickunlock.Name != "" {
 		list = append([]appSetting{{"quick-unlock", "noQuickUnlock", "Unlock with " + quickunlock.Name, false, true}}, list...)
@@ -101,6 +106,36 @@ func mountFolder(all map[string]json.RawMessage) string {
 		return p
 	}
 	return vault.DefaultDir()
+}
+
+// lockAfter is after how many minutes without a key or mouse everything locks;
+// 0 is never.
+func lockAfter(all map[string]json.RawMessage) int {
+	n := 0
+	_ = json.Unmarshal(all["lockAfterMinutes"], &n)
+	return max(0, n)
+}
+
+func lockAfterText(n int) string {
+	switch n {
+	case 0:
+		return "never"
+	case 1:
+		return "1 minute"
+	}
+	return strconv.Itoa(n) + " minutes"
+}
+
+func setLockAfter(s string) error {
+	s = strings.ToLower(strings.TrimSpace(s))
+	n, err := strconv.Atoi(s)
+	if s == "" || s == "off" || s == "never" {
+		n, err = 0, nil
+	}
+	if err != nil || n < 0 || n > 24*60 {
+		return errors.New("a number of minutes, or never")
+	}
+	return setAppSetting("lockAfterMinutes", n)
 }
 
 var errAppRunning = errors.New("quit the espcrypt app first: it writes its own settings back")

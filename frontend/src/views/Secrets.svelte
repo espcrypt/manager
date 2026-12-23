@@ -18,6 +18,7 @@
   import Empty from '../lib/ui/Empty.svelte'
   import Home from './Home.svelte'
   import Offline from '../lib/ui/Offline.svelte'
+  import PasswordCheck from './PasswordCheck.svelte'
 
   let phase = $derived(boardState())
   let unlocked = $derived(phase === 'unlocked')
@@ -240,7 +241,7 @@
       id, public: true, icon: 'terminal', title: k.label, sub: withUsage(`${k.type}${k.hardware ? ' · RSA accelerator' : ''} · ${k.fingerprint}`, k.usage), press, copyable: true,
       menu: [{ icon: 'copy', label: 'Copy public key', run: press },
         { icon: 'download', label: 'Export public key (.pub)', run: () => run(() => Go.ExportSSHPublicKey(k.deviceId, k.id), 'Exported') },
-        { icon: 'terminal', label: 'Add to a server…', run: () => add({ type: 'ssh-server', key: k }) },
+        { icon: 'terminal', label: 'Add to a server…', run: () => add({ type: 'ssh-server', key: { label: k.label, line: k.authorized } }) },
         ...(unlocked ? [
           { icon: 'edit', label: 'Sign Git commits with this key…', run: () => add({ type: 'git-sign', key: k }) },
           { icon: 'shield', label: 'Sign an SSH certificate (CA)…', run: () => add({ type: 'ssh-cert', key: k }) },
@@ -264,6 +265,7 @@
       menu: [
         { icon: 'copy', label: 'Copy public key (PEM)', run: press },
         { icon: 'copy', label: 'Copy public key (OpenSSH)', run: () => copy(id, () => Go.CopyText(k.openssh)) },
+        ...(k.openssh ? [{ icon: 'terminal', label: 'Add to a server…', run: () => add({ type: 'ssh-server', key: { label: k.label, line: k.openssh, id: k.id, makeSSH: k.private && !k.ssh && !!app.status.sshKeyTypes?.length } }) }] : []),
         { icon: 'download', label: 'Export public key (.pem)', run: () => run(() => Go.ExportRSAPublicKey(k.id, 'pem'), 'Exported') },
         { icon: 'download', label: 'Export public key (.pub)', run: () => run(() => Go.ExportRSAPublicKey(k.id, 'openssh'), 'Exported') },
         ...(k.private ? [
@@ -426,6 +428,8 @@
 
 {#if offline}
   <Offline searching={phase === 'searching'} />
+{:else if tab === 'codes' && app.screen === 'check' && unlocked && app.status.accounts}
+  <PasswordCheck back={() => (app.screen = '')} />
 {:else}
 <PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : gated || (!unlocked && tab !== 'vaults' && tab !== 'ssh') ? (phase === 'locked' ? 'Locked' : 'No espvault') : failed && !count ? 'Could not be read' : old && !count ? 'Needs newer firmware' : `${count} item${count === 1 ? '' : 's'}`}>
   {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'add' })}><Icon name="plus" /> Add</button>
@@ -442,6 +446,7 @@
     {/if}
   {:else if gated}
   {:else if tab === 'codes' && app.status.accounts}
+    {#if unlocked && accounts.data?.length}<button type="button" class="btn" title="Find weak, reused, old and leaked passwords" onclick={() => (app.screen = 'check')}><Icon name="shield" /> Check</button>{/if}
     <button type="button" class="btn" onclick={() => add({ type: 'password-import' })}><Icon name="download" /> Import</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'account' })}><Icon name="plus" /> Account</button>
   {:else if tab === 'keys'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'key' })}><Icon name="plus" /> New key</button>

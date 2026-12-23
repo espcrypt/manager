@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 )
 
 func (a *App) ConnectVaultDevice(port string) error {
@@ -120,8 +119,8 @@ func (a *App) registerVaultDevice(dev *espcrypt.Device, status espcrypt.DeviceSt
 	}
 	a.rememberBoard(port, serial)
 	a.logf("info", "Registered %s on %s", label, port)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", selected)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", selected)
 	return nil
 }
 
@@ -212,8 +211,8 @@ func (a *App) SetActiveVaultDevice(id string) error {
 	} else {
 		a.logf("info", "Active espvault is now %s on %s", target.Info.Label, target.Info.Port)
 	}
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", target != nil)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", target != nil)
 	return nil
 }
 
@@ -249,7 +248,7 @@ func (a *App) disconnectVaultDevice(id string) error {
 	} else if err := a.lockDevice(entry.Info.serialKey()); err != nil {
 		return fmt.Errorf("close the vaults that use %s before disconnecting: %w", entry.Info.Label, err)
 	}
-	if err := entry.Device.Lock(); err != nil {
+	if err := entry.Device.LeaveOrLock(a.pairedAs(entry.Info.Serial)); err != nil {
 		return fmt.Errorf("could not lock espvault: %w", err)
 	}
 	a.mu.Lock()
@@ -262,8 +261,8 @@ func (a *App) disconnectVaultDevice(id string) error {
 	a.mu.Unlock()
 	entry.Device.Retire()
 	a.logf("info", "Disconnected %s", entry.Info.Label)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", false)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", false)
 	return nil
 }
 
@@ -289,7 +288,7 @@ func (a *App) InitializeVaultStorage() error {
 		return err
 	}
 	a.logf("info", "espvault storage is ready")
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("device:changed", true)
 	return nil
 }
 
@@ -315,7 +314,7 @@ func (a *App) SetupVaultPIN(pin string) error {
 		return err
 	}
 	a.logf("warn", "Custom Vault passphrase set; keyfile storage is initialized")
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("device:changed", true)
 	return nil
 }
 
@@ -353,7 +352,7 @@ func (a *App) TurnOffPassphrase(pin string) error {
 	}
 	a.forgetQuickUnlock(entry.Info.Serial)
 	a.logf("warn", "%s now works without a passphrase", entry.Info.Label)
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("device:changed", true)
 	return nil
 }
 
@@ -371,7 +370,7 @@ func (a *App) TurnOnPassphrase(newPIN string) error {
 		return err
 	}
 	a.logf("info", "%s has a passphrase again", entry.Info.Label)
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("device:changed", true)
 	return nil
 }
 
@@ -392,6 +391,6 @@ func (a *App) SetBoardConfirm(on bool) error {
 	} else {
 		a.logf("warn", "%s no longer asks for BOOT before dangerous steps", entry.Info.Label)
 	}
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("device:changed", true)
 	return nil
 }

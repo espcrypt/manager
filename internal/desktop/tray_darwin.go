@@ -1,6 +1,6 @@
 //go:build darwin
 
-package app
+package desktop
 
 /*
 #cgo CFLAGS: -x objective-c
@@ -17,8 +17,8 @@ const isWindows = false
 // external-loop mode and is created on the main thread.
 var trayStart, trayEnd func()
 
-func (a *App) startTray() {
-	trayStart, trayEnd = systray.RunWithExternalLoop(a.trayReady, nil)
+func (a tray) start() {
+	trayStart, trayEnd = systray.RunWithExternalLoop(a.ready, nil)
 	C.espcryptTrayStartOnMain()
 }
 
@@ -29,7 +29,7 @@ func espcryptTrayStart() {
 	}
 }
 
-func (a *App) stopTray() {
+func (a tray) stop() {
 	if trayEnd != nil {
 		trayEnd()
 	}

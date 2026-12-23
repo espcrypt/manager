@@ -2,6 +2,7 @@ import { enc, dec } from './util.js'
 
 const MAGIC = [0x45, 0x50, 0x57, 1]
 const EPOCH = 1735689600
+const MAX_STRING = 4096 // bytes
 const ALGORITHMS = ['SHA1', 'SHA256', 'SHA512']
 const HAS = { title: 1, username: 2, email: 4, password: 8, notes: 16, folder: 32, urls: 64, totp: 128, fields: 256 }
 
@@ -63,20 +64,25 @@ function huffmanLengths(freq) {
 }
 
 function canonicalCodes(lengths) {
-  const codes = new Array(256).fill(0n)
+  const codes = new Array(256).fill('')
   let code = 0n
   let prev = 0
   canonicalOrder(lengths).forEach((s, i) => {
     if (i > 0) code = (code + 1n) << BigInt(lengths[s] - prev)
     prev = lengths[s]
-    codes[s] = code
+    codes[s] = code.toString(2).padStart(lengths[s], '0')
   })
   return codes
 }
 
 function clean(s) {
-  s = (s ?? '').replaceAll('\0', ' ')
-  return s.length > 4096 ? s.slice(0, 4096) : s
+  s = String(s ?? '').replaceAll('\0', ' ')
+  if (s.length * 3 <= MAX_STRING) return s
+  const bytes = enc.encode(s)
+  if (bytes.length <= MAX_STRING) return s
+  let end = MAX_STRING
+  while ((bytes[end] & 0xc0) === 0x80) end--
+  return dec.decode(bytes.subarray(0, end))
 }
 
 export function normalize(a) {
@@ -134,8 +140,9 @@ export function encode(db) {
     let cur = 0
     let bits = 0
     for (const b of stream) {
-      for (let i = lengths[b] - 1; i >= 0; i--) {
-        cur = (cur << 1) | Number((codes[b] >> BigInt(i)) & 1n)
+      const code = codes[b]
+      for (let i = 0; i < code.length; i++) {
+        cur = (cur << 1) | (code.charCodeAt(i) & 1)
         if (++bits === 8) { payload.push(cur); cur = 0; bits = 0 }
       }
     }
@@ -195,7 +202,6 @@ export function decode(data) {
     let code = 0
     let idx = 0
     for (let l = 1; l <= maxLen; l++) { code *= 2; first[l] = code; offset[l] = idx; code += countAt[l]; idx += countAt[l] }
-    const bytes = []
     let current = []
     let ends = 0
     let value = 0

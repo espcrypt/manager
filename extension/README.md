@@ -17,6 +17,10 @@ extension never takes the USB port or Wi-Fi session from it.
   Wi-Fi (WebSocket with the same encrypted session as the app). You type the passphrase in the
   extension. Unlocked data stays in memory only, for the minutes set in the settings.
 
+The background of the extension keeps the one connection for the panel, the full page and all
+websites. A website gets the names for its own address, and a password only when you choose the
+account. A login that was just typed waits two minutes in memory for "Save".
+
 Wi-Fi without the app is paired once over USB with a BOOT press. It needs firmware with the
 WebSocket layer and the password store (`pw_*` commands).
 

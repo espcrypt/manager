@@ -1,5 +1,5 @@
 //go:build !dev
 
-package app
+package desktop
 
 const instanceID = "com.espcrypt.manager"

@@ -33,6 +33,14 @@ func (m *model) rows() []row {
 		return m.vaultRows()
 	case pageSlots:
 		return m.slotRows()
+	case pageServers:
+		return m.serverRows()
+	case pageMachines:
+		return m.machineRows()
+	case pageLogins:
+		return m.loginRows()
+	case pageRSA:
+		return m.rsaRows()
 	case pageStatic:
 		return m.staticKeyRows()
 	case pageLED:
@@ -67,6 +75,14 @@ func (m *model) pageKeys() map[string]func(m *model) tea.Cmd {
 		return map[string]func(m *model) tea.Cmd{"n": (*model).newKey}
 	case pageSlots:
 		return map[string]func(m *model) tea.Cmd{"a": (*model).addPassword, "t": (*model).addTOTP, "m": (*model).importTOTP}
+	case pageServers:
+		return map[string]func(m *model) tea.Cmd{"n": (*model).addServer}
+	case pageMachines:
+		return map[string]func(m *model) tea.Cmd{"n": (*model).newMachine, "o": (*model).openMachine}
+	case pageRSA:
+		return map[string]func(m *model) tea.Cmd{"n": (*model).newRSA}
+	case pageLogins:
+		return map[string]func(m *model) tea.Cmd{"n": (*model).newLogin, "m": (*model).importLogins, "k": func(m *model) tea.Cmd { return m.checkLogins(false) }}
 	case pageKeyfiles:
 		return map[string]func(m *model) tea.Cmd{"n": (*model).newKeyfile, "m": (*model).importKeyfile}
 	}
@@ -120,6 +136,9 @@ func (m *model) dashRows() []row {
 	}
 	add("Vaults", fmt.Sprintf("%d vault(s), %d open", len(s.Vaults), open), goPage(pageVaults))
 	add("Create a vault", "encrypted drive whose keyfile lives on your board", (*model).newVault)
+	add("Passwords", fmt.Sprintf("%d login(s) on the unlocked boards", len(s.Logins)), goPage(pageLogins))
+	add("Servers", fmt.Sprintf("%d server(s)", len(s.Servers)), goPage(pageServers))
+	add("Machines", fmt.Sprintf("%d virtual machine(s) on this computer", len(s.Machines)), goPage(pageMachines))
 	add("Codes", fmt.Sprintf("%d code(s) and password(s)", len(s.Slots)), goPage(pageSlots))
 	add("Static keys", fmt.Sprintf("%d key(s) on the unlocked boards", len(s.StaticKeys)), goPage(pageStatic))
 	add("SSH keys", fmt.Sprintf("%d key(s) on the unlocked boards", len(s.Keys)), goPage(pageSSH))
@@ -184,6 +203,9 @@ func (m *model) boardRows() []row {
 					return m.updateBoard(id)
 				},
 				"l": func(m *model) tea.Cmd { return m.lockBoard(id) },
+				"h": func(m *model) tea.Cmd { return m.boardHealth(id) },
+				"o": func(m *model) tea.Cmd { return m.togglePassphrase(b) },
+				"b": func(m *model) tea.Cmd { return m.toggleConfirm(b) },
 			}})
 	}
 	return r

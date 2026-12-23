@@ -3,58 +3,20 @@ package app
 import (
 	"errors"
 	"os"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/accounts"
+	"espcrypt/internal/front"
 	"espcrypt/internal/pwdb"
 	"espcrypt/internal/pwimport"
-	"espcrypt/internal/slots"
 )
 
-type AccountView struct {
-	ID          int      `json:"id"`
-	Title       string   `json:"title"`
-	Username    string   `json:"username"`
-	Email       string   `json:"email"`
-	Folder      string   `json:"folder"`
-	URLs        []string `json:"urls"`
-	HasPassword bool     `json:"hasPassword"`
-	HasNotes    bool     `json:"hasNotes"`
-	Fields      int      `json:"fields"`
-	HasTOTP     bool     `json:"hasTotp"`
-	Code        string   `json:"code"`
-	Remaining   int      `json:"remaining"`
-	Period      int      `json:"period"`
-	Updated     int64    `json:"updated"`
-}
-
-type ImportRow struct {
-	Index       int    `json:"index"`
-	Title       string `json:"title"`
-	Username    string `json:"username"`
-	Email       string `json:"email"`
-	URL         string `json:"url"`
-	HasPassword bool   `json:"hasPassword"`
-	HasTOTP     bool   `json:"hasTotp"`
-	Status      string `json:"status"`
-}
-
-type ImportPreview struct {
-	Format  string      `json:"format"`
-	Rows    []ImportRow `json:"rows"`
-	Skipped []string    `json:"skipped"`
-}
-
-type ImportSummary struct {
-	Added     int `json:"added"`
-	Merged    int `json:"merged"`
-	Duplicate int `json:"duplicate"`
-	Left      int `json:"left"`
-}
+type (
+	AccountView   = accounts.View
+	ImportPreview = accounts.ImportPreview
+	ImportSummary = accounts.ImportSummary
+)
 
 var passwordState struct {
 	sync.Mutex
@@ -104,32 +66,6 @@ func forgetPasswords() {
 	passwordState.Unlock()
 }
 
-func viewOf(acc *pwdb.Account, now time.Time) AccountView {
-	v := AccountView{ID: acc.ID, Title: acc.Title, Username: acc.Username, Email: acc.Email, Folder: acc.Folder, URLs: acc.URLs,
-		HasPassword: acc.Password != "", HasNotes: acc.Notes != "", Fields: len(acc.Fields), Updated: acc.Updated}
-	if v.URLs == nil {
-		v.URLs = []string{}
-	}
-	if acc.TOTP != nil {
-		v.HasTOTP, v.Period = true, acc.TOTP.Period
-		v.Code, v.Remaining = totpCode(acc.TOTP, now)
-	}
-	return v
-}
-
-func totpCode(t *pwdb.TOTP, now time.Time) (string, int) {
-	secret, ok := slots.NormalizeSecret(t.Secret)
-	if !ok {
-		return "", 0
-	}
-	raw, err := decodeBase32(secret)
-	if err != nil {
-		return "", 0
-	}
-	defer slots.Wipe(raw)
-	return slots.MakeTOTP(raw, t.Algorithm, t.Digits, t.Period, now)
-}
-
 func (a *App) ListAccounts() ([]AccountView, error) {
 	passwordState.Lock()
 	defer passwordState.Unlock()
@@ -137,13 +73,7 @@ func (a *App) ListAccounts() ([]AccountView, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
-	out := make([]AccountView, 0, len(db.Accounts))
-	for i := range db.Accounts {
-		out = append(out, viewOf(&db.Accounts[i], now))
-	}
-	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Title) < strings.ToLower(out[j].Title) })
-	return out, nil
+	return accounts.List(db, time.Now()), nil
 }
 
 func (a *App) GetAccount(id int) (pwdb.Account, error) {
@@ -153,11 +83,10 @@ func (a *App) GetAccount(id int) (pwdb.Account, error) {
 	if err != nil {
 		return pwdb.Account{}, err
 	}
-	i := db.Find(id)
-	if i < 0 {
-		return pwdb.Account{}, errors.New("account not found")
+	acc, err := accounts.Get(db, id)
+	if err != nil {
+		return acc, err
 	}
-	acc := db.Accounts[i]
 	if acc.URLs == nil {
 		acc.URLs = []string{}
 	}
@@ -168,19 +97,13 @@ func (a *App) GetAccount(id int) (pwdb.Account, error) {
 }
 
 func (a *App) SaveAccount(acc pwdb.Account) (int, error) {
-	if strings.TrimSpace(acc.Title) == "" {
-		return 0, errors.New("give the account a name")
-	}
 	passwordState.Lock()
 	defer passwordState.Unlock()
 	db, d, err := a.loadPasswords()
 	if err != nil {
 		return 0, err
 	}
-	now := time.Now().Unix()
-	if acc.ID == 0 {
-		acc.ID = db.Add(acc, now)
-	} else if err := db.Update(acc, now); err != nil {
+	if acc.ID, err = accounts.Put(db, acc); err != nil {
 		return 0, err
 	}
 	if err := a.savePasswords(db, d); err != nil {
@@ -217,52 +140,29 @@ func (a *App) CopyAccountField(id int, field string) error {
 		passwordState.Unlock()
 		return err
 	}
-	i := db.Find(id)
-	if i < 0 {
-		passwordState.Unlock()
-		return errors.New("account not found")
-	}
-	acc := db.Accounts[i]
+	acc, err := accounts.Get(db, id)
 	passwordState.Unlock()
-	var value string
-	switch field {
-	case "password":
-		value = acc.Password
-	case "username":
-		value = firstFilled(acc.Username, acc.Email)
-	case "email":
-		value = firstFilled(acc.Email, acc.Username)
-	case "code":
-		if acc.TOTP != nil {
-			value, _ = totpCode(acc.TOTP, time.Now())
-		}
+	if err != nil {
+		return err
 	}
-	if value == "" {
-		return errors.New("there is nothing to copy")
+	value, err := accounts.Field(acc, field)
+	if err != nil {
+		return err
 	}
-	if err := runtime.ClipboardSetText(a.ctx, value); err != nil {
+	if err := front.SetClipboard(value); err != nil {
 		return err
 	}
 	go func() {
 		time.Sleep(30 * time.Second)
-		if current, err := runtime.ClipboardGetText(a.ctx); err == nil && current == value {
-			_ = runtime.ClipboardSetText(a.ctx, "")
+		if current, err := front.Clipboard(); err == nil && current == value {
+			_ = front.SetClipboard("")
 		}
 	}()
 	return nil
 }
 
-func firstFilled(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func (a *App) SelectPasswordImportFile() (ImportPreview, error) {
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Import passwords and codes"})
+	path, err := front.OpenFile(front.Files{Title: "Import passwords and codes"})
 	if err != nil || path == "" {
 		return ImportPreview{}, errors.New("cancelled")
 	}
@@ -282,27 +182,8 @@ func (a *App) SelectPasswordImportFile() (ImportPreview, error) {
 		return ImportPreview{}, err
 	}
 	passwordState.pending = res
-	preview := ImportPreview{Format: res.Format, Skipped: res.Skipped, Rows: make([]ImportRow, len(res.Accounts))}
-	if preview.Skipped == nil {
-		preview.Skipped = []string{}
-	}
-	for i := range res.Accounts {
-		acc := &res.Accounts[i]
-		row := ImportRow{Index: i, Title: acc.Title, Username: acc.Username, Email: acc.Email, HasPassword: acc.Password != "", HasTOTP: acc.TOTP != nil, Status: "new"}
-		if len(acc.URLs) > 0 {
-			row.URL = pwimport.Host(acc.URLs[0])
-		}
-		if j := db.Match(*acc); j >= 0 {
-			cur := db.Accounts[j]
-			row.Status = "same"
-			if (cur.Password == "" && acc.Password != "") || (cur.TOTP == nil && acc.TOTP != nil) {
-				row.Status = "adds"
-			}
-		}
-		preview.Rows[i] = row
-	}
 	a.logf("info", "Read %d accounts (%s) from %s", len(res.Accounts), res.Format, path)
-	return preview, nil
+	return accounts.Preview(db, res), nil
 }
 
 func (a *App) CommitPasswordImport(indexes []int, passwords, codes bool) (ImportSummary, error) {
@@ -316,38 +197,13 @@ func (a *App) CommitPasswordImport(indexes []int, passwords, codes bool) (Import
 	if err != nil {
 		return ImportSummary{}, err
 	}
-	now := time.Now().Unix()
-	var sum ImportSummary
-	for _, i := range indexes {
-		if i < 0 || i >= len(res.Accounts) {
-			continue
-		}
-		acc := res.Accounts[i]
-		if !passwords {
-			acc.Password = ""
-		}
-		if !codes {
-			acc.TOTP = nil
-		}
-		if acc.Password == "" && acc.TOTP == nil && !(passwords && (acc.Username != "" || acc.Email != "")) {
-			continue
-		}
-		switch db.Merge(acc, now) {
-		case pwdb.Added:
-			sum.Added++
-		case pwdb.Merged:
-			sum.Merged++
-		default:
-			sum.Duplicate++
-		}
-	}
+	sum := accounts.Import(db, res, indexes, passwords, codes)
 	if sum.Added+sum.Merged > 0 {
 		if err := a.savePasswords(db, d); err != nil {
 			return ImportSummary{}, err
 		}
 	}
 	passwordState.pending = nil
-	sum.Left = len(db.Accounts)
 	a.logf("info", "Imported %d accounts (%d added, %d merged, %d already there)", sum.Added+sum.Merged, sum.Added, sum.Merged, sum.Duplicate)
 	return sum, nil
 }
@@ -358,32 +214,10 @@ func (a *App) CancelPasswordImport() {
 	passwordState.Unlock()
 }
 
-const passwordCharset = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_.!?@#$%&*+="
-
 func (a *App) GeneratePassword(length int) (string, error) {
-	if length < 8 || length > 64 {
-		length = 24
-	}
 	d, err := a.keyStore()
 	if err != nil {
 		return "", err
 	}
-	limit := 256 - 256%len(passwordCharset)
-	out := make([]byte, 0, length)
-	for round := 0; round < 8 && len(out) < length; round++ {
-		raw, err := d.NewKeyfileBytes(96)
-		if err != nil {
-			return "", err
-		}
-		for _, b := range raw {
-			if len(out) < length && int(b) < limit {
-				out = append(out, passwordCharset[int(b)%len(passwordCharset)])
-			}
-		}
-		slots.Wipe(raw)
-	}
-	if len(out) < length {
-		return "", errors.New("the espvault did not return enough random data")
-	}
-	return string(out), nil
+	return accounts.Generate(d.NewKeyfileBytes, length)
 }

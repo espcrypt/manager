@@ -11,9 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/authenticode"
+	"espcrypt/internal/front"
 )
 
 // CodeSigningKey is a key that can sign programs, or why it cannot.
@@ -83,8 +82,8 @@ func (a *App) SignPrograms(id int, timestampURL, description string) ([]SignedFi
 	if err := authenticode.CheckCertificate(c); err != nil {
 		return nil, err
 	}
-	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose programs to sign",
-		Filters: []runtime.FileFilter{{DisplayName: "Windows programs (*.exe, *.dll, *.sys, *.efi, *.ocx, *.scr, *.cpl)", Pattern: "*.exe;*.dll;*.sys;*.efi;*.ocx;*.scr;*.cpl;*.drv;*.mui"}}})
+	paths, err := front.OpenFiles(front.Files{Title: "Choose programs to sign", InPlace: true,
+		Filters: []front.Filter{{Name: "Windows programs (*.exe, *.dll, *.sys, *.efi, *.ocx, *.scr, *.cpl)", Pattern: "*.exe;*.dll;*.sys;*.efi;*.ocx;*.scr;*.cpl;*.drv;*.mui"}}})
 	if err != nil || len(paths) == 0 {
 		return nil, errors.New("cancelled")
 	}
@@ -143,7 +142,7 @@ func (a *App) signProgram(p string, sign func([]byte) ([]byte, authenticode.Resu
 
 // CheckProgram says whether a picked program is signed and unchanged since.
 func (a *App) CheckProgram() (SignedFile, error) {
-	p, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose a program to check"})
+	p, err := front.OpenFile(front.Files{Title: "Choose a program to check"})
 	if err != nil || p == "" {
 		return SignedFile{}, errors.New("cancelled")
 	}

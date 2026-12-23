@@ -33,15 +33,15 @@ import (
 // ---- vaults ----
 
 func vaultCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "new rename remove password show rekey")
-	f, err := parseFlags(rest, "size path encryption hash filesystem pim keyfile", "password full")
+	cmd, rest := sub(a, "new rename remove delete password show rekey")
+	f, err := parseFlags(rest, "size path encryption hash filesystem pim keyfile", "password full force")
 	if err != nil {
 		return err
 	}
 	ctx := context.Background()
 	switch cmd {
 	case "":
-		return errors.New("usage: espcrypt vault new|show|rename|remove|password|rekey <vault>")
+		return errors.New("usage: espcrypt vault new|show|rename|remove|delete|password|rekey <vault>")
 	case "new":
 		return newVaultCmd(ctx, f, bs)
 	}
@@ -68,6 +68,30 @@ func vaultCmd(a []string, bs []*board) error {
 			return err
 		}
 		fmt.Println(v.Name, "removed from the list; the vault file and its keyfile are kept")
+	case "delete":
+		if bs, err = unlockFor(v, bs); err != nil {
+			return err
+		}
+		if err := yes(f, "Delete the vault "+v.Name+" ("+v.Path+") and its keyfile? Everything in it is gone for good."); err != nil {
+			return err
+		}
+		m := manager(bs)
+		if f.has("force") {
+			if err := m.ForceLock(ctx, v.ID); err != nil {
+				return err
+			}
+		}
+		left, err := m.Destroy(ctx, v.ID)
+		if errors.Is(err, vault.ErrInUse) {
+			err = fmt.Errorf("%w; --force closes it anyway", err)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Println(v.Name, "deleted")
+		if left != "" {
+			fmt.Println(left)
+		}
 	case "password":
 		if bs, err = unlockFor(v, bs); err != nil {
 			return err
@@ -455,6 +479,9 @@ func mirrorCmds(a []string, bs []*board) error {
 // ---- backup ----
 
 func backupCmd(a []string, bs []*board) error {
+	if cmd, _ := sub(a, "daily"); cmd == "daily" {
+		return backupDailyCmd(bs)
+	}
 	b, err := pick(bs, "")
 	if err != nil {
 		return err
@@ -469,6 +496,7 @@ func backupCmd(a []string, bs []*board) error {
 	if err != nil {
 		return err
 	}
+	noteBackup(b)
 	fmt.Println("Saved " + path + note)
 	return nil
 }
@@ -785,6 +813,9 @@ func settingsCmd(a []string) error {
 		for _, s := range appSettings {
 			rows = append(rows, s.name+"\t"+onWord(s.on(raw))+"\t"+s.label)
 		}
+		dir, keep := backupSettings(raw)
+		rows = append(rows, "lock-after\t"+lockAfterText(lockAfter(raw))+"\tLock when nobody used the computer for this long",
+			"backup-folder\t"+dir+"\tWhere daily backups go", fmt.Sprintf("backup-keep\t%d\tHow many daily backups of a board stay", keep))
 		return table("SETTING\tNOW\tWHAT", rows)
 	}
 	if len(a) > 1 && appRunning() {
@@ -805,7 +836,35 @@ func settingsCmd(a []string) error {
 		fmt.Println("Vaults open in", mountFolder(loadRawSettings()))
 		return nil
 	}
-	names := []string{"folder"}
+	if strings.EqualFold(a[0], "lock-after") {
+		if len(a) > 1 {
+			if err := setLockAfter(a[1]); err != nil {
+				return err
+			}
+		}
+		fmt.Println("Lock when nobody used the computer for:", lockAfterText(lockAfter(loadRawSettings())))
+		return nil
+	}
+	if name := strings.ToLower(a[0]); name == "backup-folder" || name == "backup-keep" {
+		if len(a) > 1 {
+			var err error
+			switch {
+			case name == "backup-keep":
+				err = setBackupKeep(a[1])
+			case a[1] == "" || a[1] == "default":
+				err = setBackupFolder("")
+			default:
+				err = setBackupFolder(absPath(a[1]))
+			}
+			if err != nil {
+				return err
+			}
+		}
+		dir, keep := backupSettings(loadRawSettings())
+		fmt.Printf("Daily backups go to %s; the last %d of a board stay\n", dir, keep)
+		return nil
+	}
+	names := []string{"folder", "lock-after", "backup-folder", "backup-keep"}
 	for _, s := range appSettings {
 		if !strings.EqualFold(s.name, a[0]) {
 			names = append(names, s.name)

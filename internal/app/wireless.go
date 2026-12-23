@@ -8,9 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 )
 
 type WirelessPairing struct {
@@ -249,8 +248,8 @@ func (a *App) dropEntry(id string, e *vaultDeviceConnection) {
 	// First, so that nothing still waits on a board that is gone.
 	e.Device.Retire()
 	a.lockVaultsOnRemoval(e.Info)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", false)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", false)
 }
 
 func (a *App) statusLoop() {
@@ -274,8 +273,8 @@ func (a *App) statusLoop() {
 				// sleep, unlocked elsewhere) shows as locked within 1.5 s.
 				before, _ := e.Device.CachedStatus(time.Minute)
 				if now, err := e.Device.CachedStatus(statusFreshness(e, time.Second)); err == nil && now.Unlocked != before.Unlocked {
-					runtime.EventsEmit(a.ctx, "devices:changed", nil)
-					runtime.EventsEmit(a.ctx, "device:changed", true)
+					front.Emit("devices:changed", nil)
+					front.Emit("device:changed", true)
 				}
 				a.keepUnlocked(e)
 			}
@@ -508,7 +507,7 @@ func (a *App) setSearching(what string, on bool) {
 	v := a.search
 	a.searchMu.Unlock()
 	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "wireless:search", v)
+		front.Emit("wireless:search", v)
 	}
 }
 

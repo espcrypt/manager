@@ -28,10 +28,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/backup"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 )
 
 // The file format and its cryptography live in internal/backup, shared with
@@ -115,7 +114,7 @@ func clearOpenBackup() {
 func (a *App) CloseBackup() { clearOpenBackup() }
 
 func (a *App) OpenBackup() (BackupOutline, error) {
-	path, raw, err := a.openFile("Restore espvault backup", runtime.FileFilter{DisplayName: "espvault backup (*.espcrypt, *.espvault)", Pattern: "*.espcrypt;*.espvault"})
+	path, raw, err := a.openFile("Restore espvault backup", front.Filter{Name: "espvault backup (*.espcrypt, *.espvault)", Pattern: "*.espcrypt;*.espvault"})
 	if err != nil {
 		return BackupOutline{}, err
 	}
@@ -357,7 +356,7 @@ func (a *App) RestoreBackup(c RestoreChoice) (string, error) {
 	go a.restorePendingPasskeys()
 
 	clearOpenBackup()
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", true)
 	return msg, nil
 }

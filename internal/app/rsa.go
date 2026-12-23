@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
 
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 )
 
 // RSAKeyView is a key on the board (RSA, Ed25519, ECDSA) as the app shows it.
@@ -156,7 +156,7 @@ func (a *App) GenerateKey(label, alg string, bits int) (RSAKeyView, error) {
 // PickRSAKeyFile lets the user choose a key file and says what is in it.
 // The file stays in memory (never in the frontend) until ImportPickedRSAKey.
 func (a *App) PickRSAKeyFile() (RSAKeyFile, error) {
-	p, b, err := a.openFile("Choose a key", runtime.FileFilter{DisplayName: "Keys (*.pem, *.der, *.key, *.pub, id_*, *.crt)", Pattern: "*.pem;*.der;*.key;*.pub;*.crt;*.cer;id_*;*"})
+	p, b, err := a.openFile("Choose a key", front.Filter{Name: "Keys (*.pem, *.der, *.key, *.pub, id_*, *.crt)", Pattern: "*.pem;*.der;*.key;*.pub;*.crt;*.cer;id_*;*"})
 	if err != nil {
 		return RSAKeyFile{}, err
 	}
@@ -333,7 +333,7 @@ func (a *App) ExportRSAPrivateKey(id int, format string) (string, error) {
 			name = safeName(k.Label) + ".id_rsa"
 		}
 	}
-	p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: "Export private key", DefaultFilename: name})
+	p, err := front.SaveFile(front.Files{Title: "Export private key", Name: name})
 	if err != nil || p == "" {
 		return "", errors.New("cancelled")
 	}
@@ -382,7 +382,7 @@ func (a *App) SignFileWithRSAKey(id int) (string, error) {
 	if !k.Private {
 		return "", errors.New("only the public part of this key is stored, so it cannot sign")
 	}
-	p, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose a file to sign"})
+	p, err := front.OpenFile(front.Files{Title: "Choose a file to sign"})
 	if err != nil || p == "" {
 		return "", errors.New("cancelled")
 	}

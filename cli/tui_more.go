@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -261,6 +262,12 @@ func (m *model) backupRows() []row {
 				enter: func(m *model) tea.Cmd { return m.restoreFull(id) }},
 			row{label: "Restore part of a backup to " + b.label() + via(b), detail: "open a backup with its passphrase and choose entries", style: sAccent,
 				enter: func(m *model) tea.Cmd { return m.restorePart(id) }})
+	}
+	for _, b := range m.snap.unlocked() {
+		id := b.St.DeviceID
+		folder, _ := backupSettings(m.snap.Settings)
+		r = append(r, row{label: "Daily backup of " + b.label() + " now", detail: "in " + folder + "; every day by itself: Settings", style: sAccent,
+			enter: func(m *model) tea.Cmd { return m.dailyBackup(id) }})
 	}
 	if len(r) == 0 {
 		r = append(r, row{label: "No board", detail: "connect the board to back up or restore", style: sDim})
@@ -581,6 +588,25 @@ func (m *model) settingsRows() []row {
 			return refreshCmd(m.s, false)
 		}})
 	}
+	r = append(r, row{label: "Lock when nobody used the computer for", detail: lockAfterText(lockAfter(m.snap.Settings)), enter: func(m *model) tea.Cmd {
+		if m.appBlocks() {
+			return nil
+		}
+		f := &form{title: "Lock when nobody used the computer", note: "Empty: never.", fields: []field{{label: "Minutes", input: newInput("never", false)}},
+			submit: func(m *model, v []string) tea.Cmd {
+				if err := setLockAfter(v[0]); err != nil {
+					m.notify(err.Error(), false)
+					return nil
+				}
+				m.notify("Saved", true)
+				return refreshCmd(m.s, false)
+			}}
+		if n := lockAfter(m.snap.Settings); n > 0 {
+			f.fields[0].input.SetValue(strconv.Itoa(n))
+		}
+		return m.openForm(f)
+	}})
+	r = append(r, m.backupSettingRows()...)
 	var mb string
 	_ = json.Unmarshal(m.snap.Settings["mountBase"], &mb)
 	r = append(r, row{label: "Where vaults open", detail: mountFolder(m.snap.Settings), enter: func(m *model) tea.Cmd {

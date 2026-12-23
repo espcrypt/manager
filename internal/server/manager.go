@@ -139,7 +139,17 @@ func (m *Manager) Open(id string) (Record, *Conn, error) {
 	}
 	target := r.Target()
 	target.dial = m.Dial
-	c := newConn(target, r.Folder, r.keyAuth)
+	// Every sign-in looks up the board that is there now. The one of r is
+	// closed for good once it was plugged in again or went from Wi-Fi to USB,
+	// and this connection outlives that.
+	serverID := r.ID
+	c := newConn(target, r.Folder, func() ([]ssh.AuthMethod, error) {
+		now, err := m.Records.Get(serverID)
+		if err != nil {
+			return nil, err
+		}
+		return now.keyAuth()
+	})
 	c.Lost = func() {
 		m.note(r.ID, func(h *Health) { h.Connected, h.Error = false, "the connection was lost" })
 		m.logf("warn", "[Server] The connection to %s was lost", r.Name)

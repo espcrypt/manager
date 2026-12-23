@@ -366,7 +366,7 @@ func (m *model) sshRows() []row {
 	var r []row
 	for _, k := range m.snap.Keys {
 		k := k
-		r = append(r, row{label: k.Key.Label, detail: fmt.Sprintf("ECDSA P-256 · board %s · slot %d", short(k.Board), k.Key.ID),
+		r = append(r, row{label: k.Key.Label, detail: fmt.Sprintf("%s · board %s · slot %d", k.Key.Type(), short(k.Board), k.Key.ID),
 			enter: func(m *model) tea.Cmd {
 				m.info = &infoBox{title: "Public key: " + k.Key.Label + "   (c = copy)", body: k.Line}
 				return nil
@@ -380,6 +380,7 @@ func (m *model) sshRows() []row {
 					}
 					return nil
 				},
+				"a": ask(m.onBoard(k.Board) + "ssh add " + quoted(k.Key.Label) + " |"),
 				"r": func(m *model) tea.Cmd {
 					f := &form{title: "Rename SSH key", fields: []field{{label: "Name", input: newInput(k.Key.Label, false)}},
 						submit: func(m *model, v []string) tea.Cmd {

@@ -1,12 +1,10 @@
-import { pick, getSettings, saveSettings, Direct, dropCache } from './lib/backend.js'
+import { shared as backend, getSettings, saveSettings, Direct } from './lib/backend.js'
 import { chooseSerialPort, grantedPorts } from './lib/transport.js'
-import { code as totpCode } from './lib/totp.js'
-import { generatePassword } from './lib/generate.js'
+import { readTotp } from './lib/totp.js'
+import { liveCodes } from './lib/codes.js'
 import { hostOf } from './lib/domain.js'
-import { icon as realIcon, brandIcon, withEye } from './lib/icons.js'
+import { icon, brandIcon, withEye } from './lib/icons.js'
 import { brandFor } from './lib/brands.js'
-
-const icon = (name) => realIcon(name)
 
 const el = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag)
@@ -21,7 +19,6 @@ const el = (tag, attrs = {}, ...kids) => {
 const btn = (label, attrs = {}, ico) => el('button', { type: 'button', ...attrs }, ico ? icon(ico) : null, label)
 const root = document.getElementById('root')
 
-let backend = null
 let settings = null
 let state = null
 let accounts = []
@@ -30,8 +27,8 @@ let view = 'logins'
 let query = ''
 let selected = null
 let editing = null
-let tick = null
-const codes = new Map()
+let stopCodes = null
+const codes = liveCodes((id) => backend.code(id))
 
 function toast(text) {
   const t = el('div', { class: 'toast' }, text)
@@ -44,13 +41,14 @@ async function copy(text, what) {
   toast(`${what} copied`)
 }
 
-async function codeFor(id) {
-  const hit = codes.get(id)
-  if (hit && Date.now() < hit.until - 500) return { ...hit, remaining: Math.max(0, Math.round((hit.until - Date.now()) / 1000)) }
-  const c = await backend.code(id)
-  const entry = { code: c.code, period: c.period, until: Date.now() + c.remaining * 1000 }
-  codes.set(id, entry)
-  return { ...entry, remaining: c.remaining }
+// act does what a button asks. When it fails the espvault was often locked, or
+// the 15 minutes of the app are over; then that is on the screen.
+async function act(run) {
+  try { await run() } catch (error) {
+    const now = await backend.state().catch(() => state)
+    if (now.state !== 'unlocked') { state = now; return draw() }
+    toast(error.message)
+  }
 }
 
 function shell(title, content, actions = []) {
@@ -81,7 +79,6 @@ function gate(title, text, ...children) {
 async function boot() {
   settings = await getSettings()
   gate('Connecting…', 'Looking for your espvault.')
-  backend = await pick()
   await refreshState()
   draw()
 }
@@ -91,13 +88,14 @@ async function refreshState() {
   if (state.state === 'unlocked') {
     try {
       accounts = await backend.list()
-      keys = await backend.passkeys().catch(() => [])
+      // The passkeys take longer to read; the rest does not wait for them.
+      backend.passkeys().then((list) => { keys = list; if (!editing && state?.state === 'unlocked' && ['logins', 'passkeys'].includes(view)) redraw() }, () => {})
     } catch (error) { state = { ...state, state: 'offline', error: error.message } }
   }
 }
 
 function draw() {
-  clearInterval(tick)
+  stopCodes?.()
   if (view === 'settings') return settingsView()
   if (!state || state.state === 'offline') return offlineView()
   if (state.state === 'setup') return gate('Set up your espvault', 'This espvault has no passphrase yet. Open the espcrypt app to set it up.')
@@ -140,7 +138,7 @@ function offlineView() {
 
 function lockedView() {
   const status = el('p', { class: 'err' })
-  if (backend.approve) {
+  if (state.mode === 'manager') {
     const b = btn('Allow in the espcrypt app', { class: 'primary', onclick: async () => {
       b.disabled = true
       try { await backend.approve(); await refreshState(); draw() } catch (error) { status.textContent = error.message; b.disabled = false }
@@ -160,8 +158,17 @@ function lockedView() {
 }
 
 const matchesQuery = (a) => !query.trim() || `${a.title} ${a.username} ${a.email} ${a.urls.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())
-const searchBox = () => el('input', { class: 'search', placeholder: 'Search', value: query, oninput: (e) => { query = e.target.value; draw(); const i = document.querySelector('.search'); i.focus(); i.setSelectionRange(query.length, query.length) } })
-const lockButton = () => btn('Lock', { onclick: async () => { await backend.lock(); codes.clear(); await refreshState(); draw() } }, 'lock')
+const searchBox = () => el('input', { class: 'search', placeholder: 'Search', value: query, oninput: (e) => { query = e.target.value; redraw() } })
+// The same page again, with the search field and what is typed in it as it was.
+function redraw() {
+  const was = document.querySelector('.search')
+  const typing = was && document.activeElement === was
+  const at = was?.selectionStart ?? 0
+  draw()
+  const now = document.querySelector('.search')
+  if (typing && now) { now.focus(); now.setSelectionRange(at, at) }
+}
+const lockButton = () => btn('Lock', { onclick: () => act(async () => { await backend.lock(); codes.clear(); accounts = []; keys = []; selected = null; editing = null; await refreshState(); draw() }) }, 'lock')
 const newButton = () => btn('New account', { class: 'primary', onclick: () => { selected = null; editing = { id: 0 }; view = 'logins'; draw() } }, 'plus')
 
 function loginsView() {
@@ -180,33 +187,34 @@ function loginsView() {
 function detail(a) {
   if (!a) return el('div', { class: 'empty' }, 'Choose an account.')
   const box = el('div', {})
-  const field = (k, v, copyText, extra) => el('div', { class: 'field' }, el('span', { class: 'k' }, k), el('span', { class: 'v' + (extra === 'secret' ? ' secret' : '') }, v), copyText ? btn('Copy', { class: 'quiet', onclick: () => copy(copyText, k) }, 'copy') : null)
-  const pwSpan = el('span', {}, a.hasPassword ? '••••••••••••' : '')
+  const field = (k, v, copyText, extra) => el('div', { class: 'field' }, el('span', { class: 'k' }, k), el('span', { class: 'v' + (extra === 'secret' ? ' secret' : '') }, v), copyText ? btn('Copy', { class: 'quiet', onclick: () => act(() => copy(copyText, k)) }, 'copy') : null)
+  const DOTS = '••••••••••••'
+  const pwSpan = el('span', {}, DOTS)
+  let shown = false
   const pw = a.hasPassword ? el('div', { class: 'field' }, el('span', { class: 'k' }, 'Password'), el('span', { class: 'v secret' }, pwSpan),
-    btn('', { class: 'quiet', title: 'Show', onclick: async () => { const full = await backend.reveal(a.id); pwSpan.textContent = pwSpan.textContent.includes('•') ? full.password : '••••••••••••' } }, 'eye'),
-    btn('Copy', { class: 'quiet', onclick: async () => copy((await backend.reveal(a.id)).password, 'Password') }, 'copy')) : null
-  const code = a.hasTotp ? el('div', { class: 'field' }, el('span', { class: 'k' }, 'One-time code'), el('span', { class: 'v' }, el('div', { class: 'code', 'data-code': a.id }, '······'), el('div', { class: 'bartrack' }, el('div', { 'data-bar': a.id }))), btn('Copy', { class: 'quiet', onclick: async () => copy((await codeFor(a.id)).code, 'Code') }, 'copy')) : null
+    btn('', { class: 'quiet', title: 'Show', onclick: () => act(async () => { const text = shown ? DOTS : (await backend.reveal(a.id)).password; shown = !shown; pwSpan.textContent = text }) }, 'eye'),
+    btn('Copy', { class: 'quiet', onclick: () => act(async () => copy((await backend.reveal(a.id)).password, 'Password')) }, 'copy')) : null
+  const more = a.hasNotes || a.fields ? el('div', { class: 'field' }, el('span', { class: 'k' }, a.hasNotes ? 'Notes' : 'More'), el('span', { class: 'v', style: 'white-space:pre-wrap' }, DOTS),
+    btn('Show', { class: 'quiet', onclick: () => act(async () => {
+      const full = await backend.reveal(a.id)
+      more.querySelector('.v').textContent = [full.notes, ...(full.fields ?? []).map((f) => `${f.name}: ${f.value}`)].filter(Boolean).join('\n')
+      more.lastChild.remove()
+    }) }, 'eye')) : null
+  const code = a.hasTotp ? el('div', { class: 'field' }, el('span', { class: 'k' }, 'One-time code'), el('span', { class: 'v' }, el('div', { class: 'code', 'data-code': a.id }, '······'), el('div', { class: 'bartrack' }, el('div', { 'data-bar': a.id }))), btn('Copy', { class: 'quiet', onclick: () => act(async () => copy((await codes.get(a.id)).code, 'Code')) }, 'copy')) : null
   box.append(
     el('div', { class: 'dhead' }, el('span', { class: 'avatar big' }, brandIcon(brandFor(a.urls, a.title), 26) ?? (a.title[0] ?? '?')), el('div', {}, el('h2', {}, a.title), el('div', { class: 'sub' }, a.urls[0] ?? '')),
-      el('div', { class: 'actions' }, a.urls[0] ? btn('Open site', { onclick: () => chrome.tabs.create({ url: a.urls[0].includes('://') ? a.urls[0] : 'https://' + a.urls[0] }) }, 'link') : null, btn('Edit', { onclick: () => { editing = a; draw() } }, 'edit'), btn('Delete', { class: 'danger', onclick: async () => { if (confirm(`Delete ${a.title}?`)) { await backend.remove(a.id); selected = null; await refreshState(); draw() } } }, 'trash'))),
-    el('div', { class: 'group' }, a.username ? field('Username', a.username, a.username) : null, a.email ? field('Email', a.email, a.email) : null, pw, code))
+      el('div', { class: 'actions' }, a.urls[0] ? btn('Open site', { onclick: () => act(() => chrome.tabs.create({ url: /^https?:\/\//i.test(a.urls[0]) ? a.urls[0] : 'https://' + a.urls[0].replace(/^[a-z]+:\/\//i, '') })) }, 'link') : null, btn('Edit', { onclick: () => { editing = a; draw() } }, 'edit'), btn('Delete', { class: 'danger', onclick: () => { if (confirm(`Delete ${a.title}?`)) act(async () => { await backend.remove(a.id); selected = null; await refreshState(); draw() }) } }, 'trash'))),
+    el('div', { class: 'group' }, a.username ? field('Username', a.username, a.username) : null, a.email ? field('Email', a.email, a.email) : null, pw, code, ...a.urls.slice(1).map((u) => field('Website', u, u)), more))
   return box
 }
 
-async function liveCode() {
-  const update = async () => {
-    for (const node of document.querySelectorAll('[data-code]')) {
-      try {
-        const id = Number(node.dataset.code)
-        const c = await codeFor(id)
-        node.textContent = c.code.length === 6 ? `${c.code.slice(0, 3)} ${c.code.slice(3)}` : c.code
-        const bar = document.querySelector(`[data-bar="${id}"]`)
-        if (bar) bar.style.width = `${(c.remaining / c.period) * 100}%`
-      } catch { node.textContent = '—' }
-    }
-  }
-  await update()
-  tick = setInterval(update, 1000)
+function liveCode() {
+  stopCodes?.()
+  stopCodes = codes.show(root, (node, text, c, id) => {
+    node.textContent = text
+    const bar = root.querySelector(`[data-bar="${id}"]`)
+    if (bar) bar.style.width = `${(c.remaining / c.period) * 100}%`
+  })
 }
 
 function editForm(base) {
@@ -215,14 +223,15 @@ function editForm(base) {
   make().then((full) => {
     const f = { title: el('input', { value: full.title }), url: el('input', { value: full.urls[0] ?? '' }), username: el('input', { value: full.username }), email: el('input', { value: full.email }), password: el('input', { type: 'password', value: full.password, autocomplete: 'off' }), secret: el('input', { type: 'password', autocomplete: 'off', value: full.totp?.secret ?? '', placeholder: 'Optional' }), notes: el('textarea', {}, full.notes) }
     const status = el('p', { class: 'err' })
-    const gen = btn('Generate', { onclick: async () => { gen.disabled = true; const { password, source } = await generatePassword(backend); f.password.value = password; f.password.type = 'text'; gen.lastChild.textContent = source === 'chip' ? 'Generated by the chip' : 'Generated by the browser'; gen.disabled = false } }, 'refresh')
+    const gen = btn('Generate', { onclick: () => act(async () => { const { password, source } = await backend.generate(); f.password.value = password; f.password.type = 'text'; gen.lastChild.textContent = source === 'chip' ? 'Generated by the chip' : 'Generated by the browser' }) }, 'refresh')
     const save = btn('Save', { class: 'primary', type: 'submit' })
     holder.replaceChildren(el('div', { class: 'dhead' }, el('h2', {}, base.id ? `Edit ${full.title}` : 'New account')), el('form', { class: 'form', onsubmit: async (e) => {
       e.preventDefault()
       if (!f.title.value.trim()) { status.textContent = 'Give the account a name'; return }
       save.disabled = true
       try {
-        const id = await backend.save({ ...full, title: f.title.value.trim(), urls: [f.url.value.trim(), ...full.urls.slice(1)].filter(Boolean), username: f.username.value.trim(), email: f.email.value.trim(), password: f.password.value, notes: f.notes.value, totp: f.secret.value.trim() ? { ...(full.totp ?? {}), secret: f.secret.value.trim() } : null })
+        const id = await backend.save({ ...full, title: f.title.value.trim(), urls: [f.url.value.trim(), ...full.urls.slice(1)].filter(Boolean), username: f.username.value.trim(), email: f.email.value.trim(), password: f.password.value, notes: f.notes.value, totp: readTotp(f.secret.value, full.totp) })
+        codes.clear()
         editing = null
         await refreshState()
         selected = typeof id === 'number' ? id : base.id
@@ -233,13 +242,13 @@ function editForm(base) {
     el('label', {}, 'Password', withEye(f.password)), el('div', {}, gen), el('label', {}, 'One-time code secret', withEye(f.secret)), el('label', {}, 'Notes', f.notes), status,
     el('div', { style: 'display:flex;gap:10px' }, save, btn('Cancel', { onclick: () => { editing = null; draw() } }))))
     f.title.focus()
-  })
+  }).catch((error) => holder.replaceChildren(el('div', { class: 'empty' }, error.message)))
   return holder
 }
 
 function codesView() {
   const list = accounts.filter((a) => a.hasTotp && matchesQuery(a))
-  const cards = list.map((a) => el('button', { class: 'card', onclick: async () => copy((await codeFor(a.id)).code, 'Code') },
+  const cards = list.map((a) => el('button', { class: 'card', onclick: () => act(async () => copy((await codes.get(a.id)).code, 'Code')) },
     el('div', { class: 'title' }, a.title), el('div', { class: 'sub' }, a.username || a.email || ''), el('span', { class: 'code', 'data-code': a.id }, '······'), el('div', { class: 'bartrack' }, el('div', { 'data-bar': a.id }))))
   shell('2FA codes', [el('div', { class: 'page' }, list.length ? el('div', { class: 'cards' }, ...cards) : el('div', { class: 'empty' }, 'No one-time codes yet. Add a secret to an account.'))], [searchBox(), lockButton()])
   liveCode()
@@ -259,13 +268,16 @@ function generatorView() {
   const lab = el('label', {}, `Length: ${length}`)
   const sym = el('input', { type: 'checkbox', checked: true, style: 'width:auto;height:auto', onchange: (e) => { symbols = e.target.checked; make() } })
   let last = ''
-  async function make() {
-    const { password, source } = await generatePassword(backend, length, { symbols })
+  let round = 0
+  const make = () => act(async () => {
+    const mine = ++round
+    const { password, source } = await backend.generate(length, { symbols })
+    if (mine !== round) return
     last = password
     out.textContent = password
     note.textContent = source === 'chip' ? 'Made with the random generator of your espvault chip.' : 'The espvault could not be reached, so the browser made this one.'
-  }
-  shell('Generator', [el('div', { class: 'page' }, el('div', { class: 'form' }, out, el('div', { style: 'display:flex;gap:10px' }, btn('Generate again', { class: 'primary', onclick: make }, 'refresh'), btn('Copy', { onclick: () => copy(last, 'Password') }, 'copy')), el('div', {}, lab, slider), el('label', { style: 'display:flex;align-items:center;gap:8px' }, sym, 'Include symbols'), note))], [lockButton()])
+  })
+  shell('Generator', [el('div', { class: 'page' }, el('div', { class: 'form' }, out, el('div', { style: 'display:flex;gap:10px' }, btn('Generate again', { class: 'primary', onclick: make }, 'refresh'), btn('Copy', { onclick: () => act(() => copy(last, 'Password')) }, 'copy')), el('div', {}, lab, slider), el('label', { style: 'display:flex;align-items:center;gap:8px' }, sym, 'Include symbols'), note))], [lockButton()])
   make()
 }
 
@@ -280,8 +292,8 @@ function settingsView() {
     el('label', {}, 'Forget passwords in the browser after (minutes)', minutes),
     el('p', { class: 'hint' }, 'Through the espcrypt app nothing is kept in the browser. Directly, unlocked data stays in memory only and is erased after this time or when the browser closes.'),
     el('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
-      btn('Save', { class: 'primary', onclick: async () => { await saveSettings({ mode: mode.value, link: link.value, host: host.value.trim(), autoLock: Math.max(1, Math.min(120, +minutes.value || 5)) }); location.reload() } }),
-      btn('Forget the Wi-Fi pairing', { class: 'danger', onclick: async () => { await saveSettings({ pairing: null, host: '' }); await dropCache(); location.reload() } }),
+      btn('Save', { class: 'primary', onclick: async () => { await saveSettings({ mode: mode.value, link: link.value, host: host.value.trim(), autoLock: Math.max(1, Math.min(120, +minutes.value || 5)) }); await backend.reset(); location.reload() } }),
+      btn('Forget the Wi-Fi pairing', { class: 'danger', onclick: async () => { await saveSettings({ pairing: null, host: '' }); await backend.reset(); location.reload() } }),
       btn('Back', { onclick: () => { view = 'logins'; draw() } }))))
   if (state?.state === 'unlocked' || state?.state === 'locked') shell('Connection', [content])
   else {

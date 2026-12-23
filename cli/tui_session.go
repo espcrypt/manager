@@ -24,6 +24,7 @@ import (
 	"espcrypt/internal/statickeys"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
+	"espcrypt/internal/vmachine"
 )
 
 // session holds the boards the TUI has open: on USB, and paired boards over
@@ -58,6 +59,8 @@ type session struct {
 	slots    map[string][]slots.Slot
 	slotErr  map[string]string
 	passkeys []pkView
+	data     map[string]*boardData
+	machines []vmachine.Status
 
 	// paused: ports the TUI leaves alone while it flashes them.
 	paused map[string]bool
@@ -102,7 +105,7 @@ type pkView struct {
 }
 
 func newSession() *session {
-	s := &session{keys: map[string][]sshEntry{}, kfs: map[string][]*espcrypt.DataObject{},
+	s := &session{data: map[string]*boardData{}, keys: map[string][]sshEntry{}, kfs: map[string][]*espcrypt.DataObject{},
 		slots: map[string][]slots.Slot{}, slotErr: map[string]string{},
 		led: map[string]espcrypt.LEDSettings{}, pins: map[string]string{}, held: map[string]bool{},
 		paused: map[string]bool{}, pendingPK: map[string]string{}, pendingSlots: map[string]string{}, pendingPW: map[string]pendingParts{}}
@@ -482,6 +485,10 @@ type snapshot struct {
 	Slots      []slotRow
 	SlotErr    map[string]string
 	Passkeys   []pkView
+	Logins     []loginRow
+	Servers    []serverRow
+	RSA        []rsaRow
+	Machines   []vmachine.Status
 	Pairings   map[string]knownPairing
 	At         time.Time
 
@@ -573,9 +580,12 @@ func (s *session) snapshot(full bool) snapshot {
 			s.keys[id], s.kfs[id], s.slots[id], s.slotErr[id] = entries, objs, list, slotErr
 			s.mu.Unlock()
 		}
-		pks := s.listPasskeys(bs)
+		for _, b := range bs {
+			s.readData(b)
+		}
+		pks, machines := s.listPasskeys(bs), vmachine.NewManager(s.vm).List()
 		s.mu.Lock()
-		s.passkeys = pks
+		s.passkeys, s.machines = pks, machines
 		s.mu.Unlock()
 	}
 	s.mu.Lock()
@@ -594,6 +604,7 @@ func (s *session) snapshot(full bool) snapshot {
 		if !b.st.Unlocked {
 			continue
 		}
+		snap.addData(id, s.data[id])
 		snap.Keys = append(snap.Keys, s.keys[id]...)
 		for _, o := range s.kfs[id] {
 			if o.App == statickeys.App {
@@ -605,7 +616,7 @@ func (s *session) snapshot(full bool) snapshot {
 			snap.Keyfiles = append(snap.Keyfiles, kfEntry{Board: id, Obj: o})
 		}
 	}
-	snap.Passkeys = append([]pkView(nil), s.passkeys...)
+	snap.Passkeys, snap.Machines = append([]pkView(nil), s.passkeys...), s.machines
 	s.mu.Unlock()
 	snap.Vaults = s.vm.List()
 	snap.Ports, _ = esp.ListPorts()

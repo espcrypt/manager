@@ -15,16 +15,6 @@ import (
 // SSH into virtual machines, with a key that stays on the espvault when the user
 // wants that.
 
-const machineKeyPrefix = "VM "
-
-func machineKeyName(name string) string {
-	name = machineKeyPrefix + strings.TrimSpace(name)
-	if r := []rune(name); len(r) > 40 {
-		name = string(r[:40])
-	}
-	return name
-}
-
 // newMachineKey makes a key for a machine; undo deletes it again.
 func (a *App) newMachineKey(name string) (public string, undo func(), err error) {
 	alg := espcrypt.AlgP256
@@ -33,7 +23,7 @@ func (a *App) newMachineKey(name string) (public string, undo func(), err error)
 			alg = t.Alg
 		}
 	}
-	k, err := a.NewSSHKey(machineKeyName(name), alg, 0)
+	k, err := a.NewSSHKey(vmachine.KeyName(name), alg, 0)
 	if err != nil {
 		return "", nil, err
 	}
@@ -55,7 +45,7 @@ func (a *App) machineKey(public string) (sshKeyOn, bool) {
 
 // dropMachineKey deletes the key that was made for a machine that is gone.
 func (a *App) dropMachineKey(vm vmachine.VM) {
-	if k, ok := a.machineKey(vm.SSHKey); ok && strings.HasPrefix(k.key.Label, machineKeyPrefix) {
+	if k, ok := a.machineKey(vm.SSHKey); ok && strings.HasPrefix(k.key.Label, vmachine.KeyPrefix) {
 		if err := a.DeleteSSHKey(k.entry.Info.ID, k.key.ID); err != nil {
 			a.logf("warn", "The SSH key of %s stays on your espvault: %v", vm.Name, err)
 		}

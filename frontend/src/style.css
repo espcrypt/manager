@@ -49,6 +49,7 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
 
 /* The title bar is ours on every system; what covers the window stays below it. */
 :root { --bar: 36px; }
+:root.web { --bar: 0px; }
 .framed body::after { content: ''; position: fixed; inset: 0; z-index: 80; border: 1px solid var(--color-edge); pointer-events: none; }
 
 @layer components {

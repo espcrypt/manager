@@ -23,19 +23,25 @@ func runTUI() error {
 	s.startReach()
 	program = tea.NewProgram(newModel(s), tea.WithAltScreen())
 	go s.watchLinks()
+	go s.watchAway()
 	_, err := program.Run()
 	return err
 }
 
+// The same order as in the app.
 const (
 	pageDash = iota
-	pageBoards
 	pageVaults
+	pageServers
+	pageMachines
+	pageLogins
 	pageSlots
 	pageStatic
 	pageSSH
+	pageRSA
 	pageKeyfiles
 	pagePasskeys
+	pageBoards
 	pageWireless
 	pageMirror
 	pageBackup
@@ -46,8 +52,8 @@ const (
 )
 
 var pageNames = []struct{ icon, name string }{
-	{"◆", "Home"}, {"●", "Boards"}, {"■", "Vaults"}, {"#", "Codes"}, {"¤", "Static keys"}, {"▲", "SSH keys"},
-	{"◇", "Keyfiles"}, {"✦", "Passkeys"}, {"≈", "Wireless"}, {"⇄", "Mirror"}, {"↺", "Backup"}, {"○", "LED"},
+	{"◆", "Home"}, {"■", "Vaults"}, {"▤", "Servers"}, {"▣", "Machines"}, {"*", "Passwords"}, {"#", "Codes"}, {"¤", "Static keys"}, {"▲", "SSH keys"},
+	{"§", "Keys & certs"}, {"◇", "Keyfiles"}, {"✦", "Passkeys"}, {"●", "Boards"}, {"≈", "Wireless"}, {"⇄", "Mirror"}, {"↺", "Backup"}, {"○", "LED"},
 	{"↯", "Firmware"}, {"⚙", "Settings"}, {"≡", "Activity"},
 }
 
@@ -165,6 +171,7 @@ type model struct {
 	releases    []firmware.Release
 	askedFW     bool
 	mirrorTried time.Time
+	backupTried time.Time
 }
 
 type radioView struct {
@@ -268,9 +275,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if len(m.snap.Boards) > 0 && !m.askedFW {
 			m.askedFW = true
-			return m, tea.Batch(loadReleases, m.autoSync())
+			return m, tea.Batch(loadReleases, m.autoWork())
 		}
-		return m, m.autoSync()
+		return m, m.autoWork()
 	case releasesMsg:
 		m.releases = msg
 		return m, nil
@@ -365,9 +372,20 @@ func (m *model) key(k tea.KeyMsg) tea.Cmd {
 	}
 	rows := m.rows()
 	cur := m.cursor[m.page]
+	// j and k move, unless the page uses that letter itself.
+	if s := k.String(); m.focus && (s == "j" || s == "k") {
+		if cur < len(rows) && rows[cur].keys[s] != nil {
+			return rows[cur].keys[s](m)
+		}
+		if fn := m.pageKeys()[s]; fn != nil {
+			return fn(m)
+		}
+	}
 	switch k.String() {
 	case "/":
 		return m.openSearch()
+	case ":":
+		return m.askCommand()
 	case "q":
 		return tea.Quit
 	case "R":
@@ -619,7 +637,13 @@ func (m *model) searchView() string {
 
 func (m *model) menuView(h int) string {
 	var b strings.Builder
+	// What fits, with the page in it.
+	room := min(len(pageNames), max(1, h-4))
+	first := min(max(0, m.page-room/2), len(pageNames)-room)
 	for i, p := range pageNames {
+		if i < first || i >= first+room {
+			continue
+		}
 		label := fmt.Sprintf("%s  %s", p.icon, p.name)
 		switch {
 		case i == m.page && !m.focus:
@@ -788,9 +812,17 @@ func (m *model) pageIntro() string {
 	case pageDash:
 		return "Status at a glance and the next steps."
 	case pageBoards:
-		return "espvaults on USB, and paired boards over Wi-Fi. enter unlock/lock · i details · p change passphrase · u update firmware (USB) · R search the air again"
+		return "espvaults on USB, and paired boards over Wi-Fi. enter unlock/lock · i details · p change passphrase · o passphrase on/off · b BOOT before dangerous steps on/off · h health · u update firmware (USB) · R search the air again"
 	case pageVaults:
 		return "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · k new keyfile · d remove from list · i details · s show file · n new · o open file"
+	case pageServers:
+		return "Your own Linux servers, over SSH. enter vaults · t test · f files · g get · p put · o open a vault · v new vault · e rename · a address · x remove · n new"
+	case pageMachines:
+		return "Virtual machines on encrypted drives. enter start/stop · i settings · e change · h ssh command · S start with SSH · v use a vault · m move to a server · d install again · x delete · n new · o open file"
+	case pageLogins:
+		return "Your logins on the unlocked boards. enter copy password · c copy code · u copy username · i show · s show with secrets · e edit · x delete · n new · m import · k check"
+	case pageRSA:
+		return "Keys for certificates, signing and PGP. enter public key · c certificate · g CSR · f self-signed certificate · s sign a file · w sign a program · h use for SSH · a add to a server · r rename · x delete · n new"
 	case pageSlots:
 		return "2FA codes and passwords; espcrypt on an ESP32-S3 types them when you press BOOT. enter copy · e edit · x delete · t add 2FA · a add password · m import 2FA file"
 	case pageStatic:
@@ -798,7 +830,7 @@ func (m *model) pageIntro() string {
 	case pageLED:
 		return "How bright the LED is in each state. + and - change it · enter type a percentage"
 	case pageSSH:
-		return "Keys that never leave the board. enter show · c copy · r rename · x delete · n new. The agent lets ssh use them."
+		return "Keys that never leave the board. enter show · c copy · a add to a server · r rename · x delete · n new. The agent lets ssh use them."
 	case pageKeyfiles:
 		return "VeraCrypt keyfiles on the unlocked boards. r rename · e export · x delete · n new · m import file"
 	case pagePasskeys:
@@ -835,7 +867,7 @@ func (m *model) footerView() string {
 		}
 		return "\n " + st.Render(icon+truncate(m.toast, m.w-6))
 	}
-	pairs := []string{"↑↓", "move", "→/enter", "open", "←/esc", "back", "q", "quit", "tab", "switch panel", "/", "search", "1-9 0", "jump", "r", "refresh", "R", "search air"}
+	pairs := []string{"↑↓", "move", "→/enter", "open", "←/esc", "back", "q", "quit", "tab", "switch panel", "/", "search", ":", "command", "1-9 0", "jump", "r", "refresh", "R", "search air"}
 	for n := len(pairs); n >= 2; n -= 2 {
 		if h := helpLine(pairs[:n]...); lipgloss.Width(h) <= m.w-2 {
 			return "\n " + h

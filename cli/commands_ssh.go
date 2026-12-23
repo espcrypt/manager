@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,8 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/crypto/ssh"
+
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/gitsign"
+	"espcrypt/internal/server"
 	"espcrypt/internal/sshcert"
 )
 
@@ -25,14 +29,26 @@ var sshTypes = map[string]struct {
 }
 
 func sshCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "list new import use unuse rename delete cert git-sign git-unsign")
-	f, err := parseFlags(rest, "type name passphrase principals days id email", "host")
+	cmd, rest := sub(a, "list new import add use unuse rename delete cert git-sign git-unsign git-status")
+	f, err := parseFlags(rest, "type name passphrase principals days id email key fingerprint", "host")
 	if err != nil {
 		return err
 	}
 	switch cmd {
 	case "new":
 		return sshNew(bs, strings.Join(f.args, " "), "", f.val["type"])
+	case "git-status":
+		st := gitsign.GetStatus()
+		if !st.Sign || st.Format != "ssh" {
+			fmt.Println("Git does not sign commits with a key of your espvault (espcrypt ssh git-sign <key>)")
+			return nil
+		}
+		fmt.Println("Git signs commits and tags as", st.Email)
+		if !st.EnvSet {
+			fmt.Println("Signing reaches the espcrypt agent through SSH_AUTH_SOCK; run once:")
+			fmt.Println("  " + st.EnvLine)
+		}
+		return nil
 	case "git-unsign":
 		if err := gitsign.Stop(); err != nil {
 			return err
@@ -65,6 +81,9 @@ func sshCmd(a []string, bs []*board) error {
 			fmt.Fprintf(os.Stderr, "  %s\n", k.Type())
 		}
 		return nil
+	}
+	if cmd == "add" {
+		return sshAdd(b, keys, f)
 	}
 	if cmd == "use" || cmd == "unuse" {
 		return sshUse(b, arg(f.args, 0), cmd == "use")
@@ -209,6 +228,73 @@ func sshImport(b *board, f *flagSet) error {
 	}
 	fmt.Fprintf(os.Stderr, "%s SSH key %q stored on %s; delete the file if you no longer need it\n", k.AlgName(), name, b.label())
 	fmt.Println(line)
+	return nil
+}
+
+// sshAdd puts a key on a server: one of espcrypt by its name, or user@host.
+func sshAdd(b *board, keys []espcrypt.SSHKey, f *flagSet) error {
+	name, to := arg(f.args, 0), arg(f.args, 1)
+	if name == "" || to == "" {
+		return errors.New("usage: espcrypt ssh add <key> <server | user@host[:port]> [--key <file>] [--fingerprint SHA256:...]")
+	}
+	q := server.AddKeyRequest{}
+	k, err := findNamed(keys, name, "SSH key", func(k espcrypt.SSHKey) string { return k.Label }, func(k espcrypt.SSHKey) int { return k.ID })
+	if err == nil {
+		q.Name = k.Label
+		if q.Key, _, err = publicKeyLine(k); err != nil {
+			return err
+		}
+	} else {
+		// One of Keys & certificates; ssh offers it from now on.
+		all, lerr := b.dev.ListRSAKeys()
+		if lerr != nil {
+			return err
+		}
+		o, ferr := findNamed(all, name, "key", func(k espcrypt.RSAKey) string { return k.Label }, func(k espcrypt.RSAKey) int { return k.ID })
+		if ferr != nil {
+			return err
+		}
+		if o.Private && len(b.st.SSHKeyTypes) > 0 {
+			if err := sshUse(b, name, true); err != nil {
+				return err
+			}
+		}
+		pub, err := ssh.NewPublicKey(o.Public)
+		if err != nil {
+			return err
+		}
+		q.Name, q.Key = o.Label, string(ssh.MarshalAuthorizedKey(pub))
+	}
+	ctx := context.Background()
+	l := servers([]*board{b})
+	defer l.CloseAll()
+	if strings.Contains(to, "@") {
+		if q.Setup, err = signInOnce(ctx, to, f); err != nil {
+			return err
+		}
+	} else {
+		r, err := l.Records.Get(to)
+		if err != nil {
+			return err
+		}
+		q.ServerID = r.ID
+	}
+	done, err := l.AddKey(ctx, q)
+	if err != nil {
+		return err
+	}
+	if done.Already {
+		fmt.Printf("%s knew %q already", done.Server, q.Name)
+	} else {
+		fmt.Printf("%q is on %s now", q.Name, done.Server)
+	}
+	if done.Works {
+		fmt.Print("; signing in with it works")
+	}
+	fmt.Println()
+	if done.Note != "" {
+		fmt.Fprintln(os.Stderr, done.Note)
+	}
 	return nil
 }
 

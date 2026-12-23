@@ -162,6 +162,8 @@ export function startEvents() {
   EventsOn('devices:changed', () => refreshStatus())
   EventsOn('quickunlock:saved', (text) => toast(text))
   EventsOn('quickunlock:failed', (text) => toast(text, 'err'))
+  // Nobody is there: do not leave a password on the screen.
+  EventsOn('app:away', () => { if (['account', 'slot', 'key', 'password-import'].includes(app.sheet?.type)) app.sheet = null })
   EventsOn('app:unlock', () => { if (!app.status.pin?.verified) app.pinPrompt = { reason: '' } })
   EventsOn('vault:open-file', openFromComputer)
   EventsOn('server:note', (text) => toast(text))

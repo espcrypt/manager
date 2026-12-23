@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/crypto/ssh"
 
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 	"espcrypt/internal/sshagent"
 )
 
@@ -146,9 +146,9 @@ func (a *App) waitUnlocked(entry *vaultDeviceConnection, comment string, active 
 	}
 	a.logf("warn", "SSH wants to use %s; waiting for %s to be unlocked", comment, entry.Info.Label)
 	if active {
-		runtime.EventsEmit(a.ctx, "agent:needpin", comment)
+		front.Emit("agent:needpin", comment)
 	} else {
-		runtime.EventsEmit(a.ctx, "agent:needdevice", map[string]string{"comment": comment, "deviceId": entry.Info.ID, "label": entry.Info.Label})
+		front.Emit("agent:needdevice", map[string]string{"comment": comment, "deviceId": entry.Info.ID, "label": entry.Info.Label})
 	}
 	a.ShowWindow("")
 	deadline := time.Now().Add(unlockWaitForSSH)
@@ -188,10 +188,7 @@ func (b agentBackend) Signed(comment string) {
 }
 
 func (a *App) confirm(title, msg string) bool {
-	r, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
-		Type: runtime.QuestionDialog, Title: title, Message: msg,
-		Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
-	})
+	r, err := front.Ask(title, msg, "Yes", "No")
 	return err == nil && (r == "Yes" || r == "Ok")
 }
 

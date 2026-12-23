@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"software.sslmate.com/src/go-pkcs12"
 
 	"espcrypt/internal/certs"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 )
 
 // CertView is a certificate as the app shows it.
@@ -25,7 +25,7 @@ type CertView = certs.View
 
 func certView(c *x509.Certificate) *CertView { return certs.ViewOf(c) }
 
-var certFilter = runtime.FileFilter{DisplayName: "Certificates (*.crt, *.cer, *.pem, *.der)", Pattern: "*.crt;*.cer;*.pem;*.der;*"}
+var certFilter = front.Filter{Name: "Certificates (*.crt, *.cer, *.pem, *.der)", Pattern: "*.crt;*.cer;*.pem;*.der;*"}
 
 func (a *App) certDevice(id int) (*vaultDeviceConnection, espcrypt.RSAKey, error) {
 	entry, k, err := a.findRSA(id)
@@ -128,7 +128,7 @@ func (a *App) SignCSRFile(caID int, req certs.Request) (string, error) {
 	if err := signingKey(ca); err != nil {
 		return "", err
 	}
-	_, data, err := a.openFile("Choose a certificate request", runtime.FileFilter{DisplayName: "Certificate requests (*.csr, *.pem, *.req)", Pattern: "*.csr;*.pem;*.req;*.der;*"})
+	_, data, err := a.openFile("Choose a certificate request", front.Filter{Name: "Certificate requests (*.csr, *.pem, *.req)", Pattern: "*.csr;*.pem;*.req;*.der;*"})
 	if err != nil {
 		return "", err
 	}
@@ -277,8 +277,8 @@ func (a *App) ExportPKCS12(id int, password string) (string, error) {
 	if len(password) < 8 {
 		return "", errors.New("give the .p12 file a password of at least 8 characters")
 	}
-	p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: "Export key and certificate (.p12)", DefaultFilename: safeName(k.Label) + ".p12",
-		Filters: []runtime.FileFilter{{DisplayName: "PKCS#12 (*.p12, *.pfx)", Pattern: "*.p12;*.pfx"}}})
+	p, err := front.SaveFile(front.Files{Title: "Export key and certificate (.p12)", Name: safeName(k.Label) + ".p12",
+		Filters: []front.Filter{{Name: "PKCS#12 (*.p12, *.pfx)", Pattern: "*.p12;*.pfx"}}})
 	if err != nil || p == "" {
 		return "", errors.New("cancelled")
 	}

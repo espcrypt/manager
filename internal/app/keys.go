@@ -7,9 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 )
 
 func wipeBytes(b []byte) {
@@ -18,8 +17,8 @@ func wipeBytes(b []byte) {
 	}
 }
 
-func (a *App) saveFile(title, name string, data []byte, filters ...runtime.FileFilter) (string, error) {
-	p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: title, DefaultFilename: name, Filters: filters})
+func (a *App) saveFile(title, name string, data []byte, filters ...front.Filter) (string, error) {
+	p, err := front.SaveFile(front.Files{Title: title, Name: name, Filters: filters})
 	if err != nil || p == "" {
 		return "", errors.New("cancelled")
 	}
@@ -30,8 +29,8 @@ func (a *App) saveFile(title, name string, data []byte, filters ...runtime.FileF
 	return p, nil
 }
 
-func (a *App) openFile(title string, filters ...runtime.FileFilter) (string, []byte, error) {
-	p, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: title, Filters: filters})
+func (a *App) openFile(title string, filters ...front.Filter) (string, []byte, error) {
+	p, err := front.OpenFile(front.Files{Title: title, Filters: filters})
 	if err != nil || p == "" {
 		return "", nil, errors.New("cancelled")
 	}

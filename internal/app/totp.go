@@ -5,8 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/front"
 	"espcrypt/internal/slots"
 )
 
@@ -37,7 +36,7 @@ type TOTPImportItem struct {
 }
 
 func (a *App) SelectTOTPImportFile() ([]TOTPImportItem, error) {
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+	path, err := front.OpenFile(front.Files{
 		Title: "Import TOTP accounts",
 	})
 	if err != nil || path == "" {
@@ -138,13 +137,13 @@ func (a *App) CopySlot(id int) error {
 	if err != nil {
 		return err
 	}
-	if err := runtime.ClipboardSetText(a.ctx, value); err != nil {
+	if err := front.SetClipboard(value); err != nil {
 		return err
 	}
 	go func() {
 		time.Sleep(30 * time.Second)
-		if current, err := runtime.ClipboardGetText(a.ctx); err == nil && current == value {
-			_ = runtime.ClipboardSetText(a.ctx, "")
+		if current, err := front.Clipboard(); err == nil && current == value {
+			_ = front.SetClipboard("")
 		}
 	}()
 	return nil

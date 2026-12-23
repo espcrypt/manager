@@ -28,7 +28,7 @@ func setStartAtLogin(on bool) error {
 	if err != nil {
 		return err
 	}
-	want := `"` + exe + `" ` + backgroundArg
+	want := `"` + exe + `" ` + BackgroundArg
 	if current, _, err := key.GetStringValue(autostartName); err == nil && current == want {
 		return nil
 	}

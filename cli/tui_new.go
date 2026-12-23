@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"espcrypt/internal/away"
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
 	"espcrypt/internal/quickunlock"
@@ -78,8 +79,149 @@ func (s *session) keepUnlocked(b *board) {
 		}
 		return
 	}
+	s.mu.Lock()
+	held := s.held[id]
+	s.mu.Unlock()
+	if held {
+		// It was locked on purpose while this was unlocking it.
+		_ = b.dev.Lock()
+		return
+	}
 	b.st.Unlocked = true
 	s.logf("info", "%s had locked itself; unlocked it again", b.label())
+}
+
+// watchAway locks everything when nobody is at the computer. The app does it
+// itself while it runs.
+func (s *session) watchAway() {
+	away.Watch(context.Background(), awayRules, s.lockAway)
+}
+
+func awayRules() away.Rules {
+	all := loadRawSettings()
+	return away.Rules{ScreenLock: appSettingBool("lockOnScreenLock"), Sleep: appSettingBool("lockOnSleep"), After: time.Duration(lockAfter(all)) * time.Minute}
+}
+
+// lockAway leaves a board open that another computer uses.
+func (s *session) lockAway(why away.Reason) {
+	boards := s.list()
+	s.mu.Lock()
+	for id := range s.pins {
+		s.held[id] = true
+	}
+	clear(s.pins)
+	for _, b := range boards {
+		s.held[b.st.DeviceID] = true
+	}
+	s.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, b := range boards {
+		if !b.st.Unlocked {
+			continue
+		}
+		s.logf("info", "Leaving %s: %s", b.label(), why)
+		closeVaults := func() {
+			if err := closeVaultsOf(context.Background(), s.vm, b); err != nil {
+				s.logf("warn", "A vault is still open: %v", err)
+				go s.closeWhenUnused(b)
+			}
+		}
+		// Before sleep there is only time for the board itself.
+		if why != away.Asleep {
+			closeVaults()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for try := 0; try < 20; try++ {
+				if try > 0 {
+					time.Sleep(3 * time.Second)
+				}
+				if !s.isHeld(b.st.DeviceID) {
+					return
+				}
+				how, err := b.dev.Leave(pairedAs(b))
+				if err != nil {
+					continue
+				}
+				switch how {
+				case espcrypt.LeftLocked:
+					s.logf("info", "%s locked", b.label())
+				case espcrypt.LeftShared:
+					s.logf("info", "%s stays open: another computer uses it", b.label())
+					go s.lockAfterOthers(b)
+				default:
+					s.logf("warn", "%s stays open: its firmware cannot tell whether another computer uses it; update it", b.label())
+				}
+				return
+			}
+			s.logf("warn", "%s could not be locked: it does not answer", b.label())
+		}()
+		if why == away.Asleep {
+			go closeVaults()
+		}
+	}
+	if why == away.Asleep {
+		done := make(chan struct{})
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+}
+
+func pairedAs(b *board) string { return knownPairings()[strings.ToUpper(b.st.DeviceID)].KeyID }
+
+// leaving has the boards that lockAfterOthers is busy with.
+var leaving sync.Map
+
+// lockAfterOthers locks a board as soon as the other computers are done with
+// it too, for as long as nobody is back here.
+func (s *session) lockAfterOthers(b *board) {
+	id := b.st.DeviceID
+	if _, busy := leaving.LoadOrStore(id, true); busy {
+		return
+	}
+	defer leaving.Delete(id)
+	for {
+		time.Sleep(away.Again)
+		if !s.isHeld(id) || !away.Still(awayRules()) {
+			return
+		}
+		now := s.board(id)
+		if now == nil {
+			continue
+		}
+		if how, err := now.dev.Leave(pairedAs(now)); err == nil && how != espcrypt.LeftShared {
+			if how == espcrypt.LeftLocked {
+				s.logf("info", "%s locked, now that no other computer uses it", now.label())
+			}
+			return
+		}
+	}
+}
+
+func (s *session) isHeld(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held[id]
+}
+
+// closeWhenUnused is closeWhenFree for a board that was locked because nobody
+// is there: until it works or the user unlocks the board.
+func (s *session) closeWhenUnused(b *board) {
+	for s.isHeld(b.st.DeviceID) {
+		time.Sleep(5 * time.Second)
+		// The user is back, at a board that stayed open for another computer.
+		if now := s.board(b.st.DeviceID); now != nil && now.st.Unlocked && !away.Still(awayRules()) {
+			return
+		}
+		if s.isHeld(b.st.DeviceID) && closeVaultsOf(context.Background(), s.vm, b) == nil {
+			s.logf("info", "Closed the vaults that need %s, now that nothing uses them", b.label())
+			return
+		}
+	}
 }
 
 // gone closes the vaults of a board that is no longer there, unless the other
@@ -261,6 +403,9 @@ func (m *model) renameObject(what string, k kfEntry) tea.Cmd {
 func (m *model) ledRows() []row {
 	var r []row
 	for _, b := range m.snap.Boards {
+		if !espcrypt.HasLED(b.St.Chip) {
+			continue
+		}
 		id := b.St.DeviceID
 		s, ok := m.snap.LED[id]
 		if !ok || !s.Adjustable && !s.Switchable {
@@ -286,7 +431,11 @@ func (m *model) ledRows() []row {
 					keys: map[string]func(m *model) tea.Cmd{"+": flip, "=": flip, "-": flip}})
 				continue
 			}
-			dot := lipgloss.NewStyle().Foreground(lipgloss.Color(st.color)).Render("●")
+			color := st.color
+			if c := s.Colors[st.id]; c != "" {
+				color = c
+			}
+			dot := lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Render("●")
 			step := func(d int) func(m *model) tea.Cmd {
 				return func(m *model) tea.Cmd {
 					return m.setLED(id, map[string]int{st.id: ledLevel(max(0, min(100, (pct+d)/10*10)))})
@@ -311,7 +460,9 @@ func (m *model) ledRows() []row {
 		r = append(r, row{label: "Reset to the default", detail: "every state back to " + ledText(espcrypt.LEDSettings{Adjustable: s.Adjustable, Default: s.Default}, ""), style: sAccent,
 			enter: func(m *model) tea.Cmd { return m.setLED(id, ledDefaults(s)) }})
 	}
-	if len(r) == 0 {
+	if len(r) == 0 && len(m.snap.Boards) > 0 {
+		r = append(r, row{label: "No LED", detail: "the connected board has no LED to set", style: sDim})
+	} else if len(r) == 0 {
 		r = append(r, row{label: "No board", detail: "connect a board to set its LED", style: sDim})
 	}
 	return r
@@ -359,6 +510,14 @@ func (m *model) newerFirmware(st espcrypt.DeviceStatus) string {
 }
 
 // ---- mirror, by itself ----
+
+// autoWork is what this window does by itself after a refresh.
+func (m *model) autoWork() tea.Cmd {
+	if cmd := m.autoSync(); cmd != nil {
+		return cmd
+	}
+	return m.autoBackup()
+}
 
 // autoSync keeps the two mirrored boards the same while this window is open,
 // as the app does. It never overwrites when both changed.

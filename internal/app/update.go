@@ -16,8 +16,7 @@ import (
 	"sync"
 	"time"
 
-	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/front"
 	"espcrypt/internal/vault"
 )
 
@@ -126,7 +125,7 @@ func (a *App) updateLoop() {
 			if info, err := a.CheckForUpdate(); err == nil && info.Available {
 				a.logf("info", "[Update] espcrypt %s is available (this is %s)", info.Latest, info.Current)
 				if a.ctx != nil {
-					wruntime.EventsEmit(a.ctx, "update:available", info)
+					front.Emit("update:available", info)
 				}
 			}
 		}
@@ -135,6 +134,9 @@ func (a *App) updateLoop() {
 }
 
 func (a *App) InstallUpdate() error {
+	if files.Web {
+		return errors.New("stop espcrypt --web and run: espcrypt self-update")
+	}
 	updateState.Lock()
 	if updateState.busy {
 		updateState.Unlock()

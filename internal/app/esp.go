@@ -7,11 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/esp"
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
+	"espcrypt/internal/front"
 	"espcrypt/internal/passkey"
 )
 
@@ -121,8 +120,8 @@ func (a *App) ESPChipInfo(o ESPOptions) (ChipInfo, error) {
 }
 
 func (a *App) PickFirmwareFile() (string, error) {
-	p, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose firmware",
-		Filters: []runtime.FileFilter{{DisplayName: "Firmware (*.bin)", Pattern: "*.bin"}}})
+	p, err := front.OpenFile(front.Files{Title: "Choose firmware", Later: true,
+		Filters: []front.Filter{{Name: "Firmware (*.bin)", Pattern: "*.bin"}}})
 	if err != nil || p == "" {
 		return "", errors.New("cancelled")
 	}
@@ -277,7 +276,7 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 		}
 		flashed = true
 		a.logf("info", "[ESP32] Firmware reinstalled on %s; the Vault data was kept", l.Chip)
-		runtime.EventsEmit(a.ctx, "device:changed", false)
+		front.Emit("device:changed", false)
 		return nil
 	}
 	a.progress("flash", 0, 0, "Writing the signed factory image…")
@@ -293,7 +292,7 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 	} else {
 		a.logf("info", "[ESP32] Custom Vault firmware flashed to %s; it restarts and connects automatically.", l.Chip)
 	}
-	runtime.EventsEmit(a.ctx, "device:changed", false)
+	front.Emit("device:changed", false)
 	return nil
 }
 
@@ -405,8 +404,8 @@ func (a *App) UpdateVaultFirmware(file string) error {
 	}
 	a.mu.Unlock()
 	dev.Close()
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", false)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", false)
 	return nil
 }
 
@@ -435,7 +434,7 @@ func (a *App) confirmUpdate(id string, image []byte) error {
 		got := strings.Join(strings.Fields(st.Built), " ")
 		if want == "" || got == strings.Join(strings.Fields(want), " ") {
 			a.logf("info", "[ESP32] Update confirmed: %s runs firmware built %s", e.Info.Label, st.Built)
-			runtime.EventsEmit(a.ctx, "devices:changed", nil)
+			front.Emit("devices:changed", nil)
 			return nil
 		}
 		return fmt.Errorf("%w (built %q instead of %q)", errOldFirmware, st.Built, want)

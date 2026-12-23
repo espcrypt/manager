@@ -2,9 +2,17 @@
   if (window.__espcrypt) return
   window.__espcrypt = true
 
+  // After an update of the extension this copy has no extension any more and a
+  // new one takes over: it takes its listeners and boxes along.
+  const life = new AbortController()
+  const on = (target, type, fn) => target.addEventListener(type, (event) => {
+    if (chrome.runtime?.id) fn(event)
+    else { life.abort(); close(); closeSave(); closePanel() }
+  }, { capture: true, signal: life.signal })
+
   const ask = (message) => new Promise((resolve) => {
     try {
-      chrome.runtime.sendMessage(message, (reply) => resolve(chrome.runtime.lastError ? { ok: false, error: chrome.runtime.lastError.message } : reply))
+      chrome.runtime.sendMessage(message, (reply) => resolve(chrome.runtime.lastError ? { ok: false, error: chrome.runtime.lastError.message } : reply ?? { ok: false, error: 'No answer' }))
     } catch (error) {
       resolve({ ok: false, error: error.message })
     }
@@ -16,22 +24,34 @@
     return r.width > 4 && r.height > 4 && s.visibility !== 'hidden' && s.display !== 'none'
   }
 
-  const inputs = () => [...document.querySelectorAll('input')].filter(visible)
+  // Fields can be inside a component with a tree of its own; those are known
+  // once somebody was in one.
+  const roots = new Set([document])
+  const NOT_TYPED = new Set(['hidden', 'checkbox', 'radio', 'submit', 'button', 'image', 'file', 'range', 'color', 'reset'])
+  function inputs(scope) {
+    const from = scope ? [scope] : [...roots].filter((root) => root === document || root.host.isConnected)
+    return from.flatMap((root) => [...root.querySelectorAll('input')]).filter((el) => !NOT_TYPED.has(el.type) && visible(el))
+  }
+  function active() {
+    let el = document.activeElement
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
+    return el
+  }
   const isPassword = (el) => el.type === 'password'
   const isUser = (el) => ['text', 'email', 'tel', ''].includes(el.type) && !el.readOnly && !el.disabled && !/search|query|captcha|coupon|zip|postal/i.test(`${el.name} ${el.id} ${el.autocomplete}`)
   const isOtp = (el) => ['text', 'tel', 'number', 'password', ''].includes(el.type) && (/one-time-code/.test(el.autocomplete) || /otp|totp|2fa|mfa|verification|authenticator|token|security.?code|one.?time/i.test(`${el.name} ${el.id} ${el.placeholder}`) || (el.maxLength >= 6 && el.maxLength <= 8 && /code/i.test(`${el.name} ${el.id} ${el.placeholder}`)))
 
-  function userFieldFor(password) {
-    const all = inputs()
-    const at = all.indexOf(password)
-    for (let i = at - 1; i >= 0; i--) if (isUser(all[i]) && !isOtp(all[i])) return all[i]
+  function userBefore(all, password) {
+    for (let i = all.indexOf(password) - 1; i >= 0; i--) if (isUser(all[i]) && !isOtp(all[i])) return all[i]
     return null
   }
 
-  function loginFields() {
-    const all = inputs()
-    const password = all.find(isPassword) ?? null
-    const user = password ? userFieldFor(password) : all.find((el) => isUser(el) && /user|email|login|mail|account|name/i.test(`${el.name} ${el.id} ${el.autocomplete} ${el.type}`)) ?? null
+  // near: the field somebody is in. Its form goes before another on the page.
+  function loginFields(near) {
+    const form = near?.form && near.form.querySelector('input[type=password]') ? near.form : null
+    const all = inputs(form)
+    const password = all.find((el) => isPassword(el) && !/one-time-code/.test(el.autocomplete)) ?? null
+    const user = password ? userBefore(all, password) : all.find((el) => isUser(el) && !isOtp(el) && /user|email|login|mail|account|name/i.test(`${el.name} ${el.id} ${el.autocomplete} ${el.type}`)) ?? null
     const otp = all.find(isOtp) ?? null
     return { user, password, otp }
   }
@@ -47,28 +67,43 @@
     el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }))
   }
 
-  function fill(secret) {
-    const { user, password } = loginFields()
-    if (user && secret.username) setValue(user, secret.username)
+  function fill(secret, near) {
+    const { user, password } = loginFields(near)
+    const name = user && ((user.type === 'email' || /email/.test(user.autocomplete)) && secret.email ? secret.email : secret.username)
+    if (name) setValue(user, name)
     if (password && secret.password) setValue(password, secret.password)
+    return !!(name || (password && secret.password))
   }
 
-  async function fillAccount(item) {
+  async function fillAccount(item, near) {
     const reply = await ask({ type: 'secret', id: item.id })
-    if (reply?.ok) fill(reply.result)
-    return reply
+    return reply.ok ? fill(reply.result, near) : false
   }
 
-  async function fillCode(item) {
+  function putCode(code, near) {
+    const field = near && isOtp(near) ? near : loginFields().otp
+    if (!field) return false
+    // One box for each number.
+    if (field.maxLength === 1) {
+      const all = inputs()
+      const boxes = all.slice(all.indexOf(field)).filter((el) => el.maxLength === 1).slice(0, code.length)
+      if (boxes.length === code.length) { boxes.forEach((el, i) => setValue(el, code[i])); return true }
+    }
+    setValue(field, code)
+    return true
+  }
+
+  async function fillCode(item, near) {
     const reply = await ask({ type: 'code', id: item.id })
-    if (reply?.ok) setValue(loginFields().otp, reply.result.code)
-    return reply
+    if (reply.ok) putCode(reply.result.code, near)
   }
 
   let host = null
   let current = null
+  let round = 0 // an answer for a field that was left is not shown
 
   function close() {
+    round++
     host?.remove()
     host = null
     current = null
@@ -89,7 +124,7 @@
       b.append(s)
     }
     b.addEventListener('mousedown', (e) => e.preventDefault())
-    b.addEventListener('click', async () => { close(); await onclick() })
+    b.addEventListener('click', (e) => { if (e.isTrusted) { close(); onclick() } })
     return b
   }
 
@@ -118,71 +153,103 @@
     current = field
   }
 
-  async function generate() {
-    const reply = await ask({ type: 'generate', length: 24 })
-    if (!reply?.ok) return
-    for (const el of inputs().filter(isPassword)) setValue(el, reply.result.password)
+  async function generate(near) {
+    const reply = await ask({ type: 'generate' })
+    if (!reply.ok) return
+    const all = inputs(near.form).filter(isPassword)
+    const fresh = all.filter((el) => /new-password/.test(el.autocomplete))
+    // With the old password in the same form, that one stays.
+    const old = fresh.length ? [] : all.filter((el) => /current-password/.test(el.autocomplete) || /old|current/i.test(`${el.name} ${el.id}`))
+    for (const el of fresh.length ? fresh : all.filter((el) => !old.includes(el))) setValue(el, reply.result.password)
   }
 
   async function offer(field) {
+    const mine = ++round
     const reply = await ask({ type: 'lookup' })
+    if (mine !== round || active() !== field) return
     const rows = []
-    const result = reply?.ok ? reply.result : { state: 'offline', items: [] }
+    const result = reply.ok ? reply.result : { state: 'offline', items: [] }
     const { state, items } = result
     if (state === 'locked' || state === 'approval') rows.push(row('Unlock espcrypt', 'Open the extension to unlock', () => ask({ type: 'popup' })))
     else if (state === 'unlocked') {
-      if (isOtp(field)) for (const item of items.filter((i) => i.hasTotp)) rows.push(row(`Code for ${item.title}`, item.username || item.email, () => fillCode(item)))
-      else for (const item of items.filter((i) => i.hasPassword || i.username || i.email)) rows.push(row(item.title, item.username || item.email, () => fillAccount(item)))
-      const passwords = inputs().filter(isPassword)
+      if (isOtp(field)) for (const item of items.filter((i) => i.hasTotp)) rows.push(row(`Code for ${item.title}`, item.username || item.email, () => fillCode(item, field)))
+      else for (const item of items.filter((i) => i.hasPassword || i.username || i.email)) rows.push(row(item.title, item.username || item.email, () => fillAccount(item, field)))
+      const passwords = inputs(field.form).filter(isPassword)
       const signup = passwords.length >= 2 || passwords.some((p) => /new-password/.test(p.autocomplete)) || /sign.?up|register|create|join|account/i.test(`${location.pathname} ${document.title}`)
       const plainUser = !isOtp(field) && !isPassword(field)
       if (plainUser && (signup || !items.length)) for (const email of (result.emails ?? []).filter((e) => !items.some((i) => (i.email || i.username) === e))) rows.push(row(`Use ${email}`, 'Your most used email', async () => { setValue(field, email); ask({ type: 'used-email', email }) }))
       if (!isOtp(field) && !items.length && !signup) rows.push(row('No saved login for this site', 'Open espcrypt to add one', () => ask({ type: 'popup' })))
-      if (passwords.length && (isPassword(field) || signup)) rows.push(row('Generate a strong password', 'Made with the random generator of your espvault', generate))
+      if (passwords.length && (isPassword(field) || signup)) rows.push(row('Generate a strong password', 'Made with the random generator of your espvault', () => generate(field)))
     } else rows.push(row('Connect espcrypt', 'Your espvault is not connected', () => ask({ type: 'popup' })))
-    if (document.activeElement === field) show(field, rows)
+    show(field, rows)
   }
 
   function offerActive() {
-    const el = document.activeElement
+    const el = active()
     if (!(el instanceof HTMLInputElement) || !visible(el)) return
-    const { user, password, otp } = loginFields()
-    if (el === user || el === password || el === otp) offer(el)
+    if (el.getRootNode() instanceof ShadowRoot) roots.add(el.getRootNode())
+    const { user, password, otp } = loginFields(el)
+    if (el === user || isPassword(el) || el === password || el === otp) offer(el)
   }
 
-  document.addEventListener('focusin', offerActive, true)
-  document.addEventListener('click', (event) => { if (event.target === document.activeElement && !host) offerActive() }, true)
+  on(document, 'focusin', offerActive)
+  on(document, 'click', (event) => { if (!host && event.composedPath()[0] === active()) offerActive() })
   setTimeout(offerActive, 400)
 
-  document.addEventListener('mousedown', (event) => {
-    if (host && !event.composedPath().includes(host) && event.target !== current) close()
-  }, true)
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { close(); closePanel() } }, true)
+  on(document, 'mousedown', (event) => {
+    if (host && !event.composedPath().includes(host) && event.composedPath()[0] !== current) close()
+  })
+  on(document, 'keydown', (event) => { if (event.key === 'Escape') { close(); closePanel() } })
 
-  const fieldValue = (el) => (el && el.value ? el.value : '')
-
-  function capture(root) {
-    const scope = root && root.querySelectorAll ? root : document
-    const pw = [...scope.querySelectorAll('input[type=password]')].find((el) => el.value)
-    if (!pw) return
-    const all = [...scope.querySelectorAll('input')].filter((el) => visible(el) && el.value)
-    const at = all.indexOf(pw)
-    let user = ''
-    for (let i = at - 1; i >= 0; i--) if (isUser(all[i]) && !isOtp(all[i])) { user = all[i].value; break }
-    if (!user) user = fieldValue(all.find((el) => el.type === 'email' || /@/.test(el.value)))
-    close()
-    ask({ type: 'pending-save', username: user, password: pw.value })
-    setTimeout(checkPending, 900)
+  // The password of a login, or the new one where it is changed.
+  function typedPassword(all) {
+    const filled = all.filter((el) => isPassword(el) && !isOtp(el))
+    const fresh = filled.find((el) => /new-password/.test(el.autocomplete))
+    if (fresh) return fresh
+    return filled.length > 1 && filled[0].value !== filled[1].value ? filled[1] : filled[0]
   }
 
-  document.addEventListener('submit', (event) => capture(event.target), true)
-  document.addEventListener('click', (event) => {
-    const button = event.target.closest?.('button, input[type=submit]')
-    if (button && (button.type === 'submit' || (button.tagName === 'BUTTON' && !button.getAttribute('type')))) capture(button.form ?? document)
-  }, true)
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type !== 'submit') capture(event.target.form ?? document)
-  }, true)
+  let last = ''
+  let later = 0
+  function capture(scope) {
+    const all = inputs(scope).filter((el) => el.value)
+    const pw = typedPassword(all)
+    if (!pw) {
+      // Only the name on this page; the password can come on the next.
+      const { user } = loginFields(scope ? all[0] : null)
+      if (user?.value && all.includes(user) && user.value !== last) { last = user.value; ask({ type: 'pending-user', username: user.value }) }
+      return
+    }
+    const first = all.find(isPassword)
+    const user = userBefore(all, first)?.value || all.find((el) => el !== pw && (el.type === 'email' || (!isPassword(el) && /@/.test(el.value))))?.value || ''
+    close()
+    // One login gives a click, an Enter and a submit.
+    const now = JSON.stringify([user, pw.value])
+    if (now !== last) { last = now; ask({ type: 'pending-save', username: user, password: pw.value }) }
+    clearTimeout(later)
+    later = setTimeout(checkPending, 900)
+  }
+
+  // The eye in a password field is often a button that sends the form as well.
+  const isEye = (button) => {
+    const text = `${button.getAttribute('aria-label') ?? ''} ${button.title} ${button.textContent}`
+    if (/log.?[io]n|sign.?[iu][np]|inloggen|aanmelden/i.test(text)) return false
+    return /\b(show|hide|reveal|toggle|toon|verberg)/i.test(text) || /(show|hide|toggle|reveal)\w*[-_]?(pass|pw|eye)|\beye\b/i.test(button.className)
+  }
+
+  on(document, 'submit', (event) => {
+    if (event.submitter && isEye(event.submitter)) return
+    capture(event.target instanceof HTMLFormElement ? event.target : null)
+  })
+  on(document, 'click', (event) => {
+    const button = event.composedPath().find((el) => el instanceof HTMLButtonElement || (el instanceof HTMLInputElement && el.type === 'submit'))
+    if (!event.isTrusted || button?.type !== 'submit' || isEye(button)) return
+    capture(button.form)
+  })
+  on(document, 'keydown', (event) => {
+    const el = event.composedPath()[0]
+    if (event.isTrusted && event.key === 'Enter' && el instanceof HTMLInputElement && !NOT_TYPED.has(el.type)) capture(el.form)
+  })
 
   let saveBox = null
   function closeSave() { saveBox?.remove(); saveBox = null }
@@ -190,7 +257,7 @@
   async function checkPending() {
     if (window !== window.top || saveBox) return
     const reply = await ask({ type: 'get-pending' })
-    if (!reply?.ok || !['new', 'update', 'locked'].includes(reply.result.action)) return
+    if (saveBox || !reply.ok || !['new', 'update', 'locked'].includes(reply.result.action)) return
     const { action, title, username } = reply.result
     saveBox = document.createElement('div')
     saveBox.style.cssText = 'all:initial;position:fixed;top:12px;right:12px;z-index:2147483647;'
@@ -213,14 +280,15 @@ button.p{background:#b4a0ff;color:#16121f;flex:1}button:hover{filter:brightness(
     const yes = document.createElement('button')
     yes.className = 'p'
     yes.textContent = action === 'update' ? 'Update' : action === 'locked' ? 'Open espcrypt' : 'Save'
-    yes.addEventListener('click', async () => {
-      if (action === 'locked') { await ask({ type: 'popup' }); return }
+    yes.addEventListener('click', async (e) => {
+      if (!e.isTrusted) return
+      if (action === 'locked') { closeSave(); ask({ type: 'popup' }); return }
       yes.disabled = true
       const done = await ask({ type: 'save-login' })
-      head.textContent = done?.ok ? 'Saved to espcrypt' : 'Could not save'
-      sub.textContent = done?.ok ? title : done?.error ?? ''
+      head.textContent = done.ok ? 'Saved to espcrypt' : 'Could not save'
+      sub.textContent = done.ok ? title : done.error
       rows.remove()
-      setTimeout(closeSave, 1600)
+      setTimeout(closeSave, done.ok ? 1600 : 5000)
     })
     const no = document.createElement('button')
     no.textContent = 'Not now'
@@ -235,7 +303,14 @@ button.p{background:#b4a0ff;color:#16121f;flex:1}button:hover{filter:brightness(
 
   let panel = null
   let frame = null
-  const closePanel = () => { panel?.remove(); panel = null; frame = null }
+  function closePanel() {
+    if (!panel) return
+    panel.remove()
+    panel = null
+    frame = null
+    // The login can be saved when it was unlocked in the panel.
+    setTimeout(checkPending, 300)
+  }
 
   function togglePanel(forceShow) {
     if (window !== window.top) return false
@@ -245,33 +320,39 @@ button.p{background:#b4a0ff;color:#16121f;flex:1}button:hover{filter:brightness(
     const root = panel.attachShadow({ mode: 'closed' })
     frame = document.createElement('iframe')
     frame.src = chrome.runtime.getURL('popup.html?embed=1')
-    frame.allow = 'clipboard-write'
+    frame.allow = 'clipboard-write *'
     frame.style.cssText = 'width:440px;height:260px;border:0;border-radius:20px;background:transparent;color-scheme:normal;box-shadow:0 24px 70px #000b,0 0 0 1px #2a2a33;display:block'
     root.append(frame)
     document.documentElement.append(panel)
     return true
   }
 
-  window.addEventListener('message', (event) => {
+  on(window, 'message', (event) => {
     if (!frame || event.source !== frame.contentWindow || !event.data?.espcrypt) return
     if (event.data.espcrypt === 'close') closePanel()
-    else if (event.data.espcrypt === 'height') frame.style.height = `${Math.min(640, Math.max(160, event.data.value | 0))}px`
+    else if (event.data.espcrypt === 'height') frame.style.height = `${Math.min(640, innerHeight - 24, Math.max(160, event.data.value | 0))}px`
   })
-  document.addEventListener('mousedown', (event) => { if (panel && !event.composedPath().includes(panel)) closePanel() }, true)
+  on(document, 'mousedown', (event) => { if (panel && !event.composedPath().includes(panel)) closePanel() })
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return false
     if (message.type === 'toggle') { respond({ ok: togglePanel(message.show) }); return false }
-    if (message.type === 'fill') { fill(message.secret); respond({ ok: true }) }
-    else if (message.type === 'fillCode') { setValue(loginFields().otp, message.code); respond({ ok: true }) }
+    // The page can have changed since the account was chosen.
+    if (message.type === 'fill') respond({ ok: location.host === message.host && fill(message.secret) })
+    // In a frame of the page: the background gives it only its own account.
+    else if (message.type === 'fillFrame') { if (window !== window.top && Object.values(loginFields()).some(Boolean)) fillAccount({ id: message.id }) }
     else if (message.type === 'fillBest') {
-      ask({ type: 'lookup' }).then(async (reply) => {
-        const item = reply?.ok && reply.result.items.find((i) => i.hasPassword)
-        if (item) await fillAccount(item)
-        else if (reply?.ok && reply.result.state !== 'unlocked') await ask({ type: 'popup' })
+      const near = active()
+      const fields = loginFields(near)
+      if (!fields.user && !fields.password) return false
+      ask({ type: 'lookup', page: true }).then((reply) => {
+        if (!reply.ok) return
+        const { state, items } = reply.result
+        const item = items.find((i) => i.hasPassword)
+        if (item) fillAccount(item, near)
+        else if (state !== 'unlocked' && state !== 'none') ask({ type: 'popup' })
       })
-      respond({ ok: true })
-    } else if (message.type === 'fields') respond({ ok: true, found: Object.values(loginFields()).some(Boolean) })
+    }
     return false
   })
 })()

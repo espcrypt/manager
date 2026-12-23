@@ -5,17 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/backup"
+	"espcrypt/internal/front"
 )
-
-const autoBackupEvery = 24 * time.Hour
 
 var autoBackupMu sync.Mutex
 
@@ -28,24 +24,16 @@ type AutoBackupInfo struct {
 	Files   int    `json:"files"`
 }
 
-func defaultBackupFolder() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, "Documents", "espcrypt backups")
-}
-
 func (a *App) backupSettings() (bool, string, int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	folder := a.settings.BackupFolder
 	if folder == "" {
-		folder = defaultBackupFolder()
+		folder = backup.DailyFolder()
 	}
 	keep := a.settings.BackupKeep
 	if keep < 1 {
-		keep = 14
+		keep = backup.DailyKeep
 	}
 	return a.settings.AutoBackup, folder, keep
 }
@@ -64,7 +52,7 @@ func (a *App) GetAutoBackup() AutoBackupInfo {
 	if !last.IsZero() {
 		info.Last = last.Format("2006-01-02 15:04")
 		if enabled {
-			info.Next = last.Add(autoBackupEvery).Format("2006-01-02 15:04")
+			info.Next = last.Add(backup.DailyEvery).Format("2006-01-02 15:04")
 		}
 	}
 	if files, err := filepath.Glob(filepath.Join(folder, "*.espcrypt")); err == nil {
@@ -76,7 +64,7 @@ func (a *App) GetAutoBackup() AutoBackupInfo {
 func (a *App) SetAutoBackup(enabled bool, folder string, keep int) error {
 	folder = strings.TrimSpace(folder)
 	if folder == "" {
-		folder = defaultBackupFolder()
+		folder = backup.DailyFolder()
 	}
 	if enabled {
 		if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -84,7 +72,7 @@ func (a *App) SetAutoBackup(enabled bool, folder string, keep int) error {
 		}
 	}
 	if keep < 1 || keep > 365 {
-		keep = 14
+		keep = backup.DailyKeep
 	}
 	a.mu.Lock()
 	a.settings.AutoBackup, a.settings.BackupFolder, a.settings.BackupKeep = enabled, folder, keep
@@ -100,7 +88,7 @@ func (a *App) SetAutoBackup(enabled bool, folder string, keep int) error {
 
 func (a *App) ChooseBackupFolder() (string, error) {
 	_, current, _ := a.backupSettings()
-	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose where daily backups go", DefaultDirectory: current, CanCreateDirectories: true})
+	path, err := front.OpenFolder(front.Files{Title: "Choose where daily backups go", Folder: current})
 	if err != nil || path == "" {
 		return "", errors.New("cancelled")
 	}
@@ -161,28 +149,14 @@ func (a *App) runAutoBackup(force bool) int {
 		a.mu.Lock()
 		lastText := a.settings.Backups[serial]
 		a.mu.Unlock()
-		if last, err := time.Parse(time.RFC3339, lastText); err == nil && !force && time.Since(last) < autoBackupEvery {
+		if last, err := time.Parse(time.RFC3339, lastText); err == nil && !force && time.Since(last) < backup.DailyEvery {
 			continue
 		}
-		data, name, note, err := backup.Make(e.Device)
+		path, note, err := backup.Daily(e.Device, serial, folder, keep)
 		if err != nil {
 			a.logf("warn", "[Backup] Daily backup of %s failed: %v", e.Info.Label, err)
 			continue
 		}
-		suffix := "-" + strings.ToLower(serial[max(0, len(serial)-6):])
-		name = strings.TrimSuffix(name, ".espcrypt") + suffix + ".espcrypt"
-		path := filepath.Join(folder, name)
-		tmp := path + ".part"
-		if err := os.WriteFile(tmp, data, 0o600); err != nil {
-			a.logf("warn", "[Backup] Daily backup of %s could not be saved: %v", e.Info.Label, err)
-			continue
-		}
-		if err := os.Rename(tmp, path); err != nil {
-			_ = os.Remove(tmp)
-			a.logf("warn", "[Backup] Daily backup of %s could not be saved: %v", e.Info.Label, err)
-			continue
-		}
-		pruneBackups(folder, suffix, keep)
 		a.mu.Lock()
 		if a.settings.Backups == nil {
 			a.settings.Backups = map[string]string{}
@@ -194,28 +168,7 @@ func (a *App) runAutoBackup(force bool) int {
 		made++
 	}
 	if made > 0 {
-		runtime.EventsEmit(a.ctx, "backup:done", made)
+		front.Emit("backup:done", made)
 	}
 	return made
-}
-
-func pruneBackups(folder, suffix string, keep int) {
-	files, err := filepath.Glob(filepath.Join(folder, "espcrypt-backup-*"+suffix+".espcrypt"))
-	if err != nil || len(files) <= keep {
-		return
-	}
-	type item struct {
-		path string
-		at   time.Time
-	}
-	list := make([]item, 0, len(files))
-	for _, f := range files {
-		if info, err := os.Stat(f); err == nil {
-			list = append(list, item{f, info.ModTime()})
-		}
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].at.After(list[j].at) })
-	for _, old := range list[min(keep, len(list)):] {
-		_ = os.Remove(old.path)
-	}
 }

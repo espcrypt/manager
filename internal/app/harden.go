@@ -13,8 +13,8 @@ import (
 
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
+	"espcrypt/internal/front"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type HardenView struct {
@@ -182,8 +182,8 @@ func (a *App) waitHardened(entry *vaultDeviceConnection, check func(espcrypt.Dev
 	}
 	a.mu.Unlock()
 	entry.Device.Close()
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", false)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", false)
 	time.Sleep(2 * time.Second)
 	var last error = errors.New("the board did not come back; unplug it and plug it in again, then look at Firmware")
 	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
@@ -200,7 +200,7 @@ func (a *App) waitHardened(entry *vaultDeviceConnection, check func(espcrypt.Dev
 			a.activeVaultID = id
 		}
 		a.mu.Unlock()
-		runtime.EventsEmit(a.ctx, "devices:changed", nil)
+		front.Emit("devices:changed", nil)
 		if last = check(st); last == nil {
 			a.logf("info", "[ESP32] %s is back: chip key %v, secure boot %v", e.Info.Label, st.ChipKey != nil && st.ChipKey.State == "on", st.SecureBoot)
 		}

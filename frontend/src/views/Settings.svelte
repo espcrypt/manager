@@ -15,6 +15,7 @@
   let checking = $state(false)
   let installing = $state(false)
   let quick = $state(remembered('quick'))
+  const web = !!window.espcryptWeb
   const system = /Mac/.test(navigator.userAgent) ? 'your Mac' : /Windows/.test(navigator.userAgent) ? 'Windows' : 'your computer'
 
   onMount(async () => {
@@ -39,6 +40,8 @@
     try { check = await Go.CheckForUpdate() } catch (e) { check = { error: String(e) } }
     checking = false
   }
+  // A number set with the espcrypt command stays in the list.
+  let waits = $derived([...new Set([0, 1, 2, 5, 10, 15, 30, 60, 120, settings?.lockAfterMinutes ?? 0])].sort((a, b) => a - b))
   let updateText = $derived(checking ? 'Checking…' : installing ? 'Installing…' : !check ? `Version ${version === 'dev' ? 'development' : version}` : check.error ? check.error : check.available ? `${check.latest} is available` : 'You have the latest version')
 </script>
 
@@ -60,16 +63,32 @@
     <div class="group">
       {#if quick?.available}<Toggle label={`Unlock with ${quick.name}`} hint={`Your passphrase is kept behind ${quick.name}; turning this off erases it`} checked={!settings.noQuickUnlock} onchange={(v) => set('noQuickUnlock', !v)} />{/if}
       <Toggle label="Connect automatically" checked={!!settings.autoConnect} onchange={(v) => set('autoConnect', v)} />
-      <Toggle label="Stay unlocked" hint="Unlocks by itself after a restart or sleep, without asking" checked={!!settings.stayUnlocked} onchange={(v) => set('stayUnlocked', v)} />
+      <Toggle label="Stay unlocked" hint={settings.lockOnSleep ? 'Unlocks by itself after a restart, without asking' : 'Unlocks by itself after a restart or sleep, without asking'} checked={!!settings.stayUnlocked} onchange={(v) => set('stayUnlocked', v)} />
       <Toggle label="Open a vault after unlocking" checked={!!settings.openAfterUnlock} onchange={(v) => set('openAfterUnlock', v)} />
       <Toggle label="Lock vaults when disconnected" hint="When the espvault is unplugged, or gone from Wi-Fi" checked={!!settings.lockOnRemove} onchange={(v) => set('lockOnRemove', v)} />
     </div>
 
+    <h2 class="head">Lock when you are away</h2>
+    <div class="group">
+      <Toggle label="When the screen is locked" checked={!!settings.lockOnScreenLock} onchange={(v) => set('lockOnScreenLock', v)} />
+      <Toggle label="When the computer goes to sleep" checked={!!settings.lockOnSleep} onchange={(v) => set('lockOnSleep', v)} />
+      <Row title="When you do nothing for a while" sub="No key or mouse, in any program">
+        {#snippet right()}
+          <select class="input !w-36" value={settings.lockAfterMinutes ?? 0} onchange={(e) => set('lockAfterMinutes', Number(e.currentTarget.value))} aria-label="Lock when you do nothing for">
+            {#each waits as n (n)}<option value={n}>{n === 0 ? 'Never' : n === 1 ? '1 minute' : n < 60 ? `${n} minutes` : n === 60 ? '1 hour' : `${n / 60} hours`}</option>{/each}
+          </select>
+        {/snippet}
+      </Row>
+    </div>
+    <p class="hint px-6 pt-2">Closes open vaults and locks the espvault until you unlock it, also with Stay unlocked on. While another computer uses the espvault, it stays open for that one and locks when nobody uses it any more. A vault that is still in use closes when that is done.</p>
+
+    {#if !web}
     <h2 class="head">Browser extension</h2>
     <div class="group">
       <Toggle label="Let the browser extension use this app" hint="It asks for your approval here before it reads anything. Restart the app after changing this" checked={!settings.noBrowserExtension} onchange={(v) => set('noBrowserExtension', !v)} />
       <Row title="Install the extension" sub="Chrome, Edge or Brave: open the extensions page, turn on developer mode and load this folder" onclick={() => run(() => Go.ShowExtensionFolder())} />
     </div>
+    {/if}
 
     <h2 class="head">App</h2>
     <div class="group">
@@ -82,10 +101,10 @@
       <Row title="Activity log" onclick={() => (app.screen = 'activity')} />
     </div>
 
-    <div class="mx-6 mt-6 grid grid-cols-2 gap-2">
+    {#if !web}<div class="mx-6 mt-6 grid grid-cols-2 gap-2">
       <button type="button" class="btn" onclick={() => run(() => Go.HideWindow())}>Hide window</button>
       <button type="button" class="btn" onclick={() => Go.QuitApp()}>Quit espcrypt</button>
-    </div>
-    <p class="hint mt-4 px-6 text-center">{mod}K search · {mod}L lock · {mod}R refresh · {mod}1–9 pages · {mod}W hide</p>
+    </div>{/if}
+    <p class="hint mt-4 px-6 text-center">{mod}K search · {mod}L lock · {mod}R refresh · {mod}1–9 pages{web ? '' : ` · ${mod}W hide`}</p>
   </div>
 {/if}

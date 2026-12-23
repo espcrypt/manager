@@ -56,6 +56,18 @@ type SSHResult struct {
 	Command string `json:"command"`
 }
 
+// KeyPrefix starts the name of a key that was made for a machine.
+const KeyPrefix = "VM "
+
+// KeyName is what the key for a machine is called on the espvault.
+func KeyName(machine string) string {
+	name := KeyPrefix + strings.TrimSpace(machine)
+	if r := []rune(name); len(r) > 40 {
+		name = string(r[:40])
+	}
+	return name
+}
+
 // PublicKey is an authorized_keys line without its comment.
 func PublicKey(line string) string {
 	f := strings.Fields(line)

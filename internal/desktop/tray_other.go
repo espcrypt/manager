@@ -1,6 +1,6 @@
 //go:build !darwin
 
-package app
+package desktop
 
 import (
 	goruntime "runtime"
@@ -10,13 +10,13 @@ import (
 
 const isWindows = goruntime.GOOS == "windows"
 
-// startTray runs the tray icon on its own locked OS thread: on Windows the
+// start runs the tray icon on its own locked OS thread: on Windows the
 // icon's hidden window and its message loop must share one thread.
-func (a *App) startTray() {
+func (a tray) start() {
 	go func() {
 		goruntime.LockOSThread()
-		systray.Run(a.trayReady, nil)
+		systray.Run(a.ready, nil)
 	}()
 }
 
-func (a *App) stopTray() { systray.Quit() }
+func (a tray) stop() { systray.Quit() }

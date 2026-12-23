@@ -7,6 +7,7 @@ header { display:flex; align-items:center; gap:6px; height:48px; padding:0 10px 
 .brand { font:600 13px ui-monospace, SFMono-Regular, Menlo, monospace; margin-right:auto; display:flex; align-items:center; gap:8px; }
 .brand img { width:18px; height:18px; border-radius:5px; }
 .pill { display:inline-flex; align-items:center; gap:7px; height:26px; padding:0 10px; background:var(--surface); border-radius:var(--lg); font-size:12px; color:var(--mute); }
+#chiptext { max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pill .dot { width:7px; height:7px; border-radius:50%; background:var(--faint); }
 .pill.ok .dot { background:var(--accent); }
 .pill.ok { color:var(--ink); }

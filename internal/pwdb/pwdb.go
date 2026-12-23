@@ -62,10 +62,11 @@ var algorithms = []string{"SHA1", "SHA256", "SHA512"}
 func clean(s string) string {
 	s = strings.ReplaceAll(s, "\x00", " ")
 	if len(s) > maxStringLen {
-		s = s[:maxStringLen]
-		for len(s) > 0 && s[len(s)-1]&0xC0 == 0x80 {
-			s = s[:len(s)-1]
+		end := maxStringLen
+		for end > 0 && s[end]&0xC0 == 0x80 {
+			end--
 		}
+		s = s[:end]
 	}
 	return s
 }

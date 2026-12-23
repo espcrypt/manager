@@ -7,8 +7,7 @@ import (
 	goruntime "runtime"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/front"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/vmachine"
 )
@@ -37,7 +36,7 @@ func (a *App) machines() *vmachine.Manager {
 		a.vm.BeforeLock = m.StopForVault
 		m.OnChange = func() {
 			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "vms:changed", nil)
+				front.Emit("vms:changed", nil)
 			}
 		}
 		a.vmm = m
@@ -65,7 +64,7 @@ func (a *App) OpenMachineScreen(id string) error {
 	if err != nil {
 		return err
 	}
-	return showScreen(id, name, path)
+	return front.Screen(id, name, path)
 }
 
 func (a *App) StopMachine(id string, force bool) error { return a.machines().Stop(id, force) }
@@ -80,8 +79,8 @@ func (a *App) MakeMachinePortable(id string) (vmachine.VM, error) {
 
 func (a *App) PickMachineFile() (string, error) {
 	_ = os.MkdirAll(vault.DefaultDir(), 0o700)
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Open a virtual machine", DefaultDirectory: vault.DefaultDir(),
-		Filters: []runtime.FileFilter{{DisplayName: "Virtual machine (*" + vmachine.Ext + ")", Pattern: "*" + vmachine.Ext}}})
+	path, err := front.OpenFile(front.Files{Title: "Open a virtual machine", Folder: vault.DefaultDir(), InPlace: true,
+		Filters: []front.Filter{{Name: "Virtual machine (*" + vmachine.Ext + ")", Pattern: "*" + vmachine.Ext}}})
 	if err != nil {
 		return "", err
 	}
@@ -115,7 +114,7 @@ func (a *App) ListUSBDevices() []vmachine.USBDevice { return vmachine.ListUSB() 
 func (a *App) UpdateMachine(vm vmachine.VM) error { return a.machines().Update(vm) }
 
 func (a *App) ChooseISO() (string, error) {
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose an ISO file", Filters: []runtime.FileFilter{{DisplayName: "Disc image (*.iso)", Pattern: "*.iso"}}})
+	path, err := front.OpenFile(front.Files{Title: "Choose an ISO file", InPlace: true, Filters: []front.Filter{{Name: "Disc image (*.iso)", Pattern: "*.iso"}}})
 	if err != nil || path == "" {
 		return "", errors.New("cancelled")
 	}
@@ -182,7 +181,7 @@ func (a *App) VMKeyfiles() []VMKeyfile {
 }
 
 func (a *App) ChooseDriveFolder() (string, error) {
-	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Where should the machine's drive be stored?", CanCreateDirectories: true})
+	path, err := front.OpenFolder(front.Files{Title: "Where should the machine's drive be stored?"})
 	if err != nil || path == "" {
 		return "", errors.New("cancelled")
 	}

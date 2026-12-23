@@ -125,6 +125,32 @@ Installing and updating goes over USB. An update keeps everything on the board,
 and one that breaks off is finished the next time you plug the board in. A board
 holds 2.4 MB of your data.
 
+## Command line
+
+`espcrypt` without a command opens a terminal UI with the same pages as the
+app; press `:` there to run any command. `espcrypt help` lists the commands,
+for example:
+
+```bash
+espcrypt passwords                 # logins and their 2FA codes
+espcrypt passwords check --leaked  # weak, reused, old and stolen passwords
+espcrypt health                    # storage, wear, connection, last backup
+espcrypt vm list                   # virtual machines
+```
+
+`--web` runs the app itself in a browser, also on a computer without a screen:
+
+```bash
+espcrypt --web                     # only this computer
+espcrypt --web 3000                # only this computer, port 3000
+espcrypt --web 0.0.0.0:3000        # every network of this computer
+```
+
+It prints a link with a key that is new at every start; without it nobody gets
+in. Open to the network it uses HTTPS with its own certificate: the browser
+warns once, compare the fingerprint with the one in the terminal. Close the app
+first, as only one of them can use the boards.
+
 ## Getting started
 
 1. Install and open espcrypt.

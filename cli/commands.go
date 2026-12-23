@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/gitsign"
 	"espcrypt/internal/passkey"
 	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/slots"
@@ -87,9 +88,16 @@ func setupCmd(a []string, bs []*board) error {
 }
 
 func passphraseCmd(a []string, bs []*board) error {
+	cmd, a := sub(a, "on off")
 	b, err := pick(bs, arg(a, 0))
 	if err != nil {
 		return err
+	}
+	if cmd != "" {
+		return passphraseSwitch(cmd == "on", b)
+	}
+	if b.st.NoPassphrase {
+		return errors.New(b.label() + " works without a passphrase (espcrypt passphrase on sets one)")
 	}
 	if !b.st.Initialized {
 		return errors.New("this board has no passphrase yet: run `espcrypt setup`")
@@ -185,6 +193,9 @@ func ledCmd(a []string, bs []*board) error {
 	b, err := pick(bs, arg(board, 0))
 	if err != nil {
 		return err
+	}
+	if !espcrypt.HasLED(b.st.Chip) {
+		return errors.New("this board has no LED to set")
 	}
 	s, err := b.dev.LEDSettings()
 	if err != nil {
@@ -656,7 +667,14 @@ func sshConfigCmd(a []string) error {
 
 // agentCmd runs the SSH agent in this terminal until Ctrl+C.
 func agentCmd(a []string) error {
-	if cmd, _ := sub(a, "status"); cmd == "status" {
+	switch cmd, _ := sub(a, "status env"); cmd {
+	case "env":
+		if err := gitsign.SetAgentEnvironment(); err != nil {
+			return fmt.Errorf("%w: %s", err, gitsign.GetStatus().EnvLine)
+		}
+		fmt.Println("New programs find the agent through SSH_AUTH_SOCK")
+		return nil
+	case "status":
 		if sshagent.Answers() {
 			fmt.Println("running on", sshagent.SocketPath())
 		} else {

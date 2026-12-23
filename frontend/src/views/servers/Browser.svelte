@@ -204,7 +204,7 @@
 
   let dragging = []
   let target = ''
-  const windows = /Windows/.test(navigator.userAgent)
+  const windows = !window.espcryptWeb && /Windows/.test(navigator.userAgent)
   function moveTo(to, copy) {
     const paths = dragging.filter((p) => p !== to && parentPath(p) !== to)
     dragging = []

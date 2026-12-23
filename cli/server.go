@@ -39,13 +39,17 @@ Files; add --vault <vault> to work inside an encrypted vault on the server
   server put <server> <file>... [--to <folder>]
   server mkdir <server> <folder>
   server mv <server> <path> <new path>
+  server edit <server> <file>      open it on this computer; every save goes back to the server
   server rm <server> <path>...
       --replace, --keep-both, --skip   what to do with files that exist already
 
 Vaults on a server
   server vaults <server>
   server vault new <server> <name>        a vault that several computers use at the same time
+      --size 1GB                          a VeraCrypt vault instead, for one computer at a time; also
+                                          --password --encryption --hash --filesystem --pim --keyfile
   server vault rename <server> <vault> <name>
+  server vault password <server> <vault>  another password for a VeraCrypt vault
   server vault delete <server> <vault> [--force]   --force: also when another computer has it open
   server vault key <server> <vault>       the folder and password for the gocryptfs program
   server vault open <server> <vault> [--take-over]   mount a vault live; leave it running
@@ -262,39 +266,50 @@ func serverSecret(prompt, variable string) (string, error) {
 	return secret(prompt)
 }
 
-func (l *link) add(ctx context.Context, address string, f *flagSet) error {
+// signInOnce asks what is needed to sign in to a server that espcrypt does not
+// know yet: is it the right one, and the password or key file.
+func signInOnce(ctx context.Context, address string, f *flagSet) (server.SetupRequest, error) {
+	var none server.SetupRequest
 	user, host, port, err := splitAddress(address)
 	if err != nil {
-		return err
+		return none, err
 	}
 	r := server.SetupRequest{Name: f.val["name"], Host: host, Port: port, User: user, Folder: f.val["folder"], Method: "password"}
 	if key := f.val["key"]; key != "" {
-		r.Method, r.KeyPath = "key", absPath(key)
+		r.Method, r.KeyPath = "keyfile", absPath(key)
 	}
 	if err := server.CleanRequest(&r); err != nil {
-		return err
+		return none, err
 	}
 	if r.HostKey, err = server.ProbeHostKey(ctx, server.Target{Host: r.Host, Port: r.Port, User: r.User}); err != nil {
-		return err
+		return none, err
 	}
 	print := server.Fingerprint(r.HostKey)
 	if want := f.val["fingerprint"]; want != "" {
 		if want != print {
-			return fmt.Errorf("the server has host key %s, not %s; it may be another computer", print, want)
+			return none, fmt.Errorf("the server has host key %s, not %s; it may be another computer", print, want)
 		}
 	} else {
 		if !interactive() {
-			return fmt.Errorf("the server has host key %s; check it and add --fingerprint %s", print, print)
+			return none, fmt.Errorf("the server has host key %s; check it and add --fingerprint %s", print, print)
 		}
 		fmt.Fprintf(os.Stderr, "%s has host key\n  %s\nOn the server itself this shows it: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\nIs this your server? [y/N] ", r.Host, print)
 		if s, err := readLine(); err != nil || !strings.HasPrefix(strings.ToLower(s), "y") {
-			return errors.New("cancelled")
+			return none, errors.New("cancelled")
 		}
 	}
 	if r.Method == "password" {
 		if r.Password, err = serverSecret("Password of "+r.User+" on "+r.Host+" (used once, never stored): ", "ESPCRYPT_SERVER_PASSWORD"); err != nil {
-			return err
+			return none, err
 		}
+	}
+	return r, nil
+}
+
+func (l *link) add(ctx context.Context, address string, f *flagSet) error {
+	r, err := signInOnce(ctx, address, f)
+	if err != nil {
+		return err
 	}
 	shown := map[string]string{}
 	setup, err := l.NewSetup(r, func(st server.SetupState) {
@@ -409,8 +424,8 @@ func yes(f *flagSet, question string) error {
 }
 
 func serverCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "list add test rename address remove ls get put mkdir mv rm vaults vault")
-	f, err := parseFlags(rest, "name key folder fingerprint vault to password keyfile", "keep-key delete-files replace keep-both skip keep take-over yes force")
+	cmd, rest := sub(a, "list add test rename address remove ls get put mkdir mv rm edit vaults vault")
+	f, err := parseFlags(rest, "name key folder fingerprint vault to password keyfile size encryption hash filesystem pim", "full keep-key delete-files replace keep-both skip keep take-over yes force")
 	if err != nil {
 		return err
 	}
@@ -549,6 +564,8 @@ func (l *link) filesCmd(ctx context.Context, cmd string, s server.View, args []s
 			return errors.New("usage: espcrypt server mv <server> <path> <new path>")
 		}
 		return fs.Rename(ctx, remotePath(home, args[0]), remotePath(home, args[1]), f.has("replace"))
+	case "edit":
+		return l.edit(ctx, place, remotePath(home, args[0]))
 	case "rm":
 		if err := yes(f, fmt.Sprintf("Delete %s from %s? This cannot be undone.", strings.Join(args, ", "), s.Name)); err != nil {
 			return err
@@ -589,9 +606,9 @@ func (l *link) listVaults(ctx context.Context, s server.View) error {
 }
 
 func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
-	cmd, args := sub(f.args, "new rename delete key open close move fetch rekey")
+	cmd, args := sub(f.args, "new rename delete key open close move fetch rekey password")
 	if cmd == "" {
-		return errors.New("usage: espcrypt server vault new|rename|delete|key|open|close|move|fetch|rekey (espcrypt server for details)")
+		return errors.New("usage: espcrypt server vault new|rename|delete|key|open|close|move|fetch|rekey|password (espcrypt server for details)")
 	}
 	if cmd == "move" {
 		name := strings.Join(args, " ")
@@ -624,6 +641,9 @@ func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
 	name := strings.Join(args[1:], " ")
 	switch cmd {
 	case "new":
+		if f.has("size") {
+			return l.newContainer(ctx, s, name, f)
+		}
 		v, err := l.CreateVault(ctx, s.ID, name)
 		if err != nil {
 			return err
@@ -716,6 +736,8 @@ func (l *link) vaultCmd(ctx context.Context, f *flagSet) error {
 		if left != "" {
 			fmt.Println(left)
 		}
+	case "password":
+		return l.containerPassword(ctx, s, name)
 	case "close":
 		v, err := l.fileVault(ctx, s, name)
 		if err != nil {

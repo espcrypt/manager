@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/front"
 	"espcrypt/internal/vault"
 )
 
@@ -39,8 +38,8 @@ func (a *App) UnlockVaultDevice(id, pin string) error {
 		how = " with its " + st.KDF
 	}
 	a.logf("info", "%s unlocked in %.1f s%s", entry.Info.Label, took, how)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", true)
 	return nil
 }
 
@@ -66,7 +65,7 @@ func (a *App) LockVaultDevice(id string) error {
 		return err
 	}
 	a.logf("info", "%s locked", entry.Info.Label)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
+	front.Emit("devices:changed", nil)
 	return nil
 }
 
@@ -105,7 +104,7 @@ func (a *App) lockVaultsForDevice(info VaultDeviceInfo) {
 		a.closeServers(info.serialKey(), true)
 		if n > 0 {
 			a.logf("info", "Locked %d vault(s) that need %s", n, info.Label)
-			runtime.EventsEmit(a.ctx, "vaults:changed", nil)
+			front.Emit("vaults:changed", nil)
 		}
 		return
 	}
@@ -131,7 +130,7 @@ func (a *App) lockWhenFree(info VaultDeviceInfo) {
 			a.closeServers(info.serialKey(), true)
 			if n > 0 {
 				a.logf("info", "Locked %d vault(s) that need %s, now that nothing uses them", n, info.Label)
-				runtime.EventsEmit(a.ctx, "vaults:changed", nil)
+				front.Emit("vaults:changed", nil)
 			}
 			return
 		}

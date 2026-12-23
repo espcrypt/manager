@@ -25,6 +25,11 @@
       types = (await Go.SSHKeyTypes().catch(() => [])) ?? []
       if (!types.find((t) => t.alg === 'ed25519')?.available) choice = 'p256:0'
     }
+    if (type === 'ssh-server') {
+      Go.ServerBoardKeys().then((k) => (boardKeys = (k ?? []).filter((b) => !key.line.startsWith(b.line)))).catch(() => {})
+      servers = (await Go.ListServers().catch(() => [])) ?? []
+      if (servers.length && !to.host) server = servers[0].id
+    }
     if (type === 'git-sign') git = await Go.GitSigningStatus().catch(() => null)
     if (type === 'git-sign' && git?.email) email = git.email
   })
@@ -76,14 +81,36 @@
   }
 
   // ---- add to a server ----
-  let target = $state('')
-  let port = $state(22)
-  let command = $derived.by(() => {
-    if (!key) return ''
-    const t = target.trim() || 'user@server'
-    const p = +port && +port !== 22 ? `-p ${+port} ` : ''
-    return `echo '${key.authorized}' | ssh ${p}${t} 'umask 077; mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys'`
-  })
+  let servers = $state([])
+  let boardKeys = $state([])
+  let server = $state('') // the ID of a server of espcrypt, or empty for another
+  let to = $state({ host: '', port: 22, user: '', method: 'password', password: '', keyPath: '', keyPassphrase: '', useKey: '' })
+  let probe = $state(null)
+  let added = $state(null)
+  let ready = $derived(server || (to.host.trim() && (to.user.trim() || to.host.includes('@')) && +to.port > 0 && +to.port < 65536
+    && (to.method === 'password' ? to.password : to.method === 'keyfile' ? to.keyPath : to.useKey)))
+  async function chooseKeyFile() {
+    const path = await run(() => Go.ChooseServerKey())
+    if (typeof path === 'string') to.keyPath = path
+  }
+  async function addToServer() {
+    if (busy || added || !ready) return
+    busy = true
+    try {
+      if (!server && !probe) {
+        const p = await run(() => Go.ProbeServer({ host: to.host, port: +to.port, user: to.user }))
+        if (p && p !== true) probe = p
+        return
+      }
+      // ssh only offers a key that is used for SSH.
+      if (key.makeSSH && !(await run(() => Go.UseKeyForSSH(key.id, true)))) return
+      key.makeSSH = false
+      const setup = server ? {} : { ...probe.request, method: to.method, password: to.method === 'password' ? to.password : '', keyPath: to.method === 'keyfile' ? to.keyPath : '',
+        keyPassphrase: to.method === 'keyfile' ? to.keyPassphrase : '', useKey: to.method === 'board' ? to.useKey : '' }
+      const r = await run(() => Go.AddKeyToServer({ key: key.line, name: key.label, serverId: server, setup }))
+      if (r && r !== true) { added = r; to.password = to.keyPassphrase = ''; changed() }
+    } finally { busy = false }
+  }
 
   // ---- git signing ----
   let git = $state(null)
@@ -116,7 +143,7 @@
   }
 
   const titles = { ssh: 'New SSH key', 'ssh-import': 'Import SSH key', 'ssh-server': `Add to a server · ${key?.label}`, 'git-sign': `Git commit signing · ${key?.label}`, 'ssh-cert': `SSH certificate · CA ${key?.label}` }
-  const submit = { ssh: make, 'ssh-import': importKey, 'git-sign': gitSign, 'ssh-cert': signCert }[type] ?? null
+  const submit = { ssh: make, 'ssh-import': importKey, 'ssh-server': addToServer, 'git-sign': gitSign, 'ssh-cert': signCert }[type] ?? null
 </script>
 
 <Sheet title={titles[type]} onclose={busy ? null : close} onsubmit={submit}>
@@ -153,15 +180,52 @@
     <label class="field"><span>Name</span><input class="input" bind:value={name} maxlength="64" placeholder="Name on the espvault" disabled={busy} /></label>
     <p class="hint">After this the key works from the espvault, with the same public key servers already trust. Delete the file afterwards if you no longer need it.</p>
   {:else if type === 'ssh-server'}
-    <p class="hint">Puts the public key in the server's ~/.ssh/authorized_keys. Run this in a terminal; it asks the server password once.</p>
-    <div class="flex gap-2">
-      <label class="field flex-1"><span>User and server</span><input class="input" bind:value={target} placeholder="root@nuc" spellcheck="false" autocomplete="off" /></label>
-      <label class="field w-20"><span>Port</span><input class="input" type="number" min="1" max="65535" bind:value={port} /></label>
-    </div>
-    <textarea class="input !h-24 font-mono text-[10.5px]" readonly value={command}></textarea>
-    <button type="button" class="btn" onclick={() => copy(command)}><Icon name="copy" /> Copy command</button>
-    <p class="hint">Or paste the public key into the server's panel (GitHub: Settings → SSH and GPG keys).</p>
-    <button type="button" class="btn" onclick={() => copy(key.authorized)}><Icon name="copy" /> Copy public key</button>
+    {#if added}
+      <p class="note text-ok">{added.already ? `${added.server} knew this key already.` : `The key is on ${added.server} now.`}{added.works ? ' Signing in with it works.' : ''}</p>
+      {#if added.note}<p class="note note-warn">{added.note}</p>{/if}
+    {:else}
+      <p class="hint">espcrypt signs in, puts the public key in ~/.ssh/authorized_keys and tries it.{key.makeSSH ? ' The key is used for SSH from then on.' : ''}</p>
+      {#if servers.length}
+        <label class="field"><span>Server</span>
+          <select class="input" bind:value={server} disabled={busy} onchange={() => (probe = null)}>
+            {#each servers as s (s.id)}<option value={s.id}>{s.name} · {s.user}@{s.host}</option>{/each}
+            <option value="">Another server…</option>
+          </select>
+        </label>
+      {/if}
+      {#if !server}
+        <div class="grid grid-cols-[1fr_1fr_76px] gap-2">
+          <label class="field"><span>Address</span><input class="input" bind:value={to.host} placeholder="nas.local" autocapitalize="off" spellcheck="false" autocomplete="off" disabled={busy || !!probe} /></label>
+          <label class="field"><span>User name</span><input class="input" bind:value={to.user} placeholder="root" autocapitalize="off" spellcheck="false" autocomplete="off" disabled={busy || !!probe} /></label>
+          <label class="field"><span>Port</span><input class="input" type="number" min="1" max="65535" bind:value={to.port} disabled={busy || !!probe} /></label>
+        </div>
+        <div class="field"><span>Sign in this once with</span>
+          <div class="seg">
+            <button type="button" aria-pressed={to.method === 'password'} onclick={() => (to.method = 'password')}>Password</button>
+            <button type="button" aria-pressed={to.method === 'keyfile'} onclick={() => (to.method = 'keyfile')}>A key file</button>
+            {#if boardKeys.length}<button type="button" aria-pressed={to.method === 'board'} onclick={() => (to.method = 'board')}>Another key here</button>{/if}
+          </div>
+        </div>
+        {#if to.method === 'password'}
+          <label class="field"><span>Password (never saved)</span><Password class="input" bind:value={to.password} autocomplete="off" disabled={busy} /></label>
+        {:else if to.method === 'keyfile'}
+          <div class="flex items-center gap-2"><button type="button" class="btn" onclick={chooseKeyFile} disabled={busy}><Icon name="key" /> Choose key file…</button><span class="hint min-w-0 flex-1 truncate">{to.keyPath || 'For example ~/.ssh/id_ed25519'}</span></div>
+          <label class="field"><span>Passphrase of the key file, if it has one</span><Password class="input" bind:value={to.keyPassphrase} autocomplete="off" disabled={busy} /></label>
+        {:else}
+          <label class="field"><span>SSH key that this server already knows</span>
+            <select class="input" bind:value={to.useKey} disabled={busy}><option value="">Choose…</option>{#each boardKeys as k (k.line)}<option value={k.line}>{k.label} · {k.type}</option>{/each}</select>
+          </label>
+        {/if}
+        {#if probe}
+          <div class="space-y-1 well p-3 text-sm">
+            <p><b>Is this your server?</b> It shows this host key:</p>
+            <p class="font-mono text-[12px] break-all select-all">{probe.fingerprint}</p>
+            <button type="button" class="btn btn-quiet" onclick={() => (probe = null)} disabled={busy}>Change the address</button>
+          </div>
+        {/if}
+      {/if}
+      <p class="hint">For GitHub and the like: copy the public key and paste it there. <button type="button" class="underline" onclick={() => copy(key.line)}>Copy public key</button></p>
+    {/if}
   {:else if type === 'git-sign'}
     {#if !git}<p class="hint">Looking…</p>
     {:else if !git.git}<p class="note note-warn">Git is not installed.</p>
@@ -206,9 +270,10 @@
     {/if}
   {/if}
   {#snippet footer()}
-    <button type="button" class="btn" onclick={close} disabled={busy}>{submit && !(type === 'ssh-cert' && cert) ? 'Cancel' : 'Close'}</button>
+    <button type="button" class="btn" onclick={close} disabled={busy}>{submit && !(type === 'ssh-cert' && cert) && !added ? 'Cancel' : 'Close'}</button>
     {#if type === 'ssh'}<button type="submit" class="btn btn-primary" disabled={busy || !name.trim() || !picked?.available}>{#if busy}<Spinner class="h-3.5 w-3.5" />{/if}Generate</button>
     {:else if type === 'ssh-import'}<button type="submit" class="btn btn-primary" disabled={busy || !name.trim() || !info || !!info.error}>{#if busy}<Spinner class="h-3.5 w-3.5" />{/if}Store</button>
+    {:else if type === 'ssh-server' && !added}<button type="submit" class="btn btn-primary" disabled={busy || !ready}>{#if busy}<Spinner class="h-3.5 w-3.5" />{/if}{server ? 'Add key' : probe ? 'Trust it and add key' : 'Connect'}</button>
     {:else if type === 'git-sign' && git?.git}<button type="submit" class="btn btn-primary" disabled={busy || !email.trim()}>{#if busy}<Spinner class="h-3.5 w-3.5" />{/if}Sign commits with this key</button>
     {:else if type === 'ssh-cert' && !cert}<button type="submit" class="btn btn-primary" disabled={busy || !pub.trim() || !principals.trim()}>{#if busy}<Spinner class="h-3.5 w-3.5" />Press BOOT…{:else}Sign certificate{/if}</button>{/if}
   {/snippet}

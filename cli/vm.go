@@ -24,7 +24,7 @@ const vmUsage = `usage: espcrypt vm <command>
       --auto --user <u> --password <p> [--desktop]
                                    fully automatic Ubuntu or Debian
       --ssh password|key|open|off  signing in with SSH after --auto (open: no password at all)
-      --ssh-key <file.pub>         the public key for --ssh key
+      --ssh-key <file.pub>         the public key for --ssh key; without it a new key on your espvault
       --os linux|windows|other     (default linux)
       --disk 40GB --memory 4GB --cpus 4
       --network nat|bridged|hostonly|none  [--bridge br0]
@@ -39,7 +39,18 @@ const vmUsage = `usage: espcrypt vm <command>
   vm portable <name>               make a machine of "--storage local" work on every computer
   vm start <name> [--take-over]    unlock its drive and start it; --take-over starts a server machine
                                    that another computer still holds (only after it crashed)
+      --ssh password|key|open|off  set up signing in with SSH while it runs (key: a new key on your
+                                   espvault); [--user <u>] [--password <p>]
   vm stop <name> [--force]         shut it down
+  vm set <name>                    show its settings, or change them while it is stopped:
+      --name --memory 4GB --cpus 4 --threads 2 --cpu-model <m> --arch --lock-after on|off
+      --network nat|bridged|hostonly|none --bridge br0 --mac <address> --forward tcp:8080:80,...
+      --gpu --pci --iso <file> --usb <vendor:product>,... --bypass on|off --extra "<QEMU arguments>"
+      an empty value ("") takes a list or a file away
+  vm ssh <name>                    the ssh command that signs in to it
+      --ssh password|key|open|off  set that up in a machine on a server that runs here
+  vm usb [allow <vendor:product>]  USB devices a machine can use, and let this computer hand one over
+  vm redo <name>                   start from the installer again the next time
   vm share <name> <vault>          let this Linux machine use a vault while it is open; --off stops it
   vm upgrade <name>                a safer disk for a server machine of an older espcrypt (once)
   vm delete <name> [--keep-drive]  delete the machine, its encrypted drive and the keyfile on your espvault
@@ -54,8 +65,8 @@ A machine on a server runs on this computer with its disk on the server, on one
 computer at a time.`
 
 func vmCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "list distros check install-qemu new open portable start stop delete move share upgrade")
-	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher keyfile server to folder ssh ssh-key", "auto desktop force win11 keep-drive no-start take-over keep yes off")
+	cmd, rest := sub(a, "list distros check install-qemu new open portable start stop delete move share upgrade set ssh usb redo")
+	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher keyfile server to folder ssh ssh-key "+vmSetFlags, "auto desktop force win11 keep-drive no-start take-over keep yes off")
 	if err != nil {
 		return err
 	}
@@ -86,6 +97,8 @@ func vmCmd(a []string, bs []*board) error {
 			fmt.Println("Install with:", in.Install)
 		}
 		return nil
+	case "usb":
+		return vmUSB(ctx, f)
 	case "install-qemu":
 		line := strings.Fields(vmachine.Detect().Install)
 		if len(line) == 0 || line[0] == "install" {
@@ -136,6 +149,10 @@ func vmCmd(a []string, bs []*board) error {
 	switch cmd {
 	case "open":
 		return vmOpen(ctx, name, f, bs)
+	case "set":
+		return vmSet(ctx, vmm, name, f, bs)
+	case "redo":
+		return vmRedo(ctx, vmm, name, bs)
 	case "share":
 		return vmShare(ctx, vmm, f, bs)
 	case "portable":
@@ -151,6 +168,9 @@ func vmCmd(a []string, bs []*board) error {
 	case "move":
 		return vmMove(ctx, name, f, bs)
 	}
+	if cmd == "ssh" && !f.has("ssh") {
+		return vmSSH(ctx, vmm, name, bs)
+	}
 	if _, err := vmm.Store.Get(name); err != nil && len(bs) > 0 {
 		return serverMachineCmd(ctx, cmd, name, f, bs)
 	}
@@ -164,15 +184,36 @@ func vmCmd(a []string, bs []*board) error {
 		if err := vmm.Start(ctx, name); err != nil {
 			return err
 		}
+		if f.has("ssh") {
+			vm, err := vmm.Store.Get(name)
+			if err == nil {
+				b, _ := pick(bs, "")
+				err = machineSSHSetup(ctx, b, vm, f, func(ctx context.Context, s vmachine.SSHSetup, show func(string)) (vmachine.VM, error) {
+					return vmm.SetupSSH(ctx, vm.ID, s, show)
+				})
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "SSH is not set up:", err)
+			}
+		}
 		fmt.Println(name, "is running; close its window or press Ctrl+C to stop")
 		vmm.Wait(name)
+	case "ssh":
+		return errors.New("a machine of this computer gets SSH while it starts: espcrypt vm start <name> --ssh " + f.val["ssh"])
 	case "stop":
 		return vmm.Stop(name, f.has("force"))
 	case "delete":
 		_ = machineBoard(vmm, name, bs)
+		vm, _ := vmm.Store.Get(name)
+		if err := yes(f, "Delete the machine "+vm.Name+map[bool]string{true: "?", false: " and its disk? Everything in it is gone for good."}[f.has("keep-drive")]); err != nil {
+			return err
+		}
 		left, err := vmm.Delete(ctx, name, !f.has("keep-drive"))
 		if err != nil {
 			return err
+		}
+		if b, berr := pick(bs, ""); berr == nil && vm.SSHKey != "" {
+			boardKeys{b}.drop(vm)
 		}
 		if left != "" {
 			left = "; " + left
@@ -322,14 +363,16 @@ func vmNew(ctx context.Context, vmm *vmachine.Manager, f *flagSet, bs []*board) 
 	if name == "" {
 		return errors.New("usage: espcrypt vm new <name> --distro ubuntu [--disk 40GB --memory 4GB --cpus 4]")
 	}
-	if _, err := unlockedBoard(bs, ""); err != nil {
+	b, err := unlockedBoard(bs, "")
+	if err != nil {
 		return err
 	}
 	req, err := machineRequest(name, f)
 	if err != nil {
 		return err
 	}
-	vm, err := vmm.Create(ctx, req)
+	vm, err := boardKeys{b}.withKey(req, func(r vmachine.Request) (vmachine.VM, error) { return vmm.Create(ctx, r) })
+	endReport()
 	if err != nil {
 		return err
 	}

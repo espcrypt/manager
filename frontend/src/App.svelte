@@ -13,6 +13,7 @@
   import PinSheet from './lib/shell/PinSheet.svelte'
   import DialogSheet from './lib/shell/DialogSheet.svelte'
   import Toasts from './lib/shell/Toasts.svelte'
+  import WebLayer from './lib/shell/WebLayer.svelte'
   import Sheets from './lib/sheets/Sheets.svelte'
   import Secrets from './views/Secrets.svelte'
   import Device from './views/Device.svelte'
@@ -22,6 +23,8 @@
   import Machines from './views/Machines.svelte'
   import Servers from './views/Servers.svelte'
 
+  // In a browser (espcrypt --web) the window is not ours.
+  const web = !!window.espcryptWeb
   const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults', 'Storage'], ['servers', 'server', 'Servers'], ['machines', 'vm', 'Virtual machines'], ['codes', 'password', 'Passwords & 2FA', 'Secrets'], ['passkeys', 'key', 'Passkeys'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing']]
   const bottom = [['device', 'chip', 'Device'], ['settings', 'sliders', 'Settings']]
 
@@ -40,7 +43,7 @@
   let all = $derived([...visible, ...bottom])
   const names = { boot: 'Starting', reading: 'Reading', searching: 'Checking Wi-Fi', none: 'Not connected', storage: 'Set up', setup: 'Set up', locked: 'Locked', unlocked: 'Unlocked' }
   const dots = { unlocked: 'bg-ok', locked: 'bg-warn', setup: 'bg-warn', storage: 'bg-warn', reading: 'bg-warn', searching: 'bg-warn', none: 'bg-faint', boot: 'bg-faint' }
-  $effect(() => { if (phase === 'locked' || phase === 'none') forgetCached('slots', 'accounts', 'keys', 'keyfiles', 'passkeys', 'rsa') })
+  $effect(() => { if (phase === 'locked' || phase === 'none') forgetCached('slots', 'accounts', 'keys', 'keyfiles', 'passkeys', 'rsa', 'pwcheck') })
   $effect(() => { if (phase === 'unlocked') app.askedFor = '' })
   let serverKey = $derived(phase === 'unlocked' ? 'on ' + app.status.serial : ['locked', 'none', 'setup', 'storage'].includes(phase) ? 'off' : '')
   $effect(() => {
@@ -93,7 +96,7 @@
     else if (k === 'r') { e.preventDefault(); app.reload++; refreshStatus() }
     else if (k === ',') { e.preventDefault(); open('settings') }
     else if (k >= '1' && k <= '9') { const target = all[Number(k) - 1]; if (target) { e.preventDefault(); open(target[0]) } }
-    else if (k === 'w') { e.preventDefault(); run(() => Go.HideWindow()) }
+    else if (k === 'w' && !web) { e.preventDefault(); run(() => Go.HideWindow()) }
   }
 </script>
 
@@ -107,11 +110,12 @@
 {/snippet}
 
 <div class="flex h-full flex-col bg-rail">
-<TitleBar class="h-(--bar)" fixed onclose={() => run(() => Go.CloseWindow())}>
+{#if !web}<TitleBar class="h-(--bar)" fixed onclose={() => run(() => Go.CloseWindow())}>
   <Logo class="h-4 w-auto text-accent" /><span class="truncate text-[13px] font-semibold text-ink">espcrypt</span>
-</TitleBar>
+</TitleBar>{/if}
 <div class="flex min-h-0 flex-1">
   <aside class="flex w-[196px] shrink-0 flex-col border-r border-line" style="--wails-draggable:drag">
+    {#if web}<div class="flex shrink-0 items-center gap-2 px-5 pt-4 pb-1"><Logo class="h-4 w-auto text-accent" /><span class="truncate text-[13px] font-semibold text-ink">espcrypt</span></div>{/if}
     <nav class="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2.5 py-2.5">
       {#each visible as item (item[0])}{@render navButton(item)}{/each}
     </nav>
@@ -162,4 +166,5 @@
 <Sheets />
 <PinSheet />
 <DialogSheet />
+{#if web}<WebLayer />{/if}
 <Toasts />

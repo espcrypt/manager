@@ -1,5 +1,5 @@
 //go:build !darwin
 
-package app
+package desktop
 
 func ownTitleBar() {}

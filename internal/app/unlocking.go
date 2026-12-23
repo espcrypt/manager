@@ -4,7 +4,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"espcrypt/internal/front"
 )
 
 // Boards the app is unlocking right now, by itself (a remembered passphrase,
@@ -33,7 +33,7 @@ func (a *App) markUnlocking(id string, d int) {
 	}
 	unlockingDevs.Unlock()
 	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "unlocking:changed", a.GetUnlocking())
+		front.Emit("unlocking:changed", a.GetUnlocking())
 	}
 }
 

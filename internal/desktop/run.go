@@ -1,6 +1,8 @@
-package app
+// Package desktop is the window of the app: everything that needs Wails.
+package desktop
 
 import (
+	"context"
 	"embed"
 	"io/fs"
 	"os"
@@ -9,11 +11,14 @@ import (
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/menu"
+	"github.com/wailsapp/wails/v2/pkg/menu/keys"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 
+	"espcrypt/internal/app"
+	"espcrypt/internal/front"
 	"espcrypt/internal/server"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/vmachine"
@@ -29,11 +34,9 @@ type Files struct {
 
 var files Files
 
-const backgroundArg = "--background"
-
 func startedInBackground(args []string) bool {
 	for _, arg := range args {
-		if arg == backgroundArg {
+		if arg == app.BackgroundArg {
 			return true
 		}
 	}
@@ -45,8 +48,8 @@ const windowWidth, windowHeight = 1000, 720
 // Run starts the app, or one of its helpers when the arguments ask for that.
 func Run(carried Files) {
 	files = carried
-	if isNativeHostLaunch(os.Args[1:]) {
-		runNativeHost(os.Args[1:])
+	if app.IsNativeHost(os.Args[1:]) {
+		app.RunNativeHost(os.Args[1:])
 		return
 	}
 	if server.IsKeeper(os.Args[1:]) {
@@ -58,13 +61,13 @@ func Run(carried Files) {
 	if len(os.Args) > 1 && os.Args[1] == screenArg {
 		os.Exit(runScreen())
 	}
-	app := NewApp()
-	app.loadSettings()
-	app.handleArgs(os.Args[1:])
+	a, in := app.New(app.Carried{Extension: files.Extension})
+	in.OpenArgs(os.Args[1:])
+	t := tray{app: a, in: in}
 
 	var appMenu *menu.Menu
 	if goruntime.GOOS == "darwin" {
-		appMenu = app.appMenu()
+		appMenu = menuOf(a)
 	}
 
 	err := wails.Run(&options.App{
@@ -84,30 +87,49 @@ func Run(carried Files) {
 		// The page draws the title bar. On macOS see ownTitleBar.
 		Frameless:        goruntime.GOOS != "darwin",
 		BackgroundColour: &options.RGBA{R: 14, G: 14, B: 17, A: 1},
-		OnStartup:        app.startup,
-		OnShutdown:       app.shutdown,
+		OnStartup: func(ctx context.Context) {
+			front.Use(window{ctx})
+			ownTitleBar()
+			in.Start(ctx)
+			t.start()
+		},
+		OnShutdown: func(context.Context) {
+			t.stop()
+			in.Stop()
+		},
 
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 
-		HideWindowOnClose: app.GetSettings().RunInBackground,
+		HideWindowOnClose: a.GetSettings().RunInBackground,
 		// Started at sign-in: run without a window so espvault gets its clock
 		// and slots work; opening espcrypt again shows the window.
 		StartHidden: startedInBackground(os.Args[1:]),
 
 		Windows: &windows.Options{WebviewUserDataPath: filepath.Join(vault.ConfigDir(), "window")},
-		Mac:     &mac.Options{OnFileOpen: app.openVaultFromOS, TitleBar: mac.TitleBarHidden(), Appearance: mac.NSAppearanceNameDarkAqua},
+		Mac:     &mac.Options{OnFileOpen: in.OpenFile, TitleBar: mac.TitleBarHidden(), Appearance: mac.NSAppearanceNameDarkAqua},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: instanceID,
 			OnSecondInstanceLaunch: func(d options.SecondInstanceData) {
-				app.ShowWindow("")
-				app.handleArgs(d.Args)
+				a.ShowWindow("")
+				in.OpenArgs(d.Args)
 			},
 		},
 		Bind: []interface{}{
-			app,
+			a,
 		},
 	})
 	if err != nil {
 		println("Error:", err.Error())
 	}
+}
+
+func menuOf(a *app.App) *menu.Menu {
+	m := menu.NewMenu()
+	own := m.AddSubmenu("espcrypt")
+	own.AddText("Show window", keys.CmdOrCtrl("0"), func(*menu.CallbackData) { a.ShowWindow("") })
+	own.AddSeparator()
+	own.AddText("Quit espcrypt", keys.CmdOrCtrl("q"), func(*menu.CallbackData) { a.QuitApp() })
+	m.Append(menu.EditMenu())
+	m.Append(menu.WindowMenu())
+	return m
 }

@@ -1,5 +1,5 @@
-import { b64, unb64, sleep, withTimeout } from './util.js'
-import { decode, encode, emptyDb, addAccount, removeAccount, normalize } from './codec.js'
+import { b64, unb64, oneByOne, withTimeout } from './util.js'
+import { decode, encode, addAccount, removeAccount, normalize } from './codec.js'
 import { code as totpCode } from './totp.js'
 import { WifiLink, UsbLink, NO_PORT } from './transport.js'
 
@@ -21,34 +21,46 @@ export async function saveSettings(patch) {
   return next
 }
 
-async function readCache() {
-  const { cache } = await chrome.storage.session.get('cache')
-  if (!cache || Date.now() > cache.until) { await chrome.storage.session.remove('cache'); return null }
-  return cache
-}
+// What was read from the espvault stays in memory for the minutes of the
+// settings. An alarm wipes it then, also when nothing asks for it any more.
+export const WIPE_CACHE = 'wipe-cache'
+let memo = null
 
-export async function writeCache(db, minutes) {
-  await chrome.storage.session.set({ cache: { db: b64(encode(db)), until: Date.now() + minutes * 60000 } })
+async function writeCache(db, minutes) {
+  const until = Date.now() + minutes * 60000
+  memo = { db, until }
+  await chrome.storage.session.set({ cache: { db: b64(encode(db)), until } })
+  await chrome.alarms.create(WIPE_CACHE, { when: until })
 }
 
 export async function dropCache() {
+  memo = null
   await chrome.storage.session.remove('cache')
 }
 
-export async function cachedDb() {
-  const cache = await readCache()
-  return cache ? decode(unb64(cache.db)) : null
+async function cachedDb() {
+  if (!memo) {
+    const { cache } = await chrome.storage.session.get('cache')
+    if (cache) memo = { db: decode(unb64(cache.db)), until: cache.until }
+  }
+  if (memo && Date.now() > memo.until) await dropCache()
+  return memo?.db ?? null
 }
 
 function view(a) {
-  return { id: a.id, title: a.title, username: a.username, email: a.email, urls: a.urls, folder: a.folder, hasPassword: !!a.password, hasTotp: !!a.totp, hasNotes: !!a.notes, updated: a.updated ?? 0 }
+  return { id: a.id, title: a.title, username: a.username, email: a.email, urls: a.urls, folder: a.folder, hasPassword: !!a.password, hasTotp: !!a.totp, hasNotes: !!a.notes, fields: a.fields.length, updated: a.updated ?? 0 }
 }
 
 export class Direct {
-  constructor(settings) { this.settings = settings; this.kept = null }
+  constructor(settings) { this.settings = settings; this.kept = null; this.opening = null; this.turn = oneByOne() }
 
-  async link() {
-    if (this.kept) return this.kept
+  // Commands that come together wait for the same connection.
+  link() {
+    if (this.kept) return Promise.resolve(this.kept)
+    return (this.opening ??= this.open().finally(() => { this.opening = null }))
+  }
+
+  async open() {
     let link
     if (this.settings.link === 'usb') {
       link = new UsbLink()
@@ -59,7 +71,7 @@ export class Direct {
         if (error.message === NO_PORT) throw error
         if (this.settings.pairing && this.settings.host) {
           this.settings = { ...this.settings, link: 'wifi' }
-          return this.link()
+          return this.open()
         }
         throw new Error('The USB port is in use by the espcrypt app or another program. Open the espcrypt app version that supports the extension, or quit it.')
       }
@@ -86,7 +98,7 @@ export class Direct {
       try {
         return await link.call(command, params, timeout)
       } catch (error) {
-        if (attempt === 0 && /unplugged|closed|reach|did not answer/i.test(error.message) && this.settings.link === 'wifi') { await this.close(); continue }
+        if (attempt === 0 && !command.startsWith('pw_write') && /unplugged|closed|reach|did not answer/i.test(error.message) && this.settings.link === 'wifi') { await this.close(); continue }
         throw error
       }
     }
@@ -146,11 +158,25 @@ export class Direct {
     return db
   }
 
+  // Together with a save, or with another reader, there is one read.
   async db() {
-    return (await cachedDb()) ?? (await this.refresh())
+    return (await cachedDb()) ?? this.turn(async () => (await cachedDb()) ?? this.refresh())
   }
 
-  async list() { return (await this.db()).accounts.map(view) }
+  // change reads what is on the board now, so that nothing another computer
+  // saved is lost.
+  change(edit) {
+    return this.turn(async () => {
+      await dropCache()
+      const db = await this.read()
+      const result = edit(db)
+      await this.write(db)
+      await writeCache(db, this.settings.autoLock)
+      return result
+    })
+  }
+
+  async list() { return (await this.db()).accounts.map(view).sort((x, y) => x.title.localeCompare(y.title)) }
 
   async reveal(id) {
     const a = (await this.db()).accounts.find((x) => x.id === id)
@@ -164,20 +190,8 @@ export class Direct {
     return totpCode(a.totp)
   }
 
-  async save(account) {
-    const db = await this.refresh()
-    const id = addAccount(db, account)
-    await this.write(db)
-    await writeCache(db, this.settings.autoLock)
-    return id
-  }
-
-  async remove(id) {
-    const db = await this.refresh()
-    removeAccount(db, id)
-    await this.write(db)
-    await writeCache(db, this.settings.autoLock)
-  }
+  save(account) { return this.change((db) => addAccount(db, account)) }
+  remove(id) { return this.change((db) => removeAccount(db, id)) }
 
   async passkeys() {
     const out = await this.call('passkey_list', {}, 10000)
@@ -200,6 +214,8 @@ export class Direct {
 export class Manager {
   constructor() { this.port = null; this.pending = new Map(); this.next = 0 }
 
+  get alive() { return !!this.port }
+
   connect() {
     if (this.port) return this.port
     const port = chrome.runtime.connectNative(HOST_NAME)
@@ -209,7 +225,7 @@ export class Manager {
     })
     port.onDisconnect.addListener(() => {
       const reason = chrome.runtime.lastError?.message || 'The espcrypt app is not running'
-      this.port = null
+      if (this.port === port) this.port = null
       for (const waiter of this.pending.values()) waiter({ ok: false, error: reason })
       this.pending.clear()
     })
@@ -220,8 +236,10 @@ export class Manager {
   async call(op, params = {}, timeout = 15000) {
     const port = this.connect()
     const id = ++this.next
-    const reply = new Promise((resolve) => this.pending.set(id, resolve))
-    port.postMessage({ rid: id, op, params })
+    const reply = new Promise((resolve) => {
+      this.pending.set(id, resolve)
+      port.postMessage({ rid: id, op, params })
+    })
     const msg = await withTimeout(reply, timeout, 'The espcrypt app did not answer').finally(() => this.pending.delete(id))
     if (!msg.ok) throw new Error(msg.error || 'The espcrypt app refused')
     return msg.result
@@ -251,7 +269,12 @@ export class Manager {
     }
   }
 
-  async approve() { await this.call('approve', {}, 120000) }
+  // Somebody has to answer, and one connection does one thing at a time: this
+  // question gets its own.
+  async approve() {
+    const own = new Manager()
+    try { await own.call('approve', {}, 180000) } finally { await own.close() }
+  }
   async lock() { await this.call('lock') }
   list() { return this.call('list') }
   reveal(id) { return this.call('reveal', { id }, 30000) }
@@ -260,8 +283,20 @@ export class Manager {
   remove(id) { return this.call('remove', { id }, 60000) }
   passkeys() { return this.call('passkeys', {}, 15000) }
   async random(size) { return unb64(await this.call('random', { size }, 15000)) }
-  async close() { this.port?.disconnect(); this.port = null }
+  async close() {
+    this.port?.disconnect()
+    this.port = null
+    for (const waiter of this.pending.values()) waiter({ ok: false, error: 'The connection was closed' })
+    this.pending.clear()
+  }
 }
+
+// The background of the extension keeps the one connection; its pages use that.
+export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'list', 'reveal', 'code', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
+  const reply = await chrome.runtime.sendMessage({ target: 'backend', op, args })
+  if (!reply?.ok) throw new Error(reply?.error || 'The extension did not answer')
+  return reply.result
+}]))
 
 export async function pick() {
   const settings = await getSettings()

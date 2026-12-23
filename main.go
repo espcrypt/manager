@@ -3,7 +3,7 @@ package main
 import (
 	"embed"
 
-	"espcrypt/internal/app"
+	"espcrypt/internal/desktop"
 )
 
 //go:embed all:frontend/dist
@@ -19,5 +19,5 @@ var trayICO []byte
 var trayPNG []byte
 
 func main() {
-	app.Run(app.Files{Pages: pages, Extension: extension, TrayICO: trayICO, TrayPNG: trayPNG})
+	desktop.Run(desktop.Files{Pages: pages, Extension: extension, TrayICO: trayICO, TrayPNG: trayPNG})
 }

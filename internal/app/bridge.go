@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/accounts"
+	"espcrypt/internal/front"
 	"espcrypt/internal/pwdb"
 	"espcrypt/internal/slots"
 )
@@ -54,10 +54,11 @@ func (a *App) startBridge() {
 	}
 	raw := make([]byte, 24)
 	_, _ = rand.Read(raw)
+	token := hex.EncodeToString(raw)
 	bridgeState.Lock()
-	bridgeState.token = hex.EncodeToString(raw)
+	bridgeState.token = token
 	bridgeState.Unlock()
-	info, _ := json.Marshal(bridgeFile{Port: ln.Addr().(*net.TCPAddr).Port, Token: bridgeState.token})
+	info, _ := json.Marshal(bridgeFile{Port: ln.Addr().(*net.TCPAddr).Port, Token: token})
 	if err := os.WriteFile(bridgeFilePath(), info, 0o600); err != nil {
 		a.logf("warn", "Browser extension bridge could not start: %v", err)
 		ln.Close()
@@ -82,9 +83,9 @@ func (a *App) stopBridge() {
 
 func (a *App) serveBridge(c net.Conn) {
 	defer c.Close()
-	r := bufio.NewReaderSize(c, 1<<20)
+	r := bufio.NewReaderSize(c, 2*maxNative)
 	for {
-		line, err := r.ReadBytes('\n')
+		line, err := r.ReadSlice('\n') // a longer line is an error
 		if err != nil {
 			return
 		}
@@ -176,18 +177,14 @@ func (a *App) bridgeApprove() error {
 		if unlocked {
 			break
 		}
-		runtime.EventsEmit(a.ctx, "app:unlock", nil)
+		front.Emit("app:unlock", nil)
 		if time.Now().After(deadline) {
 			return errors.New("the espvault was not unlocked in time")
 		}
 		time.Sleep(2 * time.Second)
 	}
-	choice, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
-		Type: runtime.QuestionDialog, Title: "Allow the browser extension?",
-		Message:       "The espcrypt browser extension asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.",
-		Buttons:       []string{"Allow", "Deny"},
-		DefaultButton: "Deny", CancelButton: "Deny",
-	})
+	choice, err := front.Ask("Allow the browser extension?",
+		"The espcrypt browser extension asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.", "Allow", "Deny")
 	if err != nil || choice != "Allow" {
 		return errors.New("denied in the espcrypt app")
 	}
@@ -252,7 +249,7 @@ func (a *App) bridgeHandle(req bridgeRequest) (any, error) {
 		if acc.TOTP == nil {
 			return nil, errors.New("this account has no one-time code")
 		}
-		code, remaining := totpCode(acc.TOTP, time.Now())
+		code, remaining := accounts.Code(acc.TOTP, time.Now())
 		if code == "" {
 			return nil, errors.New("this secret is not valid")
 		}
@@ -284,6 +281,10 @@ func (a *App) bridgePasskeys() (any, error) {
 	a.mu.Unlock()
 	if e == nil {
 		return []any{}, nil
+	}
+	// The board itself, without asking every USB port for its passkeys.
+	if st, err := e.Device.CachedStatus(15 * time.Second); err == nil && st.Passkey {
+		return a.ListPasskeys(e.Info.Port)
 	}
 	devices := a.ListPasskeyDevices()
 	for _, d := range devices {

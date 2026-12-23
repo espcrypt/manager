@@ -11,9 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/server"
 	"espcrypt/internal/sshagent"
@@ -42,6 +41,11 @@ type Settings struct {
 	NoStartAtLogin bool `json:"noStartAtLogin"`
 	NoQuickUnlock  bool `json:"noQuickUnlock"`
 	NoAutoUpdate   bool `json:"noAutoUpdate"`
+
+	// Locking when nobody is there; 0 minutes is never.
+	LockOnScreenLock bool `json:"lockOnScreenLock"`
+	LockOnSleep      bool `json:"lockOnSleep"`
+	LockAfterMinutes int  `json:"lockAfterMinutes"`
 
 	Mirror MirrorConfig `json:"mirror"`
 
@@ -198,7 +202,6 @@ func (a *App) loadSettings() {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	ownTitleBar()
 	if len(a.settings.Vaults) > 0 {
 		a.vm.Migrate(a.settings.Vaults)
 		a.mu.Lock()
@@ -207,9 +210,12 @@ func (a *App) startup(ctx context.Context) {
 		_ = a.persistSettings()
 	}
 	a.logf("info", "espcrypt started")
-	a.applyStartAtLogin()
-	a.startBridge()
-	a.startTray()
+	if !files.Web {
+		a.applyStartAtLogin()
+		a.startBridge()
+		go a.updateLoop()
+		go a.reportUpdateResult()
+	}
 	go func() {
 		if n := veracrypt.CleanupStaleMounts(); n > 0 {
 			a.logf("info", "[Vault] Cleaned up %d stale VeraCrypt helper mount(s)", n)
@@ -231,8 +237,7 @@ func (a *App) startup(ctx context.Context) {
 	go a.machineNotesLoop()
 	go a.linkLoop()
 	go a.statusLoop()
-	go a.updateLoop()
-	go a.reportUpdateResult()
+	go a.awayLoop()
 	go func() { _, _, _ = firmwareDir() }()
 	if a.GetSettings().AgentAutostart {
 		if err := a.StartAgent(); err != nil {
@@ -241,9 +246,10 @@ func (a *App) startup(ctx context.Context) {
 	}
 }
 
-func (a *App) shutdown(context.Context) {
-	a.stopBridge()
-	a.stopTray()
+func (a *App) shutdown() {
+	if !files.Web {
+		a.stopBridge()
+	}
 	a.CloseServerSetup()
 	// Vaults of a server first, by force if needed: their disk is espcrypt itself.
 	a.closeServers("", false)
@@ -252,16 +258,16 @@ func (a *App) shutdown(context.Context) {
 	}
 	a.StopAgent()
 	a.mu.Lock()
-	devices := make([]*espcrypt.Device, 0, len(a.vaultdevs))
+	entries := make([]*vaultDeviceConnection, 0, len(a.vaultdevs))
 	for _, entry := range a.vaultdevs {
-		devices = append(devices, entry.Device)
+		entries = append(entries, entry)
 	}
 	a.vaultdevs = make(map[string]*vaultDeviceConnection)
 	a.activeVaultID = ""
 	a.mu.Unlock()
-	for _, device := range devices {
-		_ = device.Lock()
-		device.Close()
+	for _, entry := range entries {
+		_ = entry.Device.LeaveOrLock(a.pairedAs(entry.Info.Serial))
+		entry.Device.Close()
 	}
 }
 
@@ -274,12 +280,12 @@ func (a *App) logf(level, format string, args ...any) {
 	}
 	a.logMu.Unlock()
 	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "log", e)
+		front.Emit("log", e)
 	}
 }
 
 func (a *App) progress(task string, done, total int, text string) {
-	runtime.EventsEmit(a.ctx, "progress", map[string]any{"task": task, "done": done, "total": total, "text": text})
+	front.Emit("progress", map[string]any{"task": task, "done": done, "total": total, "text": text})
 }
 
 func (a *App) GetLogs() []LogEntry {
@@ -309,11 +315,14 @@ func (a *App) SaveSettings(s Settings) error {
 	t.NoBrowserExtension, t.ConfirmSign, t.AgentAutostart = s.NoBrowserExtension, s.ConfirmSign, s.AgentAutostart
 	t.LockOnRemove, t.OpenAfterUnlock, t.NotifyOnConnect = s.LockOnRemove, s.OpenAfterUnlock, s.NotifyOnConnect
 	t.RunInBackground, t.NoStartAtLogin, t.NoAutoUpdate = s.RunInBackground, s.NoStartAtLogin, s.NoAutoUpdate
+	t.LockOnScreenLock, t.LockOnSleep, t.LockAfterMinutes = s.LockOnScreenLock, s.LockOnSleep, max(0, s.LockAfterMinutes)
 	a.mu.Unlock()
 	if s.NoQuickUnlock {
 		quickunlock.ForgetAll()
 	}
-	a.applyStartAtLogin()
+	if !files.Web {
+		a.applyStartAtLogin()
+	}
 	return a.persistSettings()
 }
 
@@ -342,7 +351,7 @@ func (a *App) persistSettings() error {
 }
 
 func (a *App) CopyText(s string) error {
-	return runtime.ClipboardSetText(a.ctx, s)
+	return front.SetClipboard(s)
 }
 
 func (a *App) keyStore() (vault.KeyStore, error) {
@@ -501,8 +510,8 @@ func (a *App) Login(pin string) error {
 		a.rememberPIN(entry.Info.Serial, pin)
 		a.keepForQuickUnlock(entry, pin)
 		a.logf("info", "Custom Vault unlocked")
-		runtime.EventsEmit(a.ctx, "devices:changed", nil)
-		runtime.EventsEmit(a.ctx, "device:changed", true)
+		front.Emit("devices:changed", nil)
+		front.Emit("device:changed", true)
 		return nil
 	}
 	return errors.New("connect an espvault first")
@@ -525,8 +534,8 @@ func (a *App) Logout() error {
 			return err
 		}
 		a.logf("info", "Custom Vault locked")
-		runtime.EventsEmit(a.ctx, "devices:changed", nil)
-		runtime.EventsEmit(a.ctx, "device:changed", true)
+		front.Emit("devices:changed", nil)
+		front.Emit("device:changed", true)
 		return nil
 	}
 	return errors.New("no espvault connected")

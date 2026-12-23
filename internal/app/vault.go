@@ -8,8 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/front"
 	"espcrypt/internal/server"
 	"espcrypt/internal/vault"
 )
@@ -37,7 +36,7 @@ func (a *App) newVaultManager() *vault.Manager {
 	}
 	m.OnChange = func() {
 		if a.ctx != nil {
-			runtime.EventsEmit(a.ctx, "vaults:changed", nil)
+			front.Emit("vaults:changed", nil)
 		}
 	}
 	return m
@@ -171,13 +170,13 @@ func (a *App) PickVaultFile(create bool, name string) (string, error) {
 	var err error
 	_ = os.MkdirAll(vault.DefaultDir(), 0o700)
 	if create {
-		p, err = runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: "Where should the vault be stored?",
-			DefaultDirectory: vault.DefaultDir(), DefaultFilename: filepath.Base(vault.DefaultPath(name)), CanCreateDirectories: true})
+		p, err = front.SaveFile(front.Files{Title: "Where should the vault be stored?",
+			Folder: vault.DefaultDir(), Name: filepath.Base(vault.DefaultPath(name)), InPlace: true})
 		if err == nil && p != "" && !strings.EqualFold(filepath.Ext(p), VaultExt) {
 			p += VaultExt
 		}
 	} else {
-		p, err = runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Open a vault", DefaultDirectory: vault.DefaultDir()})
+		p, err = front.OpenFile(front.Files{Title: "Open a vault", Folder: vault.DefaultDir(), InPlace: true})
 	}
 	if err != nil {
 		return "", fmt.Errorf("could not open the file dialog: %w", err)
@@ -217,9 +216,8 @@ func (a *App) openVaultFromOS(path string) {
 	ctx := a.ctx
 	a.mu.Unlock()
 	if ctx != nil {
-		runtime.WindowUnminimise(ctx)
-		runtime.WindowShow(ctx)
-		runtime.EventsEmit(ctx, "vault:open-file", path)
+		front.Show()
+		front.Emit("vault:open-file", path)
 	}
 }
 

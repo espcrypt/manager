@@ -76,7 +76,11 @@ func vmNewOnServer(ctx context.Context, f *flagSet, bs []*board) error {
 	if err != nil {
 		return err
 	}
-	vm, err := l.remote.Create(ctx, s.ID, req)
+	b, err := unlockedBoard(bs, "")
+	if err != nil {
+		return err
+	}
+	vm, err := boardKeys{b}.withKey(req, func(r vmachine.Request) (vmachine.VM, error) { return l.remote.Create(ctx, s.ID, r) })
 	endReport()
 	if err != nil {
 		return err
@@ -112,7 +116,14 @@ func serverMachineCmd(ctx context.Context, cmd, name string, f *flagSet, bs []*b
 			return err
 		}
 		endReport()
+		if f.has("ssh") {
+			if err := serverMachineSSH(ctx, l, m, f, bs); err != nil {
+				fmt.Fprintln(os.Stderr, "SSH is not set up:", err)
+			}
+		}
 		fmt.Printf("%s runs from %s; it keeps running when this command ends. Stop it with: espcrypt vm stop %q\n", m.Name, m.ServerName, m.Name)
+	case "ssh":
+		return serverMachineSSH(ctx, l, m, f, bs)
 	case "upgrade":
 		err := l.remote.Upgrade(ctx, m.Server, m.ID)
 		endReport()
@@ -129,6 +140,9 @@ func serverMachineCmd(ctx context.Context, cmd, name string, f *flagSet, bs []*b
 		if err := l.remote.Delete(ctx, m.Server, m.ID, f.has("force")); err != nil {
 			return err
 		}
+		if b, err := pick(bs, ""); err == nil && m.SSHKey != "" {
+			boardKeys{b}.drop(m.VM)
+		}
 		fmt.Println(m.Name, "deleted")
 	case "portable":
 		return errors.New(m.Name + " is on a server: it works on every computer already")
@@ -136,6 +150,16 @@ func serverMachineCmd(ctx context.Context, cmd, name string, f *flagSet, bs []*b
 		return errors.New("no such file")
 	}
 	return nil
+}
+
+func serverMachineSSH(ctx context.Context, l *link, m vmachine.ServerMachine, f *flagSet, bs []*board) error {
+	b, err := pick(bs, "")
+	if err != nil {
+		return err
+	}
+	return machineSSHSetup(ctx, b, m.VM, f, func(ctx context.Context, s vmachine.SSHSetup, show func(string)) (vmachine.VM, error) {
+		return l.remote.SetupSSH(ctx, m.Server, m.ID, s, show)
+	})
 }
 
 func vmMove(ctx context.Context, name string, f *flagSet, bs []*board) error {

@@ -6,7 +6,7 @@
   import Spinner from './lib/ui/Spinner.svelte'
   import { typeText } from './lib/typeText.js'
 
-  const Go = window.go.app.Screen
+  const Go = window.go.desktop.Screen
   let name = $state('')
   let status = $state('connecting')
   let full = $state(false)

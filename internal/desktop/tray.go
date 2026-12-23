@@ -1,14 +1,26 @@
-package app
+package desktop
 
 import (
+	"strconv"
 	"sync"
 	"time"
 
 	"fyne.io/systray"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"espcrypt/internal/app"
+	"espcrypt/internal/front"
 	"espcrypt/internal/vault"
 )
+
+type tray struct {
+	app *app.App
+	in  app.Inside
+}
+
+func number(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
+}
 
 type trayList struct {
 	parent *systray.MenuItem
@@ -58,36 +70,36 @@ func (l *trayList) set(titles, ids []string) {
 	}
 }
 
-func (a *App) trayCopy(what string, err error) {
+func (a tray) copied(what string, err error) {
 	if err != nil {
-		a.logf("error", "Could not copy %s: %v", what, err)
-		a.notifyForce("Could not copy "+what, err.Error(), "log")
+		a.in.Log("error", "Could not copy %s: %v", what, err)
+		a.in.Notify("Could not copy "+what, err.Error(), "log")
 		return
 	}
-	a.notifyForce(what+" copied", "The clipboard clears in 30 seconds.", "")
+	a.in.Notify(what+" copied", "The clipboard clears in 30 seconds.", "")
 }
 
-func (a *App) trayVault(id string) {
-	v, err := a.vm.Get(id)
+func (a tray) vault(id string) {
+	v, err := a.in.Vault(id)
 	if err != nil {
-		a.logf("error", "Vault: %v", err)
+		a.in.Log("error", "Vault: %v", err)
 		return
 	}
 	switch {
 	case v.Mounted:
-		if err := a.vm.Lock(a.ctxOrBg(), id); err != nil {
-			a.logf("error", "Could not lock %s: %v", v.Name, err)
-			a.notifyForce("Could not lock "+v.Name, err.Error(), "vaults")
+		if err := a.in.LockVault(id); err != nil {
+			a.in.Log("error", "Could not lock %s: %v", v.Name, err)
+			a.in.Notify("Could not lock "+v.Name, err.Error(), "vaults")
 		}
-	case v.HasPassword || !a.GetStatus().PIN.Verified:
-		a.ShowWindow("vaults")
+	case v.HasPassword || !a.app.GetStatus().PIN.Verified:
+		a.app.ShowWindow("vaults")
 	default:
-		if _, err := a.UnlockVault(id, ""); err != nil {
-			a.logf("error", "Could not unlock %s: %v", v.Name, err)
-			a.notifyForce("Could not unlock "+v.Name, err.Error(), "vaults")
+		if _, err := a.app.UnlockVault(id, ""); err != nil {
+			a.in.Log("error", "Could not unlock %s: %v", v.Name, err)
+			a.in.Notify("Could not unlock "+v.Name, err.Error(), "vaults")
 		}
 	}
-	runtime.EventsEmit(a.ctx, "vaults:changed", nil)
+	front.Emit("vaults:changed", nil)
 }
 
 func vaultTitle(v vault.View) string {
@@ -97,7 +109,7 @@ func vaultTitle(v vault.View) string {
 	return "Unlock " + v.Name
 }
 
-func (a *App) trayReady() {
+func (a tray) ready() {
 	if isWindows {
 		systray.SetIcon(files.TrayICO)
 	} else {
@@ -105,7 +117,7 @@ func (a *App) trayReady() {
 	}
 	systray.SetTooltip("espcrypt")
 	if isWindows {
-		systray.SetOnTapped(func() { a.ShowWindow("") })
+		systray.SetOnTapped(func() { a.app.ShowWindow("") })
 	}
 
 	open := systray.AddMenuItem("Open espcrypt", "Show the espcrypt window")
@@ -118,12 +130,12 @@ func (a *App) trayReady() {
 	lock.Hide()
 	systray.AddSeparator()
 
-	vaults := newTrayList("Vaults", "Unlock or lock a vault", 8, a.trayVault)
+	vaults := newTrayList("Vaults", "Unlock or lock a vault", 8, a.vault)
 	codes := newTrayList("Copy code or password", "From the slots on the espvault", 8, func(id string) {
-		a.trayCopy("Code", a.CopySlot(atoi(id)))
+		a.copied("Code", a.app.CopySlot(number(id)))
 	})
 	keys := newTrayList("Copy static key", "From the espvault", 20, func(id string) {
-		a.trayCopy("Key", a.CopyStaticKey(atoi(id)))
+		a.copied("Key", a.app.CopyStaticKey(number(id)))
 	})
 	lockAll := systray.AddMenuItem("Lock all vaults", "")
 	lockAll.Hide()
@@ -135,7 +147,7 @@ func (a *App) trayReady() {
 		item := show.AddSubMenuItem(page[1], "")
 		go func() {
 			for range item.ClickedCh {
-				a.ShowWindow(page[0])
+				a.app.ShowWindow(page[0])
 			}
 		}()
 	}
@@ -145,45 +157,45 @@ func (a *App) trayReady() {
 		for {
 			select {
 			case <-open.ClickedCh:
-				a.ShowWindow("")
+				a.app.ShowWindow("")
 			case <-unlock.ClickedCh:
-				a.ShowWindow("")
-				runtime.EventsEmit(a.ctx, "app:unlock", nil)
+				a.app.ShowWindow("")
+				front.Emit("app:unlock", nil)
 			case <-lock.ClickedCh:
-				if err := a.Logout(); err != nil {
-					a.logf("error", "Could not lock the espvault: %v", err)
+				if err := a.app.Logout(); err != nil {
+					a.in.Log("error", "Could not lock the espvault: %v", err)
 				}
 			case <-lockAll.ClickedCh:
-				if err := a.LockAllVaults(); err != nil {
-					a.logf("error", "Could not lock the vaults: %v", err)
-					a.notifyForce("Could not lock the vaults", err.Error(), "vaults")
+				if err := a.app.LockAllVaults(); err != nil {
+					a.in.Log("error", "Could not lock the vaults: %v", err)
+					a.in.Notify("Could not lock the vaults", err.Error(), "vaults")
 				}
-				runtime.EventsEmit(a.ctx, "vaults:changed", nil)
+				front.Emit("vaults:changed", nil)
 			case <-agent.ClickedCh:
 				var err error
-				if a.AgentStatus().Running {
-					a.StopAgent()
+				if a.app.AgentStatus().Running {
+					a.app.StopAgent()
 				} else {
-					err = a.StartAgent()
+					err = a.app.StartAgent()
 				}
 				if err != nil {
-					a.logf("error", "SSH agent: %v", err)
+					a.in.Log("error", "SSH agent: %v", err)
 				}
 			case <-quit.ClickedCh:
-				a.QuitApp()
+				a.app.QuitApp()
 				return
 			}
 		}
 	}()
 
-	go a.trayLoop(state, unlock, lock, lockAll, agent, vaults, codes, keys)
+	go a.loop(state, unlock, lock, lockAll, agent, vaults, codes, keys)
 }
 
-func (a *App) trayLoop(state, unlock, lock, lockAll, agent *systray.MenuItem, vaults, codes, keys *trayList) {
+func (a tray) loop(state, unlock, lock, lockAll, agent *systray.MenuItem, vaults, codes, keys *trayList) {
 	last, lastUnlocked := "", false
 	var listed time.Time
 	for {
-		st := a.GetStatus()
+		st := a.app.GetStatus()
 		text := "No espvault connected"
 		unlocked, locked := false, false
 		if st.Connected {
@@ -205,7 +217,7 @@ func (a *App) trayLoop(state, unlock, lock, lockAll, agent *systray.MenuItem, va
 			toggle(unlock, locked)
 			toggle(lock, unlocked)
 		}
-		if a.AgentStatus().Running != agent.Checked() {
+		if a.app.AgentStatus().Running != agent.Checked() {
 			if agent.Checked() {
 				agent.Uncheck()
 			} else {
@@ -214,16 +226,16 @@ func (a *App) trayLoop(state, unlock, lock, lockAll, agent *systray.MenuItem, va
 		}
 		if unlocked != lastUnlocked || time.Since(listed) > 2*time.Minute {
 			lastUnlocked, listed = unlocked, time.Now()
-			a.trayLists(unlocked, lockAll, vaults, codes, keys)
+			a.lists(unlocked, lockAll, vaults, codes, keys)
 		}
 		time.Sleep(3 * time.Second)
 	}
 }
 
-func (a *App) trayLists(unlocked bool, lockAll *systray.MenuItem, vaults, codes, keys *trayList) {
+func (a tray) lists(unlocked bool, lockAll *systray.MenuItem, vaults, codes, keys *trayList) {
 	var titles, ids []string
 	open := false
-	for _, v := range a.ListVaults() {
+	for _, v := range a.app.ListVaults() {
 		titles, ids = append(titles, vaultTitle(v)), append(ids, v.ID)
 		open = open || v.Mounted
 	}
@@ -232,9 +244,9 @@ func (a *App) trayLists(unlocked bool, lockAll *systray.MenuItem, vaults, codes,
 
 	titles, ids = nil, nil
 	if unlocked {
-		if list, err := a.ListTOTPSlots(); err == nil {
+		if list, err := a.app.ListTOTPSlots(); err == nil {
 			for _, s := range list {
-				titles, ids = append(titles, s.Label), append(ids, itoa(s.ID))
+				titles, ids = append(titles, s.Label), append(ids, strconv.Itoa(s.ID))
 			}
 		}
 	}
@@ -242,11 +254,9 @@ func (a *App) trayLists(unlocked bool, lockAll *systray.MenuItem, vaults, codes,
 
 	titles, ids = nil, nil
 	if unlocked {
-		if d, err := a.keyStore(); err == nil {
-			if list, err := listStaticKeyNames(d); err == nil {
-				for _, k := range list {
-					titles, ids = append(titles, k.Label), append(ids, itoa(k.ID))
-				}
+		if list, err := a.in.StaticKeys(); err == nil {
+			for _, k := range list {
+				titles, ids = append(titles, k.Label), append(ids, strconv.Itoa(k.ID))
 			}
 		}
 	}

@@ -39,6 +39,16 @@ export function equal(a, b) {
   return diff === 0
 }
 
+// oneByOne lets each call wait for the one before.
+export function oneByOne() {
+  let last = Promise.resolve()
+  return (run) => {
+    const next = last.then(run, run)
+    last = next.catch(() => {})
+    return next
+  }
+}
+
 export function withTimeout(promise, ms, message) {
   let timer
   const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms) })

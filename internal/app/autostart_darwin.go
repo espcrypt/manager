@@ -25,7 +25,7 @@ func autostartPlist(exe string) []byte {
 	<key>ProgramArguments</key>
 	<array>
 		<string>` + escaped.String() + `</string>
-		<string>` + backgroundArg + `</string>
+		<string>` + BackgroundArg + `</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

@@ -7,10 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"espcrypt/internal/backup"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/front"
 	"espcrypt/internal/slots"
 )
 
@@ -146,7 +145,7 @@ func (a *App) setMirrorConfig(c MirrorConfig) {
 	a.mu.Unlock()
 	_ = a.persistSettings()
 	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "mirror:changed", nil)
+		front.Emit("mirror:changed", nil)
 	}
 }
 
@@ -408,7 +407,7 @@ func (a *App) mirrorTick(fresh bool) {
 			c.Conflict = fmt.Sprintf("%s holds %s that %s does not.", dst.Info.Label, strings.Join(only, ", "), src.Info.Label)
 			a.logf("warn", "[Mirror] Not syncing: %s", c.Conflict)
 			a.setMirrorConfig(c)
-			runtime.EventsEmit(a.ctx, "devices:changed", nil)
+			front.Emit("devices:changed", nil)
 			return
 		}
 		rev, err := a.copyContainer(src, dst, false)
@@ -476,7 +475,7 @@ func (a *App) mirrorTick(fresh bool) {
 	}
 	if changed {
 		a.setMirrorConfig(c)
-		runtime.EventsEmit(a.ctx, "devices:changed", nil)
+		front.Emit("devices:changed", nil)
 	}
 }
 
@@ -518,7 +517,7 @@ func (a *App) StartMirror(mainID, backupID string) error {
 		PasskeyFrom: "main", Slots: slots.SyncState{Pending: "main"}, LastSync: time.Now().Format("2006-01-02 15:04:05")}
 	a.setMirrorConfig(c)
 	a.logf("info", "[Mirror] %s now mirrors %s", b.Info.Label, m.Info.Label)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
+	front.Emit("devices:changed", nil)
 	return nil
 }
 
@@ -601,7 +600,7 @@ func (a *App) BackupToFile(deviceID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path, err := a.saveFile("Save espvault backup", name, b, runtime.FileFilter{DisplayName: "espvault backup (*.espcrypt)", Pattern: "*.espcrypt"})
+	path, err := a.saveFile("Save espvault backup", name, b, front.Filter{Name: "espvault backup (*.espcrypt)", Pattern: "*.espcrypt"})
 	if err != nil {
 		return "", err
 	}
@@ -632,7 +631,7 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 		return "", errors.New("connect the espvault you want to restore to")
 	}
 	var err error
-	_, raw, err := a.openFile("Restore espvault backup", runtime.FileFilter{DisplayName: "espvault backup (*.espcrypt, *.espvault)", Pattern: "*.espcrypt;*.espvault"})
+	_, raw, err := a.openFile("Restore espvault backup", front.Filter{Name: "espvault backup (*.espcrypt, *.espvault)", Pattern: "*.espcrypt;*.espvault"})
 	if err != nil {
 		return "", err
 	}
@@ -702,8 +701,8 @@ func (a *App) RestoreFromFile(deviceID string) (string, error) {
 		}
 	}
 	a.logf("info", "[Backup] Backup from %s (%s) restored to %s", f.Created, f.Chip, e.Info.Label)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", true)
 	return msg, nil
 }
 

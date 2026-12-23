@@ -2,10 +2,10 @@ package app
 
 import (
 	"errors"
+	goruntime "runtime"
 	"strings"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
+	"espcrypt/internal/front"
 	"espcrypt/internal/quickunlock"
 )
 
@@ -59,8 +59,8 @@ func (a *App) QuickUnlock(deviceID string) error {
 	}
 	a.rememberPIN(e.Info.Serial, pin)
 	a.logf("info", "%s unlocked with %s", e.Info.Label, quickunlock.Name)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	runtime.EventsEmit(a.ctx, "device:changed", true)
+	front.Emit("devices:changed", nil)
+	front.Emit("device:changed", true)
 	return nil
 }
 
@@ -71,20 +71,20 @@ func (a *App) keepForQuickUnlock(e *vaultDeviceConnection, pin string) {
 	}
 	serial := e.Info.Serial
 	go func() {
-		if !quickunlock.Available() || (isWindows && quickunlock.Saved(serial)) {
+		if !quickunlock.Available() || (goruntime.GOOS == "windows" && quickunlock.Saved(serial)) {
 			return
 		}
 		fresh := !quickunlock.Saved(serial)
 		if err := quickunlock.Save(serial, []byte(pin)); err != nil {
 			if !errors.Is(err, quickunlock.ErrCancelled) {
 				a.logf("warn", "Could not save the passphrase for %s: %v", quickunlock.Name, err)
-				runtime.EventsEmit(a.ctx, "quickunlock:failed", quickunlock.Name+" could not be set up: "+err.Error())
+				front.Emit("quickunlock:failed", quickunlock.Name+" could not be set up: "+err.Error())
 			}
 			return
 		}
 		if fresh {
 			a.logf("info", "Passphrase saved for %s", quickunlock.Name)
-			runtime.EventsEmit(a.ctx, "quickunlock:saved", "From now on "+quickunlock.Name+" is enough")
+			front.Emit("quickunlock:saved", "From now on "+quickunlock.Name+" is enough")
 		}
 	}()
 }
