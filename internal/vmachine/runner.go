@@ -62,6 +62,7 @@ type RunState struct {
 	Port       int    `json:"port"`
 	Token      string `json:"token"`
 	Screen     string `json:"screen"`
+	Agent      string `json:"agent"`
 	Started    int64  `json:"started"`
 }
 
@@ -430,10 +431,10 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if r.job.InApp {
-		p.screen = launch.screenOf()
-		defer p.screen.close()
+	if p.sockets = launch.sockets(vm, r.job.InApp); p.sockets == nil {
+		p.sockets = &sockets{}
 	}
+	defer p.sockets.close()
 	args, secrets, err := r.arguments(launch.Args)
 	if err != nil {
 		return false, err
@@ -456,7 +457,7 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	p.cmd = cmd
 	r.mu.Lock()
 	r.proc, r.stopping, r.held = p, false, false
-	r.run.Qemu, r.run.Screen = cmd.Process.Pid, p.screen.name()
+	r.run.Qemu, r.run.Screen, r.run.Agent = cmd.Process.Pid, p.sockets.screen, p.sockets.agent
 	_ = writeJSON(runFile(r.run.ID), r.run)
 	r.mu.Unlock()
 	var exit error

@@ -13,7 +13,7 @@
   import Spinner from '../lib/ui/Spinner.svelte'
   import Busy from '../lib/ui/Busy.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
-  import UnlockFields from '../lib/shell/UnlockFields.svelte'
+  import Locked from '../lib/ui/Locked.svelte'
   import Live from '../lib/ui/Live.svelte'
   import Empty from '../lib/ui/Empty.svelte'
   import Home from './Home.svelte'
@@ -378,12 +378,14 @@
       })
   })
   let flat = $derived(sections.flatMap((s) => s.rows))
-  let overview = $derived(tab === 'home' && !query.trim())
+  let overview = $derived(tab === 'home' && (!query.trim() || !unlocked))
   let openVaults = $derived((vaults.data ?? []).some((v) => v.mounted))
   let offline = $derived((phase === 'none' || phase === 'searching') && !(tab === 'vaults' && openVaults))
   let loading = $derived(sections.some((s) => s.source.pending))
   let failed = $derived(sections.find((s) => s.source.error))
-  let shown = $derived(sections.filter((s) => s.rows.length || (tab !== 'home' && !s.source.pending)))
+  // A section is only called empty when it could be read.
+  let shown = $derived(sections.filter((s) => s.rows.length || (unlocked && tab !== 'home' && !s.source.pending)))
+  let gated = $derived(!overview && !unlocked && !flat.length)
   let count = $derived(sections.reduce((n, s) => n + (s.total ?? s.rows.filter((r) => !r.note).length), 0))
   let nothing = $derived(!loading && !flat.length)
 
@@ -395,6 +397,10 @@
   }
   $effect(() => { if (index >= 0) document.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' }) })
 
+  const lockedText = {
+    vaults: 'Unlock it to open your vaults and see the ones on your servers.', keyfiles: 'It holds your keyfiles.', codes: 'It holds your passwords and codes.', keys: 'It holds your static keys.',
+    ssh: 'Unlock it to use your SSH keys.', rsa: 'It holds your keys and certificates.', passkeys: 'Unlock it to manage your passkeys.',
+  }
   const empty = {
     home: ['grid', 'Nothing here yet', 'Add an account, key or vault.'],
     codes: ['clock', 'No BOOT codes yet', 'A code or password the board types for you when you press BOOT.', 'Add a code', { type: 'slot', kind: 'totp' }],
@@ -429,14 +435,13 @@
           </div>
           {#if row.live}<Live kind="vault" {...row.live} class="-mt-1 pr-3.5 pb-2.5 pl-[58px] box-content" />{/if}
           </div>
-          {#if row.busy}<div class="meter !h-0.5"><div class="indeterminate w-1/3"></div></div>{/if}
 {/snippet}
 
 {#if offline}
   <Offline searching={phase === 'searching'} />
 {:else}
-<PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : !unlocked && tab !== 'vaults' && tab !== 'ssh' ? (phase === 'locked' ? 'Locked' : 'No espvault') : `${count} item${count === 1 ? '' : 's'}`}>
-  {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => (app.sheet = { type: 'add' })}><Icon name="plus" /> Add</button>
+<PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : gated || (!unlocked && tab !== 'vaults' && tab !== 'ssh') ? (phase === 'locked' ? 'Locked' : 'No espvault') : `${count} item${count === 1 ? '' : 's'}`}>
+  {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'add' })}><Icon name="plus" /> Add</button>
   {:else if tab === 'vaults'}
     <div class="seg" role="group" aria-label="Show">
       {#each [['vaults', 'Vaults'], ['keyfiles', 'Keyfiles']] as [id, label]}<button type="button" aria-pressed={vsub === id} onclick={() => { app.vaultTab = id; query = ''; index = -1 }}>{label}</button>{/each}
@@ -448,6 +453,7 @@
       <button type="button" class="btn" disabled={!app.status.connected || app.busy.open} onclick={openVaultFile}><Icon name="folder" /> Open file</button>
       <button type="button" class="btn btn-primary" onclick={() => add({ type: 'vault' })}><Icon name="plus" /> New vault</button>
     {/if}
+  {:else if gated}
   {:else if tab === 'codes'}
     <button type="button" class="btn" onclick={() => add({ type: 'password-import' })}><Icon name="download" /> Import</button>
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'account' })}><Icon name="plus" /> Account</button>
@@ -463,30 +469,19 @@
     <button type="button" class="btn btn-primary" onclick={() => add({ type: 'rsa-generate' })}><Icon name="plus" /> Generate</button>
   {/if}
 </PageHead>
-<div class="relative shrink-0 px-6 pb-4">
+{#if !gated && (tab !== 'home' || unlocked)}<div class="relative shrink-0 px-6 pb-4">
   <Icon name="search" class="pointer-events-none absolute top-[10px] left-9 h-4 w-4 text-faint" />
   <input bind:this={searchBox} bind:value={query} onkeydown={key} data-search class="input !pl-9" placeholder={tab === 'home' ? 'Search everything' : 'Search, then ↵ to copy or open'} autocomplete="off" spellcheck="false" />
-</div>
+</div>{/if}
 
 <div class="min-h-0 flex-1 overflow-y-auto pb-8">
   {#if overview}
     <Home {sections} {recents} {copied} />
-  {:else if phase === 'locked'}
-    <div class="card mx-6 mb-4 px-6 py-7">
-      <span class="mark mark-lg mx-auto"><Icon name="lock" class="h-5 w-5" /></span>
-      <p class="mt-3 text-center text-[15px] font-semibold text-ink">Your espvault is locked</p>
-      <div class="mx-auto mt-4 max-w-sm space-y-2.5"><UnlockFields /></div>
-    </div>
-  {:else if phase === 'searching' || phase === 'boot' || phase === 'reading'}
-    <Busy text={phase === 'searching' ? (app.search.connecting ? `Connecting to ${app.search.connecting}…` : 'Looking on Wi-Fi…') : 'Reading your espvault…'} />
-  {:else if phase === 'setup' || phase === 'storage'}
-    <div class="mx-6 mb-1 card p-6 text-center">
-      <p class="text-[13.5px] text-ink">{phase === 'storage' ? 'Prepare the storage first' : 'Choose a passphrase first'}</p>
-      <button type="button" class="btn btn-primary mt-3" onclick={() => go('security')}>Continue</button>
-    </div>
+  {:else if !unlocked}
+    <Locked small={!gated} class={gated ? '' : 'mb-4'} text={lockedText[tab === 'vaults' ? vsub : tab] ?? ''} />
   {/if}
 
-  {#if tab === 'rsa' && reachable && app.status.connected && !app.status.rsaKeys}
+  {#if tab === 'rsa' && unlocked && app.status.connected && !app.status.rsaKeys}
     <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">This espvault's firmware has no keys and certificates yet. Update its firmware first.</span><button type="button" class="btn h-7" onclick={() => go('esp32')}>Firmware</button></div>
   {/if}
 
@@ -541,8 +536,8 @@
     {/if}
   {/each}
 
-  {#if !overview && loading && reachable}<Busy rows={3} text="Reading from your espvault…" />{/if}
-  {#if !overview && nothing && tab === 'home' && reachable}<Empty icon={query ? 'search' : 'grid'} title={query ? 'Nothing found' : empty.home[1]} text={query ? `Nothing matches “${query}”.` : empty.home[2]} />{/if}
+  {#if !overview && loading && unlocked}<Busy rows={3} text="Reading from your espvault…" />{/if}
+  {#if !overview && nothing && tab === 'home' && unlocked}<Empty icon={query ? 'search' : 'grid'} title={query ? 'Nothing found' : empty.home[1]} text={query ? `Nothing matches “${query}”.` : empty.home[2]} />{/if}
   
 </div>
 {/if}

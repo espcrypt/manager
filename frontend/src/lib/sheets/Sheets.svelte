@@ -4,6 +4,7 @@
   import SlotSheet from './SlotSheet.svelte'
   import ImportSheet from './ImportSheet.svelte'
   import VaultSheet from './VaultSheet.svelte'
+  import MachineSshSheet from './MachineSshSheet.svelte'
   import RekeySheet from './RekeySheet.svelte'
   import NameSheet from './NameSheet.svelte'
   import ChooserSheet from './ChooserSheet.svelte'
@@ -22,6 +23,7 @@
 {:else if app.sheet?.type === 'account'}<AccountSheet />
 {:else if app.sheet?.type === 'password-import'}<PasswordImportSheet />
 {:else if app.sheet?.type === 'vault'}<VaultSheet />
+{:else if app.sheet?.type === 'machine-ssh'}<MachineSshSheet />
 {:else if app.sheet?.type === 'rekey'}<RekeySheet />
 {:else if ['key', 'keyfile'].includes(app.sheet?.type)}<NameSheet />
 {:else if ['ssh', 'ssh-import', 'ssh-server', 'git-sign', 'ssh-cert'].includes(app.sheet?.type)}<SshSheet />

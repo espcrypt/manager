@@ -46,11 +46,15 @@ func (a *App) machines() *vmachine.Manager {
 }
 
 func (a *App) VMOverview() VMOverview {
-	return VMOverview{Qemu: vmachine.Detect(), Machines: a.machines().List(), Distros: vmachine.Distros, PCI: vmachine.ListPCI(), HostOS: goruntime.GOOS, CPUs: goruntime.NumCPU(), FreeGB: vmachine.FreeGB(""), MemoryMB: vmachine.HostMemoryMB()}
+	list := a.machines().List()
+	for i := range list {
+		list[i].SSHLine = sshCommand(list[i].VM)
+	}
+	return VMOverview{Qemu: vmachine.Detect(), Machines: list, Distros: vmachine.Distros, PCI: vmachine.ListPCI(), HostOS: goruntime.GOOS, CPUs: goruntime.NumCPU(), FreeGB: vmachine.FreeGB(""), MemoryMB: vmachine.HostMemoryMB()}
 }
 
 func (a *App) CreateMachine(r vmachine.Request) (vmachine.VM, error) {
-	return a.machines().Create(a.ctxOrBg(), r)
+	return a.createMachine(r, func(r vmachine.Request) (vmachine.VM, error) { return a.machines().Create(a.ctxOrBg(), r) })
 }
 
 func (a *App) StartMachine(id string) error { return a.machines().Start(a.ctxOrBg(), id) }
@@ -88,7 +92,12 @@ func (a *App) PickMachineFile() (string, error) {
 }
 
 func (a *App) DeleteMachine(id string, removeDrive bool) (string, error) {
-	return a.machines().Delete(a.ctxOrBg(), id, removeDrive)
+	vm, _ := a.machines().Store.Get(id)
+	left, err := a.machines().Delete(a.ctxOrBg(), id, removeDrive)
+	if err == nil && removeDrive {
+		a.dropMachineKey(vm)
+	}
+	return left, err
 }
 
 func (a *App) RedoMachineSetup(id string) error { return a.machines().Resetup(id) }

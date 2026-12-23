@@ -564,11 +564,17 @@ func (a *App) MoveVaultToComputer(serverID, id, path string, keepOld bool) (vaul
 func (a *App) ServerMachines(serverID string) ([]vmachine.ServerMachine, error) {
 	ctx, cancel := context.WithTimeout(a.ctxOrBg(), 25*time.Second)
 	defer cancel()
-	return a.remoteMachines().List(ctx, serverID)
+	list, err := a.remoteMachines().List(ctx, serverID)
+	for i := range list {
+		list[i].SSHLine = sshCommand(list[i].VM)
+	}
+	return list, err
 }
 
 func (a *App) CreateServerMachine(serverID string, r vmachine.Request) (vmachine.VM, error) {
-	return a.remoteMachines().Create(a.ctxOrBg(), serverID, r)
+	return a.createMachine(r, func(r vmachine.Request) (vmachine.VM, error) {
+		return a.remoteMachines().Create(a.ctxOrBg(), serverID, r)
+	})
 }
 
 func (a *App) StartServerMachine(serverID, id string, take bool) error {
@@ -594,7 +600,12 @@ func (a *App) RedoServerMachineSetup(serverID, id string) error {
 }
 
 func (a *App) DeleteServerMachine(serverID, id string, force bool) error {
-	return a.remoteMachines().Delete(a.ctxOrBg(), serverID, id, force)
+	vm, _ := a.remoteMachines().Get(a.ctxOrBg(), serverID, id)
+	err := a.remoteMachines().Delete(a.ctxOrBg(), serverID, id, force)
+	if err == nil {
+		a.dropMachineKey(vm)
+	}
+	return err
 }
 
 func (a *App) MoveMachineToServer(id, serverID string, keepOld bool) (vmachine.VM, error) {

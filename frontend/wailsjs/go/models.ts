@@ -2941,6 +2941,8 @@ export namespace vmachine {
 	    password?: string;
 	    desktop: boolean;
 	    sshPort: number;
+	    ssh: string;
+	    sshKey: string;
 	    seeded: boolean;
 	    created: string;
 	    lockAfter: boolean;
@@ -2985,6 +2987,8 @@ export namespace vmachine {
 	        this.password = source["password"];
 	        this.desktop = source["desktop"];
 	        this.sshPort = source["sshPort"];
+	        this.ssh = source["ssh"];
+	        this.sshKey = source["sshKey"];
 	        this.seeded = source["seeded"];
 	        this.created = source["created"];
 	        this.lockAfter = source["lockAfter"];
@@ -3065,6 +3069,8 @@ export namespace vmachine {
 	    auto: boolean;
 	    user: string;
 	    password: string;
+	    ssh: string;
+	    sshKey: string;
 	    desktop: boolean;
 	    diskGb: number;
 	    memoryMb: number;
@@ -3093,6 +3099,8 @@ export namespace vmachine {
 	        this.auto = source["auto"];
 	        this.user = source["user"];
 	        this.password = source["password"];
+	        this.ssh = source["ssh"];
+	        this.sshKey = source["sshKey"];
 	        this.desktop = source["desktop"];
 	        this.diskGb = source["diskGb"];
 	        this.memoryMb = source["memoryMb"];
@@ -3107,6 +3115,24 @@ export namespace vmachine {
 	        this.storage = source["storage"];
 	        this.cipher = source["cipher"];
 	        this.folder = source["folder"];
+	    }
+	}
+	export class SSHSetup {
+	    mode: string;
+	    user: string;
+	    password: string;
+	    key: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHSetup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.user = source["user"];
+	        this.password = source["password"];
+	        this.key = source["key"];
 	    }
 	}
 	export class ServerMachine {
@@ -3129,6 +3155,8 @@ export namespace vmachine {
 	    password?: string;
 	    desktop: boolean;
 	    sshPort: number;
+	    ssh: string;
+	    sshKey: string;
 	    seeded: boolean;
 	    created: string;
 	    lockAfter: boolean;
@@ -3154,6 +3182,7 @@ export namespace vmachine {
 	    setup: boolean;
 	    setupText: string;
 	    screen: boolean;
+	    sshCommand: string;
 	    file: string;
 	    exists: boolean;
 	    size: number;
@@ -3195,6 +3224,8 @@ export namespace vmachine {
 	        this.password = source["password"];
 	        this.desktop = source["desktop"];
 	        this.sshPort = source["sshPort"];
+	        this.ssh = source["ssh"];
+	        this.sshKey = source["sshKey"];
 	        this.seeded = source["seeded"];
 	        this.created = source["created"];
 	        this.lockAfter = source["lockAfter"];
@@ -3220,6 +3251,7 @@ export namespace vmachine {
 	        this.setup = source["setup"];
 	        this.setupText = source["setupText"];
 	        this.screen = source["screen"];
+	        this.sshCommand = source["sshCommand"];
 	        this.file = source["file"];
 	        this.exists = source["exists"];
 	        this.size = source["size"];
@@ -3275,6 +3307,8 @@ export namespace vmachine {
 	    password?: string;
 	    desktop: boolean;
 	    sshPort: number;
+	    ssh: string;
+	    sshKey: string;
 	    seeded: boolean;
 	    created: string;
 	    lockAfter: boolean;
@@ -3300,6 +3334,7 @@ export namespace vmachine {
 	    setup: boolean;
 	    setupText: string;
 	    screen: boolean;
+	    sshCommand: string;
 	    file: string;
 	    exists: boolean;
 	    size: number;
@@ -3333,6 +3368,8 @@ export namespace vmachine {
 	        this.password = source["password"];
 	        this.desktop = source["desktop"];
 	        this.sshPort = source["sshPort"];
+	        this.ssh = source["ssh"];
+	        this.sshKey = source["sshKey"];
 	        this.seeded = source["seeded"];
 	        this.created = source["created"];
 	        this.lockAfter = source["lockAfter"];
@@ -3358,6 +3395,7 @@ export namespace vmachine {
 	        this.setup = source["setup"];
 	        this.setupText = source["setupText"];
 	        this.screen = source["screen"];
+	        this.sshCommand = source["sshCommand"];
 	        this.file = source["file"];
 	        this.exists = source["exists"];
 	        this.size = source["size"];

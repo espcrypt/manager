@@ -31,6 +31,10 @@ type VM struct {
 	Password  string   `json:"password,omitempty"`
 	Desktop   bool     `json:"desktop"`
 	SSHPort   int      `json:"sshPort"`
+	// SSH is how espcrypt set SSH up in the machine (see SSHSetup), and SSHKey
+	// the public key that signs in. Empty in machines from before that.
+	SSH       string   `json:"ssh"`
+	SSHKey    string   `json:"sshKey"`
 	Seeded    bool     `json:"seeded"`
 	Created   string   `json:"created"`
 	LockAfter bool     `json:"lockAfter"`
@@ -63,6 +67,8 @@ type Request struct {
 	Auto     bool     `json:"auto"`
 	User     string   `json:"user"`
 	Password string   `json:"password"`
+	SSH      string   `json:"ssh"`
+	SSHKey   string   `json:"sshKey"`
 	Desktop  bool     `json:"desktop"`
 	DiskGB   int      `json:"diskGb"`
 	MemoryMB int      `json:"memoryMb"`

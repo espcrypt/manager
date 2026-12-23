@@ -120,7 +120,6 @@
           </div>
           {#if row.live}<Live kind="vault" {...row.live} class="-mt-1 pr-3.5 pb-2.5 pl-[58px] box-content" />{/if}
           </div>
-          {#if row.busy}<div class="meter !h-0.5"><div class="indeterminate w-1/3"></div></div>{/if}
         {/each}
       </div>
     </section>

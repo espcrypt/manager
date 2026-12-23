@@ -1,30 +1,32 @@
 <script module>
-  const open = []
+  let last = 0
 </script>
 
 <script>
   import { onMount } from 'svelte'
+  import { jobs } from '../jobs.svelte.js'
   import Icon from './Icon.svelte'
+  import Jobs from './Jobs.svelte'
   let { title, onclose, onsubmit = null, children, footer, z = 'z-30' } = $props()
-  const self = {}
+  const self = ++last
   let form
 
   onMount(() => {
     const before = document.activeElement
-    open.push(self)
+    jobs.sheets.push(self)
     const timer = setTimeout(() => {
       const target = form.querySelector('[data-focus], input:not([type=checkbox]):not([type=radio]):not(:disabled), textarea') ?? form.querySelector('footer button') ?? form
       target.focus()
     }, 30)
     return () => {
       clearTimeout(timer)
-      open.splice(open.indexOf(self), 1)
+      jobs.sheets.splice(jobs.sheets.indexOf(self), 1)
       before?.focus?.()
     }
   })
 
   function key(e) {
-    if (e.key === 'Escape' && onclose && open.at(-1) === self) { e.preventDefault(); onclose() }
+    if (e.key === 'Escape' && onclose && jobs.sheets.at(-1) === self) { e.preventDefault(); onclose() }
   }
   function submit(e) {
     e.preventDefault()
@@ -41,6 +43,7 @@
       {#if onclose}<button type="button" class="btn btn-icon" title="Close (Esc)" onclick={onclose}><Icon name="x" /></button>{/if}
     </header>
     <div class="min-h-0 space-y-3.5 overflow-x-hidden overflow-y-auto px-5 pt-0.5 pb-5 [overflow-wrap:anywhere]">{@render children()}</div>
+    <Jobs sheet={self} class="px-5" />
     {#if footer}<footer class="flex shrink-0 items-center gap-2 border-t border-line px-5 py-4 [&>button]:h-9 [&>button]:flex-1">{@render footer()}</footer>{/if}
   </form>
 </div>

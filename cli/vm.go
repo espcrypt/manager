@@ -23,6 +23,8 @@ const vmUsage = `usage: espcrypt vm <command>
       --iso <file.iso>             install from your own ISO instead
       --auto --user <u> --password <p> [--desktop]
                                    fully automatic Ubuntu or Debian
+      --ssh password|key|open|off  signing in with SSH after --auto (open: no password at all)
+      --ssh-key <file.pub>         the public key for --ssh key
       --os linux|windows|other     (default linux)
       --disk 40GB --memory 4GB --cpus 4
       --network nat|bridged|hostonly|none  [--bridge br0]
@@ -53,7 +55,7 @@ computer at a time.`
 
 func vmCmd(a []string, bs []*board) error {
 	cmd, rest := sub(a, "list distros check install-qemu new open portable start stop delete move share upgrade")
-	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher keyfile server to folder", "auto desktop force win11 keep-drive no-start take-over keep yes off")
+	f, err := parseFlags(rest, "distro iso os disk memory cpus network bridge gpu pci arch user password storage cipher keyfile server to folder ssh ssh-key", "auto desktop force win11 keep-drive no-start take-over keep yes off")
 	if err != nil {
 		return err
 	}
@@ -356,8 +358,22 @@ func machineRequest(name string, f *flagSet) (vmachine.Request, error) {
 	if p := f.val["pci"]; p != "" {
 		pci = strings.Split(p, ",")
 	}
+	sshKey := ""
+	if p := f.val["ssh-key"]; p != "" {
+		line, err := os.ReadFile(p)
+		if err != nil {
+			return vmachine.Request{}, err
+		}
+		if sshKey = vmachine.PublicKey(string(line)); sshKey == "" {
+			return vmachine.Request{}, errors.New(p + " is not a public SSH key; use the .pub file")
+		}
+	}
+	mode := f.val["ssh"]
+	if mode == "" && sshKey != "" {
+		mode = vmachine.SSHKeyOnly
+	}
 	return vmachine.Request{
-		Name: name, OS: f.get("os", "linux"), Distro: f.val["distro"], ISO: f.val["iso"], Auto: f.has("auto"), User: f.val["user"], Password: f.val["password"],
+		Name: name, OS: f.get("os", "linux"), Distro: f.val["distro"], ISO: f.val["iso"], Auto: f.has("auto"), User: f.val["user"], Password: f.val["password"], SSH: mode, SSHKey: sshKey,
 		Desktop: f.has("desktop"), DiskGB: disk, MemoryMB: mem, CPUs: cpus, Network: f.get("network", "nat"), Bridge: f.val["bridge"],
 		GPU: f.get("gpu", "std"), PCI: pci, Arch: f.val["arch"], Storage: f.get("storage", "any"), Cipher: f.get("cipher", "fast"), Win11: f.has("win11"), Bypass: f.has("win11"),
 	}, nil

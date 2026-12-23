@@ -35,6 +35,8 @@ type Config struct {
 	Network   string `json:"network"`
 	GPU       string `json:"gpu"`
 	SSHPort   int    `json:"sshPort"`
+	SSH       string `json:"ssh,omitempty"`
+	SSHKey    string `json:"sshKey,omitempty"`
 	Disc      string `json:"disc"`
 	Auto      bool   `json:"auto"`
 	User      string `json:"user"`
@@ -85,7 +87,7 @@ func baseName(p string) string {
 
 func configOf(vm VM) Config {
 	return Config{ID: vm.ID, Name: vm.Name, OS: vm.OS, Distro: vm.Distro, Arch: vm.Arch, DiskGB: vm.DiskGB, MemoryMB: vm.MemoryMB, CPUs: vm.CPUs,
-		Network: vm.Network, GPU: vm.GPU, SSHPort: vm.SSHPort, Disc: baseName(vm.ISO), Auto: vm.Auto, User: vm.User, Password: vm.Password,
+		Network: vm.Network, GPU: vm.GPU, SSHPort: vm.SSHPort, SSH: vm.SSH, SSHKey: vm.SSHKey, Disc: baseName(vm.ISO), Auto: vm.Auto, User: vm.User, Password: vm.Password,
 		Desktop: vm.Desktop, Seeded: vm.Seeded, LockAfter: vm.LockAfter, Win11: vm.Win11, Bypass: vm.Bypass, Storage: vm.Storage, Cipher: vm.Cipher, Created: vm.Created}
 }
 
@@ -118,6 +120,10 @@ func (c Config) apply(vm VM, near string) VM {
 	vm.GPU = oneOf(c.GPU, "std", "virtio", "virtio-gl", "vga", "passthrough", "none")
 	if vm.SSHPort == 0 && c.SSHPort >= 1024 && c.SSHPort <= 65535 {
 		vm.SSHPort = c.SSHPort
+	}
+	vm.SSH, vm.SSHKey = oneOf(c.SSH, "", SSHOff, SSHPassword, SSHOpen, SSHKeyOnly), ""
+	if PublicKey(c.SSHKey) == c.SSHKey {
+		vm.SSHKey = c.SSHKey
 	}
 	vm.ISO = findDisc(baseName(c.Disc), vm.ISO, near)
 	vm.Auto = c.Auto && vm.OS == "linux"

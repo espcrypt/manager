@@ -1,4 +1,4 @@
-import * as Go from '../../wailsjs/go/main/App.js'
+import { Go, onProgress } from './jobs.svelte.js'
 import { EventsOn } from '../../wailsjs/runtime/runtime.js'
 
 export { Go }
@@ -17,7 +17,6 @@ export const app = $state({
   // What the app is searching for over Wi-Fi right now.
   search: { wifi: false, connecting: '', next: 0, waiting: [] },
   toasts: [],
-  progress: null,
   logs: [],
   dialog: null,
   pinPrompt: null,
@@ -57,15 +56,7 @@ export async function act(fn, ok) {
     const restarting = Date.now() < app.restartingUntil && /not configured|reading ESP32|unplugged|did not respond|no such device|closed/i.test(msg)
     if (msg !== 'cancelled' && !restarting) toast(cleanError(msg), 'err')
     throw e
-  } finally {
-    finishProgress()
   }
-}
-
-function finishProgress() {
-  if (!app.progress) return
-  app.progress = { ...app.progress, done: 1, total: 1 }
-  setTimeout(() => { app.progress = null }, 500)
 }
 
 export async function run(fn, ok) {
@@ -162,7 +153,7 @@ export function startEvents() {
     app.logs.push(e)
     if (app.logs.length > 1000) app.logs.splice(0, app.logs.length - 1000)
   })
-  EventsOn('progress', (p) => { app.progress = p })
+  EventsOn('progress', onProgress)
   EventsOn('wireless:search', (v) => { app.search = { ...v, waiting: v.waiting ?? [], paired: v.paired || app.search.paired } })
   Go.GetWirelessSearch?.().then((v) => { if (v) app.search = { ...v, waiting: v.waiting ?? [] } }).catch(() => {})
   EventsOn('unlocking:changed', (ids) => { app.unlocking = ids ?? [] })
@@ -222,8 +213,6 @@ export async function withVaultPIN(fn, ok, reason = 'Unlock your espvault to con
     if (msg !== 'cancelled' && !msg.startsWith('PASSWORD_REQUIRED')) toast(cleanError(msg), 'err')
     if (msg.startsWith('PASSWORD_REQUIRED')) throw e
     return undefined
-  } finally {
-    finishProgress()
   }
 }
 

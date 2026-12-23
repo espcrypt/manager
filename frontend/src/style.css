@@ -97,7 +97,7 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
   .note { @apply mx-6 mt-2 rounded-lg bg-surface px-3.5 py-2.5 text-[12.5px] text-text; box-shadow: inset 0 0 0 1px var(--color-line); }
   .note-warn { @apply bg-warn/10 text-[#f3c678]; box-shadow: inset 0 0 0 1px #ecaf4533; }
   .note-bad { @apply bg-bad/10 text-[#ff9a9a]; box-shadow: inset 0 0 0 1px #ee626233; }
-  :is(.page, .card, form) .note { margin-inline: 0; }
+  :is(.page, .card, form) .note, .page [role=status] > .group { margin-inline: 0; }
 
   .seg { @apply flex rounded-sm bg-[#0f0f13] p-[3px]; box-shadow: inset 0 0 0 1px var(--color-line); }
   .seg > button { @apply h-[26px] flex-1 rounded-xs px-3 text-[12.5px] font-medium whitespace-nowrap text-mute transition-colors duration-100 hover:text-ink disabled:opacity-40; }

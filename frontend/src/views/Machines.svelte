@@ -1,6 +1,6 @@
 <script>
   import Empty from '../lib/ui/Empty.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, choose, boardState, askUnlock, toast, fmtBytes, fmtAgo, go } from '../lib/store.svelte.js'
   import { remote as serverVaults } from '../lib/serverVaults.svelte.js'
@@ -13,6 +13,9 @@
   import Spinner from '../lib/ui/Spinner.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
   import Menu from '../lib/ui/Menu.svelte'
+  import Busy from '../lib/ui/Busy.svelte'
+  import Locked from '../lib/ui/Locked.svelte'
+  import SshChoice from '../lib/ui/SshChoice.svelte'
 
   let phase = $derived(boardState())
   let ov = $state(null)
@@ -32,16 +35,18 @@
     usbList = null
     usbList = (await Go.ListUSBDevices().catch(() => [])) ?? []
   }
-  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', place: '', user: '', password: '', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
+  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', place: '', user: '', password: '', ssh: 'key', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
   let form = $state(blank())
 
   let servers = $state([])
   let remote = $state([])
   let remoteErr = $state({})
+  let remoteLoaded = $state(false)
   async function loadRemote() {
     servers = (await Go.ListServers().catch(() => [])) ?? []
     const got = await Promise.all(servers.map((sv) => Go.ServerMachines(sv.id).then((l) => { delete remoteErr[sv.id]; return l ?? [] }).catch((e) => { remoteErr[sv.id] = String(e?.message ?? e).replace(/^SERVER_[A-Z_]+: /, ''); return remote.filter((m) => m.server === sv.id) })))
     remote = got.flat()
+    remoteLoaded = true
   }
   let remoteTimer = 0
   async function load() {
@@ -90,6 +95,8 @@
   let maxMem = $derived(ov?.memoryMb > 0 ? Math.max(2, Math.floor(ov.memoryMb / 1024)) : 64)
   let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
   let ready = $derived(phase === 'unlocked')
+  // The machines on servers are known once the espvault is unlocked.
+  $effect(() => { if (ready) untrack(() => { remoteLoaded = false; reload() }) })
   const fill = (v, min, max) => `--fill: ${max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0}%`
   const gb = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
 
@@ -155,6 +162,8 @@
       ...serverVaults.servers.flatMap((s) => (s.items ?? []).map((c) => ({ key: `${s.id}/${c.id}`, name: c.name, where: s.name })))]
   })
   $effect(() => { if (editing) Go.ListVaults().then((l) => (localVaults = l ?? [])).catch(() => {}) })
+  const sshItem = (m) => (m.os !== 'linux' || m.network !== 'nat' || m.error || (m.auto && !m.seeded) ? []
+    : [{ icon: 'terminal', label: m.sshCommand ? 'Change SSH' : 'Set up SSH', run: () => (app.sheet = { type: 'machine-ssh', machine: $state.snapshot(m), done: reload }) }])
   async function start(m, take = false) {
     if (take && !(await ask({ title: `Take ${m.name} over from ${m.owner?.pc}?`, danger: true, confirmText: 'Take over',
       message: `Only do this when ${m.owner?.pc} crashed, lost its network or is off. If it still runs there, it stops at once and what it did not write to the disk yet is lost. Last heard from it ${fmtAgo(Math.floor(Date.now() / 1000) - (m.owner?.quiet ?? 0))}.` }))) return
@@ -227,12 +236,12 @@
 </script>
 
 <PageHead title="Virtual machines" sub="Whole computers inside espcrypt, each on its own encrypted drive">
-  {#if ov?.qemu.installed && !creating}<button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}>{#if app.busy.machine}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="folder" />{/if} Open file</button><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
+  {#if ov?.qemu.installed && !creating && (ready || all.length)}<button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}>{#if app.busy.machine}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="folder" />{/if} Open file</button><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
 </PageHead>
 
 <div class="page min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-8">
   {#if !ov}
-    <p class="flex items-center gap-2 text-sm text-mute"><Spinner class="h-3.5 w-3.5" /> Looking…</p>
+    <Busy text="Looking for your machines…" rows={3} />
   {:else if !ov.qemu.installed}
     <section class="space-y-2.5 card p-4">
       <h2 class="font-semibold">One thing first: QEMU</h2>
@@ -242,7 +251,7 @@
     </section>
   {:else}
     {#if !ready}
-      <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">{phase === 'locked' ? 'Unlock' : 'Connect'} your espvault: it holds the keyfiles of your machines' drives.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={() => askUnlock()}>Unlock</button>{/if}</div>
+      <Locked small={!!all.length} text={all.length ? 'Unlock it to start your machines.' : 'It holds the keyfiles of your machines.'} />
     {/if}
 
     {#if creating}
@@ -283,7 +292,8 @@
         {#if autoOK}
           <label class="flex items-start gap-2 well px-3 py-2 text-sm"><input type="checkbox" class="mt-0.5 accent-accent" bind:checked={form.auto} /><span><b>Install automatically</b><br /><span class="text-mute">No installer to click through: the system sets itself up, with the user you choose.</span></span></label>
           {#if form.auto}
-            <div class="grid grid-cols-2 gap-2"><label class="field"><span>User name</span><input class="input" bind:value={form.user} autocapitalize="off" /></label><label class="field"><span>Password</span><input class="input" type="password" bind:value={form.password} autocomplete="new-password" /></label></div>
+            <div class="grid grid-cols-2 gap-2"><label class="field"><span>User name</span><input class="input" bind:value={form.user} autocapitalize="off" /></label>{#if form.ssh !== 'open'}<label class="field"><span>Password</span><input class="input" type="password" bind:value={form.password} autocomplete="new-password" /></label>{/if}</div>
+            <SshChoice bind:value={form.ssh} account={form.user || 'Your account'} />
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={form.desktop} /> With a desktop (takes a few more minutes the first time)</label>
           {/if}
         {/if}
@@ -349,13 +359,14 @@
         <p class="hint">Disk and settings go into one encrypted .vm32 file with its keyfile on your espvault, so the machine only starts while your espvault is unlocked. Speed: {ov.qemu.accel === 'tcg' ? 'no hardware acceleration found, it will be slow' : ov.qemu.accel.toUpperCase() + ' hardware acceleration'}.</p>
         <div class="grid grid-cols-2 gap-2">
           <button type="button" class="btn" disabled={!!busy} onclick={() => (creating = false)}>Cancel</button>
-          <button class="btn btn-primary" disabled={!!busy || !ready || (form.os !== 'linux' && !form.iso) || (form.auto && (!form.user || !form.password))}>{#if busy === 'create'}<Spinner class="h-3.5 w-3.5" />{/if}Create machine</button>
+          <button class="btn btn-primary" disabled={!!busy || !ready || (form.os !== 'linux' && !form.iso) || (form.auto && (!form.user || (form.ssh !== 'open' && !form.password)))}>{#if busy === 'create'}<Spinner class="h-3.5 w-3.5" />{/if}Create machine</button>
         </div>
       </form>
     {/if}
 
-    {#each servers.filter((x) => remoteErr[x.id]) as x (x.id)}<p class="note note-warn">Machines on {x.name} cannot be shown: {remoteErr[x.id]}</p>{/each}
-    {#if !all.length && !creating}
+    {#each ready ? servers.filter((x) => remoteErr[x.id]) : [] as x (x.id)}<p class="note note-warn">Machines on {x.name} cannot be shown: {remoteErr[x.id]}</p>{/each}
+    {#if ready && !all.length && !creating && !remoteLoaded}<Busy text="Looking on your servers…" rows={2} />
+    {:else if ready && !all.length && !creating}
       <Empty icon="vm" title="No machines yet" text="Run Linux, Windows or anything else, safely locked away on an encrypted drive."><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button><button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}><Icon name="folder" /> Open a .vm32 file</button></Empty>
     {/if}
 
@@ -372,6 +383,7 @@
             {#if m.screen && !m.setup}<button type="button" class="btn btn-primary" title="Show its screen in a window of its own" onclick={() => run(() => Go.OpenMachineScreen(m.id))}><Icon name="vm" /> Connect</button>{/if}
             <button type="button" class="btn" title="Shut down the machine first to edit it" onclick={() => stop(m, false)}><Icon name="power" /> Shut down</button>
             <button type="button" class="btn btn-danger" title="Cut the power, like pulling the plug" onclick={() => stop(m, true)}>Force stop</button>
+            {#if sshItem(m).length && !m.setup}<Menu items={sshItem(m)} />{/if}
           {:else}
             {#if elsewhere}<button type="button" class="btn" disabled={!!busy || !ready} onclick={() => start(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Take over</button>
             {:else if m.error}<span class="hint">{m.error}</span>
@@ -379,13 +391,13 @@
             {:else}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={openFile}><Icon name="search" /> Find file</button>{/if}
             <button type="button" class="btn" onclick={() => { editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])], usb: [...(m.usb ?? [])], _forwards: (m.forwards ?? []).join('\n') }; if (editing) loadUSB() }}><Icon name="edit" /> Edit</button>
             <Menu items={[
+              ...(m.exists && !elsewhere ? sshItem(m) : []),
               ...(m.server ? [{ icon: 'download', label: 'Bring to this computer', run: () => moveHome(m) }] : m.exists ? [{ icon: 'upload', label: 'Put on a server', run: () => moveToServer(m) }, { icon: 'file', label: 'Show file', run: () => run(() => Go.RevealVault(m.vaultId)) }] : []),
               ...(!busy ? [{ icon: 'trash', label: 'Delete…', danger: true, run: () => (removing = removing === m.id ? null : m.id) }] : []),
             ]} />
           {/if}
           </span>
         </div>
-        {#if m.server && busy === m.id && app.progress}<p class="hint truncate">{app.progress.text}</p>{/if}
         {#if m.file && !m.server}
           <div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.file}>{fileName(m.file)}{m.exists ? ` · ${fmtBytes(m.size)}` : ' was moved or its disk is not connected'}</p></div>
         {/if}
@@ -396,7 +408,7 @@
         {:else if m.exists && !m.portable && !m.running}<p class="hint">Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux.</p>{/if}
         {#each m.notes ?? [] as note}<p class="hint">On this computer: {note.charAt(0).toLowerCase() + note.slice(1)}.</p>{/each}
         {#if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">Setting up {m.distro || 'the system'}{m.desktop ? ' with its desktop' : ''}…</p><p class="hint truncate">{m.setupText}</p><p class="hint">The window opens by itself when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p></div>{/if}
-        {#if m.running && !m.setup && m.os === 'linux' && m.network === 'nat' && m.sshPort}<p class="hint">SSH: <span class="font-mono">ssh -p {m.sshPort} {m.user || 'user'}@127.0.0.1</span></p>{/if}
+        {#if m.running && !m.setup && m.sshCommand}<div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.sshCommand}>SSH: <span class="font-mono select-text">{m.sshCommand}</span></p><button type="button" class="btn btn-icon" title="Copy the SSH command" aria-label="Copy the SSH command" onclick={() => run(() => Go.CopyText(m.sshCommand), 'Copied')}><Icon name="copy" /></button></div>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; its screen shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
         {#if removing === m.id && m.server}
           <div class="space-y-2 well p-3 text-sm">

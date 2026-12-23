@@ -18,7 +18,6 @@
   const today = new Date().toISOString().slice(0, 10)
   let name = $derived(form.name.trim() || `Vault ${today}`)
   let valid = $derived(!!info?.installed && sizeMB >= 5 && (!usePassword || !!form.password))
-  let percent = $derived(app.progress?.total > 0 ? Math.min(100, Math.round((app.progress.done / app.progress.total) * 100)) : null)
 
   let servers = $state([])
   let where = $state(app.sheet?.server ?? '')
@@ -94,12 +93,6 @@
         {#if info.canCreatePim}<label class="field"><span>PIM (0 = default)</span><input class="input" type="number" min="0" bind:value={form.pim} /></label>{/if}
       </div>
       <label class="check"><input type="checkbox" bind:checked={form.fullFormat} /> Full format (slower)</label>
-    {/if}
-    {#if creating}
-      <div role="status">
-        <p class="mb-1.5 flex items-center gap-2 text-[12px]"><Spinner class="h-3 w-3" /><span class="min-w-0 flex-1 truncate">{app.progress?.text || 'Creating…'}</span>{#if percent !== null}<span class="tabular-nums">{percent}%</span>{/if}</p>
-        <div class="meter">{#if percent !== null}<div style="width:{Math.max(2, percent)}%"></div>{:else}<div class="indeterminate w-1/3"></div>{/if}</div>
-      </div>
     {/if}
   {/if}
   {#snippet footer()}

@@ -590,8 +590,11 @@ func cleanRequest(r *Request, info Info) error {
 		if r.OS != "linux" || (r.Distro != "ubuntu" && r.Distro != "debian") {
 			return errors.New("automatic install works for Ubuntu and Debian")
 		}
-		if r.User = strings.TrimSpace(r.User); r.User == "" || r.Password == "" {
-			return errors.New("choose a user name and password for the new system")
+		if r.User = strings.TrimSpace(r.User); r.User == "" {
+			return errors.New("choose a user name for the new system")
+		}
+		if err := r.cleanSSH(); err != nil {
+			return err
 		}
 	} else if r.ISO == "" && r.Distro == "" {
 		return errors.New("choose a system to install: pick a Linux, or select an ISO file")
@@ -636,7 +639,7 @@ func (r *Remote) Create(ctx context.Context, serverID string, q Request) (VM, er
 		iso = download
 	}
 	vm := VM{ID: newID(), Name: q.Name, OS: q.OS, Arch: q.Arch, DiskGB: q.DiskGB, MemoryMB: q.MemoryMB, CPUs: q.CPUs, Network: q.Network, Bridge: q.Bridge,
-		GPU: q.GPU, PCI: q.PCI, ISO: iso, Distro: q.Distro, Auto: q.Auto, User: q.User, Password: q.Password, Desktop: q.Desktop, Win11: q.Win11, Bypass: q.Bypass,
+		GPU: q.GPU, PCI: q.PCI, ISO: iso, Distro: q.Distro, Auto: q.Auto, User: q.User, Password: q.Password, SSH: q.SSH, SSHKey: q.SSHKey, Desktop: q.Desktop, Win11: q.Win11, Bypass: q.Bypass,
 		Storage: "any", Cipher: "fast", Created: time.Now().Format("2006-01-02 15:04:05"), LockAfter: true}
 	return vm, r.place(ctx, rec, conn, &vm, download)
 }
@@ -865,6 +868,19 @@ func AnyRunning() bool {
 		}
 	}
 	return false
+}
+
+// Get reads the settings of a machine.
+func (r *Remote) Get(ctx context.Context, serverID, id string) (VM, error) {
+	rec, conn, err := r.Servers.Open(serverID)
+	if err != nil {
+		return VM{}, err
+	}
+	f, err := r.read(ctx, rec, conn, id)
+	if err != nil {
+		return VM{}, err
+	}
+	return f.here(id), nil
 }
 
 func (r *Remote) idle(ctx context.Context, serverID, id string) (server.Record, *server.Conn, driveFile, error) {

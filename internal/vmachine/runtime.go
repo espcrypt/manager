@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -58,7 +59,8 @@ type proc struct {
 	cmd    *exec.Cmd
 	qmp    *monitor
 	seed   *http.Server
-	screen *screen
+	// sockets is never nil once the machine runs.
+	sockets *sockets
 	done   chan struct{}
 }
 
@@ -71,6 +73,7 @@ type Status struct {
 	Setup     bool     `json:"setup"`
 	SetupText string   `json:"setupText"`
 	Screen    bool     `json:"screen"`
+	SSHLine   string   `json:"sshCommand"`
 	File      string   `json:"file"`
 	Exists    bool     `json:"exists"`
 	Size      int64    `json:"size"`
@@ -131,7 +134,7 @@ func (m *Manager) List() []Status {
 		st := Status{VM: vm}
 		p, ok := m.running[vm.ID]
 		st.Running = ok
-		st.Screen = ok && p.screen != nil
+		st.Screen = ok && p.sockets.screen != ""
 		if ok && p.setup {
 			st.Setup, st.SetupText = true, setupText(p)
 		}
@@ -293,8 +296,8 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 			return VM{}, errors.New("automatic install works for Ubuntu and Debian")
 		}
 		r.User = strings.TrimSpace(r.User)
-		if r.User == "" || r.Password == "" {
-			return VM{}, errors.New("choose a user name and password for the new system")
+		if err := r.cleanSSH(); err != nil {
+			return VM{}, err
 		}
 	} else if r.ISO == "" && r.Distro == "" {
 		return VM{}, errors.New("choose a system to install: pick a Linux, or select an ISO file")
@@ -368,6 +371,7 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 	}
 	vm := VM{ID: newID(), Name: r.Name, OS: r.OS, Arch: r.Arch, VaultID: view.ID, DiskGB: r.DiskGB, MemoryMB: r.MemoryMB, CPUs: r.CPUs,
 		Network: r.Network, Bridge: r.Bridge, GPU: r.GPU, PCI: r.PCI, ISO: iso, Distro: r.Distro, Auto: r.Auto, User: r.User, Password: r.Password,
+		SSH: r.SSH, SSHKey: r.SSHKey,
 		Desktop: r.Desktop, Win11: r.Win11, Bypass: r.Bypass, Storage: r.Storage, Cipher: r.Cipher, Created: time.Now().Format("2006-01-02 15:04:05"), LockAfter: true}
 	if port, err := freePort(); err == nil {
 		vm.SSHPort = port
@@ -489,15 +493,15 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		}
 		return err
 	}
-	if m.InApp {
-		p.screen = launch.screenOf()
+	if p.sockets = launch.sockets(vm, m.InApp); p.sockets == nil {
+		p.sockets = &sockets{}
 	}
 	cmd := noConsole(exec.Command(WindowBinary(launch.Binary, vm), WindowArgs(launch.Binary, launch.Args)...))
 	if p.qmp, err = attachMonitor(cmd, nil); err == nil {
 		err = cmd.Start()
 	}
 	if err != nil {
-		p.screen.close()
+		p.sockets.close()
 		if p.seed != nil {
 			_ = p.seed.Close()
 		}
@@ -520,7 +524,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	go func() {
 		_ = cmd.Wait()
 		close(p.done)
-		p.screen.close()
+		p.sockets.close()
 		if p.seed != nil {
 			_ = p.seed.Close()
 		}
@@ -652,11 +656,17 @@ func UserData(vm VM, port int) string {
 	cmd := func(c string) { b.WriteString("  - " + yamlQuote(c) + "\n") }
 	b.WriteString("#cloud-config\n")
 	b.WriteString("hostname: " + hostname(vm.Name) + "\n")
-	b.WriteString("ssh_pwauth: true\n")
-	b.WriteString("users:\n  - name: " + yamlQuote(vm.User) + "\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    lock_passwd: false\n    plain_text_passwd: " + yamlQuote(vm.Password) + "\n")
+	b.WriteString(fmt.Sprintf("ssh_pwauth: %v\n", vm.SSH == "" || vm.SSH == SSHPassword || vm.SSH == SSHOpen))
+	b.WriteString("users:\n  - name: " + yamlQuote(vm.User) + "\n    sudo: ALL=(ALL) NOPASSWD:ALL\n    shell: /bin/bash\n    lock_passwd: false\n")
+	if vm.Password != "" {
+		b.WriteString("    plain_text_passwd: " + yamlQuote(vm.Password) + "\n")
+	}
 	b.WriteString("package_update: true\npackages:\n  - qemu-guest-agent\n")
 	b.WriteString("runcmd:\n")
 	cmd("systemctl enable --now qemu-guest-agent || true")
+	if vm.SSH != "" {
+		cmd("echo " + base64.StdEncoding.EncodeToString([]byte(sshScript(SSHSetup{Mode: vm.SSH, User: vm.User, Key: vm.SSHKey}, ""))) + " | base64 -d | sh")
+	}
 	if vm.OS == "linux" {
 		for i, line := range strings.Split(shareScript, "\n") {
 			op := ">>"

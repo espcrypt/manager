@@ -838,6 +838,10 @@ export function SetupGitSigning(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetupGitSigning'](arg1, arg2, arg3);
 }
 
+export function SetupMachineSSH(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetupMachineSSH'](arg1, arg2, arg3);
+}
+
 export function SetupVaultPIN(arg1) {
   return window['go']['main']['App']['SetupVaultPIN'](arg1);
 }
@@ -908,6 +912,10 @@ export function StopGitSigning() {
 
 export function StopMachine(arg1, arg2) {
   return window['go']['main']['App']['StopMachine'](arg1, arg2);
+}
+
+export function StopMachineSSH() {
+  return window['go']['main']['App']['StopMachineSSH']();
 }
 
 export function StopMirror() {

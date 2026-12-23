@@ -163,6 +163,7 @@ type App struct {
 	recovered   map[string]bool
 	pendingOpen string
 	agent       *sshagent.Server
+	sshSetup    context.CancelFunc
 
 	notifyReady atomic.Bool
 	romBusy     atomic.Int32

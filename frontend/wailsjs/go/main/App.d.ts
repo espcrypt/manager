@@ -432,6 +432,8 @@ export function SetWireless(arg1:string,arg2:main.WirelessConfig):Promise<void>;
 
 export function SetupGitSigning(arg1:string,arg2:number,arg3:string):Promise<void>;
 
+export function SetupMachineSSH(arg1:string,arg2:string,arg3:vmachine.SSHSetup):Promise<string>;
+
 export function SetupVaultPIN(arg1:string):Promise<void>;
 
 export function ShowBackupFolder():Promise<void>;
@@ -467,6 +469,8 @@ export function StopAgent():Promise<void>;
 export function StopGitSigning():Promise<void>;
 
 export function StopMachine(arg1:string,arg2:boolean):Promise<void>;
+
+export function StopMachineSSH():Promise<void>;
 
 export function StopMirror():Promise<void>;
 

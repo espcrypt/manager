@@ -8,6 +8,7 @@
   import Icon from './lib/ui/Icon.svelte'
   import Logo from './lib/ui/Logo.svelte'
   import Spinner from './lib/ui/Spinner.svelte'
+  import Jobs from './lib/ui/Jobs.svelte'
   import PinSheet from './lib/shell/PinSheet.svelte'
   import DialogSheet from './lib/shell/DialogSheet.svelte'
   import Toasts from './lib/shell/Toasts.svelte'
@@ -94,16 +95,6 @@
     else if (k >= '1' && k <= '9') { const target = all[Number(k) - 1]; if (target) { e.preventDefault(); open(target[0]) } }
     else if (k === 'w') { e.preventDefault(); run(() => Go.HideWindow()) }
   }
-
-  let fake = $state(0)
-  $effect(() => {
-    if (!app.progress) { fake = 0; return }
-    if (app.progress.total > 0) return
-    fake = 3
-    const t = setInterval(() => { fake = Math.min(95, fake + (95 - fake) * 0.06) }, 250)
-    return () => clearInterval(t)
-  })
-  let percent = $derived(app.progress ? Math.round(app.progress.total > 0 ? Math.min(100, (app.progress.done / app.progress.total) * 100) : fake) : 0)
 </script>
 
 <svelte:window onkeydown={shortcut} />
@@ -158,16 +149,7 @@
 
       {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else if app.tab === 'machines'}<Machines />{:else if app.tab === 'servers'}<Servers />{:else}<Secrets />{/if}
 
-      {#if app.progress}
-        <div class="shrink-0 border-t border-line px-6 py-3" role="status" aria-live="polite">
-          <div class="mb-1.5 flex items-center gap-2 text-[12.5px]">
-            <Spinner class="h-3 w-3" />
-            <span class="min-w-0 flex-1 truncate">{app.progress.text || 'Working…'}</span>
-            <span class="text-mute tabular-nums">{percent}%</span>
-          </div>
-          <div class="meter"><div style="width:{percent}%"></div></div>
-        </div>
-      {/if}
+      <Jobs class="px-6" />
     </main>
 </div>
 

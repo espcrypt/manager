@@ -1,6 +1,6 @@
 <script>
   import Empty from '../lib/ui/Empty.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, promptText, toast, fmtBytes, boardState, askUnlock, go, withVaultPIN } from '../lib/store.svelte.js'
   import { lockVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
@@ -10,6 +10,8 @@
   import Spinner from '../lib/ui/Spinner.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
   import Menu from '../lib/ui/Menu.svelte'
+  import Busy from '../lib/ui/Busy.svelte'
+  import Locked from '../lib/ui/Locked.svelte'
   import Wizard from './servers/Wizard.svelte'
   import Browser from './servers/Browser.svelte'
   import Activity from './servers/Activity.svelte'
@@ -47,6 +49,7 @@
     const t = setInterval(load, 15000)
     return () => { a(); clearInterval(t) }
   })
+  $effect(() => { if (phase === 'unlocked') untrack(() => { if (!servers?.length) servers = null; load() }) })
   $effect(() => { if (phase === 'unlocked' && servers) for (const s of servers) if (!s.connected && !s.checked && !checking[s.id]) check(s.id) })
   // Another page asked for a server, or for a shared vault on it.
   $effect(() => {
@@ -120,21 +123,21 @@
 </script>
 
 <PageHead title="Servers" sub="Vaults and machine disks on your own Linux server">
-  {#if !adding && !browsing}<button type="button" class="btn btn-primary" onclick={() => (phase === 'unlocked' ? (adding = true) : askUnlock('Unlock your espvault: servers are kept on it.'))}><Icon name="plus" /> Add server</button>{/if}
+  {#if !adding && !browsing && (phase === 'unlocked' || servers?.length)}<button type="button" class="btn btn-primary" onclick={() => (phase === 'unlocked' ? (adding = true) : askUnlock('Unlock your espvault: servers are kept on it.'))}><Icon name="plus" /> Add server</button>{/if}
 </PageHead>
 
 <div class="page min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-8">
-  {#if phase !== 'unlocked'}
-    <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">{phase === 'locked' ? 'Unlock' : 'Connect'} your espvault: it holds the keys and addresses of your servers.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={() => askUnlock()}>Unlock</button>{/if}</div>
+  {#if phase !== 'unlocked' && !adding}
+    <Locked small={!!servers?.length || !!browsing} text={servers?.length || browsing ? 'Unlock it to use your servers.' : 'It holds the keys and addresses of your servers.'} />
   {/if}
 
   {#if adding}
     <Wizard done={(id) => { adding = false; load().then(() => { current = id; check(id) }) }} cancel={() => (adding = false)} />
   {:else if browsing}
     {#key browsing.place}<Browser place={browsing.place} title={browsing.title} back={() => { browsing = null; if (current) loadServer(current) }} />{/key}
+  {:else if !servers?.length && phase !== 'unlocked'}
   {:else if servers === null}
-    <p class="flex items-center gap-2 text-sm text-mute"><Spinner class="h-3.5 w-3.5" /> Looking…</p>
-  {:else if !servers.length && phase !== 'unlocked'}
+    <Busy text="Reading your servers…" rows={2} />
   {:else if !servers.length && failed}
     <div class="note note-warn !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1">Could not read your servers: {failed}</span><button type="button" class="btn h-7" onclick={load}>Retry</button></div>
   {:else if !servers.length}
@@ -168,7 +171,6 @@
           ]} />
           </span>
         </div>
-        {#if busy === s.id}<p class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> {app.progress?.text || 'Working…'}</p>{/if}
         {#if s.total > 0}
           {@const part = Math.min(100, Math.max(0, ((s.total - s.free) / s.total) * 100))}
           <div>

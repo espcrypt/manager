@@ -1,8 +1,10 @@
 <script>
   import { onMount, untrack } from 'svelte'
-  import { app, Go, run, go, boardState, askUnlock } from '../lib/store.svelte.js'
+  import { app, Go, run, go, boardState } from '../lib/store.svelte.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
+  import Busy from '../lib/ui/Busy.svelte'
+  import Locked from '../lib/ui/Locked.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
 
   let phase = $derived(boardState())
@@ -49,11 +51,11 @@
 
 <div class="page min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-8">
   {#if phase !== 'unlocked'}
-    <div class="note flex items-center gap-2"><span class="min-w-0 flex-1">{phase === 'locked' ? 'Unlock' : 'Connect'} your espvault to sign.</span>{#if phase === 'locked'}<button type="button" class="btn h-7" onclick={askUnlock}>Unlock</button>{/if}</div>
+    <Locked text="It holds the keys that sign your programs." />
   {:else if !app.status.certificates}
     <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">This espvault's firmware has no certificates yet. Update its firmware first.</span><button type="button" class="btn h-7" onclick={() => go('esp32')}>Firmware</button></div>
   {:else if keys === null}
-    <p class="flex items-center gap-2 text-sm text-mute"><Spinner class="h-3.5 w-3.5" /> Reading keys…</p>
+    <Busy text="Reading your keys…" rows={2} />
   {:else}
     <section class="space-y-2.5 card p-4">
       {#if usable.length}
