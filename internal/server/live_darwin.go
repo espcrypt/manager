@@ -66,11 +66,21 @@ func (f *nfsDisk) OpenFile(p string, flag int, perm os.FileMode) (billy.File, er
 	if isDiskPath(p) {
 		return &nfsFile{disk: f.disk}, nil
 	}
+	if flag&(os.O_CREATE|os.O_WRONLY|os.O_RDWR|os.O_TRUNC) != 0 {
+		return nil, errOneFile
+	}
 	return f.Filesystem.OpenFile(p, flag, perm)
 }
-func (f *nfsDisk) Create(p string) (billy.File, error) {
-	return nil, errors.New("read-only name space")
-}
+
+// Requests are handled at the same time, so nothing here may change.
+var errOneFile = errors.New("read-only name space")
+
+func (f *nfsDisk) Create(string) (billy.File, error)           { return nil, errOneFile }
+func (f *nfsDisk) TempFile(string, string) (billy.File, error) { return nil, errOneFile }
+func (f *nfsDisk) MkdirAll(string, os.FileMode) error          { return errOneFile }
+func (f *nfsDisk) Rename(string, string) error                 { return errOneFile }
+func (f *nfsDisk) Remove(string) error                         { return errOneFile }
+func (f *nfsDisk) Symlink(string, string) error                { return errOneFile }
 
 type nfsFile struct {
 	disk *LiveDisk
@@ -151,7 +161,8 @@ func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(s
 		return "", nil, err
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
-	srv := &nfs.Server{Handler: handler}
+	// One at a time, every block would wait for the network and hold up the rest.
+	srv := &nfs.Server{Handler: handler, ConcurrentHandlers: 64}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = srv.Serve(ln) }()
 	stop := func() {

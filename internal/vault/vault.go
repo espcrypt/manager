@@ -840,6 +840,7 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 			done()
 		}
 	}
+	m.progress("Reading the keyfile of " + v.Name + "…")
 	kfs, err := m.readKeyfiles(v)
 	if err != nil {
 		return View{}, err
@@ -908,8 +909,28 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 	} else {
 		_ = m.update(v.ID, func(x *Vault) { x.MountDir = target })
 	}
-	vv, _ := m.Get(v.ID)
+	vv, _ := m.opened(v.ID, target)
 	m.log("info", "[Vault] %q unlocked at %s", v.Name, vv.MountPoint)
+	return vv, nil
+}
+
+// opened describes a vault that was just mounted on target. Asking VeraCrypt
+// and the espvault for everything again would only keep the user waiting.
+func (m *Manager) opened(id, target string) (View, error) {
+	if runtime.GOOS == "windows" || !veracrypt.IsMountPoint(target) {
+		return m.Get(id)
+	}
+	v, err := m.Find(id)
+	if err != nil {
+		return View{}, err
+	}
+	if real, err := filepath.EvalSymlinks(target); err == nil {
+		target = real
+	}
+	vv := View{Vault: v, Exists: true, Mounted: true, MountPoint: target, KeyfileOnDevice: true, KeyfileChecked: true, KeyReady: true}
+	if st, err := os.Stat(v.Path); err == nil {
+		vv.Size = st.Size()
+	}
 	return vv, nil
 }
 

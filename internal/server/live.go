@@ -29,6 +29,10 @@ type LiveDisk struct {
 	tries  int // failed since the last request that worked
 	closed bool
 	writes *writeBack
+	reads  *readCache
+	order  sync.Mutex // writes reach the server's list and the cache in one order
+	saves  atomic.Int64
+	saving atomic.Int64 // time spent on saves, in nanoseconds
 	// closing is when closing began, in Unix seconds; 0 before that.
 	closing atomic.Int64
 }
@@ -82,6 +86,7 @@ func (m *Manager) AttachLive(ctx context.Context, server, id string, take bool) 
 		_ = lease.Release(context.WithoutCancel(ctx))
 		return nil, errors.New("the vault file on the server is not complete")
 	}
+	d.reads = newReadCache(d.size, d.receive, d.writes.pending)
 	m.keepLease(r, lease)
 	m.changed()
 	return d, nil
@@ -197,12 +202,15 @@ func (d *LiveDisk) send(p []byte, off int64) error {
 	return d.do(func(c *nbdClient) error { _, err := c.WriteAt(p, off); return err })
 }
 
+func (d *LiveDisk) receive(p []byte, off int64) error {
+	return d.do(func(c *nbdClient) error { _, err := c.ReadAt(p, off); return err })
+}
+
 func (d *LiveDisk) ReadAt(p []byte, off int64) (int, error) {
-	done, err := d.writes.read(p, off)
-	if err == nil && !done {
-		err = d.do(func(c *nbdClient) error { _, err := c.ReadAt(p, off); return err })
+	if off < 0 || off+int64(len(p)) > d.size {
+		return 0, errors.New("outside the vault")
 	}
-	if err != nil {
+	if err := d.reads.read(p, off); err != nil {
 		return 0, err
 	}
 	return len(p), nil
@@ -213,14 +221,19 @@ func (d *LiveDisk) WriteAt(p []byte, off int64) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	d.order.Lock()
+	defer d.order.Unlock()
 	if err := d.writes.write(p, off); err != nil {
 		return 0, err
 	}
+	d.reads.wrote(p, off)
 	return len(p), nil
 }
 
 // Flush makes everything written before it durable on the server.
 func (d *LiveDisk) Flush() error {
+	start := time.Now()
+	defer func() { d.saves.Add(1); d.saving.Add(int64(time.Since(start))) }()
 	if err := d.writes.flush(); err != nil {
 		return err
 	}
@@ -239,6 +252,9 @@ func (d *LiveDisk) Close(ctx context.Context) error {
 	}
 	d.closed = true
 	d.mu.Unlock()
+	if n := d.saves.Load(); n > 0 {
+		d.m.logf("info", "[Server] %s: saved %d times, %d ms each", d.Config.Name, n, d.saving.Load()/n/1e6)
+	}
 	d.m.stopLease(d.r, d.id)
 	if rerr := d.lease.Release(ctx); err == nil {
 		err = rerr

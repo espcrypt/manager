@@ -625,7 +625,7 @@ func Mount(ctx context.Context, info Info, o MountOptions) (string, error) {
 	} else {
 		args = append(args, "--password=")
 	}
-	out, err := vc(ctx, info, stdin, args...)
+	out, err := untilMounted(ctx, target, func(ctx context.Context) (string, error) { return vc(ctx, info, stdin, args...) })
 	if err == nil && runtime.GOOS == "linux" && !linuxsys.IsRoot() && target != "" {
 		if st, serr := os.Stat(target); serr == nil && !ownedByMe(st) {
 			if u, uerr := user.Current(); uerr == nil {
@@ -634,6 +634,42 @@ func Mount(ctx context.Context, info Info, o MountOptions) (string, error) {
 		}
 	}
 	return out, err
+}
+
+// untilMounted runs mount, but does not wait for it longer than a moment once
+// the volume is there: VeraCrypt can stay busy long after it opened a vault.
+func untilMounted(ctx context.Context, target string, mount func(context.Context) (string, error)) (string, error) {
+	if target == "" || IsMountPoint(target) {
+		return mount(ctx)
+	}
+	// Once the volume is open, the end of ctx must not kill VeraCrypt anymore.
+	own, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	release := context.AfterFunc(ctx, cancel)
+	type result struct {
+		out string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := mount(own)
+		cancel()
+		done <- result{out, err}
+	}()
+	t := time.NewTicker(250 * time.Millisecond)
+	defer t.Stop()
+	for seen := 0; ; {
+		select {
+		case r := <-done:
+			release()
+			return r.out, r.err
+		case <-t.C:
+			if !IsMountPoint(target) {
+				seen = 0
+			} else if seen++; seen >= 6 && release() {
+				return "", nil
+			}
+		}
+	}
 }
 
 func Dismount(ctx context.Context, info Info, target string, force bool) (string, error) {

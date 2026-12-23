@@ -36,6 +36,22 @@ const names = {
   BackupToFile: '', RestoreFromFile: '', SignPrograms: '', SignFileWithRSAKey: '', VerifyFileWithRSAKey: '',
 }
 
+// Every kind of progress event, and the calls that can cause it. One call often
+// reports in two kinds (the server, then the vault): still one job, one bar.
+const STORE = ['server', 'vault', 'vm']
+const causes = { flash: /^FlashFirmware$/, vaultupdate: /^UpdateVaultFirmware$/, passkeyupdate: /^UpdatePasskeyFirmware$/, update: /^InstallUpdate$/, vcinstall: /^VCInstall$/ }
+const stores = /Vault|Container|Machine|Server|Keyfile|QEMU/
+const canCause = (name, task) => (STORE.includes(task) ? stores.test(name) && !causes.vaultupdate.test(name) : causes[task]?.test(name) ?? false)
+
+// Work that goes the same way every time. How long each step took is remembered,
+// so that the bar shows the real step and moves at the speed measured before.
+// Anything that waits for a person or depends on a size is not in here.
+const timed = new Set(['UnlockVault', 'OpenServerContainer', 'LockVault', 'ForceLockVault', 'StartMachine', 'StartServerMachine', 'OpenServerVault', 'CloseServerVault', 'MeasureServer'])
+const KEEP = 'job-times'
+let times = {}
+try { times = JSON.parse(localStorage.getItem(KEEP)) ?? {} } catch {}
+const stage = (text) => text.split(' ')[0].replace('…', '')
+
 const SHOW_AFTER = 400
 const DONE_FOR = 700
 const QUIET = 15000
@@ -48,9 +64,13 @@ let last = 0
 const find = (id) => jobs.list.find((j) => j.id === id)
 const drop = (id) => { jobs.list = jobs.list.filter((j) => j.id !== id) }
 
-function begin(text, task = '') {
+function begin(name, text, task = '') {
   const id = ++last
-  jobs.list.push({ id, task, text, done: 0, total: 0, left: 0, ended: false, shown: false, sheet: jobs.sheets.at(-1) ?? 0, from: null, timer: 0 })
+  const now = Date.now()
+  jobs.list.push({
+    id, name, task, text, done: 0, total: 0, left: 0, ended: false, shown: false, sheet: jobs.sheets.at(-1) ?? 0, from: null, timer: 0,
+    said: [text], steps: [{ stage: stage(text), at: now }], plan: timed.has(name) ? times[name] ?? null : null,
+  })
   if (text) setTimeout(() => { const j = find(id); if (j) j.shown = true }, SHOW_AFTER)
   return id
 }
@@ -59,23 +79,59 @@ function end(id, ok) {
   const j = find(id)
   if (!j || j.ended) return
   clearTimeout(j.timer)
+  if (ok && timed.has(j.name)) remember(j)
   // What failed says so itself; a full bar would tell the opposite.
   if (!ok || !j.shown) return drop(id)
   Object.assign(j, { ended: true, done: 1, total: 1, left: 0 })
   setTimeout(() => drop(id), DONE_FOR)
 }
 
+function remember(j) {
+  const now = Date.now()
+  const took = j.steps.map((s, i) => ({ stage: s.stage, ms: (j.steps[i + 1]?.at ?? now) - s.at }))
+  const before = times[j.name]
+  const same = before?.length === took.length && before.every((s, i) => s.stage === took[i].stage)
+  times[j.name] = took.map((s, i) => ({ stage: s.stage, ms: Math.round(same ? (before[i].ms + s.ms) / 2 : s.ms) }))
+  try { localStorage.setItem(KEEP, JSON.stringify(times)) } catch {}
+}
+
+// How far a job is: { part: 0..1 or null when nobody can know, step, steps }.
+export function reach(j, now) {
+  if (j.ended) return { part: 1, step: 0, steps: 0 }
+  const at = j.steps.length
+  const known = j.plan && at <= j.plan.length && j.steps.every((s, i) => s.stage === j.plan[i].stage)
+  const step = known && j.plan.length > 1 ? at : 0
+  const steps = step ? j.plan.length : 0
+  if (j.total > 0) return { part: Math.min(1, j.done / j.total), counted: true, step, steps }
+  const all = known ? j.plan.reduce((n, s) => n + s.ms, 0) : 0
+  if (!all) return { part: null, step, steps }
+  const before = j.plan.slice(0, at - 1).reduce((n, s) => n + s.ms, 0)
+  // Slower than the other times: wait before the end of this step, never past it.
+  const mine = Math.min(j.plan[at - 1].ms * 0.95, Math.max(0, now - j.steps[at - 1].at))
+  return { part: (before + mine) / all, step, steps }
+}
+
+function owner(p) {
+  const able = jobs.list.filter((j) => !j.ended && (j.alone ? j.task === p.task : canCause(j.name, p.task)))
+  // With two at once, the words tell whose it is.
+  return able.findLast((j) => j.text === p.text) ?? able.findLast((j) => j.said.includes(p.text)) ?? able.at(-1)
+}
+
 export function onProgress(p) {
-  const active = jobs.list.filter((j) => !j.ended)
-  let j = active.findLast((x) => x.task === p.task) ?? active.findLast((x) => !x.task)
+  let j = owner(p)
   if (!j) {
-    // Something the app does by itself: nobody tells when it is ready.
-    const id = begin('', p.task)
-    j = find(id)
+    // Something the app does by itself. Nobody tells when it is ready, so only
+    // show it when it counts to an end.
+    if (!(p.total > 0) || p.done >= p.total) return
+    j = find(begin('', '', p.task))
     j.alone = true
   }
-  j.task = p.task
-  if (p.text && p.text !== j.text) Object.assign(j, { text: p.text, done: 0, total: 0, left: 0, from: null })
+  if (p.text && p.text !== j.text) {
+    Object.assign(j, { text: p.text, done: 0, total: 0, left: 0, from: null })
+    j.said.push(p.text)
+    const next = stage(p.text)
+    if (j.steps.at(-1).stage !== next) j.steps.push({ stage: next, at: Date.now() })
+  }
   if (p.total > 0) {
     const now = Date.now()
     if (p.total !== j.total) j.from = { at: now, done: p.done }
@@ -85,18 +141,18 @@ export function onProgress(p) {
     const moved = j.done - j.from.done
     if (time > 3 && moved > 0) j.left = (time * (j.total - j.done)) / moved
   } else Object.assign(j, { done: 0, total: 0, left: 0, from: null })
-  if (j.text) j.shown = true
   if (j.alone) {
+    j.shown = !!j.text
     clearTimeout(j.timer)
     const { id } = j
     j.timer = setTimeout(() => end(id, false), QUIET)
     if (p.total > 0 && p.done >= p.total) end(id, true)
-  }
+  } else if (!names[j.name] && j.text) j.shown = true
 }
 
 function tracked(name, call) {
   return async (...args) => {
-    const id = begin(names[name])
+    const id = begin(name, names[name])
     try {
       const result = await call(...args)
       end(id, true)

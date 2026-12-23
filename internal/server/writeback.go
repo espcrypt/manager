@@ -154,25 +154,19 @@ func (w *writeBack) work() {
 	}
 }
 
-// read fills p when a pending write holds all of it. Otherwise it waits until
-// no pending write touches this range, so the server has the newest bytes.
-func (w *writeBack) read(p []byte, off int64) (bool, error) {
+// pending copies the parts// pending copies the parts of this range that are not on the server yet, oldest
+// first.
+func (w *writeBack) pending(off int64, n int) []patch {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for {
-		x := w.overlap(off, len(p))
-		if x == nil {
-			return false, nil
+	var out []patch
+	for _, p := range w.waiting {
+		from, to := max(p.off, off), min(p.off+int64(len(p.data)), off+int64(n))
+		if from < to {
+			out = append(out, patch{from, append([]byte(nil), p.data[from-p.off:to-p.off]...)})
 		}
-		if x.holds(off, len(p)) {
-			copy(p, x.data[off-x.off:])
-			return true, nil
-		}
-		if err := w.failed(); err != nil {
-			return false, err
-		}
-		w.change.Wait()
 	}
+	return out
 }
 
 // flush waits until every write from before this call is on the server.
