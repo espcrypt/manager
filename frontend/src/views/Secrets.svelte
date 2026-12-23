@@ -18,7 +18,6 @@
   import Empty from '../lib/ui/Empty.svelte'
   import Home from './Home.svelte'
   import Offline from '../lib/ui/Offline.svelte'
-  import { recentIds, used } from '../lib/recent.js'
 
   let phase = $derived(boardState())
   let unlocked = $derived(phase === 'unlocked')
@@ -28,7 +27,6 @@
   let copied = $state('')
   let now = $state(Date.now())
   let fetched = $state(Date.now())
-  let recents = $state(recentIds())
   let searchBox
 
   const titles = { home: 'Home', vaults: 'Vaults', codes: 'Passwords & 2FA', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certs', passkeys: 'Passkeys' }
@@ -56,7 +54,10 @@
   $effect(() => { slots.data; accounts.data; fetched = Date.now() })
   const withUsage = (text, u) => [text, fmtUsage(u)].filter(Boolean).join(' · ')
   $effect(() => { query; tab; index = query ? 0 : -1 })
-  $effect(() => { tab; query = '' })
+  // Passwords stay folded shut until asked for, so that a shared screen does
+  // not show them; leaving the page folds them again.
+  let unfolded = $state({ accounts: false, codes: false })
+  $effect(() => { tab; query = ''; unfolded = { accounts: false, codes: false }; accOpen = new Set() })
   $effect(() => {
     const path = app.openRequest
     if (!path) return
@@ -110,7 +111,6 @@
 
   async function copy(id, fn) {
     if (!(await copyVia(fn))) return
-    recents = used(id)
     copied = id
     setTimeout(() => { if (copied === id) copied = '' }, 1500)
   }
@@ -187,37 +187,18 @@
       if (!map.has(key)) map.set(key, [])
       map.get(key).push(r)
     }
-    let entries = [...map.entries()]
-    const other = []
-    if (accGroup === 'site') {
-      const multi = []
-      for (const [key, list] of entries) {
-        if (list.length === 1 && !key.startsWith('No ')) other.push({ ...list[0], sub: [list[0].sub, list[0].site].filter(Boolean).join(' · ') })
-        else multi.push([key, list])
-      }
-      entries = multi
-    }
+    const entries = [...map.entries()]
     entries.sort((x, y) => x[0].startsWith('No ') - y[0].startsWith('No ') || x[0].localeCompare(y[0]))
-    if (other.length) {
-      other.sort((x, y) => x.title.localeCompare(y.title))
-      const at = entries.findIndex(([key]) => key.startsWith('No '))
-      entries.splice(at < 0 ? entries.length : at, 0, ['Other', other])
-    }
-    // Every site has one account: a lone "Other" header says nothing.
-    if (entries.length === 1 && entries[0][0] === 'Other') {
-      const visible = entries[0][1].slice(0, accLimit)
-      return { groups: [{ key: 'all', plain: true, rows: visible }], visible, more: entries[0][1].length - visible.length }
-    }
     const groups = []
     const visible = []
     let hidden = 0
     for (const [key, list] of entries) {
-      const open = !!q || accOpen.has(key) || entries.length <= 6
+      const open = !!q || accOpen.has(key)
       let take = open ? list : []
       const room = Math.max(0, accLimit - visible.length)
       if (take.length > room) { hidden += take.length - room; take = take.slice(0, room) }
       visible.push(...take)
-      groups.push({ key, count: list.length, open, rows: take, brand: accGroup === 'site' && key !== 'Other' && !key.startsWith('No ') ? brandFor([key], '') : null })
+      groups.push({ key, count: list.length, open, rows: take, brand: accGroup === 'site' && !key.startsWith('No ') ? brandFor([key], '') : null })
     }
     return { groups, visible, more: hidden }
   }
@@ -358,7 +339,7 @@
     const match = (row) => !q || `${row.title} ${row.sub ?? ''}`.toLowerCase().includes(q)
     const all = [
       { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...localRows.map(vaultRow), ...remoteRows] },
-      { id: 'accounts', label: 'Accounts', source: accounts, open: unlocked && !!app.status.accounts, make: () => (accounts.data ?? []).map(accountRow) },
+      { id: 'accounts', label: 'Passwords', source: accounts, open: unlocked && !!app.status.accounts, make: () => (accounts.data ?? []).map(accountRow) },
       { id: 'codes', label: 'BOOT codes and passwords', source: slots, open: unlocked && !!app.status.slots, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
       { id: 'ssh', label: 'SSH keys', source: ssh, open: reachable && actions.canSSH(), make: () => (ssh.data ?? []).map(sshRow) },
@@ -369,12 +350,16 @@
     return all
       .filter((s) => s.open && wants(s.id))
       .map((s) => {
-        const rows = s.make().filter(match)
+        let rows = s.make().filter(match)
+        // Home finds things, but never shows a code or a key.
+        if (tab === 'home') rows = rows.map((r) => ({ ...r, code: null, value: undefined, progress: null }))
+        const fold = tab === 'codes' && rows.length > 0
+        if (fold && !q && !unfolded[s.id]) return { ...s, rows: [], fold, folded: true, total: rows.length }
         if (s.id === 'accounts' && tab === 'codes') {
           const layout = layoutAccounts(rows, q)
-          return { ...s, rows: layout.visible, groups: layout.groups, more: layout.more, total: rows.length }
+          return { ...s, fold, rows: layout.visible, groups: layout.groups, more: layout.more, total: rows.length }
         }
-        return { ...s, rows }
+        return { ...s, fold, rows, total: fold ? rows.length : undefined }
       })
   })
   let flat = $derived(sections.flatMap((s) => s.rows))
@@ -478,7 +463,7 @@
 
 <div class="min-h-0 flex-1 overflow-y-auto pb-8">
   {#if overview}
-    <Home {sections} {recents} {copied} />
+    <Home {sections} />
   {:else if !unlocked}
     <Locked small={!gated} class={gated ? '' : 'mb-4'} text={lockedText[tab === 'vaults' ? vsub : tab] ?? ''} />
   {/if}
@@ -492,11 +477,17 @@
   {/if}
 
   {#each overview ? [] : shown as section (section.id)}
-    {@const tools = section.id === 'accounts' && tab === 'codes' && (accounts.data ?? []).length > 10}
+    {@const tools = section.id === 'accounts' && tab === 'codes' && (accounts.data ?? []).length > 10 && !section.folded}
     {@const lockAll = section.id === 'vaults' && section.rows.filter((r) => r.button?.label === 'Lock').length > 1}
-    {#if shown.length > 1 || tools || lockAll || (tab === 'codes' && section.id === 'codes')}
+    {#if shown.length > 1 || tools || lockAll || (tab === 'codes' && (section.id === 'codes' || section.fold))}
       <div class="flex items-center gap-2 px-6 pb-2 {section === shown[0] ? 'min-h-8' : 'pt-6'}">
-        <h2 class="label flex-1">{shown.length === 1 && lockAll ? `${section.rows.filter((r) => r.button?.label === 'Lock').length} open` : section.label}</h2>
+        {#if section.fold}
+          <button type="button" class="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={!section.folded} onclick={() => (unfolded[section.id] = !unfolded[section.id])}>
+            <Icon name="chevron" class="h-3.5 w-3.5 text-mute transition-transform {section.folded ? '' : 'rotate-90'}" />
+            <h2 class="label">{section.label}</h2>
+            <span class="text-[12px] text-mute tabular-nums">{section.total}</span>
+          </button>
+        {:else}<h2 class="label flex-1">{shown.length === 1 && lockAll ? `${section.rows.filter((r) => r.button?.label === 'Lock').length} open` : section.label}</h2>{/if}
         {#if tools}
           <div class="seg" role="group" aria-label="Group accounts">
             {#each [['site', 'Site'], ['folder', 'Folder'], ['none', 'None']] as [id, label]}<button type="button" aria-pressed={accGroup === id} onclick={() => (accGroup = id)}>{label}</button>{/each}
@@ -506,7 +497,8 @@
         {#if lockAll}<button type="button" class="btn" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
       </div>
     {/if}
-    {#if section.groups && section.groups.length}
+    {#if section.folded}
+    {:else if section.groups && section.groups.length}
       <div class="group">
         {#each section.groups as g (g.key)}
           {#if !g.plain}

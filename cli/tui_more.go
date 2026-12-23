@@ -555,13 +555,7 @@ func (m *model) updateBoard(id string) tea.Cmd {
 				if err != nil {
 					return "", err
 				}
-				msg, err := updateFirmware(ctx, m.s.vm, b, data)
-				var again errNeedsFlash
-				if errors.As(err, &again) {
-					m.s.logf("warn", "%s did not take the update (%v); installing it over USB instead, its data is kept", b.label(), again)
-					return m.s.flash(ctx, flashJob{port: b.port, mode: esp.ResetAuto, baud: 460800, fw: again.fw, keep: true})
-				}
-				return msg, err
+				return updateFirmware(ctx, m.s.vm, b, data)
 			}))
 		}}
 	f.fields[1].input.Width = 60

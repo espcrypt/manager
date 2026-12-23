@@ -576,15 +576,6 @@ func turnTouchOff() error {
 	return errors.New("the security key did not answer")
 }
 
-// errNeedsFlash: the running firmware did not take the update; the same release
-// can still go on over USB, keeping the data.
-type errNeedsFlash struct {
-	fw  string
-	err error
-}
-
-func (e errNeedsFlash) Error() string { return e.err.Error() }
-
 // latestFor is the newest release for a board, if it can be installed.
 func latestFor(list []firmware.Release, st espcrypt.DeviceStatus) (firmware.Release, bool) {
 	fw := firmware.Of(st)
@@ -602,8 +593,8 @@ func updateFirmware(ctx context.Context, vm *vault.Manager, b *board, data []byt
 	if err != nil {
 		return "", err
 	}
-	fw, release := firmware.Of(st), data == nil
-	if release {
+	fw := firmware.Of(st)
+	if data == nil {
 		report("Getting the update…", 0, 0)
 		img, ok := firmware.Image(st.Chip, fw, "ota")
 		if !ok {
@@ -632,15 +623,8 @@ func updateFirmware(ctx context.Context, vm *vault.Manager, b *board, data []byt
 		if err == nil {
 			return fmt.Sprintf("%s runs the update (built %s)", b.label(), built), nil
 		}
-		if !errors.Is(err, errOldFirmware) {
-			return "", err
-		}
 	}
 	if err != nil {
-		// A hardened board only takes updates from its own firmware.
-		if release && !remote(b) && !st.Hardened() {
-			return "", errNeedsFlash{fw, err}
-		}
 		return "", err
 	}
 	return fmt.Sprintf("%s accepted the update (built %s) and restarts", b.label(), built), nil

@@ -3,12 +3,11 @@
   import { app, boardState, firmwareName, lockBoard, go, Go } from '../lib/store.svelte.js'
   import { lockAllVaults } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
-  import Brand from '../lib/ui/Brand.svelte'
   import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import UnlockFields from '../lib/shell/UnlockFields.svelte'
 
-  let { sections, recents, copied } = $props()
+  let { sections } = $props()
   let phase = $derived(boardState())
   let st = $derived(app.status)
   let active = $derived(app.devices.find((d) => d.active))
@@ -33,8 +32,6 @@
   const source = (id) => sections.find((s) => s.id === id)?.source
   let vaults = $derived([...rows('vaults')].sort((a, b) => (b.button?.label === 'Lock') - (a.button?.label === 'Lock')).slice(0, 3))
   let openVaults = $derived(rows('vaults').filter((r) => r.button?.label === 'Lock').length)
-  let everything = $derived(['accounts', 'codes', 'keys', 'ssh'].flatMap(rows))
-  let recent = $derived(recents.map((id) => everything.find((r) => r.id === id)).filter(Boolean).slice(0, 4))
   let tiles = $derived([
     ['vaults', 'disk', 'Vaults'], ['accounts', 'password', 'Accounts'], ['keys', 'code', 'Keys'], ['ssh', 'terminal', 'SSH keys'],
   ].filter(([id]) => sections.some((s) => s.id === id)))
@@ -79,27 +76,6 @@
         </button>
       {/each}
     </div>
-  {/if}
-
-  {#if phase === 'unlocked'}
-    <section>
-      <h2 class="label pb-2">Recently used</h2>
-      {#if recent.length}
-        <div class="grid grid-cols-2 gap-3">
-          {#each recent as row (row.id)}
-            <button type="button" class="flex min-w-0 items-center gap-3 card card-press px-3 py-2.5 text-left" title="Click to copy" onclick={() => row.press?.()}>
-              <span class="mark {row.brand ? 'mark-dim' : ''}">{#if row.brand && copied !== row.id}<Brand slug={row.brand} class="h-4 w-4" />{:else}<Icon name={copied === row.id ? 'check' : row.icon} class="h-4 w-4 {copied === row.id ? 'text-ok' : ''}" />{/if}</span>
-              <span class="min-w-0 flex-1">
-                <span class="title block">{row.title}</span>
-                <span class="sub block {copied === row.id ? 'text-ok' : row.code || row.value ? '!text-accent tabular-nums' : ''}">{copied === row.id ? 'Copied' : row.code ? `${row.code.slice(0, 3)} ${row.code.slice(3)}` : (row.value ?? 'Click to copy')}</span>
-              </span>
-            </button>
-          {/each}
-        </div>
-      {:else}
-        <p class="card px-4 py-5 text-center text-[13px] text-mute">What you copy shows up here.</p>
-      {/if}
-    </section>
   {/if}
 
   {#if vaults.length}

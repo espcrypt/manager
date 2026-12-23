@@ -12,8 +12,9 @@ import (
 )
 
 // The Vault data lives in the NVS partition; an install that keeps it
-// leaves this range alone.
-const NVSStart, NVSEnd = 0x9000, 0x39000
+// leaves this range alone. It is the nvs entry of the partition table in
+// every factory image; a smaller range here would erase part of the data.
+const NVSStart, NVSEnd = 0x9000, 0x70000
 
 // Connect opens the ROM bootloader of the board on port, retrying while the
 // port is busy, and switches to baud when it is faster than 115200.

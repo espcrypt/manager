@@ -139,7 +139,7 @@ type FlashRequest struct {
 	KeepData bool `json:"keepData"`
 }
 
-const nvsStart, nvsEnd = 0x9000, 0x39000
+const nvsStart, nvsEnd = firmware.NVSStart, firmware.NVSEnd
 
 func (a *App) leavePasskeyFirmware(o *ESPOptions) error {
 	ports, err := esp.ListPorts()
@@ -346,10 +346,6 @@ func (a *App) UpdateVaultFirmware(file string) error {
 		return err
 	}
 	fw := vaultFirmwareOf(status)
-	builtIn := data == nil
-	// A hardened board is only ever updated by the firmware itself, which
-	// checks the signature and refuses firmware too old for its sealed data.
-	usbFallback := !status.Hardened()
 	if data == nil {
 		bundled, ok := releaseImage(status.Chip, fw, "ota")
 		if !ok {
@@ -379,18 +375,7 @@ func (a *App) UpdateVaultFirmware(file string) error {
 		if errors.Is(err, espcrypt.ErrNoUpdateReply) {
 			a.logf("warn", "[ESP32] The board restarted before confirming; checking the firmware once it is back")
 			dev.Close()
-			err := a.confirmUpdate(entry.Info.ID, data)
-			if errors.Is(err, errOldFirmware) && builtIn && usbFallback && !isRemotePort(entry.Info.Port) {
-
-				a.logf("warn", "[ESP32] %s kept its old firmware; installing the update over USB instead (data is kept)", entry.Info.Label)
-				return a.updateOverUSB(entry.Info.ID, entry.Info.Port, fw)
-			}
-			return err
-		}
-		if builtIn && usbFallback && !isRemotePort(entry.Info.Port) {
-			a.logf("warn", "[ESP32] The running firmware rejected the Rust OTA image (%v); downloading and installing the Rust factory image from the firmware release over USB while preserving Vault data", err)
-			dev.Close()
-			return a.updateOverUSB(entry.Info.ID, entry.Info.Port, fw)
+			return a.confirmUpdate(entry.Info.ID, data)
 		}
 		a.logf("error", "[ESP32] Signed Vault firmware update failed: %v", err)
 		return err
@@ -443,57 +428,6 @@ func (a *App) confirmUpdate(id string, image []byte) error {
 }
 
 var errOldFirmware = errors.New("the board came back with its old firmware; the update did not take")
-
-func (a *App) updateOverUSB(id, port, fw string) error {
-	a.romBusy.Add(1)
-	defer a.romBusy.Add(-1)
-	if fw != FirmwareVault && fw != FirmwareVaultKey {
-		return fmt.Errorf("a data-keeping USB update is only possible for the Vault firmwares")
-	}
-
-	if e := a.vaultEntry(id); e != nil {
-		port = e.Info.Port
-	}
-	o := ESPOptions{Port: port, Reset: string(esp.ResetAuto), Baud: 460800}
-	if err := a.leavePasskeyFirmware(&o); err != nil {
-		return err
-	}
-	l, err := a.espConnect(o)
-	if err != nil {
-		return err
-	}
-	defer l.Close()
-	defer l.HardReset()
-	if !l.SecurityInfoAvailable {
-		return errors.New("could not read ROM security state; refusing to erase or flash this device")
-	}
-	if l.SecureBoot || l.FlashEncrypted || l.ChipKey {
-		return errors.New("this board has secure boot or keeps its data sealed with its chip; it cannot be updated over USB download mode")
-	}
-	image, ok := releaseImage(l.Chip, fw, "factory")
-	if !ok {
-		return fmt.Errorf("no %s firmware for %s could be downloaded", firmwareDisplayName(fw), l.Chip)
-	}
-	if err := esp.ValidateFactoryImageForChip(image, l.Chip); err != nil {
-		return err
-	}
-	if !factoryBootable(image) {
-		return notBootableError(fmt.Sprintf("The %s factory image for %s", fw, l.Chip))
-	}
-	if len(image) <= nvsEnd || len(image) > l.FlashLen {
-		return fmt.Errorf("factory image size %d is invalid for this %d MB board", len(image), l.FlashLen>>20)
-	}
-	a.progress("flash", 0, 0, "Installing Rust firmware, bootloader and partition table over USB (Vault data is kept)…")
-	if err := l.WriteFlash(image[:nvsStart], 0, nil); err != nil {
-		return err
-	}
-	if err := l.WriteFlash(image[nvsEnd:], nvsEnd, a.espProgress("flash")); err != nil {
-		return err
-	}
-	a.logf("info", "[ESP32] Rust firmware, bootloader and partition table installed over USB on %s; keyfiles, SSH keys and passkeys were kept", l.Chip)
-	runtime.EventsEmit(a.ctx, "devices:changed", nil)
-	return nil
-}
 
 func vaultFirmwareOf(st espcrypt.DeviceStatus) string {
 	switch st.Firmware {

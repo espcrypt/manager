@@ -700,13 +700,6 @@ func updateCmd(a []string, bs []*board) error {
 	}
 	msg, err := updateFirmware(context.Background(), manager(bs), b, data)
 	endReport()
-	var again errNeedsFlash
-	if errors.As(err, &again) {
-		fmt.Fprintln(os.Stderr, "The board did not take the update ("+again.Error()+"); installing it over USB instead. Its data is kept.")
-		b.dev.Close()
-		msg, err = flashJob{port: b.port, mode: esp.ResetAuto, baud: 460800, fw: again.fw, keep: true}.flash(nil)
-		endReport()
-	}
 	if err != nil {
 		return err
 	}
