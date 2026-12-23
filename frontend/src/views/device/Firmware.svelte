@@ -190,12 +190,13 @@
     await refreshStatus()
   }
 
-  // Secure boot wizard (ESP32-S3, firmware 0.1.54 on): the board does both
+  // Secure boot wizard (ESP32-S3 and C3): the board does both
   // steps itself after its own checks and a BOOT press, then restarts.
+  const hardenChips = ['ESP32-S3', 'ESP32-C3']
   let harden = $state(null)
   let hardenFor = ''
   async function loadHarden() {
-    if (!activeDevice || activeDevice.chip !== 'ESP32-S3') { harden = null; return }
+    if (!activeDevice || !hardenChips.includes(activeDevice.chip)) { harden = null; return }
     harden = await Go.HardenState().catch((e) => ({ step: 'error', reason: String(e?.message ?? e) }))
   }
   $effect(() => {
@@ -261,7 +262,7 @@
     </div>
   {/if}
 
-  {#if harden && activeDevice?.chip === 'ESP32-S3'}
+  {#if harden && hardenChips.includes(activeDevice?.chip)}
     <h2 class="head">Secure boot</h2>
     <div class="group">
       <div class="space-y-2 px-4 py-3.5">

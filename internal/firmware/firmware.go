@@ -371,23 +371,31 @@ func Image(chip, firmware, kind string) ([]byte, bool) {
 	return b, true
 }
 
-// SecureBootloader is the ESP32-S3 secure boot bootloader of the latest
+// SecureBootChips maps the chips that have a secure boot bootloader in the
+// releases to the chip id in the header of their images.
+var SecureBootChips = map[string]byte{"ESP32-S3": 9, "ESP32-C3": 5}
+
+// SecureBootloader is the secure boot bootloader for chip of the latest
 // release, checked against SHA256SUMS and the release signing key.
-func SecureBootloader() ([]byte, string, error) {
+func SecureBootloader(chip string) ([]byte, string, error) {
+	chipID, ok := SecureBootChips[chip]
+	if !ok {
+		return nil, "", fmt.Errorf("there is no secure boot for the %s here", chip)
+	}
 	dir, release, err := Dir()
 	if err != nil {
 		return nil, "", err
 	}
-	const name = "esp32s3-secure-bootloader.bin"
+	name := chipFileName(chip) + "-secure-bootloader.bin"
 	b, err := os.ReadFile(filepath.Join(dir, name))
 	if err != nil {
-		return nil, "", fmt.Errorf("release %s has no secure boot bootloader", release)
+		return nil, "", fmt.Errorf("release %s has no secure boot bootloader for the %s", release, chip)
 	}
 	if err := CheckSignature(name, b); err != nil {
 		return nil, "", err
 	}
-	if len(b) < 0x2000 || len(b) > 0x8000 || len(b)%0x1000 != 0 || b[0] != 0xE9 || b[12] != 9 || b[13] != 0 {
-		return nil, "", errors.New("the secure boot bootloader in the release is not an ESP32-S3 bootloader")
+	if len(b) < 0x2000 || len(b) > 0x8000 || len(b)%0x1000 != 0 || b[0] != 0xE9 || b[12] != chipID || b[13] != 0 {
+		return nil, "", fmt.Errorf("the secure boot bootloader in the release is not an %s bootloader", chip)
 	}
 	return b, release, nil
 }
@@ -402,15 +410,25 @@ func HasAppDescriptor(app []byte) bool {
 }
 
 // chipKeyMarker is in every firmware that knows data sealed with the chip
-// (0.1.52 on). A board with such data refuses an update without it.
-var chipKeyMarker = []byte("espcrypt:chip-key-v1:ok!")
+// (0.1.52 on). A board with such data refuses an update without it. The
+// ESP32-C3 has its own: older C3 firmware carries the first one, but cannot
+// use a chip key.
+var (
+	chipKeyMarker   = []byte("espcrypt:chip-key-v1:ok!")
+	chipKeyMarkerC3 = []byte("espcrypt:chip-key-c3:ok!")
+)
 
 // ErrTooOldForSealed is the app's own copy of the board's refusal, given
 // before anything is sent.
-var ErrTooOldForSealed = errors.New("this firmware is too old for this espvault: its data is sealed with its chip, and older firmware cannot read it. Install 0.1.52 or newer")
+var ErrTooOldForSealed = errors.New("this firmware is too old for this espvault: its data is sealed with its chip, and older firmware cannot read it. Install the newest version")
 
 // KnowsChipKey reports firmware that reads data sealed with the chip.
-func KnowsChipKey(app []byte) bool { return bytes.Contains(app, chipKeyMarker) }
+func KnowsChipKey(app []byte) bool {
+	if len(app) > 13 && app[12] == SecureBootChips["ESP32-C3"] && app[13] == 0 {
+		return bytes.Contains(app, chipKeyMarkerC3)
+	}
+	return bytes.Contains(app, chipKeyMarker)
+}
 
 // FactoryBootable is HasAppDescriptor for the app inside a merged factory image.
 func FactoryBootable(img []byte) bool {

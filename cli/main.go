@@ -63,7 +63,7 @@ On the board
   ssh use|unuse <key>             let the agent offer a key from 'espcrypt rsa', or stop
   ssh cert <ca> <key.pub> --principals a,b [--host] [--days 30]   sign an SSH certificate
   ssh git-sign <key> [--email e]  sign Git commits and tags with this key; git-unsign stops
-  secure-boot [status|chip-key|enable]  ESP32-S3 over USB: burn the chip key, then turn
+  secure-boot [status|chip-key|enable]  ESP32-S3 or C3 over USB: burn the chip key, then turn
                                   on secure boot (each permanent, needs a BOOT press)
   rsa                             keys in the encrypted storage (RSA, Ed25519, ECDSA P-256/384);
                                   generate <name> [--type rsa|ed25519|p256|p384] [--bits 2048|

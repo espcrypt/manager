@@ -110,7 +110,7 @@
         <form class="space-y-2 pt-3" onsubmit={passphraseOff}>
           <p class="hint">Or use this espvault without a passphrase:</p>
           <input class="input" type="password" autocomplete="current-password" placeholder="Current passphrase" bind:value={off} disabled={!!busy} />
-          <button class="btn btn-quiet btn-wide" disabled={!!busy || byteLength(off) < 4}>{#if busy === 'off'}<Spinner class="h-3.5 w-3.5" /> Confirm on the board…{:else}Turn passphrase off{/if}</button>
+          <button class="btn btn-danger btn-wide" disabled={!!busy || byteLength(off) < 4}>{#if busy === 'off'}<Spinner class="h-3.5 w-3.5" /> Confirm on the board…{:else}Turn passphrase off{/if}</button>
         </form>
       {/if}
     {/if}

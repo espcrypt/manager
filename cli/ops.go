@@ -267,6 +267,15 @@ func ledBrightness(s espcrypt.LEDSettings, id string) int {
 	return ledPercent(s.Default)
 }
 
+// ledText: a percentage, or on/off for a board with a one-colour LED.
+func ledText(s espcrypt.LEDSettings, id string) string {
+	pct := ledBrightness(s, id)
+	if !s.Adjustable {
+		return onOffText(pct > 0)
+	}
+	return fmt.Sprintf("%d%%", pct)
+}
+
 func ledDefaults(s espcrypt.LEDSettings) map[string]int {
 	out := map[string]int{}
 	for _, st := range ledStates {

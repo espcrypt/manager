@@ -1178,8 +1178,8 @@ func secureBootCmd(a []string, bs []*board) error {
 		return nil
 	}
 	switch {
-	case st.Chip != "ESP32-S3":
-		return errors.New("only the ESP32-S3 has the chip key and secure boot")
+	case firmware.SecureBootChips[st.Chip] == 0:
+		return errors.New("only the ESP32-S3 and ESP32-C3 have the chip key and secure boot")
 	case !st.Hardening:
 		return fmt.Errorf("firmware %s cannot do this yet (espcrypt update)", st.Version)
 	case remote(b):
@@ -1208,7 +1208,7 @@ func secureBootCmd(a []string, bs []*board) error {
 	var image []byte
 	if !chipKey {
 		var release string
-		if image, release, err = firmware.SecureBootloader(); err != nil {
+		if image, release, err = firmware.SecureBootloader(st.Chip); err != nil {
 			return err
 		}
 		fmt.Println("Secure boot bootloader of", release, "checked")

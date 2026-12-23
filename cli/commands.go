@@ -190,8 +190,8 @@ func ledCmd(a []string, bs []*board) error {
 	if err != nil {
 		return err
 	}
-	if !s.Adjustable {
-		return errors.New("this board has no adjustable LED")
+	if !s.Adjustable && !s.Switchable {
+		return errors.New("this board has no LED that can be set (or update its firmware)")
 	}
 	set := map[string]int{}
 	if reset {
@@ -207,7 +207,7 @@ func ledCmd(a []string, bs []*board) error {
 	}
 	var rows []string
 	for _, st := range ledStates {
-		rows = append(rows, fmt.Sprintf("%s\t%s\t%d%%", st.id, st.label, ledBrightness(s, st.id)))
+		rows = append(rows, fmt.Sprintf("%s\t%s\t%s", st.id, st.label, ledText(s, st.id)))
 	}
 	return table("STATE\tWHEN\tBRIGHTNESS", rows)
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -224,6 +225,7 @@ func boardDetails(b boardView) string {
 		"Uptime        " + (time.Duration(st.Uptime) * time.Second).String(),
 		"Reset reason  " + st.ResetReason,
 		fmt.Sprintf("Free heap     %d bytes", st.HeapFree),
+		"Last unlock   "+cmp.Or(st.KDF, "unknown"),
 	}
 	if st.LastCrash != "" {
 		lines = append(lines, "Last crash    "+st.LastCrash)

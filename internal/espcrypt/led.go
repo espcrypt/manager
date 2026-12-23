@@ -7,6 +7,9 @@ import (
 
 type LEDSettings struct {
 	Adjustable bool           `json:"adjustable"`
+	// Switchable: one LED of one colour (ESP32-C3 Super Mini). It is on or
+	// off per state; any level above 0 is on.
+	Switchable bool           `json:"switchable"`
 	Default    int            `json:"default"`
 	Brightness map[string]int `json:"brightness"`
 }

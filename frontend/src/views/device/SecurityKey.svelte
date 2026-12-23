@@ -99,7 +99,7 @@
       {#if st.pinSet}<input class="input" type="password" autocomplete="off" placeholder="Current PIN" bind:value={pin.old} />{/if}
       <input class="input" type="password" autocomplete="off" placeholder="New PIN (4–63)" bind:value={pin.first} />
       <input class="input" type="password" autocomplete="off" placeholder="Repeat new PIN" bind:value={pin.repeat} />
-      <button class="btn btn-wide" disabled={!!busy || pin.first.length < 4 || pin.first.length > 63 || (st.pinSet && !pin.old)}>{#if busy === 'pin'}<Spinner class="h-3.5 w-3.5" />{/if}{st.pinSet ? 'Change PIN' : 'Set PIN'}</button>
+      <button class="btn btn-primary btn-wide" disabled={!!busy || pin.first.length < 4 || pin.first.length > 63 || (st.pinSet && !pin.old)}>{#if busy === 'pin'}<Spinner class="h-3.5 w-3.5" />{/if}{st.pinSet ? 'Change PIN' : 'Set PIN'}</button>
     </form>
     <div class="px-6 pt-4"><button type="button" class="btn btn-quiet btn-wide text-bad" disabled={!!busy} onclick={reset}>{busy === 'reset' ? 'Press BOOT…' : 'Erase security key'}</button></div>
   {/if}

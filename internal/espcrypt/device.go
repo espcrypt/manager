@@ -174,6 +174,8 @@ type DeviceStatus struct {
 	LastCrash string `json:"lastCrash"`
 	TOTP      bool   `json:"totp"`
 	HeapFree  int    `json:"heapFree"`
+	// KDF: what the last unlock used, "hardware" or "software" (0.1.68+).
+	KDF string `json:"kdf"`
 	// SSH is reported by firmware that has SSH keys built in (espcrypt lite
 	// from 0.1.14 on); the full espcrypt firmware always has them.
 	SSH bool `json:"ssh"`

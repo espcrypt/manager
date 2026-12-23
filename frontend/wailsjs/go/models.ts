@@ -194,6 +194,7 @@ export namespace espcrypt {
 	}
 	export class LEDSettings {
 	    adjustable: boolean;
+	    switchable: boolean;
 	    default: number;
 	    brightness: Record<string, number>;
 	
@@ -204,6 +205,7 @@ export namespace espcrypt {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.adjustable = source["adjustable"];
+	        this.switchable = source["switchable"];
 	        this.default = source["default"];
 	        this.brightness = source["brightness"];
 	    }

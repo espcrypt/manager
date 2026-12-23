@@ -7,8 +7,8 @@ import (
 
 // HardenState is the board's own answer to "can the next hardening step
 // run": the chip key (an eFuse secret that seals its data) and secure boot
-// (only firmware signed with the release key starts). Firmware 0.1.54 on,
-// ESP32-S3 only.
+// (only firmware signed with the release key starts). Firmware 0.1.54 on
+// for the ESP32-S3, 0.1.68 on for the ESP32-C3.
 type HardenState struct {
 	Supported         bool   `json:"supported"`
 	ChipKey           bool   `json:"chipKey"`

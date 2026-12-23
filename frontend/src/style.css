@@ -63,6 +63,9 @@ input, textarea, select, .selectable { user-select: text; -webkit-user-select: t
   .input { @apply h-9 w-full rounded-sm border border-edge bg-[#0f0f13] px-3 text-[13px] text-ink placeholder-faint transition-[border-color,box-shadow] duration-100 outline-none hover:border-[#ffffff36] disabled:opacity-50; }
   .input:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px #b4a0ff2e; }
   textarea.input { @apply py-2; }
+  /* A button beside a field is as high as the field. */
+  .input + .btn, .input + .btn + .btn, .input + .btn-icon { height: calc(var(--spacing) * 9); }
+  .input + .btn.w-8, .input + .btn + .btn.w-8 { width: calc(var(--spacing) * 9); }
   .input-lg { @apply h-10 text-[14px]; }
   .field { @apply block min-w-0; }
   .field > span:first-child { @apply mb-1.5 block text-[12.5px] font-medium text-mute; }

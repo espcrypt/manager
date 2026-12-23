@@ -60,7 +60,7 @@
       <Row icon="chip" title="Firmware" sub="Update, or set up a new board" onclick={() => open('firmware')} />
       <Row icon="wifi" title="Wireless" sub={active?.transport === 'wifi' ? 'Connected over Wi-Fi' : 'Wi-Fi and paired computers'} disabled={!connected} onclick={() => open('wireless')} />
       <Row icon="sync" title="Backup and sync" sub="Backup file or a second espvault" onclick={() => open('backup')} />
-      <Row icon="bolt" title="LED" sub="Brightness per state" disabled={!connected} onclick={() => open('led')} />
+      <Row icon="bolt" title="LED" sub="On, off and brightness per state" disabled={!connected} onclick={() => open('led')} />
     </div>
 
     <h2 class="head">Sign in with it</h2>

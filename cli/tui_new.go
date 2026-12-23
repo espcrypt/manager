@@ -263,8 +263,8 @@ func (m *model) ledRows() []row {
 	for _, b := range m.snap.Boards {
 		id := b.St.DeviceID
 		s, ok := m.snap.LED[id]
-		if !ok || !s.Adjustable {
-			r = append(r, row{label: b.label(), detail: "no adjustable LED", style: sDim})
+		if !ok || !s.Adjustable && !s.Switchable {
+			r = append(r, row{label: b.label(), detail: "no LED to set", style: sDim})
 			continue
 		}
 		if len(m.snap.Boards) > 1 {
@@ -274,6 +274,18 @@ func (m *model) ledRows() []row {
 			st := st
 			pct := ledBrightness(s, st.id)
 			bar := strings.Repeat("█", pct/10) + sDim.Render(strings.Repeat("░", 10-pct/10))
+			if !s.Adjustable {
+				flip := func(m *model) tea.Cmd {
+					level := 255
+					if pct > 0 {
+						level = 0
+					}
+					return m.setLED(id, map[string]int{st.id: level})
+				}
+				r = append(r, row{label: fmt.Sprintf("%-18s", st.label), detail: onOffText(pct > 0), enter: flip,
+					keys: map[string]func(m *model) tea.Cmd{"+": flip, "=": flip, "-": flip}})
+				continue
+			}
 			dot := lipgloss.NewStyle().Foreground(lipgloss.Color(st.color)).Render("●")
 			step := func(d int) func(m *model) tea.Cmd {
 				return func(m *model) tea.Cmd {
@@ -296,7 +308,7 @@ func (m *model) ledRows() []row {
 					return m.openForm(f)
 				}})
 		}
-		r = append(r, row{label: "Reset to the default", detail: fmt.Sprintf("every state back to %d%%", ledPercent(s.Default)), style: sAccent,
+		r = append(r, row{label: "Reset to the default", detail: "every state back to " + ledText(espcrypt.LEDSettings{Adjustable: s.Adjustable, Default: s.Default}, ""), style: sAccent,
 			enter: func(m *model) tea.Cmd { return m.setLED(id, ledDefaults(s)) }})
 	}
 	if len(r) == 0 {

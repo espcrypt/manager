@@ -1,6 +1,6 @@
 package main
 
-// The secure boot wizard: two permanent steps on an ESP32-S3, each done by
+// The secure boot wizard: two permanent steps on an ESP32-S3 or C3, each done by
 // the board's own firmware after its checks and a BOOT press. No download
 // mode is needed; the board restarts after each step and the app waits for
 // it to come back over USB, then checks the result.
@@ -56,8 +56,8 @@ func (a *App) HardenState() (HardenView, error) {
 	case st.SecureBoot && v.ChipKey:
 		v.Step = "done"
 		return v, nil
-	case st.Chip != "ESP32-S3":
-		v.Step, v.Reason = "unsupported", "Only the ESP32-S3 has the chip key and secure boot here."
+	case firmware.SecureBootChips[st.Chip] == 0:
+		v.Step, v.Reason = "unsupported", "Only the ESP32-S3 and ESP32-C3 have the chip key and secure boot here."
 		return v, nil
 	case !st.Hardening:
 		v.Step, v.Reason = "update", fmt.Sprintf("Firmware %s cannot do this yet. Update the firmware first.", st.Version)
@@ -145,7 +145,7 @@ func (a *App) EnableSecureBoot() error {
 	if err != nil {
 		return err
 	}
-	image, release, err := firmware.SecureBootloader()
+	image, release, err := firmware.SecureBootloader(entry.Info.Chip)
 	if err != nil {
 		return err
 	}

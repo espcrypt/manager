@@ -3,6 +3,7 @@
   import Screen from '../../lib/ui/Screen.svelte'
   import Busy from '../../lib/ui/Busy.svelte'
   import Icon from '../../lib/ui/Icon.svelte'
+  import Toggle from '../../lib/ui/Toggle.svelte'
   import { remember, remembered } from '../../lib/resource.svelte.js'
   let { back } = $props()
 
@@ -53,11 +54,16 @@
     else show(led)
     saving = false
   }
-  const reset = () => save(Object.fromEntries(actions.map(([id]) => [id, led.default])), 'LED brightness reset')
+  // A board with one LED of one colour (ESP32-C3 Super Mini): on or off per
+  // state. The board always blinks while it waits for BOOT.
+  const switches = actions.filter(([id]) => id !== 'bootConfirm')
+  let anyOn = $derived(switches.some(([id]) => values[id] > 0))
+  const all = (on) => save(Object.fromEntries(switches.map(([id]) => [id, on ? 255 : 0])), on ? 'LED on' : 'LED off')
+  const reset = () => save(Object.fromEntries(actions.map(([id]) => [id, led.default])), 'LED reset')
 </script>
 
 {#snippet action()}
-  <button type="button" class="btn h-8" disabled={saving || !led?.adjustable} onclick={reset}><Icon name="refresh" /> Reset</button>
+  <button type="button" class="btn h-8" disabled={saving || !(led?.adjustable || led?.switchable)} onclick={reset}><Icon name="refresh" /> Reset</button>
 {/snippet}
 
 <Screen title="LED" {back} {action} busy={saving}>
@@ -76,9 +82,21 @@
       {/each}
     </div>
     <p class="hint px-6 pt-3">0% turns a light off; the BOOT prompt stays faintly visible.</p>
+  {:else if led?.switchable}
+    <div class="group">
+      <Toggle label="Status LED" hint={anyOn ? 'Blinks in the states below' : 'Off; only blinks when the board waits for BOOT'} checked={anyOn} disabled={saving} onchange={all} />
+    </div>
+    {#if anyOn}
+      <h2 class="head">Blink when</h2>
+      <div class="group">
+        {#each switches as [id, label] (id)}
+          <Toggle {label} checked={values[id] > 0} disabled={saving} onchange={(on) => save({ [id]: on ? 255 : 0 })} />
+        {/each}
+      </div>
+    {/if}
   {:else if failed}
     <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">{failed}</span><button type="button" class="btn h-7" onclick={() => load(board)}>Retry</button></div>
   {:else}
-    <p class="hint px-6 py-8 text-center">{#if !board}Connect your espvault first.{:else}This board has no adjustable LED.{/if}</p>
+    <p class="hint px-6 py-8 text-center">{#if !board}Connect your espvault first.{:else}This board has no LED to set. If it does have one, update its firmware first.{/if}</p>
   {/if}
 </Screen>

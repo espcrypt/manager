@@ -27,13 +27,18 @@ func (a *App) UnlockVaultDevice(id, pin string) error {
 	if entry == nil {
 		return errors.New("that espvault is no longer connected")
 	}
+	started := time.Now()
 	if err := a.unlockDevice(entry, pin); err != nil {
 		a.logf("error", "Unlock of %s failed: %v", entry.Info.Label, err)
 		return err
 	}
 	a.rememberPIN(entry.Info.Serial, pin)
 	a.keepForQuickUnlock(entry, pin)
-	a.logf("info", "%s unlocked", entry.Info.Label)
+	took, how := time.Since(started).Seconds(), ""
+	if st, err := entry.Device.Status(); err == nil && st.KDF != "" {
+		how = " with its " + st.KDF
+	}
+	a.logf("info", "%s unlocked in %.1f s%s", entry.Info.Label, took, how)
 	runtime.EventsEmit(a.ctx, "devices:changed", nil)
 	runtime.EventsEmit(a.ctx, "device:changed", true)
 	return nil
