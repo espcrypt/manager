@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -36,12 +37,29 @@ try {
   Put 'error' ("$_")
 } finally {
   $ErrorActionPreference = 'Continue'
+  if ($connected -and -not (Test-Path (Join-Path $Dir 'stop'))) {
+    # espcrypt was ended by force: no drive may stay behind without its disk.
+    $letter = "$(Get-Content (Join-Path $Dir 'letter') -ErrorAction SilentlyContinue)".Trim()
+    $vc = Join-Path $env:ProgramFiles 'VeraCrypt\VeraCrypt.exe'
+    if ($letter -match '^[A-Za-z]$' -and (Test-Path $vc)) { Start-Process $vc -ArgumentList '/q', '/s', '/f', '/d', $letter -WindowStyle Hidden -Wait }
+  }
   if ($connected) { Get-IscsiSession | Where-Object { $_.TargetNodeAddress -eq $Iqn } | Disconnect-IscsiTarget -Confirm:$false -ErrorAction SilentlyContinue }
   Remove-IscsiTargetPortal -TargetPortalAddress 127.0.0.1 -TargetPortalPortNumber $Port -Confirm:$false -ErrorAction SilentlyContinue
   & iscsicli.exe RemoveTarget $Iqn 2>&1 | Out-Null
   Put 'done' 'ok'
 }
 `
+
+// attached has the folder of every disk that is connected now.
+var attached sync.Map
+
+// Mounted says on which drive letter the disk was mounted, so that it can be
+// taken away when this process is ended by force.
+func Mounted(device, letter string) {
+	if dir, ok := attached.Load(device); ok {
+		_ = os.WriteFile(filepath.Join(dir.(string), "letter"), []byte(strings.TrimSuffix(letter, ":")), 0o600)
+	}
+}
 
 func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
@@ -84,7 +102,9 @@ func Attach(ctx context.Context, t *Target) (string, func() error, error) {
 	for {
 		if b, err := os.ReadFile(filepath.Join(dir, "device")); err == nil && len(strings.TrimSpace(string(b))) > 0 {
 			device := strings.TrimSpace(string(b))
+			attached.Store(device, dir)
 			detach := func() error {
+				attached.Delete(device)
 				_ = os.WriteFile(filepath.Join(dir, "stop"), nil, 0o600)
 				for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 					if _, err := os.Stat(filepath.Join(dir, "done")); err == nil {

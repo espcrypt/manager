@@ -10,6 +10,7 @@ import (
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"espcrypt/internal/server"
 	"espcrypt/internal/vault"
 )
 
@@ -23,6 +24,13 @@ func (a *App) newVaultManager() *vault.Manager {
 	m.Log = a.logf
 	m.SameData = a.mirrorPartners
 	m.AfterLock = a.vaultLocked
+	m.AfterOpen = func(v vault.Vault) {
+		if v.Server == "" {
+			if err := server.Guard(); err != nil {
+				a.logf("warn", "[Vault] When espcrypt is stopped by force, %s stays open: %v", v.Name, err)
+			}
+		}
+	}
 	m.UsedElsewhere = func(v vault.Vault) string {
 		a.servers()
 		return a.drives.UsesKeyfile(v)

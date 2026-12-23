@@ -11,6 +11,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
+	"espcrypt/internal/server"
 	"espcrypt/internal/vmachine"
 )
 
@@ -32,6 +33,9 @@ func main() {
 	if isNativeHostLaunch(os.Args[1:]) {
 		runNativeHost(os.Args[1:])
 		return
+	}
+	if server.IsKeeper(os.Args[1:]) {
+		os.Exit(server.RunKeeper(os.Args[1:]))
 	}
 	if len(os.Args) > 1 && os.Args[1] == vmachine.RunnerArg {
 		os.Exit(vmachine.RunRunner())

@@ -212,6 +212,14 @@ func (a *App) startup(ctx context.Context) {
 			a.logf("info", "[Vault] Cleaned up %d stale VeraCrypt helper mount(s)", n)
 		}
 	}()
+	go func() {
+		// Vaults that are open already need the same care.
+		for _, v := range a.vm.List() {
+			if v.Mounted {
+				a.vm.AfterOpen(v.Vault)
+			}
+		}
+	}()
 	go a.initNotifications()
 	go a.autoConnectLoop()
 	go a.remoteLoop()

@@ -533,7 +533,7 @@ func (m *Manager) writeContainer(ctx context.Context, r Record, conn *Conn, id s
 	session := "0"
 	liveMu.Lock()
 	if open := liveOpen[liveKey(r.ID, id)]; open != nil {
-		session = open.disk.lease.Session
+		session = open.session
 	}
 	liveMu.Unlock()
 	if session == "0" {

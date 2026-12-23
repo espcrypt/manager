@@ -18,6 +18,7 @@ import (
 	"espcrypt/internal/firmware"
 	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/vault"
+	"espcrypt/internal/server"
 	"espcrypt/internal/vmachine"
 )
 
@@ -259,6 +260,9 @@ func ensureUnlocked(b *board) error {
 }
 
 func main() {
+	if server.IsKeeper(os.Args[1:]) {
+		os.Exit(server.RunKeeper(os.Args[1:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == vmachine.RunnerArg {
 		os.Exit(vmachine.RunRunner())
 	}

@@ -95,7 +95,7 @@ func servers(bs []*board) *link {
 	l.drives = &server.Drives{Servers: l.Manager, Vaults: l.vaults, Progress: reporter, Notice: func(title, body string) {
 		endReport()
 		fmt.Fprintln(os.Stderr, title+". "+body)
-	}}
+	}, Apart: true}
 	l.vaults.AfterLock = l.drives.AfterLock
 	l.local = vmachine.NewManager(l.vaults)
 	l.vaults.BeforeLock = l.local.StopForVault

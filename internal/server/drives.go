@@ -19,9 +19,14 @@ import (
 
 // liveVault is a server vault that is open live on this computer.
 type liveVault struct {
-	disk   *LiveDisk
-	detach func() error
-	device string
+	name    string
+	session string
+	device  string
+	moved   func() news
+	// mounted hears on which drive the vault is; close gives everything free.
+	mounted func(drive string)
+	close   func(ctx context.Context) (detach, closing error)
+	gave    func(ctx context.Context) error // gives it free when its keeper died
 	// ready is set once the vault is mounted; from then on a mount that is gone
 	// (ejected in Finder or Explorer) means the vault was closed.
 	ready bool
@@ -125,6 +130,9 @@ type Drives struct {
 	Progress func(text string) Progress
 	Notice   func(title, body string)
 	OnWait   func(server string)
+	// Apart opens live vaults in a process of their own (see keeper.go), for
+	// programs whose main function knows KeeperArg.
+	Apart bool
 }
 
 type DriveView struct {
@@ -287,21 +295,115 @@ func (d *Drives) attach(ctx context.Context, v vault.Vault, server, id string, t
 	if say := d.progress("Connecting " + v.Name + " live on the server…"); say != nil {
 		say(0, 0)
 	}
-	disk, err := d.Servers.AttachLive(ctx, server, id, take)
+	g, err := d.Servers.grab(ctx, server, id, take, d.Apart)
 	if err != nil {
+		return nil, err
+	}
+	free := func() { _ = g.free(context.WithoutCancel(ctx)) }
+	if g.seed != nil {
+		w, device, early, err := g.keep(ctx, func() {
+			if d.Servers.OnTaken != nil {
+				d.Servers.OnTaken(g.r.ID, id)
+			}
+		})
+		if err == nil {
+			open = &liveVault{name: g.config.Name, session: g.lease.Session, device: device, moved: w.moved,
+				mounted: func(drive string) { w.tell(order{Do: "mounted", Drive: drive}) },
+				gave:    g.free,
+				close: func(ctx context.Context) (error, error) {
+					detach, closing := w.close()
+					if closing != nil {
+						// Perhaps this connection still works; if not, the lease
+						// is known as one that this computer left behind.
+						_ = g.free(ctx)
+					} else {
+						d.Servers.unhold(g.lease.Session, true)
+						d.Servers.changed()
+					}
+					return detach, closing
+				}}
+			liveMu.Lock()
+			liveOpen[key] = open
+			liveMu.Unlock()
+			d.Servers.changed()
+			go d.watchKeeper(server, id, open, w)
+			return open, nil
+		}
+		if !early {
+			free()
+			d.Servers.logf("warn", "[Server] Opening %s live failed: %v", v.Name, err)
+			return nil, fmt.Errorf("could not open %s live: %w", v.Name, err)
+		}
+		d.Servers.logf("warn", "[Server] %s opens without a process of its own, so do not stop espcrypt by force while it is open: %v", v.Name, err)
+	}
+	disk, err := g.open(ctx)
+	if err != nil {
+		free()
 		return nil, err
 	}
 	device, detach, err := attachDisk(ctx, id, v.Name, disk, func(f string, a ...any) { d.Servers.logf("warn", "[Server] "+f, a...) })
 	if err != nil {
-		_ = disk.Close(context.WithoutCancel(ctx))
+		_ = disk.Close()
+		free()
 		d.Servers.logf("warn", "[Server] Opening %s live failed: %v", v.Name, err)
 		return nil, fmt.Errorf("could not open %s live: %w", v.Name, err)
 	}
-	open = &liveVault{disk: disk, detach: detach, device: device}
+	open = g.here(disk, device, detach)
 	liveMu.Lock()
 	liveOpen[key] = open
 	liveMu.Unlock()
 	return open, nil
+}
+
+// here is a vault whose disk is this process.
+func (g *grip) here(disk *LiveDisk, device string, detach func() error) *liveVault {
+	return &liveVault{name: g.config.Name, session: g.lease.Session, device: device,
+		moved:   func() news { return news{Read: disk.moved.read.Load(), Written: disk.moved.written.Load()} },
+		mounted: func(string) {},
+		close: func(ctx context.Context) (error, error) {
+			derr := detach()
+			err := disk.Close()
+			if rerr := g.free(ctx); err == nil {
+				err = rerr
+			}
+			return derr, err
+		}}
+}
+
+// watchKeeper takes a vault away whose keeper was ended by something else.
+func (d *Drives) watchKeeper(server, id string, open *liveVault, w *watcher) {
+	<-w.gone
+	if w.ended.Load() {
+		return
+	}
+	defer d.one(server, id)()
+	key := liveKey(server, id)
+	liveMu.Lock()
+	mine := liveOpen[key] == open
+	if mine {
+		delete(liveOpen, key)
+	}
+	liveMu.Unlock()
+	if !mine {
+		return
+	}
+	w.drop()
+	ctx := context.Background()
+	d.Servers.logf("error", "[Server] The process that holds %s was stopped, so its drive is taken away", open.name)
+	for _, v := range d.Vaults.Registry() {
+		if v.Server == server && v.ServerItem == id {
+			_ = d.Vaults.ReleaseDrive(ctx, v)
+		}
+	}
+	_ = d.Vaults.Release(ctx, open.device)
+	if strings.Contains(open.device, livePrefix) {
+		dropLiveDir(filepath.Dir(open.device))
+		_ = os.RemoveAll(filepath.Dir(open.device))
+	}
+	_ = open.gave(ctx)
+	d.forget(server, id)
+	d.notice(open.name+" was closed", "Something stopped the part of espcrypt that holds it. Open it again to go on.")
+	d.Servers.changed()
 }
 
 // openLive opens a server vault without copying it: VeraCrypt mounts a disk
@@ -331,6 +433,11 @@ func (d *Drives) openLive(ctx context.Context, v vault.Vault, server, id string,
 	if err != nil {
 		return fail(err)
 	}
+	drive := view.Letter
+	if runtime.GOOS != "windows" {
+		drive = view.MountPoint
+	}
+	open.mounted(drive)
 	liveMu.Lock()
 	open.ready = true
 	liveMu.Unlock()
@@ -359,11 +466,12 @@ func (d *Drives) closeLive(ctx context.Context, server, id string, tell bool) bo
 		liveMu.Unlock()
 		close(done)
 	}()
-	if err := open.detach(); err != nil {
-		d.Servers.logf("warn", "[Server] The disk of %s did not disconnect cleanly: %v", open.disk.Config.Name, err)
+	name := open.name
+	detached, err := open.close(context.WithoutCancel(ctx))
+	if detached != nil {
+		d.Servers.logf("warn", "[Server] The disk of %s did not disconnect cleanly: %v", name, detached)
 	}
-	name := open.disk.Config.Name
-	if err := open.disk.Close(context.WithoutCancel(ctx)); err != nil {
+	if err != nil {
 		d.Servers.logf("warn", "[Server] Closing %s on the server: %v", name, err)
 		d.notice(name+" may not be fully saved", "The server did not confirm the last changes: "+err.Error())
 	} else {
@@ -446,9 +554,9 @@ func (d *Drives) reap(ctx context.Context) {
 			continue
 		}
 		free := d.one(k[0], k[1])
-		d.Servers.logf("info", "[Server] The drive of %s was ejected; giving it free on the server", open.disk.Config.Name)
+		d.Servers.logf("info", "[Server] The drive of %s was ejected; giving it free on the server", open.name)
 		if err := d.Vaults.Release(ctx, open.device); err != nil {
-			d.Servers.logf("warn", "[Server] VeraCrypt still held %s: %v", open.disk.Config.Name, err)
+			d.Servers.logf("warn", "[Server] VeraCrypt still held %s: %v", open.name, err)
 		}
 		d.closeLive(ctx, k[0], k[1], true)
 		d.forget(k[0], k[1])
@@ -483,6 +591,13 @@ func livePID(p string) int {
 // CleanStale removes what a crashed espcrypt left behind on this computer:
 // drives of server vaults whose disk is gone, and their entries in the list.
 func (d *Drives) CleanStale(ctx context.Context) {
+	// Vaults that were open when espcrypt was stopped by force are being closed
+	// by their keepers right now.
+	files, _ := filepath.Glob(d.Servers.heldFile("*"))
+	for _, f := range files {
+		d.Servers.waitClosed(ctx, filepath.Base(f), 3*time.Minute)
+	}
+	d.lastTime()
 	alive := func(p string) bool {
 		pid := livePID(p)
 		return pid == os.Getpid() || processAlive(pid)
@@ -510,7 +625,10 @@ func (d *Drives) CleanStale(ctx context.Context) {
 		if vault.StillMounted(v) && len(liveNow()) == 0 {
 			_ = d.Vaults.ReleaseDrive(ctx, v)
 		}
-		if len(liveNow()) == 0 {
+		liveMu.Lock()
+		open := liveOpen[liveKey(v.Server, v.ServerItem)] != nil
+		liveMu.Unlock()
+		if !open {
 			_ = d.Vaults.Forget(v.ID)
 		}
 	}
@@ -660,7 +778,7 @@ func (d *Drives) Rename(ctx context.Context, server, id, name string) error {
 	name = strings.TrimSpace(name)
 	liveMu.Lock()
 	if open := liveOpen[liveKey(server, id)]; open != nil {
-		open.disk.Config.Name = name
+		open.name = name
 	}
 	liveMu.Unlock()
 	for _, v := range d.Vaults.Registry() {
@@ -727,12 +845,17 @@ func (d *Drives) lockFor(ctx context.Context, server, id string) (v vault.Vault,
 // home takes a locked server vault, without connecting it as a drive. Give it
 // free with closeLive.
 func (d *Drives) home(ctx context.Context, server, id string, take bool) (vault.Home, error) {
-	disk, err := d.Servers.AttachLive(ctx, server, id, take)
+	g, err := d.Servers.grab(ctx, server, id, take, false)
 	if err != nil {
 		return vault.Home{}, err
 	}
+	disk, err := g.open(ctx)
+	if err != nil {
+		_ = g.free(context.WithoutCancel(ctx))
+		return vault.Home{}, err
+	}
 	liveMu.Lock()
-	liveOpen[liveKey(server, id)] = &liveVault{disk: disk, detach: func() error { return nil }}
+	liveOpen[liveKey(server, id)] = g.here(disk, "", func() error { return nil })
 	liveMu.Unlock()
 	return vault.Home{Disk: disk, Size: disk.Size(), Save: func(v vault.Vault) error {
 		meta, err := json.Marshal(v.Portable())

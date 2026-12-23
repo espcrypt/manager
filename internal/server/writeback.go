@@ -154,7 +154,7 @@ func (w *writeBack) work() {
 	}
 }
 
-// pending copies the parts// pending copies the parts of this range that are not on the server yet, oldest
+// pending copies the parts of this range that are not on the server yet, oldest
 // first.
 func (w *writeBack) pending(off int64, n int) []patch {
 	w.mu.Lock()

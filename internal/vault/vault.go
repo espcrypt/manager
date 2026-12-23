@@ -187,6 +187,8 @@ type Manager struct {
 	OnChange   func()
 	BeforeLock func(ctx context.Context, id string) error
 	AfterLock  func(ctx context.Context, v Vault) error
+	// AfterOpen is called when a vault was mounted.
+	AfterOpen func(v Vault)
 	// UsedElsewhere says why the keyfile of v must stay (a vault on a server
 	// uses it too), or nothing.
 	UsedElsewhere func(v Vault) string
@@ -917,6 +919,9 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 // opened describes a vault that was just mounted on target. Asking VeraCrypt
 // and the espvault for everything again would only keep the user waiting.
 func (m *Manager) opened(id, target string) (View, error) {
+	if v, err := m.Find(id); err == nil && m.AfterOpen != nil {
+		m.AfterOpen(v)
+	}
 	if runtime.GOOS == "windows" || !veracrypt.IsMountPoint(target) {
 		return m.Get(id)
 	}

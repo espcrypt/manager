@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"context"
 )
@@ -60,7 +61,7 @@ func (m *Manager) stale(o Owner) bool {
 	}
 	if f := m.heldFile(o.Session); f != "" {
 		if b, err := os.ReadFile(f); err == nil {
-			pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+			pid, _ := heldBy(b)
 			return pid == os.Getpid() || !processAlive(pid)
 		}
 	}
@@ -75,7 +76,51 @@ func (m *Manager) Settle(o *Owner) {
 		return
 	}
 	o.Mine = o.Mine || holding(o.Session)
-	o.Here = !o.Mine && m.stale(*o)
+	o.Here = !o.Mine && (m.stale(*o) || m.closing(o.Session))
+}
+
+// heldBy reads a file of hold: the process, and whether it is a keeper that is
+// closing the vault because espcrypt itself is gone.
+func heldBy(b []byte) (pid int, closing bool) {
+	f := strings.Fields(string(b))
+	if len(f) > 0 {
+		pid, _ = strconv.Atoi(f[0])
+	}
+	return pid, len(f) > 1
+}
+
+// lend says that a keeper has the vault of this lease; it stays ours.
+func (l *Lease) lend(pid int) {
+	if f := l.m.heldFile(l.Session); f != "" {
+		_ = os.WriteFile(f, []byte(strconv.Itoa(pid)), 0o600)
+	}
+}
+
+// closing tells whether a keeper of an espcrypt that is gone is still closing
+// this lease.
+func (m *Manager) closing(session string) bool {
+	f := m.heldFile(session)
+	if f == "" || session == "" {
+		return false
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return false
+	}
+	pid, closing := heldBy(b)
+	return closing && processAlive(pid)
+}
+
+// waitClosed waits until a keeper has closed this lease; false when it takes
+// too long.
+func (m *Manager) waitClosed(ctx context.Context, session string, long time.Duration) bool {
+	for end := time.Now().Add(long); m.closing(session); {
+		if ctx.Err() != nil || time.Now().After(end) {
+			return false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return true
 }
 
 // AcquireHere takes a lease like Acquire, and takes over a stale one of this
@@ -83,6 +128,13 @@ func (m *Manager) Settle(o *Owner) {
 func (m *Manager) AcquireHere(ctx context.Context, r Record, conn *Conn, kind, id, session, publicKey string, take bool) (*Lease, error) {
 	l, err := m.Acquire(ctx, r, conn, kind, id, session, publicKey, take)
 	var busy *BusyError
+	if errors.As(err, &busy) && m.closing(busy.Owner.Session) {
+		m.logf("info", "[Server] Waiting until this vault is closed after espcrypt was stopped")
+		if !m.waitClosed(ctx, busy.Owner.Session, 2*time.Minute) {
+			return nil, errors.New("espcrypt was stopped while this was open, and it is still saving the last changes on the server. Try again in a moment")
+		}
+		l, err = m.Acquire(ctx, r, conn, kind, id, session, publicKey, take)
+	}
 	if !take && errors.As(err, &busy) && busy.Owner.Session != "" && m.stale(busy.Owner) {
 		m.logf("info", "[Server] Taking back something this computer left open")
 		old := busy.Owner.Session
@@ -125,7 +177,10 @@ func (m *Manager) othersHold() bool {
 		if err != nil {
 			continue
 		}
-		if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); pid != os.Getpid() && processAlive(pid) {
+		if holding(filepath.Base(f)) {
+			continue
+		}
+		if pid, _ := heldBy(b); pid != os.Getpid() && processAlive(pid) {
 			return true
 		}
 	}

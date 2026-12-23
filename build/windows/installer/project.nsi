@@ -53,6 +53,10 @@ ShowInstDetails show # This will always show the installation details.
     nsExec::Exec 'taskkill /IM "${PRODUCT_EXECUTABLE}"'
     Pop $0
     Sleep 2500
+    # End the app itself first, and give the processes that hold open vaults the
+    # time to save and lock them.
+    nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "$$a = Get-CimInstance Win32_Process | Where-Object { $$_.Name -eq '${PRODUCT_EXECUTABLE}' }; $$a | Where-Object { $$_.CommandLine -notmatch '--espcrypt-' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; $$k = @($$a | Where-Object { $$_.CommandLine -match '--espcrypt-vault-keeper' } | ForEach-Object { $$_.ProcessId }); if ($$k.Count) { Wait-Process -Id $$k -Timeout 90 -ErrorAction SilentlyContinue }"`
+    Pop $0
     nsExec::Exec 'taskkill /F /IM "${PRODUCT_EXECUTABLE}"'
     Pop $0
     Sleep 800

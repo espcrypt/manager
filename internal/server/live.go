@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,14 +17,13 @@ import (
 // downloaded or uploaded as a whole. The data is encrypted by VeraCrypt on
 // this computer; the server only sees encrypted blocks.
 type LiveDisk struct {
-	m      *Manager
-	r      Record
-	lease  *Lease
-	server string
-	id     string
+	name   string
+	export string
 	size   int64
-	Config ContainerConfig
-	moved  moved
+	// dial makes a connection to the disk service; again after an earlier one.
+	dial  func(ctx context.Context, again bool) (net.Conn, error)
+	log   func(level, format string, args ...any)
+	moved moved
 
 	mu     sync.Mutex
 	nbd    *nbdClient
@@ -33,8 +34,10 @@ type LiveDisk struct {
 	order  sync.Mutex // writes reach the server's list and the cache in one order
 	saves  atomic.Int64
 	saving atomic.Int64 // time spent on saves, in nanoseconds
-	// closing is when closing began, in Unix seconds; 0 before that.
-	closing atomic.Int64
+	// closing is when closing began, in Unix seconds; 0 before that. patience is
+	// how long closing keeps trying to reach the server.
+	closing  atomic.Int64
+	patience atomic.Int64
 }
 
 const (
@@ -44,7 +47,37 @@ const (
 	liveRetryClosing = 30 * time.Second
 )
 
-func (m *Manager) AttachLive(ctx context.Context, server, id string, take bool) (*LiveDisk, error) {
+// openDisk connects to the disk service of a vault.
+func openDisk(ctx context.Context, name, export string, size int64, dial func(context.Context, bool) (net.Conn, error), log func(string, string, ...any)) (*LiveDisk, error) {
+	d := &LiveDisk{name: name, export: export, size: size, dial: dial, log: log}
+	d.patience.Store(int64(liveRetryClosing))
+	d.writes = newWriteBack(d.send)
+	d.reads = newReadCache(size, d.receive, d.writes.pending)
+	if err := d.connect(ctx, false); err != nil {
+		return nil, err
+	}
+	// The size is in the sealed settings; the server does not get to say it.
+	if d.size <= 0 || d.nbd.size < d.size {
+		_ = d.nbd.Close()
+		return nil, errors.New("the vault file on the server is not complete")
+	}
+	return d, nil
+}
+
+// grip is a server vault that this computer holds, so nobody else opens it.
+type grip struct {
+	m          *Manager
+	r          Record
+	conn       *Conn
+	lease      *Lease
+	server, id string
+	config     ContainerConfig
+	seed       []byte // the key of a keeper, when there is one
+}
+
+// grab takes a vault on the server. With own it also gets a key of its own,
+// with which a keeper reaches this vault and nothing else.
+func (m *Manager) grab(ctx context.Context, server, id string, take, own bool) (*grip, error) {
 	r, conn, err := m.Open(server)
 	if err != nil {
 		return nil, err
@@ -63,65 +96,88 @@ func (m *Manager) AttachLive(ctx context.Context, server, id string, take bool) 
 			_ = os.RemoveAll(m.checkoutDir(r, id))
 		}
 	}
-	var c ContainerConfig
-	if err := m.ReadConfig(ctx, r, conn, Containers, id, &c); err != nil {
+	g := &grip{m: m, r: r, conn: conn, server: server, id: id}
+	if err := m.ReadConfig(ctx, r, conn, Containers, id, &g.config); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			err = errors.New("this vault is no longer on the server")
 		}
 		return nil, err
 	}
-	lease, err := m.AcquireHere(ctx, r, conn, Containers, id, NewSession(), "", take)
+	public := ""
+	if own {
+		if g.seed, public, err = NewSessionKey(); err != nil {
+			return nil, err
+		}
+	}
+	session := NewSession()
+	g.lease, err = m.AcquireHere(ctx, r, conn, Containers, id, session, public, take)
+	if err != nil && own && strings.Contains(err.Error(), "session key") {
+		// Its sign-in file cannot be written: this vault goes without a keeper.
+		g.seed = nil
+		g.lease, err = m.AcquireHere(ctx, r, conn, Containers, id, session, "", take)
+	}
 	if err != nil {
 		return nil, err
 	}
-	d := &LiveDisk{m: m, r: r, lease: lease, server: server, id: id, Config: c}
-	d.writes = newWriteBack(d.send)
-	if err := d.connect(ctx, false); err != nil {
-		_ = lease.Release(context.WithoutCancel(ctx))
-		return nil, err
+	return g, nil
+}
+
+// free gives the vault free on the server.
+func (g *grip) free(ctx context.Context) error {
+	g.m.stopLease(g.r, g.id)
+	err := g.lease.Release(ctx)
+	g.m.changed()
+	return err
+}
+
+// open connects to the vault from this process.
+func (g *grip) open(ctx context.Context) (*LiveDisk, error) {
+	dial := func(ctx context.Context, again bool) (net.Conn, error) {
+		_, conn, err := g.m.Open(g.server)
+		if err != nil {
+			return nil, err
+		}
+		g.lease.conn = conn
+		disks, err := g.lease.Serve(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range disks {
+			if x.Name == "disk" {
+				pipe, err := conn.Dial(ctx, x.Socket)
+				if err != nil {
+					return nil, fmt.Errorf("%w (%v)", errNoForward, err)
+				}
+				return pipe, nil
+			}
+		}
+		return nil, errors.New("the server did not open the vault")
 	}
-	// The size is in the sealed settings; the server does not get to say it.
-	if d.size = c.Size; d.size <= 0 || d.nbd.size < d.size {
-		_ = d.nbd.Close()
-		_ = lease.Release(context.WithoutCancel(ctx))
-		return nil, errors.New("the vault file on the server is not complete")
+	d, err := openDisk(ctx, g.config.Name, g.lease.Session, g.config.Size, dial, g.m.logf)
+	if err == nil {
+		g.m.keepLease(g.r, g.lease)
+		g.m.changed()
 	}
-	d.reads = newReadCache(d.size, d.receive, d.writes.pending)
-	m.keepLease(r, lease)
-	m.changed()
-	return d, nil
+	return d, err
 }
 
 func (d *LiveDisk) connect(ctx context.Context, again bool) error {
-	_, conn, err := d.m.Open(d.server)
+	pipe, err := d.dial(ctx, again)
 	if err != nil {
 		return err
 	}
-	d.lease.conn = conn
-	disks, err := d.lease.Serve(ctx)
-	if err != nil {
-		return err
+	// A service that never answers must not hold this up for ever.
+	stop := context.AfterFunc(ctx, func() { _ = pipe.Close() })
+	c, err := openNBD(countedConn{pipe, &d.moved}, d.export)
+	if !stop() && err == nil {
+		err = ctx.Err()
 	}
-	socket := ""
-	for _, x := range disks {
-		if x.Name == "disk" {
-			socket = x.Socket
-		}
-	}
-	if socket == "" {
-		return errors.New("the server did not open the vault")
-	}
-	pipe, err := conn.Dial(ctx, socket)
-	if err != nil {
-		return fmt.Errorf("%w (%v)", errNoForward, err)
-	}
-	c, err := openNBD(countedConn{pipe, &d.moved}, d.lease.Session)
 	if err != nil {
 		_ = pipe.Close()
 		return err
 	}
 	if again {
-		d.m.logf("info", "[Server] %s is connected again", d.Config.Name)
+		d.log("info", "[Server] %s is connected again", d.name)
 	}
 	d.nbd = c
 	return nil
@@ -135,7 +191,7 @@ func (d *LiveDisk) client(start time.Time) (*nbdClient, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	over := func() bool {
-		if since := d.closing.Load(); since > 0 && time.Since(time.Unix(since, 0)) > liveRetryClosing {
+		if since := d.closing.Load(); since > 0 && time.Since(time.Unix(since, 0)) > time.Duration(d.patience.Load()) {
 			return true
 		}
 		// Time spent asleep counts too, so also ask for a few real tries.
@@ -186,10 +242,10 @@ func (d *LiveDisk) do(fn func(*nbdClient) error) error {
 			d.tries++
 		}
 		since := d.closing.Load()
-		stop := d.tries >= 8 && time.Since(start) > liveRetry || since > 0 && time.Since(time.Unix(since, 0)) > liveRetryClosing
+		stop := d.tries >= 8 && time.Since(start) > liveRetry || since > 0 && time.Since(time.Unix(since, 0)) > time.Duration(d.patience.Load())
 		d.mu.Unlock()
 		if first {
-			d.m.logf("warn", "[Server] The connection to %s broke: %v", d.Config.Name, err)
+			d.log("warn", "[Server] The connection to %s broke: %v", d.name, err)
 		}
 		if stop {
 			return err
@@ -240,8 +296,8 @@ func (d *LiveDisk) Flush() error {
 	return d.do(func(c *nbdClient) error { return c.Flush() })
 }
 
-// Close makes every write durable on the server and gives the vault free.
-func (d *LiveDisk) Close(ctx context.Context) error {
+// Close makes every write durable on the server and disconnects.
+func (d *LiveDisk) Close() error {
 	d.closing.Store(time.Now().Unix())
 	d.writes.end()
 	err := d.Flush()
@@ -253,12 +309,7 @@ func (d *LiveDisk) Close(ctx context.Context) error {
 	d.closed = true
 	d.mu.Unlock()
 	if n := d.saves.Load(); n > 0 {
-		d.m.logf("info", "[Server] %s: saved %d times, %d ms each", d.Config.Name, n, d.saving.Load()/n/1e6)
+		d.log("info", "[Server] %s: saved %d times, %d ms each", d.name, n, d.saving.Load()/n/1e6)
 	}
-	d.m.stopLease(d.r, d.id)
-	if rerr := d.lease.Release(ctx); err == nil {
-		err = rerr
-	}
-	d.m.changed()
 	return err
 }

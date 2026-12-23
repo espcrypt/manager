@@ -102,10 +102,15 @@ func (d *Drives) Traffic() []Traffic {
 	liveMu.Lock()
 	for key, open := range liveOpen {
 		server, id, _ := strings.Cut(key, "/")
-		out = append(out, Traffic{Kind: "vault", Server: server, ID: id, Read: open.disk.moved.read.Load(), Written: open.disk.moved.written.Load(), At: time.Now().UnixMilli()})
+		n := open.moved()
+		out = append(out, Traffic{Kind: "vault", Server: server, ID: id, Read: n.Read, Written: n.Written, Ms: n.Ms, Up: n.Up, At: n.At})
 	}
 	liveMu.Unlock()
 	for i := range out {
+		if out[i].At != 0 {
+			continue // from a keeper, which has its own connection
+		}
+		out[i].At = time.Now().UnixMilli()
 		d.Servers.mu.Lock()
 		c := d.Servers.conns[out[i].Server]
 		d.Servers.mu.Unlock()

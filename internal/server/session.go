@@ -56,6 +56,8 @@ type Link struct {
 	sockets map[string]string
 	up      chan struct{}
 	served  bool
+	// anyBoot goes on after the server restarted, instead of saying so.
+	anyBoot bool
 	reason  string
 	ping    pinger
 }
@@ -94,7 +96,7 @@ func (l *Link) Connect(ctx context.Context) error {
 		return err
 	}
 	line := "serve"
-	if l.served {
+	if l.served && !l.anyBoot {
 		line = "serve again"
 	}
 	out, err := l.command(ctx, client, nil, line)
@@ -258,6 +260,13 @@ func (l *Link) Release(ctx context.Context) error {
 			return err
 		case <-time.After(2 * time.Second):
 		}
+	}
+}
+
+// Drop breaks the connection, so that Keep makes a new one.
+func (l *Link) Drop() {
+	if c := l.current(); c != nil {
+		_ = c.Close()
 	}
 }
 

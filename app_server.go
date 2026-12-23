@@ -63,7 +63,7 @@ func (a *App) servers() *server.Manager {
 		d := &server.Drives{Servers: m, Vaults: a.vm, Progress: a.serverProgress, Notice: func(title, body string) {
 			a.notifyForce(title, body, "vaults")
 			a.emit("server:note", title+". "+body)
-		}, OnWait: a.recoverLater}
+		}, OnWait: a.recoverLater, Apart: true}
 		a.mu.Lock()
 		a.srv, a.remote, a.drives = m, r, d
 		a.mu.Unlock()
@@ -111,9 +111,9 @@ func (a *App) lockDevice(serial string) error {
 func (a *App) machineNotesLoop() {
 	a.servers()
 	go func() {
+		go a.drives.Watch(a.ctxOrBg())
 		a.drives.CleanStale(a.ctxOrBg())
 		a.emit("vaults:changed", nil)
-		a.drives.Watch(a.ctxOrBg())
 	}()
 	for {
 		select {
