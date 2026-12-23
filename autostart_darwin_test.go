@@ -9,7 +9,7 @@ import (
 )
 
 func TestAutostartPlist(t *testing.T) {
-	plist := autostartPlist("/Applications/A & B.app/Contents/MacOS/ESP-Crypt")
+	plist := autostartPlist("/Applications/A & B.app/Contents/MacOS/espcrypt-app")
 	cmd := exec.Command("plutil", "-lint", "-")
 	cmd.Stdin = strings.NewReader(string(plist))
 	if out, err := cmd.CombinedOutput(); err != nil {

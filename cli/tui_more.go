@@ -852,7 +852,7 @@ func updateApp(ctx context.Context) (string, error) {
 			return "", err
 		}
 		if runtime.GOOS == "windows" {
-			_ = exec.Command("taskkill", "/IM", appExe, "/F").Run()
+			// The installer closes the app, after its open vaults are saved.
 			if out, err := exec.Command(file, "/S").CombinedOutput(); err != nil {
 				return "", fmt.Errorf("the installer failed: %v %s", err, out)
 			}

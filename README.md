@@ -47,8 +47,8 @@ Or download a file yourself:
 
 | | App | Command line |
 | --- | --- | --- |
-| Windows | [ESP-Crypt-Setup.exe](https://github.com/espcrypt/manager/releases/latest/download/ESP-Crypt-Setup.exe) | [x64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-windows-x64.zip) · [ARM](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-windows-arm64.zip) |
-| macOS | [Apple Silicon](https://github.com/espcrypt/manager/releases/latest/download/ESP-Crypt-mac-apple-silicon.zip) · [Intel](https://github.com/espcrypt/manager/releases/latest/download/ESP-Crypt-mac-intel.zip) | [Apple Silicon and Intel](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-macos.tar.gz) |
+| Windows | [espcrypt-setup.exe](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-setup.exe) | [x64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-windows-x64.zip) · [ARM](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-windows-arm64.zip) |
+| macOS | [Apple Silicon](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-mac-apple-silicon.zip) · [Intel](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-mac-intel.zip) | [Apple Silicon and Intel](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-macos.tar.gz) |
 | Linux | – | [x64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-x64.tar.gz) · [arm64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-arm64.tar.gz) · [armv7](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-armv7.tar.gz) |
 
 All versions are on [Releases](https://github.com/espcrypt/manager/releases).

@@ -43,19 +43,20 @@ try {
 
     # The app (x64; Windows on ARM runs it too).
     if ($env:ESPCRYPT_CLI_ONLY -ne '1') {
-        Say 'Downloading the ESP Crypt app'
-        Invoke-WebRequest "$base/ESP-Crypt-Setup.exe" -OutFile "$tmp\ESP-Crypt-Setup.exe" -UseBasicParsing
-        Get-Process 'ESP Crypt' -ErrorAction SilentlyContinue | Stop-Process -Force
-        Say 'Installing the ESP Crypt app'
-        $setup = Start-Process "$tmp\ESP-Crypt-Setup.exe" -ArgumentList '/S' -Wait -PassThru
+        Say 'Downloading the espcrypt app'
+        # Up to version 0.0.102 the file had another name.
+        try { Invoke-WebRequest "$base/espcrypt-setup.exe" -OutFile "$tmp\espcrypt-setup.exe" -UseBasicParsing }
+        catch { Invoke-WebRequest "$base/ESP-Crypt-Setup.exe" -OutFile "$tmp\espcrypt-setup.exe" -UseBasicParsing }
+        Say 'Installing the espcrypt app'
+        $setup = Start-Process "$tmp\espcrypt-setup.exe" -ArgumentList '/S' -Wait -PassThru
         if ($setup.ExitCode -ne 0) { throw "the installer stopped with code $($setup.ExitCode)" }
-        Ok 'ESP Crypt installed (Start menu: ESP Crypt)'
-        $exe = Join-Path $env:LOCALAPPDATA 'Programs\ESP Crypt\ESP Crypt.exe'
+        Ok 'espcrypt installed (Start menu: espcrypt)'
+        $exe = Join-Path $env:LOCALAPPDATA 'Programs\espcrypt\espcrypt-app.exe'
         if (Test-Path $exe) { Start-Process $exe }
     }
 
     Write-Host ''
-    Write-Host 'Done. Open ESP Crypt, or run "espcrypt" in a new terminal.' -ForegroundColor Green
+    Write-Host 'Done. Open espcrypt, or run "espcrypt" in a new terminal.' -ForegroundColor Green
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

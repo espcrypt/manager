@@ -242,9 +242,14 @@ func (a *App) installMac(dir, zip string) error {
 	if !strings.HasSuffix(bundle, ".app") {
 		return errors.New("updates work for the installed app, not for a development build")
 	}
+	// Up to version 0.0.102 it was called ESP Crypt.
+	dest := bundle
+	if filepath.Base(bundle) == "ESP Crypt.app" {
+		dest = filepath.Join(filepath.Dir(bundle), "espcrypt.app")
+	}
 	script := fmt.Sprintf(`while kill -0 %d 2>/dev/null; do sleep 0.3; done
-rm -rf %q && mv %q %q && xattr -dr com.apple.quarantine %q 2>/dev/null; open %q`,
-		os.Getpid(), bundle, newApp, bundle, bundle, bundle)
+rm -rf %q %q && mv %q %q && xattr -dr com.apple.quarantine %q 2>/dev/null; open %q`,
+		os.Getpid(), bundle, dest, newApp, dest, dest, dest)
 	cmd := exec.Command("/bin/sh", "-c", script)
 	detach(cmd)
 	if err := cmd.Start(); err != nil {

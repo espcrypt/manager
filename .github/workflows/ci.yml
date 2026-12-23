@@ -40,8 +40,8 @@ jobs:
         run: wails build -platform darwin/universal -clean
       - name: Check the app bundle
         run: |
-          test -d "build/bin/ESP Crypt.app"
-          lipo -info "build/bin/ESP Crypt.app/Contents/MacOS/"*
+          test -d "build/bin/espcrypt.app"
+          lipo -info "build/bin/espcrypt.app/Contents/MacOS/"*
 
   windows-app:
     runs-on: windows-latest

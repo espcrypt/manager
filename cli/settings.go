@@ -106,15 +106,24 @@ func mountFolder(all map[string]json.RawMessage) string {
 var errAppRunning = errors.New("quit the espcrypt app first: it writes its own settings back")
 
 // appExe is the app's program on Windows; espcrypt.exe is this command.
-const appExe = "ESP Crypt.exe"
+// oldAppExe is what it was called up to version 0.0.102.
+const (
+	appExe    = "espcrypt-app.exe"
+	oldAppExe = "ESP Crypt.exe"
+)
 
 func appRunning() bool {
 	switch runtime.GOOS {
 	case "darwin":
 		return exec.Command("pgrep", "-f", "/(espcrypt|ESP Crypt).app/Contents/MacOS/").Run() == nil
 	case "windows":
-		out, _ := exec.Command("tasklist", "/FI", "IMAGENAME eq "+appExe, "/NH").Output()
-		return strings.Contains(strings.ToLower(string(out)), strings.ToLower(appExe))
+		for _, name := range []string{appExe, oldAppExe} {
+			out, _ := exec.Command("tasklist", "/FI", "IMAGENAME eq "+name, "/NH").Output()
+			if strings.Contains(strings.ToLower(string(out)), strings.ToLower(name)) {
+				return true
+			}
+		}
+		return false
 	}
 	return exec.Command("pgrep", "-x", "espcrypt-app").Run() == nil
 }

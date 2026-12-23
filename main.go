@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"os"
+	"path/filepath"
 	goruntime "runtime"
 
 	"github.com/wailsapp/wails/v2"
@@ -10,8 +11,10 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 
 	"espcrypt/internal/server"
+	"espcrypt/internal/vault"
 	"espcrypt/internal/vmachine"
 )
 
@@ -81,7 +84,8 @@ func main() {
 		// and slots work; opening espcrypt again shows the window.
 		StartHidden: startedInBackground(os.Args[1:]),
 
-		Mac: &mac.Options{OnFileOpen: app.openVaultFromOS, TitleBar: mac.TitleBarHidden(), Appearance: mac.NSAppearanceNameDarkAqua},
+		Windows: &windows.Options{WebviewUserDataPath: filepath.Join(vault.ConfigDir(), "window")},
+		Mac:     &mac.Options{OnFileOpen: app.openVaultFromOS, TitleBar: mac.TitleBarHidden(), Appearance: mac.NSAppearanceNameDarkAqua},
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: instanceID,
 			OnSecondInstanceLaunch: func(d options.SecondInstanceData) {

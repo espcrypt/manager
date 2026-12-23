@@ -107,33 +107,6 @@ type OpenResult struct {
 	Choices []KeyfileChoice `json:"choices"`
 }
 
-var migrateOnce sync.Once
-
-func ConfigDir() string {
-	d, _ := os.UserConfigDir()
-	dir := filepath.Join(d, "ESP Crypt")
-	migrateOnce.Do(func() {
-		old := filepath.Join(d, "ESP Vault"+" Manager")
-		if _, err := os.Stat(dir); os.IsNotExist(err) {
-			if _, err := os.Stat(old); err == nil {
-				_ = os.Rename(old, dir)
-			}
-			return
-		}
-
-		for _, f := range []string{"settings.json", "vaults.json"} {
-			o, err1 := os.Stat(filepath.Join(old, f))
-			n, err2 := os.Stat(filepath.Join(dir, f))
-			if err1 == nil && (err2 != nil || o.ModTime().After(n.ModTime())) {
-				if b, err := os.ReadFile(filepath.Join(old, f)); err == nil {
-					_ = os.WriteFile(filepath.Join(dir, f), b, 0o600)
-				}
-			}
-		}
-	})
-	return dir
-}
-
 func legacyConfigDir() string {
 	d, _ := os.UserConfigDir()
 	return filepath.Join(d, "PicoHSM"+" Manager")

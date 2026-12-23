@@ -26,9 +26,9 @@ fi
 
 # A shell under Rosetta says x86_64 on Apple Silicon too; the hardware flag does not.
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; then
-  app_zip="ESP-Crypt-mac-apple-silicon.zip"; kind="Apple Silicon"
+  app_zip="espcrypt-mac-apple-silicon.zip"; kind="Apple Silicon"
 else
-  app_zip="ESP-Crypt-mac-intel.zip"; kind="Intel"
+  app_zip="espcrypt-mac-intel.zip"; kind="Intel"
 fi
 
 tmp="$(mktemp -d)"
@@ -53,7 +53,9 @@ ok "espcrypt installed in $BIN_DIR"
 
 if [ "${ESPCRYPT_CLI_ONLY:-0}" != "1" ]; then
   say "Downloading the espcrypt app ($kind)"
-  download "$app_zip" "$tmp/app.zip"
+  # Up to version 0.0.102 the file had another name.
+  curl -fL --progress-bar -o "$tmp/app.zip" "$base/$app_zip" 2>/dev/null \
+    || download "${app_zip/#espcrypt/ESP-Crypt}" "$tmp/app.zip"
   ditto -x -k "$tmp/app.zip" "$tmp/app"
   app="$(find "$tmp/app" -maxdepth 1 -name '*.app' | head -1)"
   [ -n "$app" ] || die "the app archive is empty"

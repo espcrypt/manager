@@ -2,7 +2,11 @@ Unicode true
 
 !define REQUEST_EXECUTION_LEVEL "user"
 !define WAILS_INSTALL_SCOPE "user"
-!define UNINST_KEY_NAME "Jeffrey ReijESP Crypt" # company + old product name
+!define UNINST_KEY_NAME "espcrypt"
+!define PRODUCT_EXECUTABLE "espcrypt-app.exe" # espcrypt.exe is the command line
+# Up to version 0.0.102 the app was called this.
+!define OLD_NAME "ESP Crypt"
+!define OLD_FOLDER "$LOCALAPPDATA\Programs\${OLD_NAME}"
 !include "wails_tools.nsh"
 
 VIProductVersion "${INFO_PRODUCTVERSION}.0"
@@ -34,9 +38,7 @@ ManifestDPIAware true
 !insertmacro MUI_LANGUAGE "English" # Set the Language of the installer
 
 Name "${INFO_PRODUCTNAME}"
-# Folder and uninstall entry keep the old product name, so updates land on
-# the existing install instead of next to it.
-!define INSTALL_FOLDER "ESP Crypt"
+!define INSTALL_FOLDER "espcrypt"
 OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the installer's file.
 !ifdef WAILS_INSTALL_SCOPE
   !if "${WAILS_INSTALL_SCOPE}" == "user"
@@ -52,14 +54,39 @@ ShowInstDetails show # This will always show the installation details.
 !macro closeRunningApp
     nsExec::Exec 'taskkill /IM "${PRODUCT_EXECUTABLE}"'
     Pop $0
+    nsExec::Exec 'taskkill /IM "${OLD_NAME}.exe"'
+    Pop $0
     Sleep 2500
     # End the app itself first, and give the processes that hold open vaults the
     # time to save and lock them.
-    nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "$$a = Get-CimInstance Win32_Process | Where-Object { $$_.Name -eq '${PRODUCT_EXECUTABLE}' }; $$a | Where-Object { $$_.CommandLine -notmatch '--espcrypt-' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; $$k = @($$a | Where-Object { $$_.CommandLine -match '--espcrypt-vault-keeper' } | ForEach-Object { $$_.ProcessId }); if ($$k.Count) { Wait-Process -Id $$k -Timeout 90 -ErrorAction SilentlyContinue }"`
+    nsExec::Exec `powershell.exe -NoProfile -NonInteractive -Command "$$a = Get-CimInstance Win32_Process | Where-Object { $$_.Name -in '${PRODUCT_EXECUTABLE}', '${OLD_NAME}.exe' }; $$a | Where-Object { $$_.CommandLine -notmatch '--espcrypt-' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; $$k = @($$a | Where-Object { $$_.CommandLine -match '--espcrypt-vault-keeper' } | ForEach-Object { $$_.ProcessId }); if ($$k.Count) { Wait-Process -Id $$k -Timeout 90 -ErrorAction SilentlyContinue }"`
     Pop $0
     nsExec::Exec 'taskkill /F /IM "${PRODUCT_EXECUTABLE}"'
     Pop $0
+    nsExec::Exec 'taskkill /F /IM "${OLD_NAME}.exe"'
+    Pop $0
     Sleep 800
+!macroend
+
+# Takes away the app under its old name, only the files its installer made. The
+# settings are not here; the app moves those itself.
+!macro removeOldName
+    StrCpy $R9 ""
+    ${If} ${FileExists} "${OLD_FOLDER}\${OLD_NAME}.exe"
+        StrCpy $R9 "update"
+        Delete "${OLD_FOLDER}\${OLD_NAME}.exe"
+        ${If} $INSTDIR != "${OLD_FOLDER}"
+            Delete "${OLD_FOLDER}\uninstall.exe"
+            Delete "${OLD_FOLDER}\vaulticon.ico"
+            Delete "${OLD_FOLDER}\vmicon.ico"
+            RMDir "${OLD_FOLDER}" # only when nothing else is in it
+        ${EndIf}
+    ${EndIf}
+    Delete "$SMPROGRAMS\${OLD_NAME}.lnk"
+    Delete "$DESKTOP\${OLD_NAME}.lnk"
+    RMDir /r "$APPDATA\${OLD_NAME}.exe" # WebView2 cache
+    SetRegView 64
+    DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Jeffrey Reij${OLD_NAME}"
 !macroend
 
 Function .onInit
@@ -77,9 +104,8 @@ Section
 
     !insertmacro wails.files
 
-    # Shortcuts from before the rename.
-    Delete "$SMPROGRAMS\ESP Crypt.lnk"
-    Delete "$DESKTOP\ESP Crypt.lnk"
+    !insertmacro removeOldName
+
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
 
@@ -87,6 +113,13 @@ Section
     !insertmacro wails.associateCustomProtocols
 
     !insertmacro wails.writeUninstaller
+
+    # The old version starts itself again after an update, under its old name.
+    # Through Explorer, because it waits for everything this installer starts.
+    ${If} ${Silent}
+    ${AndIf} $R9 == "update"
+        Exec '"$WINDIR\explorer.exe" "$INSTDIR\${PRODUCT_EXECUTABLE}"'
+    ${EndIf}
 SectionEnd
 
 Section "uninstall"
