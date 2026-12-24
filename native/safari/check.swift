@@ -103,11 +103,18 @@ func website() -> Int {
     func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { tab }
 }
 
+// In front as far as the page knows, also where nobody sits at the screen.
+final class Screen: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+    override var canBecomeKey: Bool { true }
+}
+
 @available(macOS 15.4, *)
 @MainActor final class Browser: NSObject, WKWebExtensionControllerDelegate {
     var asked: [String] = []
     var front: Window?
-    let screen = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+    let screen = Screen(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
 
     func show(_ how: WKWebViewConfiguration, _ url: URL) -> WKWebView {
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), configuration: how)
@@ -175,6 +182,10 @@ func website() -> Int {
             let field = await until(view, "(() => { const r = document.querySelector('#u').getBoundingClientRect(); return [r.x + 40, r.y + r.height / 2].join() })()") { $0.contains(",") }
             let spot = field.split(separator: ",").compactMap { Double($0) }
             click(spot[0], spot[1])
+            if await until(view, "document.activeElement.id", { $0 == "u" }) != "u" {
+                print("     the click did not reach the page, so the script of it sets the cursor")
+                _ = try? await view.evaluateJavaScript("u.focus()")
+            }
             let box = await until(view, "(() => { const d = [...document.documentElement.children].find((e) => e.popover === 'manual'); if (!d) return ''; const r = d.getBoundingClientRect(); return r.width < 200 ? '' : [r.x + 80, r.y + 28].join() })()") { $0.contains(",") }
             let row = box.split(separator: ",").compactMap { Double($0) }
             if row.count != 2 { fail("no menu under the field\nasked: \(asked)\nfocus: \(await until(view, "document.hasFocus() + ' ' + document.activeElement?.id") { _ in true })\nerrors: \(context.errors)") }
