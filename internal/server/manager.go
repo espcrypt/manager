@@ -111,8 +111,25 @@ func (m *Manager) forget(id string) {
 	}
 }
 
+func (m *Manager) lookup(id string) (Record, error) {
+	m.mu.Lock()
+	have, ok := m.known[id]
+	m.mu.Unlock()
+	if !ok || m.Records.Chosen == nil {
+		return m.Records.Get(id)
+	}
+	r, err := m.Records.at(have.serial, id)
+	if err == nil {
+		return r, nil
+	}
+	if r, other := m.Records.Get(id); other == nil {
+		return r, nil
+	}
+	return Record{}, err
+}
+
 func (m *Manager) record(id string) (Record, error) {
-	r, err := m.Records.Get(id)
+	r, err := m.lookup(id)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err == nil {
@@ -144,7 +161,7 @@ func (m *Manager) Open(id string) (Record, *Conn, error) {
 	// and this connection outlives that.
 	serverID := r.ID
 	c := newConn(target, r.Folder, func() ([]ssh.AuthMethod, error) {
-		now, err := m.Records.Get(serverID)
+		now, err := m.lookup(serverID)
 		if err != nil {
 			return nil, err
 		}
@@ -203,9 +220,7 @@ func (m *Manager) view(r Record) View {
 	m.mu.Unlock()
 	h.Connected = c != nil && c.Connected()
 	v := View{ID: r.ID, Name: r.Name, Host: r.Host, Port: r.Port, User: r.User, Folder: r.Folder, Fingerprint: Fingerprint(r.HostKey), Key: r.Key, Health: h}
-	if r.board != nil {
-		v.Board = r.board.Serial()
-	}
+	v.Board = r.serial
 	return v
 }
 
@@ -358,7 +373,7 @@ func (m *Manager) CloseFor(serial string) {
 	mine := map[string]bool{}
 	m.mu.Lock()
 	for id, r := range m.known {
-		if serial == "" || r.board != nil && r.board.Serial() == serial {
+		if serial == "" || r.serial == serial {
 			mine[id] = true
 		}
 	}
@@ -388,8 +403,16 @@ func (m *Manager) CloseFor(serial string) {
 		delete(m.known, id)
 	}
 	m.mu.Unlock()
-	for _, c := range conns {
-		c.Close()
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		for _, c := range conns {
+			c.Close()
+		}
+	}()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
 	}
 	m.Records.Forget()
 	if len(mine) > 0 {
@@ -403,7 +426,7 @@ func (m *Manager) Unsaved(serial string) []string {
 		m.mu.Lock()
 		r, ok := m.known[placeServer(f.Place)]
 		m.mu.Unlock()
-		if ok && (serial == "" || r.board != nil && r.board.Serial() == serial) && (f.State == WorkWaiting || f.State == WorkFailed) {
+		if ok && (serial == "" || r.serial == serial) && (f.State == WorkWaiting || f.State == WorkFailed) {
 			out = append(out, f.Name)
 		}
 	}

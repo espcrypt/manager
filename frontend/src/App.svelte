@@ -1,15 +1,15 @@
 <script>
   import { onMount, untrack } from 'svelte'
   import { EventsOn } from '../wailsjs/runtime/runtime.js'
-  import { app, Go, startEvents, refreshStatus, run, askUnlock, boardState, lockBoard, isUnlocking, shortPort, go, mod } from './lib/store.svelte.js'
+  import { app, Go, startEvents, refreshStatus, run, askUnlock, boardState, lockBoard, shortPort, go } from './lib/store.svelte.js'
   import { forgetCached } from './lib/resource.svelte.js'
   import { loadServerVaults, forgetServerVaults } from './lib/serverVaults.svelte.js'
   import { canSSH } from './lib/actions.js'
   import Icon from './lib/ui/Icon.svelte'
   import Logo from './lib/ui/Logo.svelte'
   import TitleBar from './lib/ui/TitleBar.svelte'
-  import Spinner from './lib/ui/Spinner.svelte'
   import Jobs from './lib/ui/Jobs.svelte'
+  import BoardPicker from './lib/shell/BoardPicker.svelte'
   import PinSheet from './lib/shell/PinSheet.svelte'
   import DialogSheet from './lib/shell/DialogSheet.svelte'
   import Toasts from './lib/shell/Toasts.svelte'
@@ -38,7 +38,6 @@
 
   let phase = $derived(boardState())
   $effect(() => { if ((phase === 'storage' || phase === 'setup') && !app.setupDone) app.setupRunning = true })
-  let active = $derived(app.devices.find((d) => d.active))
   let visible = $derived(top.filter(([id]) => (id !== 'ssh' || canSSH()) && (id !== 'passkeys' || app.status.passkey) && (id !== 'codesign' || app.status.certificates)))
   let all = $derived([...visible, ...bottom])
   const names = { boot: 'Starting', reading: 'Reading', searching: 'Checking Wi-Fi', none: 'Not connected', storage: 'Set up', setup: 'Set up', locked: 'Locked', unlocked: 'Unlocked' }
@@ -46,9 +45,14 @@
   $effect(() => { if (phase === 'locked' || phase === 'none') forgetCached('slots', 'accounts', 'keys', 'keyfiles', 'passkeys', 'rsa', 'pwcheck') })
   $effect(() => { if (phase === 'unlocked') app.askedFor = '' })
   let serverKey = $derived(phase === 'unlocked' ? 'on ' + app.status.serial : ['locked', 'none', 'setup', 'storage'].includes(phase) ? 'off' : '')
+  let shownFor = ''
   $effect(() => {
     const key = serverKey
-    if (key) untrack(() => (key === 'off' ? forgetServerVaults() : loadServerVaults()))
+    if (key) untrack(() => {
+      if (key !== shownFor) forgetServerVaults()
+      shownFor = key
+      if (key !== 'off') loadServerVaults()
+    })
   })
   onMount(() => {
     const load = () => { if (phase === 'unlocked') loadServerVaults() }
@@ -61,11 +65,6 @@
     app.tab = id
     app.screen = ''
   }
-  async function selectDevice(e) {
-    const id = e.currentTarget.value
-    if (await run(() => Go.SetActiveVaultDevice(id))) await refreshStatus()
-  }
-
   const portSeen = {}
   const wasVault = new Set()
   let now = $state(Date.now())
@@ -120,22 +119,7 @@
       {#each visible as item (item[0])}{@render navButton(item)}{/each}
     </nav>
     <div class="shrink-0 space-y-px px-2.5 py-2">{#each bottom as item (item[0])}{@render navButton(item)}{/each}</div>
-    <div class="shrink-0 space-y-1.5 border-t border-line p-2.5">
-      {#if app.devices.length > 1}
-        <select class="input !h-8 text-[12.5px]" value={active?.id ?? ''} onchange={selectDevice} aria-label="Active espvault">
-          <option value="">Choose…</option>
-          {#each app.devices as d (d.id)}<option value={d.id}>{d.chip} {d.serial ? d.serial.slice(-6) : shortPort(d.port)}{d.transport !== 'usb' ? ' · Wi-Fi' : ''}</option>{/each}
-        </select>
-      {/if}
-      <button type="button" class="flex w-full items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-left transition-colors enabled:hover:bg-[#ffffff0a]" title={phase === 'unlocked' ? `Lock (${mod}L)` : phase === 'locked' ? `Unlock (${mod}L)` : (active?.label ?? '')} disabled={(phase !== 'unlocked' && phase !== 'locked') || isUnlocking()} onclick={() => (phase === 'unlocked' ? lockBoard() : askUnlock())}>
-        <span class="grid w-4 shrink-0 place-items-center">{#if phase === 'searching' || phase === 'reading' || isUnlocking()}<Spinner class="h-3.5 w-3.5" />{:else}<span class="h-2 w-2 rounded-full {dots[phase]}"></span>{/if}</span>
-        <span class="min-w-0 flex-1">
-          <span class="block truncate text-[13px] font-medium text-ink">{isUnlocking() ? 'Unlocking' : names[phase]}</span>
-          {#if active && phase !== 'none'}<span class="block truncate text-[11.5px] text-mute">{active.chip} · {active.transport === 'wifi' ? 'Wi-Fi' : 'USB'}</span>{/if}
-        </span>
-        {#if phase === 'unlocked'}<Icon name="lock" class="h-4 w-4 text-mute" />{:else if phase === 'locked'}<Icon name="unlock" class="h-4 w-4 text-mute" />{/if}
-      </button>
-    </div>
+    <BoardPicker {phase} state={names[phase]} dot={dots[phase]} />
   </aside>
 
     <main class="flex min-w-0 flex-1 flex-col overflow-hidden bg-bg">

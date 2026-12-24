@@ -83,6 +83,11 @@ func sshCommand(vm vmachine.VM) string {
 // into it, the event "machine:ssh" has a command to run in the machine, and this
 // waits for that. It returns the ssh command.
 func (a *App) SetupMachineSSH(serverID, id string, s vmachine.SSHSetup) (string, error) {
+	if serverID != "" {
+		if err := a.ownServer(serverID); err != nil {
+			return "", err
+		}
+	}
 	ctx, cancel := context.WithTimeout(a.ctxOrBg(), 20*time.Minute)
 	defer cancel()
 	a.mu.Lock()

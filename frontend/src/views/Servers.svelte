@@ -4,7 +4,7 @@
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, promptText, toast, fmtBytes, boardState, askUnlock, go, withVaultPIN } from '../lib/store.svelte.js'
   import { lockVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
-  import { remote, loadServer, loadServerVaults } from '../lib/serverVaults.svelte.js'
+  import { remote, loadServer, loadServerVaults, listServers, plainError, within } from '../lib/serverVaults.svelte.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
@@ -26,20 +26,35 @@
   let removing = $state(null)
   let busy = $state('')
   let shownKey = $state(null)
+  let unreachable = $state({})
+  let board = $derived(phase === 'unlocked' ? app.status.serial : '')
+  let shownFor = ''
 
   async function load() {
-    try { servers = (await Go.ListServers()) ?? []; failed = '' }
-    catch (e) { servers ??= []; failed = String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '') }
+    const mine = shownFor
+    try {
+      const list = await listServers()
+      if (mine !== shownFor) return
+      servers = list
+      failed = ''
+    } catch (e) {
+      if (mine !== shownFor) return
+      servers ??= []
+      failed = plainError(e)
+    }
     if (current && !servers.some((s) => s.id === current)) current = ''
     if (!current && servers.length === 1) current = servers[0].id
   }
 
   async function check(id) {
+    const mine = shownFor
     checking[id] = true
-    await Go.CheckServer(id).catch(() => {})
+    try { await within(Go.CheckServer(id), 30000, 'The server takes too long to answer'); delete unreachable[id] }
+    catch (e) { if (mine === shownFor) unreachable[id] = plainError(e) }
+    if (mine !== shownFor) return
     delete checking[id]
     await load()
-    if (servers.find((s) => s.id === id)?.connected) loadServer(id)
+    if (servers?.find((s) => s.id === id)?.connected) loadServer(id)
   }
 
   onMount(() => {
@@ -49,8 +64,22 @@
     const t = setInterval(load, 15000)
     return () => { a(); clearInterval(t) }
   })
-  $effect(() => { if (phase === 'unlocked') untrack(() => { if (!servers?.length) servers = null; load() }) })
-  $effect(() => { if (phase === 'unlocked' && servers) for (const s of servers) if (!s.connected && !s.checked && !checking[s.id]) check(s.id) })
+  $effect(() => {
+    const now = board
+    if (!now) return
+    untrack(() => {
+      if (now !== shownFor) {
+        if (shownFor) { if (adding) Go.CloseServerSetup().catch(() => {}); adding = false }
+        shownFor = now
+        servers = browsing = removing = shownKey = null
+        current = failed = busy = ''
+        checking = {}
+        unreachable = {}
+      }
+      load()
+    })
+  })
+  $effect(() => { if (phase === 'unlocked' && servers) for (const s of servers) if (!s.connected && !s.checked && !checking[s.id] && !unreachable[s.id]) check(s.id) })
   // Another page asked for a server, or for a shared vault on it.
   $effect(() => {
     const want = app.serverRequest
@@ -162,7 +191,7 @@
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {s.connected ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}"><Icon name="server" class="h-5 w-5" /></span>
           <div class="min-w-0 flex-1">
             <p class="truncate text-[15px] font-semibold text-ink">{s.name}</p>
-            <p class="hint truncate" title={`Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`}>{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? 'connected' : s.error ? s.error : 'not connected'}</p>
+            <p class="hint truncate" title={`Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`}>{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? 'connected' : s.error || unreachable[s.id] || 'not connected'}</p>
           </div>
           <span class="flex shrink-0 items-center gap-2">
           {#if !s.connected}<button type="button" class="btn" disabled={!!checking[s.id] || phase !== 'unlocked'} onclick={() => check(s.id)}>{#if checking[s.id]}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if} Connect</button>{/if}

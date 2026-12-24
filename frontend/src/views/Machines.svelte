@@ -3,8 +3,8 @@
   import { onMount, untrack } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, choose, boardState, askUnlock, toast, fmtBytes, fmtAgo, go } from '../lib/store.svelte.js'
-  import { remote as serverVaults } from '../lib/serverVaults.svelte.js'
-  import { openMachine, openMachineFile } from '../lib/vaults.js'
+  import { remote as serverVaults, listServers, within } from '../lib/serverVaults.svelte.js'
+  import { openMachine, openMachineFile, otherBoards, chooseBoard } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
   import { BRANDS } from '../lib/brands.js'
@@ -43,9 +43,14 @@
   let remote = $state([])
   let remoteErr = $state({})
   let remoteLoaded = $state(false)
+  let shownFor = ''
   async function loadRemote() {
-    servers = (await Go.ListServers().catch(() => [])) ?? []
-    const got = await Promise.all(servers.map((sv) => Go.ServerMachines(sv.id).then((l) => { delete remoteErr[sv.id]; return l ?? [] }).catch((e) => { remoteErr[sv.id] = String(e?.message ?? e).replace(/^SERVER_[A-Z_]+: /, ''); return remote.filter((m) => m.server === sv.id) })))
+    const mine = shownFor
+    const list = await listServers().catch(() => [])
+    if (mine !== shownFor) return
+    servers = list
+    const got = await Promise.all(list.map((sv) => within(Go.ServerMachines(sv.id), 30000, 'the server takes too long to answer').then((l) => { delete remoteErr[sv.id]; return l ?? [] }).catch((e) => { remoteErr[sv.id] = String(e?.message ?? e).replace(/^SERVER_[A-Z_]+: /, ''); return remote.filter((m) => m.server === sv.id) })))
+    if (mine !== shownFor) return
     remote = got.flat()
     remoteLoaded = true
   }
@@ -56,7 +61,9 @@
     if (Date.now() - remoteTimer > 12000) { remoteTimer = Date.now(); loadRemote() }
   }
   const reload = () => { remoteTimer = 0; return load() }
-  let all = $derived([...(ov?.machines ?? []), ...remote])
+  let here = $derived((ov?.machines ?? []).filter((m) => m.own))
+  let others = $derived(otherBoards((ov?.machines ?? []).filter((m) => !m.own), (m) => m.running))
+  let all = $derived([...here, ...remote])
   onMount(() => {
     load()
     const off = EventsOn('vms:changed', reload)
@@ -97,7 +104,22 @@
   let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
   let ready = $derived(phase === 'unlocked')
   // The machines on servers are known once the espvault is unlocked.
-  $effect(() => { if (ready) untrack(() => { remoteLoaded = false; reload() }) })
+  let board = $derived(ready ? app.status.serial : '')
+  $effect(() => {
+    const now = board
+    if (!now) return
+    untrack(() => {
+      if (now !== shownFor) {
+        shownFor = now
+        servers = []
+        remote = []
+        remoteErr = {}
+        form.place = ''
+      }
+      remoteLoaded = false
+      reload()
+    })
+  })
   const fill = (v, min, max) => `--fill: ${max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0}%`
   const gb = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
 
@@ -372,6 +394,10 @@
     {:else if ready && !all.length && !creating}
       <Empty icon="vm" title="No machines yet" text="Run Linux, Windows or anything else, safely locked away on an encrypted drive."><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button><button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}><Icon name="folder" /> Open a .vm32 file</button></Empty>
     {/if}
+
+    {#each others as b (b.board)}
+      <div class="note !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1 truncate">{b.count} machine{b.count === 1 ? '' : 's'} of {b.board}{b.open.length ? ` · ${b.open.length} running` : ''}{b.device ? '' : ' · not connected'}</span>{#if b.device}<button type="button" class="btn h-7" onclick={() => chooseBoard(b.device)}>Choose</button>{/if}</div>
+    {/each}
 
     {#each all as m ((m.server || '') + m.id)}
       {@const elsewhere = !!m.server && !!m.owner && !m.owner.mine && !m.here}

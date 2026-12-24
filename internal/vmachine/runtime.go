@@ -93,6 +93,7 @@ type Status struct {
 	Size      int64    `json:"size"`
 	Portable  bool     `json:"portable"`
 	KeyReady  bool     `json:"keyReady"`
+	Own       bool     `json:"own"`
 	Board     string   `json:"board"`
 	Notes     []string `json:"notes"`
 }
@@ -146,7 +147,7 @@ func (m *Manager) List() []Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, vm := range list {
-		st := Status{VM: vm}
+		st := Status{VM: vm, Own: true}
 		p, ok := m.running[vm.ID]
 		st.Running = ok
 		st.Screen = ok && p.sockets.screen != ""
@@ -160,7 +161,7 @@ func (m *Manager) List() []Status {
 		if v, ok := views[vm.VaultID]; ok {
 			st.Unlocked, st.VaultName = v.Mounted, v.Name
 			st.File, st.Exists, st.Size = v.Path, v.Exists, v.Size
-			st.KeyReady, st.Board = v.KeyReady, vault.ChipLabel(v.DeviceSerial)
+			st.KeyReady, st.Own, st.Board = v.KeyReady, v.Own, vault.ChipLabel(v.DeviceSerial)
 			st.Portable = vm.Rev > 0 && vm.Storage != "local" && strings.EqualFold(filepath.Ext(v.Path), Ext)
 			if v.Mounted {
 				st.DiskPath = inDrive(v.MountPoint, diskName)

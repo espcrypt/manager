@@ -1,24 +1,31 @@
-// The vaults on every server, kept for the whole app: loading starts as soon as
-// the espvault is unlocked, whichever page is open.
 import { Go } from './store.svelte.js'
 
 export const remote = $state({ listing: false, listed: false, error: '', servers: [] })
 
-const clean = (e) => String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '')
+export const plainError = (e) => String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '')
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
-const running = {}
-const again = {}
+export const within = (work, ms, message) => {
+  let timer
+  return Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(message), ms) })]).finally(() => clearTimeout(timer))
+}
+export const listServers = () => within(Go.ListServers(), 20000, 'Your espvault takes too long to answer').then((l) => l ?? [])
+
+const running = new Set()
+const again = new Set()
 let session = 0
 let listAgain = false
 
 export function forgetServerVaults() {
   session++
+  listAgain = false
+  running.clear()
+  again.clear()
   Object.assign(remote, { listing: false, listed: false, error: '', servers: [] })
 }
 
 async function loadOne(id, connected) {
-  if (running[id]) { again[id] = true; return }
-  running[id] = true
+  if (running.has(id)) { again.add(id); return }
+  running.add(id)
   const mine = session
   const set = (values) => {
     const entry = mine === session && remote.servers.find((x) => x.id === id)
@@ -26,18 +33,16 @@ async function loadOne(id, connected) {
   }
   set({ loading: true })
   try {
-    if (!connected) await Go.CheckServer(id)
-    const found = await Go.ServerVaults(id)
+    if (!connected) await within(Go.CheckServer(id), 30000, 'The server takes too long to answer')
+    const found = await within(Go.ServerVaults(id), 30000, 'The server takes too long to answer')
     set({ items: found?.containers ?? [], folders: found?.folders ?? [], error: '' })
   } catch (e) {
-    set({ items: null, error: clean(e) })
+    set({ items: null, error: plainError(e) })
   }
+  if (mine !== session) return
   set({ loading: false })
-  delete running[id]
-  if (again[id]) {
-    delete again[id]
-    if (remote.servers.some((x) => x.id === id)) loadOne(id, true)
-  }
+  running.delete(id)
+  if (again.delete(id) && remote.servers.some((x) => x.id === id)) loadOne(id, true)
 }
 
 export async function loadServerVaults() {
@@ -46,11 +51,10 @@ export async function loadServerVaults() {
   remote.listing = true
   let list
   let error = ''
-  // The espvault can be busy right after it is unlocked, so try a few times.
   for (let i = 0; i < 5 && !list; i++) {
     if (i) await wait(1000)
     if (mine !== session) return
-    try { list = (await Go.ListServers()) ?? [] } catch (e) { error = clean(e) }
+    try { list = await listServers() } catch (e) { error = plainError(e) }
   }
   if (mine !== session) return
   remote.listing = false
@@ -66,5 +70,4 @@ export async function loadServerVaults() {
   if (listAgain) { listAgain = false; loadServerVaults() }
 }
 
-// Read one server again, for example after a change.
 export const loadServer = (id) => (remote.servers.some((s) => s.id === id) ? loadOne(id, true) : loadServerVaults())

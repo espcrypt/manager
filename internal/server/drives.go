@@ -38,7 +38,7 @@ var (
 	liveOpen = map[string]*liveVault{}
 	// liveBusy has one lock per server vault, so that two actions on the same
 	// vault never cross; liveClosing is closed when a vault is fully given free.
-	liveBusy    = map[string]*sync.Mutex{}
+	liveBusy    = map[string]chan struct{}{}
 	liveClosing = map[string]chan struct{}{}
 	// Windows reads the vault through iSCSI, Linux through a FUSE file and
 	// macOS through a local NFS share; any other system still downloads it.
@@ -46,29 +46,85 @@ var (
 	liveLocal = runtime.GOOS == "windows" || runtime.GOOS == "darwin" || (runtime.GOOS == "linux" && strconv.IntSize == 64)
 )
 
+var (
+	busyWait  = 20 * time.Second
+	closeWait = 45 * time.Second
+	readWait  = 45 * time.Second
+)
+
+var (
+	errBusyVault    = errors.New("something else is still being done with this vault; try again in a moment")
+	errClosingVault = errors.New("this vault is still being closed on the server; try again in a moment")
+	errSlowServer   = errors.New("the server did not tell about this vault in time; check your connection and try again")
+)
+
 func liveKey(server, id string) string { return server + "/" + id }
 
 // one waits until nothing else works on this vault; call the result when done.
 func (d *Drives) one(server, id string) func() {
+	turn := d.turn(server, id)
+	turn <- struct{}{}
+	return func() { <-turn }
+}
+
+func within[T any](ctx context.Context, fn func() (T, error)) (T, error) {
+	type answer struct {
+		v   T
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		v, err := fn()
+		got <- answer{v, err}
+	}()
+	select {
+	case a := <-got:
+		return a.v, a.err
+	case <-ctx.Done():
+		var none T
+		return none, ctx.Err()
+	}
+}
+
+func (d *Drives) turn(server, id string) chan struct{} {
 	key := liveKey(server, id)
 	liveMu.Lock()
-	mu := liveBusy[key]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		liveBusy[key] = mu
+	defer liveMu.Unlock()
+	turn := liveBusy[key]
+	if turn == nil {
+		turn = make(chan struct{}, 1)
+		liveBusy[key] = turn
 	}
-	liveMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+	return turn
+}
+
+func (d *Drives) oneSoon(ctx context.Context, server, id string) (func(), error) {
+	turn := d.turn(server, id)
+	select {
+	case turn <- struct{}{}:
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(busyWait):
+		return nil, errBusyVault
+	}
 }
 
 // settled waits until a vault that is being closed is given free.
-func settled(server, id string) {
+func settled(ctx context.Context, server, id string) error {
 	liveMu.Lock()
 	done := liveClosing[liveKey(server, id)]
 	liveMu.Unlock()
-	if done != nil {
-		<-done
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(closeWait):
+		return errClosingVault
 	}
 }
 
@@ -93,7 +149,11 @@ func (d *Drives) forget(server, id string) {
 
 // Close locks a server vault that is open on this computer.
 func (d *Drives) Close(ctx context.Context, server, id string, force bool) error {
-	defer d.one(server, id)()
+	free, err := d.oneSoon(ctx, server, id)
+	if err != nil {
+		return err
+	}
+	defer free()
 	if err := d.close(ctx, server, id, force); err != nil {
 		return err
 	}
@@ -119,7 +179,9 @@ func (d *Drives) close(ctx context.Context, server, id string, force bool) error
 			return err
 		}
 	}
-	settled(server, id)
+	if err := settled(ctx, server, id); err != nil {
+		return err
+	}
 	d.closeLive(ctx, server, id, false)
 	return nil
 }
@@ -186,7 +248,12 @@ func (d *Drives) List(ctx context.Context, server string) ([]DriveView, error) {
 
 func (d *Drives) meta(ctx context.Context, server, id string) (vault.Vault, error) {
 	var v vault.Vault
-	c, err := d.Servers.ContainerConfig(ctx, server, id)
+	short, cancel := context.WithTimeout(ctx, readWait)
+	defer cancel()
+	c, err := within(short, func() (ContainerConfig, error) { return d.Servers.ContainerConfig(short, server, id) })
+	if err != nil && short.Err() != nil && ctx.Err() == nil {
+		return v, errSlowServer
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return v, errors.New("this vault is no longer on the server")
 	}
@@ -232,12 +299,21 @@ func (d *Drives) AfterLock(ctx context.Context, v vault.Vault) error {
 }
 
 func (d *Drives) Open(ctx context.Context, server, id string, take bool, password string) (vault.View, error) {
-	defer d.one(server, id)()
-	settled(server, id)
+	free, err := d.oneSoon(ctx, server, id)
+	if err != nil {
+		return vault.View{}, err
+	}
+	defer free()
+	if err := settled(ctx, server, id); err != nil {
+		return vault.View{}, err
+	}
 	for _, have := range d.here(server, id) {
 		if have.Mounted {
 			return have, nil
 		}
+	}
+	if say := d.progress("Asking the server for the vault…"); say != nil {
+		say(0, 0)
 	}
 	return d.open(ctx, server, id, take, password)
 }
@@ -711,7 +787,11 @@ func (d *Drives) MoveToComputer(ctx context.Context, server, id, file string, ke
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return vault.View{}, err
 	}
-	defer d.one(server, id)()
+	free, err := d.oneSoon(ctx, server, id)
+	if err != nil {
+		return vault.View{}, err
+	}
+	defer free()
 	if err := d.close(ctx, server, id, false); err != nil {
 		return vault.View{}, err
 	}
@@ -753,7 +833,11 @@ func moveFile(from, to string) error {
 // Delete removes a vault from the server, also when it is open here. force
 // goes on when a program still uses it, or when another computer has it open.
 func (d *Drives) Delete(ctx context.Context, server, id string, force bool) (string, error) {
-	defer d.one(server, id)()
+	free, err := d.oneSoon(ctx, server, id)
+	if err != nil {
+		return "", err
+	}
+	defer free()
 	v, verr := d.meta(ctx, server, id)
 	if err := d.close(ctx, server, id, force); err != nil {
 		return "", err
@@ -770,8 +854,14 @@ func (d *Drives) Delete(ctx context.Context, server, id string, force bool) (str
 
 // Rename changes the name of a server vault, also while it is open here.
 func (d *Drives) Rename(ctx context.Context, server, id, name string) error {
-	defer d.one(server, id)()
-	settled(server, id)
+	free, err := d.oneSoon(ctx, server, id)
+	if err != nil {
+		return err
+	}
+	defer free()
+	if err := settled(ctx, server, id); err != nil {
+		return err
+	}
 	if err := d.Servers.RenameContainer(ctx, server, id, name); err != nil {
 		return err
 	}
@@ -792,7 +882,11 @@ func (d *Drives) Rename(ctx context.Context, server, id, name string) error {
 // ChangePassword changes the password of a server vault. An open vault is
 // locked first and opened again afterwards.
 func (d *Drives) ChangePassword(ctx context.Context, server, id, old, next string) error {
-	defer d.one(server, id)()
+	free, err := d.oneSoon(ctx, server, id)
+	if err != nil {
+		return err
+	}
+	defer free()
 	v, wasOpen, err := d.lockFor(ctx, server, id)
 	if err != nil {
 		return err
@@ -869,7 +963,11 @@ func (d *Drives) home(ctx context.Context, server, id string, take bool) (vault.
 // NewKeyfile gives a server vault a new keyfile. Only the header on the server
 // is written again. It returns what was left behind.
 func (d *Drives) NewKeyfile(ctx context.Context, server, id, password string, size int) (string, error) {
-	defer d.one(server, id)()
+	free, err := d.oneSoon(ctx, server, id)
+	if err != nil {
+		return "", err
+	}
+	defer free()
 	v, err := d.meta(ctx, server, id)
 	if err != nil {
 		return "", err

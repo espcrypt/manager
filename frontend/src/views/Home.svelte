@@ -15,10 +15,16 @@
   // Health: storage, flash wear, connection and the last backup.
   let health = $state(null)
   let healthBusy = false
+  let healthOf = ''
   async function loadHealth() {
-    if (healthBusy || !active) return
+    if (!active) return
+    const id = active.id
+    if (healthOf !== id) { health = null; healthOf = id; healthBusy = false }
+    if (healthBusy) return
     healthBusy = true
-    try { health = await Go.Health() } catch { health = null }
+    const found = await Go.Health().catch(() => null)
+    if (healthOf !== id) return
+    health = found
     healthBusy = false
   }
   $effect(() => { if (active && (phase === 'unlocked' || phase === 'locked')) { void st.unlocked; void app.reload; loadHealth() } else health = null })

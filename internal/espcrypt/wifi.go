@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,9 +55,13 @@ func broadcastAddrs() []net.IP {
 // UDP broadcast every firmware answers, and mDNS (newer firmware), which
 // also gets through networks that drop broadcasts.
 func DiscoverWiFi(timeout time.Duration) ([]WiFiBoard, error) {
+	return SearchWiFi(timeout, func(WiFiBoard) {})
+}
+
+func SearchWiFi(timeout time.Duration, found func(WiFiBoard)) ([]WiFiBoard, error) {
 	viaMDNS := make(chan []WiFiBoard, 1)
 	go func() { viaMDNS <- BrowseMDNS(timeout) }()
-	boards, err := askWiFi(broadcastAddrs(), timeout)
+	boards, err := askWiFi(broadcastAddrs(), timeout, 0, found)
 	seen := map[string]int{}
 	for i, b := range boards {
 		seen[b.ID] = i
@@ -70,6 +75,7 @@ func DiscoverWiFi(timeout time.Duration) ([]WiFiBoard, error) {
 		}
 		seen[b.ID] = len(boards)
 		boards = append(boards, b)
+		found(b)
 	}
 	if len(boards) > 0 {
 		return boards, nil
@@ -89,7 +95,7 @@ func ProbeWiFi(host string, timeout time.Duration) (WiFiBoard, error) {
 	if err != nil {
 		return WiFiBoard{}, fmt.Errorf("cannot find %s: %w", host, err)
 	}
-	boards, err := askWiFi([]net.IP{addr.IP}, timeout)
+	boards, err := askWiFi([]net.IP{addr.IP}, timeout, 1, func(WiFiBoard) {})
 	if err != nil {
 		return WiFiBoard{}, err
 	}
@@ -99,23 +105,37 @@ func ProbeWiFi(host string, timeout time.Duration) (WiFiBoard, error) {
 	return boards[0], nil
 }
 
-func askWiFi(targets []net.IP, timeout time.Duration) ([]WiFiBoard, error) {
+func askWiFi(targets []net.IP, timeout time.Duration, enough int, found func(WiFiBoard)) ([]WiFiBoard, error) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	for _, b := range targets {
-		for _, q := range []string{"ESPCRYPT?\n", "ESPVAULT?\n"} {
-			_, _ = conn.WriteToUDP([]byte(q), &net.UDPAddr{IP: b, Port: wifiPort})
+	ask := func() {
+		for _, b := range targets {
+			for _, q := range []string{"ESPCRYPT?\n", "ESPVAULT?\n"} {
+				_, _ = conn.WriteToUDP([]byte(q), &net.UDPAddr{IP: b, Port: wifiPort})
+			}
 		}
 	}
+	ask()
 	seen := map[string]WiFiBoard{}
 	buf := make([]byte, 512)
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		_ = conn.SetReadDeadline(deadline)
+	began := time.Now()
+	deadline := began.Add(timeout)
+	again := began.Add(timeout / 3)
+	for time.Now().Before(deadline) && (enough == 0 || len(seen) < enough) {
+		until := deadline
+		if !again.IsZero() {
+			until = again
+		}
+		_ = conn.SetReadDeadline(until)
 		n, from, err := conn.ReadFromUDP(buf)
+		if errors.Is(err, os.ErrDeadlineExceeded) && !again.IsZero() {
+			again = time.Time{}
+			ask()
+			continue
+		}
 		if err != nil {
 			break
 		}
@@ -126,6 +146,9 @@ func askWiFi(targets []net.IP, timeout time.Duration) ([]WiFiBoard, error) {
 		b.IP = from.IP.String()
 		if b.Port == 0 {
 			b.Port = wifiPort
+		}
+		if _, known := seen[b.ID]; !known {
+			found(b)
 		}
 		seen[b.ID] = b
 	}
@@ -198,12 +221,16 @@ func (d *WiFiDialer) Dial() (*Session, error) {
 		}
 		return s, nil
 	}
+	var failed error
 	if host != "" {
-		if s, err := try(host); err == nil {
+		s, err := try(host)
+		if err == nil {
 			return s, nil
-		} else if errors.Is(err, ErrBadHandshake) || errors.Is(err, ErrUnknownClient) {
+		}
+		if errors.Is(err, ErrBadHandshake) || errors.Is(err, ErrUnknownClient) {
 			return nil, err
 		}
+		failed = err
 	}
 	boards, err := DiscoverWiFi(1500 * time.Millisecond)
 	if err != nil {
@@ -211,6 +238,9 @@ func (d *WiFiDialer) Dial() (*Session, error) {
 	}
 	for _, b := range boards {
 		if b.ID == d.Pairing.DeviceID {
+			if b.IP == host && failed != nil {
+				return nil, failed
+			}
 			s, err := try(b.IP)
 			if err == nil {
 				d.mu.Lock()

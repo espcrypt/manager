@@ -32,18 +32,25 @@ func (a *App) serverBoards() []server.Board {
 	return out
 }
 
+func (a *App) chosenBoard() (server.Board, error) {
+	entry, err := a.activeVault()
+	if err != nil {
+		return nil, server.ErrNoBoard
+	}
+	return entry.Device, nil
+}
+
+func (a *App) ownServer(id string) error { return a.servers().Records.Mine(id) }
+
 func (a *App) servers() *server.Manager {
 	a.serverOnce.Do(func() {
 		m := server.NewManager(a.serverBoards, func() (server.Board, error) {
 			if _, err := a.keyStore(); err != nil {
 				return nil, err
 			}
-			entry, err := a.activeVault()
-			if err != nil {
-				return nil, err
-			}
-			return entry.Device, nil
+			return a.chosenBoard()
 		})
+		m.Records.Chosen = a.chosenBoard
 		m.Log = a.logf
 		m.WorkDir = filepath.Join(configDir(), "server-files")
 		m.OnChange = func() { a.emit("servers:changed", nil) }
@@ -131,6 +138,9 @@ func (a *App) machineNotesLoop() {
 func (a *App) ListServers() ([]server.View, error) { return a.servers().List() }
 
 func (a *App) CheckServer(id string) (server.View, error) {
+	if err := a.ownServer(id); err != nil {
+		return server.View{}, err
+	}
 	ctx, cancel := context.WithTimeout(a.ctxOrBg(), 25*time.Second)
 	defer cancel()
 	v, err := a.servers().Check(ctx, id)
@@ -279,20 +289,32 @@ func (a *App) ChooseServerKey() (string, error) {
 func (a *App) RenameServer(id, name string) error { return a.servers().Rename(id, name) }
 
 func (a *App) MoveServer(id, host string, port int) error {
+	if err := a.ownServer(id); err != nil {
+		return err
+	}
 	return a.servers().Move(a.ctxOrBg(), id, host, port)
 }
 
 func (a *App) MeasureServer(id string) (server.Speed, error) {
+	if err := a.ownServer(id); err != nil {
+		return server.Speed{}, err
+	}
 	return a.servers().Measure(a.ctxOrBg(), id, func(text string) { a.progress("server", 0, 0, text) })
 }
 
 func (a *App) ServerContents(id string) (server.Contents, error) {
+	if err := a.ownServer(id); err != nil {
+		return server.Contents{}, err
+	}
 	ctx, cancel := context.WithTimeout(a.ctxOrBg(), 20*time.Second)
 	defer cancel()
 	return a.servers().Contents(ctx, id)
 }
 
 func (a *App) RemoveServer(id string, o server.RemoveOptions) error {
+	if err := a.ownServer(id); err != nil {
+		return err
+	}
 	for _, s := range vmachine.Running() {
 		if s.Server == id {
 			return fmt.Errorf("%s still runs from this server; shut it down first", s.Name)
@@ -443,6 +465,9 @@ type ServerVaultList struct {
 }
 
 func (a *App) ServerVaults(id string) (ServerVaultList, error) {
+	if err := a.ownServer(id); err != nil {
+		return ServerVaultList{}, err
+	}
 	ctx, cancel := context.WithTimeout(a.ctxOrBg(), 25*time.Second)
 	defer cancel()
 	var out ServerVaultList
@@ -455,11 +480,17 @@ func (a *App) ServerVaults(id string) (ServerVaultList, error) {
 }
 
 func (a *App) CreateServerVault(serverID, name string) (server.VaultInfo, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return server.VaultInfo{}, err
+	}
 	a.progress("server", 0, 0, "Making the vault on the server…")
 	return a.servers().CreateVault(a.ctxOrBg(), serverID, name)
 }
 
 func (a *App) OpenServerVault(serverID, id string) (server.VaultInfo, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return server.VaultInfo{}, err
+	}
 	return a.servers().OpenVault(a.ctxOrBg(), serverID, id)
 }
 
@@ -468,14 +499,23 @@ func (a *App) CloseServerVault(serverID, id string) error {
 }
 
 func (a *App) RenameServerVault(serverID, id, name string) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	return a.servers().RenameVault(a.ctxOrBg(), serverID, id, name)
 }
 
 func (a *App) DeleteServerVault(serverID, id string) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	return a.servers().DeleteVault(a.ctxOrBg(), serverID, id)
 }
 
 func (a *App) ServerVaultKey(serverID, id string) (server.VaultKey, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return server.VaultKey{}, err
+	}
 	return a.servers().VaultKey(serverID, id)
 }
 
@@ -498,6 +538,9 @@ func (a *App) vaultLocked(ctx context.Context, v vault.Vault) error {
 }
 
 func (a *App) OpenServerContainer(serverID, id string, take bool, password string) (vault.View, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return vault.View{}, err
+	}
 	a.servers()
 	view, err := a.drives.Open(a.ctxOrBg(), serverID, id, take, password)
 	if err == nil {
@@ -508,6 +551,9 @@ func (a *App) OpenServerContainer(serverID, id string, take bool, password strin
 }
 
 func (a *App) RenameServerContainer(serverID, id, name string) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	a.servers()
 	err := a.drives.Rename(a.ctxOrBg(), serverID, id, name)
 	a.emit("servers:changed", nil)
@@ -527,6 +573,9 @@ func inUse(err error) error {
 // this computer. force goes on when a program still uses it or when another
 // computer has it open.
 func (a *App) DeleteServerContainer(serverID, id string, force bool) (string, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return "", err
+	}
 	a.servers()
 	left, err := a.drives.Delete(a.ctxOrBg(), serverID, id, force)
 	a.emit("servers:changed", nil)
@@ -534,6 +583,9 @@ func (a *App) DeleteServerContainer(serverID, id string, force bool) (string, er
 }
 
 func (a *App) ChangeServerContainerPassword(serverID, id, oldPassword, newPassword string) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	a.servers()
 	err := a.drives.ChangePassword(a.ctxOrBg(), serverID, id, oldPassword, newPassword)
 	a.emit("servers:changed", nil)
@@ -541,6 +593,9 @@ func (a *App) ChangeServerContainerPassword(serverID, id, oldPassword, newPasswo
 }
 
 func (a *App) NewServerContainerKeyfile(serverID, id, password string, size int) (string, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return "", err
+	}
 	a.servers()
 	left, err := a.drives.NewKeyfile(a.ctxOrBg(), serverID, id, password, size)
 	a.emit("servers:changed", nil)
@@ -548,6 +603,9 @@ func (a *App) NewServerContainerKeyfile(serverID, id, password string, size int)
 }
 
 func (a *App) CreateServerContainer(serverID string, r vault.CreateRequest) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	a.servers()
 	_, err := a.drives.Create(a.ctxOrBg(), serverID, r)
 	a.emit("servers:changed", nil)
@@ -555,12 +613,18 @@ func (a *App) CreateServerContainer(serverID string, r vault.CreateRequest) erro
 }
 
 func (a *App) MoveVaultToServer(id, serverID string, keepOld bool) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	a.servers()
 	_, err := a.drives.MoveToServer(a.ctxOrBg(), id, serverID, keepOld)
 	return inUse(err)
 }
 
 func (a *App) MoveVaultToComputer(serverID, id, path string, keepOld bool) (vault.View, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return vault.View{}, err
+	}
 	a.servers()
 	v, err := a.drives.MoveToComputer(a.ctxOrBg(), serverID, id, path, keepOld)
 	a.emit("servers:changed", nil)
@@ -568,6 +632,9 @@ func (a *App) MoveVaultToComputer(serverID, id, path string, keepOld bool) (vaul
 }
 
 func (a *App) ServerMachines(serverID string) ([]vmachine.ServerMachine, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(a.ctxOrBg(), 25*time.Second)
 	defer cancel()
 	list, err := a.remoteMachines().List(ctx, serverID)
@@ -578,18 +645,27 @@ func (a *App) ServerMachines(serverID string) ([]vmachine.ServerMachine, error) 
 }
 
 func (a *App) CreateServerMachine(serverID string, r vmachine.Request) (vmachine.VM, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return vmachine.VM{}, err
+	}
 	return a.createMachine(r, func(r vmachine.Request) (vmachine.VM, error) {
 		return a.remoteMachines().Create(a.ctxOrBg(), serverID, r)
 	})
 }
 
 func (a *App) StartServerMachine(serverID, id string, take bool) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	return a.remoteMachines().Start(a.ctxOrBg(), serverID, id, take)
 }
 
 // UpgradeServerMachine gives a machine of an older espcrypt a disk that is
 // encrypted completely.
 func (a *App) UpgradeServerMachine(serverID, id string) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	return a.remoteMachines().Upgrade(a.ctxOrBg(), serverID, id)
 }
 
@@ -598,14 +674,23 @@ func (a *App) StopServerMachine(id string, force bool) error {
 }
 
 func (a *App) UpdateServerMachine(serverID string, vm vmachine.VM) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	return a.remoteMachines().Update(a.ctxOrBg(), serverID, vm)
 }
 
 func (a *App) RedoServerMachineSetup(serverID, id string) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	return a.remoteMachines().Resetup(a.ctxOrBg(), serverID, id)
 }
 
 func (a *App) DeleteServerMachine(serverID, id string, force bool) error {
+	if err := a.ownServer(serverID); err != nil {
+		return err
+	}
 	vm, _ := a.remoteMachines().Get(a.ctxOrBg(), serverID, id)
 	err := a.remoteMachines().Delete(a.ctxOrBg(), serverID, id, force)
 	if err == nil {
@@ -615,10 +700,16 @@ func (a *App) DeleteServerMachine(serverID, id string, force bool) error {
 }
 
 func (a *App) MoveMachineToServer(id, serverID string, keepOld bool) (vmachine.VM, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return vmachine.VM{}, err
+	}
 	return a.remoteMachines().MoveToServer(a.ctxOrBg(), id, serverID, keepOld)
 }
 
 func (a *App) MoveMachineToComputer(serverID, id, folder, storage string, keepOld bool) (vmachine.VM, error) {
+	if err := a.ownServer(serverID); err != nil {
+		return vmachine.VM{}, err
+	}
 	return a.remoteMachines().MoveToLocal(a.ctxOrBg(), serverID, id, folder, storage, keepOld)
 }
 

@@ -238,8 +238,21 @@ func newConn(t Target, folder string, auth func() ([]ssh.AuthMethod, error)) *Co
 	return &Conn{target: t, folder: folder, auth: auth}
 }
 
+func (c *Conn) lock(ctx context.Context) error {
+	for !c.mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
 func (c *Conn) Client(ctx context.Context) (*ssh.Client, error) {
-	c.mu.Lock()
+	if err := c.lock(ctx); err != nil {
+		return nil, err
+	}
 	defer c.mu.Unlock()
 	return c.clientLocked(ctx)
 }
@@ -251,7 +264,7 @@ func (c *Conn) clientLocked(ctx context.Context) (*ssh.Client, error) {
 	if c.client != nil {
 		return c.client, nil
 	}
-	methods, err := c.auth()
+	methods, err := within(ctx, c.auth)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +291,9 @@ func (c *Conn) clientLocked(ctx context.Context) (*ssh.Client, error) {
 }
 
 func (c *Conn) SFTP(ctx context.Context) (*sftp.Client, error) {
-	c.mu.Lock()
+	if err := c.lock(ctx); err != nil {
+		return nil, err
+	}
 	defer c.mu.Unlock()
 	client, err := c.clientLocked(ctx)
 	if err != nil {

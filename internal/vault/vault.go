@@ -82,6 +82,8 @@ type View struct {
 	KeyfileOnDevice bool   `json:"keyfileOnDevice"`
 	KeyfileChecked  bool   `json:"keyfileChecked"`
 	KeyReady        bool   `json:"keyReady"`
+	Own             bool   `json:"own"`
+	Board           string `json:"board"`
 	Size            int64  `json:"size"`
 }
 
@@ -581,7 +583,7 @@ func (m *Manager) List() []View {
 	out := make([]View, 0, len(registered))
 	for _, v := range registered {
 		matchesActive := v.DeviceSerial == "" || (activeDevice != nil && (v.DeviceSerial == activeSerial || v.DeviceSerial == legacySerial || m.matches(activeDevice, v.DeviceSerial) || (listed && onDevice[v.KeyfileFID])))
-		vv := View{Vault: v, KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], KeyfileChecked: matchesActive && listed}
+		vv := View{Vault: v, Own: activeDevice == nil || matchesActive, Board: ChipLabel(v.DeviceSerial), KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], KeyfileChecked: matchesActive && listed}
 		if d := m.ownBoard(v); d != nil {
 			vv.KeyReady = d.PinVerified()
 		}
@@ -1237,7 +1239,10 @@ func (m *Manager) OpenFile(ctx context.Context, path, password string, keyfileID
 	if keyfileID >= 0 {
 		return m.openWith(ctx, boards[0], path, password, keyfileID, hasPassword)
 	}
-	matches, choices := keyfilesFor(boards, path)
+	matches, choices := keyfilesFor(boards[:1], path)
+	if len(matches) == 0 && len(boards) > 1 {
+		matches, _ = keyfilesFor(boards[1:], path)
+	}
 	for _, k := range matches {
 		var r OpenResult
 		if r, err = m.openWith(ctx, k.board, path, password, k.id, hasPassword); err == nil || ctx.Err() != nil || veracrypt.IsNeedsPassword(err) {

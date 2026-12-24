@@ -3,7 +3,7 @@
   import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
-  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, newKeyfile, expandVault, openVaultPath, openVaultFile, moveVaultToServer, deleteVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
+  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, newKeyfile, expandVault, openVaultPath, openVaultFile, moveVaultToServer, deleteVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu, otherBoards, chooseBoard } from '../lib/vaults.js'
   import { remote, loadServerVaults } from '../lib/serverVaults.svelte.js'
   import * as actions from '../lib/actions.js'
   import Icon from '../lib/ui/Icon.svelte'
@@ -36,7 +36,7 @@
   let vsub = $derived(app.vaultTab === 'keyfiles' ? 'keyfiles' : 'vaults')
   const wants = (id) => (tab === 'vaults' ? id === vsub : inTab[tab].includes(id))
   let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}`).join(','))
-  const vaults = resource('vaults', () => Go.ListVaults(), { watch: () => '', stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => tab === 'vaults' || tab === 'home' })
+  const vaults = resource('vaults', () => Go.ListVaults(), { stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => tab === 'vaults' || tab === 'home' })
   const accounts = resource('accounts', () => Go.ListAccounts(), { stamp: contentStamp, ready: () => unlocked && !!app.status.accounts && wants('accounts') })
   const slots = resource('slots', () => Go.ListTOTPSlots(), { stamp: contentStamp, ready: () => unlocked && !!app.status.slots && wants('codes') })
   const keys = resource('keys', () => Go.ListStaticKeys(), { stamp: contentStamp, ready: () => unlocked && wants('keys') })
@@ -67,7 +67,14 @@
   })
 
   // A server vault that is not open here is shown from the server's own list.
-  let localRows = $derived((vaults.data ?? []).filter((v) => !v.server || v.mounted || app.busy[v.id]))
+  let known = $derived((vaults.data ?? []).filter((v) => !v.server || v.mounted || app.busy[v.id]))
+  let localRows = $derived(known.filter((v) => v.own))
+  let otherRows = $derived(otherBoards(known.filter((v) => !v.own), (v) => v.mounted).map((b) => ({
+    note: true, id: 'ob' + b.board, icon: 'chip', title: b.board, press: null,
+    sub: [`${b.count} vault${b.count === 1 ? '' : 's'}`, b.open.length ? `${b.open.length} open` : '', b.device ? '' : 'not connected'].filter(Boolean).join(' · '),
+    button: b.device ? { label: 'Choose', run: () => chooseBoard(b.device) } : undefined,
+    menu: b.open.map((v) => ({ icon: 'lock', label: `Lock ${v.name}`, run: () => lockVault(v) })),
+  })))
   let remoteRows = $derived.by(() => {
     if (!unlocked) return []
     const menu = [{ icon: 'server', label: 'Show on Servers page', run: () => go('servers') }]
@@ -340,7 +347,7 @@
     const q = query.trim().toLowerCase()
     const match = (row) => !q || `${row.title} ${row.sub ?? ''}`.toLowerCase().includes(q)
     const all = [
-      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...localRows.map(vaultRow), ...remoteRows] },
+      { id: 'vaults', label: 'Vaults', source: vaults, open: true, make: () => [...localRows.map(vaultRow), ...remoteRows, ...otherRows] },
       { id: 'accounts', label: 'Passwords', source: accounts, open: unlocked && !!app.status.accounts, make: () => (accounts.data ?? []).map(accountRow) },
       { id: 'codes', label: 'BOOT codes and passwords', source: slots, open: unlocked && !!app.status.slots, make: () => (slots.data ?? []).map(slotRow) },
       { id: 'keys', label: 'Static keys', source: keys, open: unlocked, make: () => (keys.data ?? []).map(keyRow) },
@@ -420,7 +427,7 @@
               {/if}
             </button>
             {#if row.button}<button type="button" class="btn min-w-[84px] {row.button.primary ? 'btn-primary' : ''}" disabled={row.busy || row.button.disabled} onclick={row.button.run}>{row.button.label}</button>{/if}
-            <Menu items={row.menu} />
+            {#if row.menu?.length}<Menu items={row.menu} />{:else}<span class="w-8 shrink-0"></span>{/if}
           </div>
           {#if row.live}<Live kind="vault" {...row.live} class="-mt-1 pr-3.5 pb-2.5 pl-[58px] box-content" />{/if}
           </div>

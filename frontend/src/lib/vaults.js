@@ -1,9 +1,24 @@
-import { app, Go, run, ask, choose, promptText, withVaultPIN, toast, changed, go, isMachineFile, fmtAgo } from './store.svelte.js'
+import { app, Go, run, ask, choose, promptText, withVaultPIN, toast, changed, go, isMachineFile, fmtAgo, refreshStatus, deviceLabel } from './store.svelte.js'
 import { loadServer } from './serverVaults.svelte.js'
 
 async function during(id, work) {
   app.busy[id] = true
   try { await work() } finally { delete app.busy[id]; changed() }
+}
+
+export function otherBoards(list, open) {
+  const found = new Map()
+  for (const x of list) {
+    const b = found.get(x.board) ?? { board: x.board, device: app.devices.find((d) => deviceLabel(d) === x.board), count: 0, open: [] }
+    b.count++
+    if (open(x)) b.open.push(x)
+    found.set(x.board, b)
+  }
+  return [...found.values()]
+}
+
+export async function chooseBoard(d) {
+  if (await run(() => Go.SetActiveVaultDevice(d.id))) await refreshStatus()
 }
 
 export async function unlockVault(v) {

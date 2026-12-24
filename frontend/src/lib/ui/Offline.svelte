@@ -4,7 +4,7 @@
   import Spinner from './Spinner.svelte'
   let { searching = false } = $props()
   let problem = $derived(searching && !app.search.connecting ? app.search.problem ?? '' : '')
-  let title = $derived(!searching ? 'Not connected' : problem === 'blocked' ? 'Local network is blocked' : problem === 'silent' ? 'No answer on Wi-Fi' : 'Checking Wi-Fi…')
+  let title = $derived(!searching ? 'Not connected' : problem === 'blocked' ? 'Local network is blocked' : problem === 'silent' ? 'No answer on Wi-Fi' : problem ? 'Wi-Fi is not working well' : app.search.connecting ? 'Connecting…' : 'Checking Wi-Fi…')
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col items-center justify-center px-8 pb-10 text-center" role="status" aria-live="polite">

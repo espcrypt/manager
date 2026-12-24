@@ -47,6 +47,7 @@ type Record struct {
 
 	object int
 	board  Board
+	serial string
 }
 
 type Board interface {
@@ -60,6 +61,7 @@ var (
 	ErrLocked    = errors.New(vault.ErrVaultLocked + ": unlock your espvault with its passphrase")
 	ErrNoBoard   = errors.New(vault.ErrDeviceMissing + ": connect your espvault to use your servers")
 	ErrNoServer  = errors.New("this server is not on your espvault")
+	ErrOther     = errors.New("this server belongs to another espvault; choose that espvault first")
 	idExpression = regexp.MustCompile(`^[0-9a-f]{6,32}$`)
 )
 
@@ -170,6 +172,7 @@ func (r Record) signer() (ssh.Signer, error) {
 
 type Records struct {
 	Boards func() []Board
+	Chosen func() (Board, error)
 
 	mu    sync.Mutex
 	cache map[string]cachedRecords
@@ -186,6 +189,16 @@ type statusBoard interface {
 }
 
 func (s *Records) unlocked() ([]Board, error) {
+	if s.Chosen != nil {
+		b, err := s.Chosen()
+		if err != nil {
+			return nil, err
+		}
+		if !b.PinVerified() {
+			return nil, ErrLocked
+		}
+		return []Board{b}, nil
+	}
 	all := s.Boards()
 	if len(all) == 0 {
 		return nil, ErrNoBoard
@@ -211,7 +224,9 @@ func (s *Records) Forget() {
 func (s *Records) List() ([]Record, error) {
 	boards, err := s.unlocked()
 	if err != nil {
-		s.Forget()
+		if s.Chosen == nil {
+			s.Forget()
+		}
 		return nil, err
 	}
 	best := map[string]Record{}
@@ -244,6 +259,7 @@ func (s *Records) List() ([]Record, error) {
 func (s *Records) onBoard(b Board) ([]Record, error) {
 	var st espcrypt.DeviceStatus
 	known := false
+	serial := b.Serial()
 	if sb, ok := b.(statusBoard); ok {
 		if got, err := sb.CachedStatus(3 * time.Second); err == nil && got.ContainerHash != "" {
 			st, known = got, true
@@ -251,7 +267,7 @@ func (s *Records) onBoard(b Board) ([]Record, error) {
 	}
 	if known {
 		s.mu.Lock()
-		have, ok := s.cache[b.Serial()]
+		have, ok := s.cache[serial]
 		s.mu.Unlock()
 		if ok && have.rev == st.Rev && have.hash == st.ContainerHash {
 			out := append([]Record(nil), have.list...)
@@ -278,7 +294,7 @@ func (s *Records) onBoard(b Board) ([]Record, error) {
 		if json.Unmarshal(data, &r) != nil || r.Version > recordVersion {
 			continue
 		}
-		r.Name, r.object, r.board = o.Label, o.ID, b
+		r.Name, r.object, r.board, r.serial = o.Label, o.ID, b, serial
 		if r.validate() == nil {
 			out = append(out, r)
 		}
@@ -288,10 +304,24 @@ func (s *Records) onBoard(b Board) ([]Record, error) {
 		if s.cache == nil {
 			s.cache = map[string]cachedRecords{}
 		}
-		s.cache[b.Serial()] = cachedRecords{rev: st.Rev, hash: st.ContainerHash, list: append([]Record(nil), out...)}
+		s.cache[serial] = cachedRecords{rev: st.Rev, hash: st.ContainerHash, list: append([]Record(nil), out...)}
 		s.mu.Unlock()
 	}
 	return out, nil
+}
+
+func pick(list []Record, id string) (Record, bool) {
+	for _, r := range list {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	for _, r := range list {
+		if strings.EqualFold(r.Name, id) {
+			return r, true
+		}
+	}
+	return Record{}, false
 }
 
 func (s *Records) Get(id string) (Record, error) {
@@ -299,17 +329,43 @@ func (s *Records) Get(id string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	for _, r := range list {
-		if r.ID == id {
-			return r, nil
-		}
-	}
-	for _, r := range list {
-		if strings.EqualFold(r.Name, id) {
-			return r, nil
-		}
+	if r, ok := pick(list, id); ok {
+		return r, nil
 	}
 	return Record{}, ErrNoServer
+}
+
+func (s *Records) at(serial, id string) (Record, error) {
+	for _, b := range s.Boards() {
+		if b.Serial() != serial {
+			continue
+		}
+		if !b.PinVerified() {
+			return Record{}, ErrLocked
+		}
+		list, err := s.onBoard(b)
+		if err != nil {
+			return Record{}, err
+		}
+		for _, r := range list {
+			if r.ID == id {
+				return r, nil
+			}
+		}
+		return Record{}, ErrNoServer
+	}
+	return Record{}, ErrNoBoard
+}
+
+func (s *Records) Mine(id string) error {
+	if s.Chosen == nil {
+		return nil
+	}
+	_, err := s.Get(id)
+	if errors.Is(err, ErrNoServer) {
+		return ErrOther
+	}
+	return err
 }
 
 func cleanLabel(name string) string {
@@ -345,6 +401,7 @@ func (s *Records) save(r *Record) error {
 	defer wipe(data)
 	defer s.Forget()
 	old := r.object
+	r.serial = r.board.Serial()
 	id, err := r.board.CreateDataObject(r.Name, App, true, data)
 	if err != nil {
 		return fmt.Errorf("saving the server on your espvault failed: %w", err)

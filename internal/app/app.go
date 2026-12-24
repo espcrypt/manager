@@ -140,6 +140,9 @@ func (i VaultDeviceInfo) serialKey() string {
 type vaultDeviceConnection struct {
 	Info   VaultDeviceInfo
 	Device *espcrypt.Device
+
+	checking atomic.Bool
+	shown    atomic.Int32
 }
 
 type App struct {
@@ -155,6 +158,7 @@ type App struct {
 
 	searchMu sync.Mutex
 	search   WirelessSearch
+	joins    map[string]*wifiJoin
 
 	logMu sync.Mutex
 	logs  []LogEntry
@@ -265,10 +269,19 @@ func (a *App) shutdown() {
 	a.vaultdevs = make(map[string]*vaultDeviceConnection)
 	a.activeVaultID = ""
 	a.mu.Unlock()
-	for _, entry := range entries {
-		_ = entry.Device.LeaveOrLock(a.pairedAs(entry.Info.Serial))
-		entry.Device.Close()
-	}
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		var each sync.WaitGroup
+		for _, entry := range entries {
+			each.Go(func() {
+				_ = entry.Device.LeaveOrLock(a.pairedAs(entry.Info.Serial))
+				entry.Device.Close()
+			})
+		}
+		each.Wait()
+	}()
+	wait(left, 10*time.Second)
 }
 
 func (a *App) logf(level, format string, args ...any) {
@@ -527,7 +540,7 @@ func (a *App) Logout() error {
 	a.mu.Unlock()
 	if entry != nil {
 
-		if err := a.LockAllVaults(); err != nil {
+		if err := a.lockOwnVaults(entry); err != nil {
 			return fmt.Errorf("close the open vaults first (files may be in use): %w", err)
 		}
 		holdLocked(entry.Info.Serial)

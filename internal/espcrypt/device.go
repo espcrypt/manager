@@ -34,6 +34,8 @@ type Device struct {
 	link    linkStats
 	last    DeviceStatus
 	lastAt  time.Time
+	who     identity
+	asking  atomic.Bool
 
 	retired bool
 	// Set when the board is unplugged, so a command still waiting for its
@@ -45,6 +47,13 @@ type Device struct {
 	live  atomic.Pointer[Session]
 	watch linkWatch
 }
+
+type identity struct{ serial, legacy string }
+
+const (
+	statusPatience = 700 * time.Millisecond
+	pinFreshness   = 3 * time.Second
+)
 
 // Retire never waits: the command that may be running stops on its own once
 // it sees the board is gone, and the port is closed after it.
@@ -267,6 +276,8 @@ type RadioStatus struct {
 	Port             int             `json:"port"`
 	WiFiActive       bool            `json:"wifiActive"`
 	PasskeySupported bool            `json:"passkeySupported"`
+	RSSI             int             `json:"rssi"`
+	TxPower          int             `json:"txPower"`
 
 	SafeMode bool          `json:"safeMode"`
 	Clients  []RadioClient `json:"clients,omitempty"`
@@ -605,7 +616,7 @@ func (d *Device) Status() (DeviceStatus, error) {
 	}
 	if err == nil {
 		d.cacheMu.Lock()
-		d.last, d.lastAt = st, time.Now()
+		d.last, d.lastAt, d.who = st, time.Now(), identityOf(st)
 		d.cacheMu.Unlock()
 	}
 	return st, err
@@ -619,15 +630,34 @@ func (d *Device) CachedStatus(maxAge time.Duration) (DeviceStatus, error) {
 	if !at.IsZero() && age < maxAge {
 		return st, nil
 	}
+	if at.IsZero() {
+		return d.Status()
+	}
 	// Busy with another command (an unlock takes a while on an ESP32-C3):
 	// what the board last said, rather than wait for it and give up.
-	if !at.IsZero() {
-		if !d.mu.TryLock() {
-			return st, nil
-		}
-		d.mu.Unlock()
+	if !d.mu.TryLock() {
+		return st, nil
 	}
-	return d.Status()
+	d.mu.Unlock()
+	if !d.asking.CompareAndSwap(false, true) {
+		return st, nil
+	}
+	type answer struct {
+		st  DeviceStatus
+		err error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		defer d.asking.Store(false)
+		st, err := d.Status()
+		got <- answer{st, err}
+	}()
+	select {
+	case a := <-got:
+		return a.st, a.err
+	case <-time.After(statusPatience):
+		return st, nil
+	}
 }
 
 // The last status the board gave, if it is no older than maxAge.
@@ -657,28 +687,42 @@ func (d *Device) forgetStatus() {
 	d.cacheMu.Unlock()
 }
 
-func (d *Device) Serial() string {
-	st, err := d.Status()
-	if err != nil {
-		return "ESP32"
+func identityOf(st DeviceStatus) identity {
+	var who identity
+	if st.Serial != "" {
+		who.legacy = st.Chip + " " + st.Serial
 	}
-	serial := st.DeviceID
-	if serial == "" {
-		serial = st.Serial
+	switch {
+	case st.DeviceID != "":
+		who.serial = st.Chip + " " + st.DeviceID
+	case st.Serial != "":
+		who.serial = who.legacy
 	}
-	if serial == "" {
-		return "ESP32"
-	}
-	return st.Chip + " " + serial
+	return who
 }
 
-func (d *Device) LegacySerial() string {
-	st, err := d.Status()
-	if err != nil || st.Serial == "" {
-		return ""
+func (d *Device) identity() identity {
+	d.cacheMu.Lock()
+	who := d.who
+	d.cacheMu.Unlock()
+	if who.serial != "" {
+		return who
 	}
-	return st.Chip + " " + st.Serial
+	st, err := d.Status()
+	if err != nil {
+		return identity{}
+	}
+	return identityOf(st)
 }
+
+func (d *Device) Serial() string {
+	if who := d.identity(); who.serial != "" {
+		return who.serial
+	}
+	return "ESP32"
+}
+
+func (d *Device) LegacySerial() string { return d.identity().legacy }
 
 func (d *Device) PinStatus() PinStatus {
 	st, err := d.Status()
@@ -701,7 +745,10 @@ func PinStatusFrom(st DeviceStatus, err error) PinStatus {
 	return PinStatus{Retries: -1, Text: "Locked"}
 }
 
-func (d *Device) PinVerified() bool { return d.PinStatus().Verified }
+func (d *Device) PinVerified() bool {
+	st, err := d.CachedStatus(pinFreshness)
+	return PinStatusFrom(st, err).Verified
+}
 
 func (d *Device) InitializeStorage() error {
 	return d.call(request{Command: "init_storage"}, nil)

@@ -57,6 +57,9 @@ func (a *App) reveal(v vault.View) {
 
 func (a *App) ListVaults() []vault.View {
 	all := a.vm.List()
+	for i := range all {
+		all[i].Own = all[i].KeyfileOnDevice || a.ownsSerial(all[i].DeviceSerial)
+	}
 	machines := a.machines().Store.All()
 	if len(machines) == 0 {
 		return all

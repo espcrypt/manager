@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"espcrypt/internal/front"
@@ -69,6 +70,30 @@ func (a *App) LockVaultDevice(id string) error {
 	a.logf("info", "%s locked", entry.Info.Label)
 	front.Emit("devices:changed", nil)
 	return nil
+}
+
+func (a *App) lockOwnVaults(entry *vaultDeviceConnection) error {
+	a.mu.Lock()
+	alone := len(a.vaultdevs) <= 1
+	a.mu.Unlock()
+	key := entry.Info.serialKey()
+	if alone || key == "" {
+		return a.LockAllVaults()
+	}
+	if _, err := a.vm.LockForLost(a.ctxOrBg(), key); err != nil {
+		return err
+	}
+	a.closeServers(key, true)
+	return nil
+}
+
+func (a *App) ownsSerial(serial string) bool {
+	entry, err := a.activeVault()
+	if err != nil || serial == "" {
+		return true
+	}
+	key := entry.Info.serialKey()
+	return key == "" || strings.EqualFold(vault.ChipLabel(serial), vault.ChipLabel(key)) || a.mirrorPartners(serial, key)
 }
 
 func (a *App) lockVaultsOnRemoval(info VaultDeviceInfo) {

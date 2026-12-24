@@ -61,6 +61,7 @@
   ]
 
   let radio = $derived(info?.radio)
+  let signal = $derived(!radio?.rssi ? '' : radio.rssi >= -60 ? ' · good signal' : radio.rssi >= -72 ? ' · fair signal' : ' · weak signal, put it closer to the router')
   let changed = $derived(!!radio && (form.mode !== modeOf(radio.features) || (form.mode === 'wifi' && (form.ssid.trim() !== (radio.ssid ?? '') || dirtyPassword))))
   let needsNetwork = $derived(form.mode === 'wifi' && !form.ssid.trim())
 
@@ -127,7 +128,7 @@
     <p class="note note-warn">{wireless ? 'Plug the espvault in by USB to see these settings.' : 'This firmware has no Wi-Fi.'}</p>
   {:else if info && radio}
     <div class="group mt-1">
-      <Row title={radio.name} sub={radio.wifiConnected ? `On ${radio.ssid} · ${radio.ip}` : radio.features?.wifiMirror ? 'Not on the network yet' : 'Wi-Fi off'}>
+      <Row title={radio.name} sub={radio.wifiConnected ? `On ${radio.ssid} · ${radio.ip}${signal}` : radio.features?.wifiMirror ? 'Not on the network yet' : 'Wi-Fi off'}>
         {#snippet right()}<button type="button" class="btn" disabled={!!busy || wireless} onclick={newName}>New name</button>{/snippet}
       </Row>
     </div>

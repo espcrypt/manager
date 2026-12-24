@@ -67,7 +67,11 @@ func (a *App) lockAway(why away.Reason) {
 	boards := make(chan struct{})
 	go func() {
 		defer close(boards)
-		a.lockHeld(unlocked)
+		var each sync.WaitGroup
+		for _, e := range unlocked {
+			each.Go(func() { a.lockHeld([]*vaultDeviceConnection{e}) })
+		}
+		each.Wait()
 	}()
 	if why == away.Asleep {
 		wait(boards, 1500*time.Millisecond)

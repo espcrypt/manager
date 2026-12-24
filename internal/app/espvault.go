@@ -242,7 +242,7 @@ func (a *App) disconnectVaultDevice(id string) error {
 		return nil
 	}
 	if active {
-		if err := a.LockAllVaults(); err != nil {
+		if err := a.lockOwnVaults(entry); err != nil {
 			return fmt.Errorf("close mounted vaults before disconnecting: %w", err)
 		}
 	} else if err := a.lockDevice(entry.Info.serialKey()); err != nil {
