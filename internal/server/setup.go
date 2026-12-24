@@ -659,7 +659,7 @@ func (s *Setup) makeKey(ctx context.Context) (string, error) {
 		return "uses the SSH key you chose", nil
 	}
 	s.detail("Your espvault makes the key; its private part never leaves it")
-	label := cleanLabel("Server " + s.record.Name)
+	label := cleanLabel(s.record.title())
 	k, err := s.record.board.NewSSHKey(label, espcrypt.AlgEd25519, 0)
 	if err != nil && strings.Contains(err.Error(), "only ECDSA P-256") {
 		k, err = s.record.board.NewSSHKey(label, espcrypt.AlgP256, 0)

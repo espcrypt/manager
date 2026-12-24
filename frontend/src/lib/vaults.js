@@ -1,5 +1,5 @@
 import { app, Go, run, ask, choose, promptText, withVaultPIN, toast, changed, go, isMachineFile, fmtAgo } from './store.svelte.js'
-import { loadServer } from './serverVaults.svelte.js'
+import { loadServer, serverTitle } from './serverVaults.svelte.js'
 
 async function during(id, work) {
   app.busy[id] = true
@@ -201,7 +201,7 @@ export async function openMachineFile() {
 export async function moveVaultToServer(v) {
   const servers = (await Go.ListServers().catch(() => [])) ?? []
   if (!servers.length) { toast('Add a server first'); go('servers'); return }
-  const to = servers.length === 1 ? servers[0].id : await choose(`Which server for ${v.name}?`, servers.map((s) => [s.id, s.name]), '', 'Next')
+  const to = servers.length === 1 ? servers[0].id : await choose(`Which server for ${v.name}?`, servers.map((s) => [s.id, serverTitle(s)]), '', 'Next')
   if (!to) return
   const server = servers.find((s) => s.id === to)
   const how = await choose(`Put ${v.name} on ${server.name}`, [['move', 'Move it: only on the server afterwards'], ['copy', 'Copy it: also stays on this computer']],

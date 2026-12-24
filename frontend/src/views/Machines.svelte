@@ -3,7 +3,7 @@
   import { onMount, untrack } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, choose, boardState, askUnlock, toast, fmtBytes, fmtAgo, go } from '../lib/store.svelte.js'
-  import { remote as serverVaults } from '../lib/serverVaults.svelte.js'
+  import { remote as serverVaults, serverTitle } from '../lib/serverVaults.svelte.js'
   import { openMachine, openMachineFile } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
@@ -186,7 +186,7 @@
   }
   async function moveToServer(m) {
     if (!servers.length) { toast('Add a server first'); go('servers'); return }
-    const to = servers.length === 1 ? servers[0].id : await choose(`Which server for ${m.name}?`, servers.map((x) => [x.id, x.name]), '', 'Next')
+    const to = servers.length === 1 ? servers[0].id : await choose(`Which server for ${m.name}?`, servers.map((x) => [x.id, serverTitle(x)]), '', 'Next')
     if (!to) return
     const how = await choose(`Put ${m.name} on ${servers.find((x) => x.id === to).name}`, [['move', 'Move it: only on the server afterwards'], ['copy', 'Copy it: also stays on this computer']],
       `Its disk (${m.diskGb} GB at most) is copied to the server, encrypted. It then runs on any computer with this espvault, on one at a time. Large disks take a while.`, 'Start')
@@ -345,7 +345,7 @@
 
         {#if servers.length}
           <label class="field"><span>Keep the disk on</span>
-            <select class="input" bind:value={form.place}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>Server {x.name}{remoteErr[x.id] ? ' (not reachable)' : ''}</option>{/each}</select>
+            <select class="input" bind:value={form.place}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>{serverTitle(x)}{remoteErr[x.id] ? ' (not reachable)' : ''}</option>{/each}</select>
           </label>
           {#if form.place}<p class="hint">The machine runs on this computer; only its disk lives on the server, encrypted here before it leaves. It runs on one computer at a time. Use a network cable for the best speed.</p>{/if}
         {/if}

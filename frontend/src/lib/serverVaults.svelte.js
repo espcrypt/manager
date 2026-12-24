@@ -2,6 +2,12 @@
 // the espvault is unlocked, whichever page is open.
 import { Go } from './store.svelte.js'
 
+/** A server in a list to choose from: its name with the address behind it. */
+export function serverTitle(s) {
+  const at = s.port && s.port !== 22 ? `${s.host}:${s.port}` : s.host
+  return !s.host || s.name === s.host ? s.name : `${s.name} (${at})`
+}
+
 export const remote = $state({ listing: false, listed: false, error: '', servers: [] })
 
 const clean = (e) => String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '')

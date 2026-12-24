@@ -312,6 +312,14 @@ func (s *Records) Get(id string) (Record, error) {
 	return Record{}, ErrNoServer
 }
 
+// title is the name with the address behind it.
+func (r *Record) title() string {
+	if r.Name == r.Host {
+		return r.Name
+	}
+	return r.Name + " (" + r.Host + ")"
+}
+
 func cleanLabel(name string) string {
 	name = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if r < 32 || r == 127 {
