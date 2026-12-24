@@ -602,6 +602,10 @@ export function OpenBackup() {
   return window['go']['app']['App']['OpenBackup']();
 }
 
+export function OpenExtensionsPage() {
+  return window['go']['app']['App']['OpenExtensionsPage']();
+}
+
 export function OpenMachineFile(arg1, arg2) {
   return window['go']['app']['App']['OpenMachineFile'](arg1, arg2);
 }

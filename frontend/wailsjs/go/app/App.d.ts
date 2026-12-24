@@ -237,7 +237,7 @@ export function ImportRSAKeyText(arg1:string,arg2:string,arg3:string):Promise<ap
 
 export function InitializeVaultStorage():Promise<void>;
 
-export function InstallExtension(arg1:string):Promise<Array<string>>;
+export function InstallExtension(arg1:string):Promise<app.ExtensionInstall>;
 
 export function InstallQEMU():Promise<void>;
 
@@ -316,6 +316,8 @@ export function NewVaultKeyfile(arg1:string,arg2:string,arg3:number):Promise<str
 export function NotificationsStatus():Promise<string>;
 
 export function OpenBackup():Promise<app.BackupOutline>;
+
+export function OpenExtensionsPage():Promise<void>;
 
 export function OpenMachineFile(arg1:string,arg2:number):Promise<vmachine.OpenResult>;
 

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -177,17 +178,84 @@ func (a *App) GetExtensionBrowsers() []ExtensionBrowser {
 	return out
 }
 
+const (
+	storePage  = "https://chromewebstore.google.com/detail/" + webext.StoreID
+	storeCheck = "https://clients2.google.com/service/update2/crx?response=updatecheck&prodversion=140.0&acceptformat=crx3&x=id%3D" + webext.StoreID + "%26uc"
+)
+
+// inStore asks the store whether the extension can be installed from there.
+// The page of the store itself looks the same for one that it does not have.
+func inStore(ctx context.Context, url string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var answer struct {
+		Apps []struct {
+			ID     string `xml:"appid,attr"`
+			Status string `xml:"status,attr"`
+		} `xml:"app"`
+	}
+	if resp.StatusCode != http.StatusOK || xml.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&answer) != nil {
+		return false
+	}
+	for _, app := range answer.Apps {
+		if app.ID == webext.StoreID {
+			return app.Status == "ok"
+		}
+	}
+	return false
+}
+
+// ExtensionInstall is what is left to do in the browser. With a folder the
+// steps are on a sheet of their own, which has buttons to copy what they need.
+type ExtensionInstall struct {
+	Steps  []string `json:"steps"`
+	Folder string   `json:"folder"`
+}
+
 // InstallExtension does what this app can do to add the extension to a browser
 // and gives back what is left to do there.
-func (a *App) InstallExtension(browser string) ([]string, error) {
+func (a *App) InstallExtension(browser string) (ExtensionInstall, error) {
 	// A browser that is new here does not know the app yet.
 	a.registerNativeHost()
-	switch b := webext.Browser(browser); b {
-	case webext.Chrome:
-		return a.installFolder(b, "chrome://extensions", []string{
-			"On the extensions page (chrome://extensions), turn on Developer mode",
-			"Click Load unpacked and pick the folder that just opened",
-		})
+	if browser == string(webext.Chrome) {
+		if inStore(a.ctxOrBg(), storeCheck) {
+			return ExtensionInstall{Steps: []string{"On the page that just opened in your browser, click Add to Chrome"}}, openIn(webext.Chrome, storePage)
+		}
+		dir, err := a.writeExtension(webext.Chrome)
+		return ExtensionInstall{Folder: dir}, err
+	}
+	steps, err := a.installSteps(webext.Browser(browser))
+	return ExtensionInstall{Steps: steps}, err
+}
+
+func openIn(b webext.Browser, page string) error {
+	program := browserProgram(b, page)
+	if program == nil {
+		return errors.New("Chrome, Edge or Brave was not found on this computer")
+	}
+	return program.Start()
+}
+
+// OpenExtensionsPage opens the browser with the address of its extensions page
+// on the clipboard: Chrome does not go there when another program asks for it.
+func (a *App) OpenExtensionsPage() error {
+	if err := a.CopyText("chrome://extensions"); err != nil {
+		return err
+	}
+	return openIn(webext.Chrome, "about:blank")
+}
+
+func (a *App) installSteps(b webext.Browser) ([]string, error) {
+	switch b {
 	case webext.Firefox:
 		if steps, err := a.installSigned(); steps != nil || err != nil {
 			return steps, err
@@ -208,12 +276,7 @@ func (a *App) installFolder(b webext.Browser, page string, steps []string) ([]st
 	if err != nil {
 		return nil, err
 	}
-	// Chrome asks for the folder, Firefox for the manifest in it.
-	if b == webext.Firefox {
-		a.RevealPath(filepath.Join(dir, webext.Manifest))
-	} else {
-		a.RevealPath(dir)
-	}
+	a.RevealPath(filepath.Join(dir, webext.Manifest))
 	program := browserProgram(b, page)
 	if program == nil {
 		return append([]string{"This browser was not found here. Open it yourself"}, steps...), nil

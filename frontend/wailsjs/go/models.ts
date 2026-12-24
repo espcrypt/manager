@@ -314,6 +314,20 @@ export namespace app {
 	        this.found = source["found"];
 	    }
 	}
+	export class ExtensionInstall {
+	    steps: string[];
+	    folder: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionInstall(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.steps = source["steps"];
+	        this.folder = source["folder"];
+	    }
+	}
 	export class FirmwareRelease {
 	    firmware: string;
 	    chip: string;
@@ -2874,6 +2888,7 @@ export namespace vault {
 	    keyfileOnDevice: boolean;
 	    keyfileChecked: boolean;
 	    keyReady: boolean;
+	    otherBoard: boolean;
 	    size: number;
 	
 	    static createFrom(source: any = {}) {
@@ -2906,6 +2921,7 @@ export namespace vault {
 	        this.keyfileOnDevice = source["keyfileOnDevice"];
 	        this.keyfileChecked = source["keyfileChecked"];
 	        this.keyReady = source["keyReady"];
+	        this.otherBoard = source["otherBoard"];
 	        this.size = source["size"];
 	    }
 	}
@@ -3356,6 +3372,7 @@ export namespace vmachine {
 	    portable: boolean;
 	    keyReady: boolean;
 	    board: string;
+	    otherBoard: boolean;
 	    notes: string[];
 	    server: string;
 	    serverName: string;
@@ -3428,6 +3445,7 @@ export namespace vmachine {
 	        this.portable = source["portable"];
 	        this.keyReady = source["keyReady"];
 	        this.board = source["board"];
+	        this.otherBoard = source["otherBoard"];
 	        this.notes = source["notes"];
 	        this.server = source["server"];
 	        this.serverName = source["serverName"];
@@ -3514,6 +3532,7 @@ export namespace vmachine {
 	    portable: boolean;
 	    keyReady: boolean;
 	    board: string;
+	    otherBoard: boolean;
 	    notes: string[];
 	
 	    static createFrom(source: any = {}) {
@@ -3578,6 +3597,7 @@ export namespace vmachine {
 	        this.portable = source["portable"];
 	        this.keyReady = source["keyReady"];
 	        this.board = source["board"];
+	        this.otherBoard = source["otherBoard"];
 	        this.notes = source["notes"];
 	    }
 	}
