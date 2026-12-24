@@ -10,7 +10,6 @@
   let step = $state(0)
   let busy = $state('')
   let settings = $state(null)
-  let quick = $state(null)
   let pin = $state({ first: '', repeat: '' })
   let secured = $state('')
   let extension = $state(false)
@@ -22,7 +21,7 @@
   const byteLength = (value) => new TextEncoder().encode(value).length
   const system = /Mac/.test(navigator.userAgent) ? 'Mac' : /Win/.test(navigator.userAgent) ? 'Windows' : 'computer'
 
-  onMount(() => { Go.GetSettings().then((s) => { settings = s }).catch(() => {}); Go.QuickUnlockStatus(app.devices.find((d) => d.active)?.id ?? '').then((q) => { quick = q }).catch(() => {}) })
+  onMount(() => { Go.GetSettings().then((s) => { settings = s }).catch(() => {}) })
 
   async function save(key, value) {
     if (!settings) return
@@ -88,7 +87,6 @@
       <div class="space-y-4">
         <div class="text-center"><h1 class="text-2xl font-semibold">What should it do?</h1><p class="mt-1 text-mute">You can change all of this later.</p></div>
         <div class="group !mx-0">
-          {#if quick?.available}<Toggle label={`Unlock with ${quick.name}`} hint="No typing your passphrase every time" checked={!settings?.noQuickUnlock} onchange={(v) => save('noQuickUnlock', !v)} />{/if}
           <Toggle label="Connect by itself" hint="Finds your espvault when you plug it in" checked={!!settings?.autoConnect} onchange={(v) => save('autoConnect', v)} />
           <Toggle label="Keep running in the background" hint={`Starts with your ${system}, ready when you need it`} checked={!!settings?.runInBackground} onchange={(v) => { save('runInBackground', v); if (v) save('noStartAtLogin', false) }} />
           <Toggle label="Tell me when it connects" checked={!!settings?.notifyOnConnect} onchange={(v) => save('notifyOnConnect', v)} />

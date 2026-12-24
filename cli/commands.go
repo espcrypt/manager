@@ -118,9 +118,16 @@ func passphraseCmd(a []string, bs []*board) error {
 }
 
 func unlockCmd(a []string, bs []*board) error {
-	f, err := parseFlags(a, "", "remember forget")
+	f, err := parseFlags(a, "", "remember forget all")
 	if err != nil {
 		return err
+	}
+	if f.has("forget") && f.has("all") {
+		if err := quickunlock.ForgetAll(); err != nil {
+			return err
+		}
+		fmt.Println("No passphrase is kept on this computer anymore")
+		return nil
 	}
 	b, err := pick(bs, arg(f.args, 0))
 	if err != nil {

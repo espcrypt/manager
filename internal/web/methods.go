@@ -91,6 +91,8 @@ func methods(a *app.App) map[string]reflect.Value {
 		"ForgetPickedRSAKey":            a.ForgetPickedRSAKey,
 		"ForgetVault":                   a.ForgetVault,
 		"ExpandVault":                   a.ExpandVault,
+		"ForgetAllQuickUnlock":          a.ForgetAllQuickUnlock,
+		"ForgetQuickUnlock":             a.ForgetQuickUnlock,
 		"FreeSpaceGB":                   a.FreeSpaceGB,
 		"GenerateKey":                   a.GenerateKey,
 		"GeneratePassword":              a.GeneratePassword,

@@ -65,4 +65,10 @@ func Forget(board string) {
 	}
 }
 
-func ForgetAll() { _ = os.RemoveAll(folder()) }
+func ForgetAll() error { return os.RemoveAll(folder()) }
+
+// Count is how many passphrases are kept on this computer.
+func Count() int {
+	kept, _ := filepath.Glob(filepath.Join(folder(), "*.json"))
+	return len(kept)
+}

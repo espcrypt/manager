@@ -36,6 +36,7 @@ Board
   info [board]                    chip, firmware, storage and security of a board
   unlock [board]                  unlock a board (asks for the passphrase)
          --remember, --forget     keep the passphrase behind Windows Hello or Touch ID
+         --forget --all          erase every passphrase kept on this computer
   lock [board]                    close its vaults and lock the board
   setup [board]                   set the passphrase of a new board
   passphrase [on|off] [board]     change the passphrase, or work without one (USB, BOOT press)

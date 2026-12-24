@@ -22,8 +22,8 @@ import (
 // ---- passphrases this window remembers ----
 
 // remember keeps a passphrase the board just accepted: in memory for Stay
-// unlocked, and behind Touch ID or Windows Hello when that is on.
-func (s *session) remember(id, pin string) {
+// unlocked, and with keep also on this computer, behind Touch ID or Windows Hello.
+func (s *session) remember(id, pin string, keep bool) {
 	s.mu.Lock()
 	delete(s.held, id)
 	delete(s.pins, id)
@@ -33,7 +33,7 @@ func (s *session) remember(id, pin string) {
 		s.pins[id] = pin
 		s.mu.Unlock()
 	}
-	if quickunlock.Name == "" || appSettingBool("noQuickUnlock") {
+	if !keep || quickunlock.Name == "" || appSettingBool("noQuickUnlock") {
 		return
 	}
 	go func() {

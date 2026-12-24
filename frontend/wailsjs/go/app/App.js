@@ -326,6 +326,14 @@ export function ExpandVault(arg1, arg2, arg3) {
   return window['go']['app']['App']['ExpandVault'](arg1, arg2, arg3);
 }
 
+export function ForgetAllQuickUnlock() {
+  return window['go']['app']['App']['ForgetAllQuickUnlock']();
+}
+
+export function ForgetQuickUnlock(arg1) {
+  return window['go']['app']['App']['ForgetQuickUnlock'](arg1);
+}
+
 export function FreeSpaceGB(arg1) {
   return window['go']['app']['App']['FreeSpaceGB'](arg1);
 }
@@ -534,8 +542,8 @@ export function LockVaultDevice(arg1) {
   return window['go']['app']['App']['LockVaultDevice'](arg1);
 }
 
-export function Login(arg1) {
-  return window['go']['app']['App']['Login'](arg1);
+export function Login(arg1, arg2) {
+  return window['go']['app']['App']['Login'](arg1, arg2);
 }
 
 export function Logout() {
@@ -982,8 +990,8 @@ export function UnlockVault(arg1, arg2) {
   return window['go']['app']['App']['UnlockVault'](arg1, arg2);
 }
 
-export function UnlockVaultDevice(arg1, arg2) {
-  return window['go']['app']['App']['UnlockVaultDevice'](arg1, arg2);
+export function UnlockVaultDevice(arg1, arg2, arg3) {
+  return window['go']['app']['App']['UnlockVaultDevice'](arg1, arg2, arg3);
 }
 
 export function UnpairWireless(arg1, arg2) {

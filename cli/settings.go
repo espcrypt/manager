@@ -60,7 +60,7 @@ func (s appSetting) set(on bool) error {
 		return err
 	}
 	if s.key == "noQuickUnlock" && !on {
-		quickunlock.ForgetAll()
+		return quickunlock.ForgetAll()
 	}
 	return nil
 }

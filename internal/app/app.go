@@ -318,7 +318,7 @@ func (a *App) SaveSettings(s Settings) error {
 	t.LockOnScreenLock, t.LockOnSleep, t.LockAfterMinutes = s.LockOnScreenLock, s.LockOnSleep, max(0, s.LockAfterMinutes)
 	a.mu.Unlock()
 	if s.NoQuickUnlock {
-		quickunlock.ForgetAll()
+		_ = quickunlock.ForgetAll()
 	}
 	if !files.Web {
 		a.applyStartAtLogin()
@@ -486,7 +486,9 @@ func (a *App) GetStatus() Status {
 	return st
 }
 
-func (a *App) Login(pin string) error {
+// Login unlocks the chosen board. Only with keep is the passphrase saved on this
+// computer, behind Touch ID or Windows Hello.
+func (a *App) Login(pin string, keep bool) error {
 	a.mu.Lock()
 	entry := a.vaultdevs[a.activeVaultID]
 	a.mu.Unlock()
@@ -508,7 +510,9 @@ func (a *App) Login(pin string) error {
 			return err
 		}
 		a.rememberPIN(entry.Info.Serial, pin)
-		a.keepForQuickUnlock(entry, pin)
+		if keep {
+			a.keepForQuickUnlock(entry, pin)
+		}
 		a.logf("info", "Custom Vault unlocked")
 		front.Emit("devices:changed", nil)
 		front.Emit("device:changed", true)

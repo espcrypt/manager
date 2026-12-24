@@ -276,13 +276,17 @@ func (m *model) unlockBoard(id string, next func(m *model) tea.Cmd) tea.Cmd {
 				return m.askPassphrase(id, next)
 			}}
 		}
-		return m.unlocked(b, pin, start, next)
+		return m.unlocked(b, pin, false, start, next)
 	})
 }
 
 func (m *model) askPassphrase(id string, next func(m *model) tea.Cmd) tea.Cmd {
+	fields := []field{{label: "Passphrase", input: newInput("board passphrase", true)}}
+	if quickunlock.Name != "" && !appSettingBool("noQuickUnlock") && !quickunlock.Saved(id) {
+		fields = append(fields, field{label: "Next time with " + quickunlock.Name + " (keeps the passphrase on this computer)", options: []string{"no", "yes"}})
+	}
 	return m.openForm(&form{title: "Unlock " + short(id), note: "Unlocking can take a while: the board stretches the passphrase.",
-		fields: []field{{label: "Passphrase", input: newInput("board passphrase", true)}},
+		fields: fields,
 		submit: func(m *model, v []string) tea.Cmd {
 			return m.start("Unlocking "+short(id)+"…", func() tea.Msg {
 				b := m.s.board(id)
@@ -293,16 +297,16 @@ func (m *model) askPassphrase(id string, next func(m *model) tea.Cmd) tea.Cmd {
 				if err := b.dev.Unlock(v[0]); err != nil {
 					return doneMsg{Err: err, Refresh: true}
 				}
-				return m.unlocked(b, v[0], start, next)
+				return m.unlocked(b, v[0], len(v) > 1 && v[1] == "yes", start, next)
 			})
 		}})
 }
 
 // unlocked is what follows once a board accepted its passphrase.
-func (m *model) unlocked(b *board, pin string, start time.Time, next func(m *model) tea.Cmd) tea.Msg {
+func (m *model) unlocked(b *board, pin string, keep bool, start time.Time, next func(m *model) tea.Cmd) tea.Msg {
 	id := b.st.DeviceID
 	b.st.Unlocked = true
-	m.s.remember(id, pin)
+	m.s.remember(id, pin, keep)
 	ok := fmt.Sprintf("%s unlocked in %.1f s", b.label(), time.Since(start).Seconds())
 	if n := m.s.applyPending(id); n != "" {
 		ok += "; " + n

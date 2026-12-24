@@ -14,6 +14,8 @@ type QuickUnlockInfo struct {
 	Name      string `json:"name"`
 	Enabled   bool   `json:"enabled"`
 	Saved     bool   `json:"saved"`
+	// Kept is how many passphrases are on this computer, of any espvault.
+	Kept int `json:"kept"`
 	// Held: the user locked it, so the app does not ask by itself.
 	Held bool `json:"held"`
 }
@@ -28,7 +30,7 @@ func (a *App) entryFor(deviceID string) *vaultDeviceConnection {
 }
 
 func (a *App) QuickUnlockStatus(deviceID string) QuickUnlockInfo {
-	info := QuickUnlockInfo{Name: quickunlock.Name, Available: quickunlock.Available()}
+	info := QuickUnlockInfo{Name: quickunlock.Name, Available: quickunlock.Available(), Kept: quickunlock.Count()}
 	info.Enabled = info.Available && !a.GetSettings().NoQuickUnlock
 	if e := a.entryFor(deviceID); e != nil && info.Enabled {
 		info.Saved = quickunlock.Saved(e.Info.Serial)
@@ -64,7 +66,28 @@ func (a *App) QuickUnlock(deviceID string) error {
 	return nil
 }
 
-// keepForQuickUnlock saves a passphrase the board just accepted.
+// ForgetQuickUnlock erases the passphrase of a board from this computer.
+func (a *App) ForgetQuickUnlock(deviceID string) error {
+	e := a.entryFor(deviceID)
+	if e == nil {
+		return errors.New("connect your espvault first")
+	}
+	a.forgetQuickUnlock(e.Info.Serial)
+	return nil
+}
+
+// ForgetAllQuickUnlock erases every passphrase kept on this computer, also of
+// boards that are not connected.
+func (a *App) ForgetAllQuickUnlock() error {
+	if err := quickunlock.ForgetAll(); err != nil {
+		return err
+	}
+	a.logf("info", "Erased the passphrases kept on this computer")
+	return nil
+}
+
+// keepForQuickUnlock saves a passphrase the board just accepted, when the user
+// asked for that.
 func (a *App) keepForQuickUnlock(e *vaultDeviceConnection, pin string) {
 	if a.GetSettings().NoQuickUnlock {
 		return

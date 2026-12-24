@@ -21,7 +21,7 @@
   onMount(async () => {
     settings = remember('settings', await Go.GetSettings())
     version = remember('version', await Go.AppVersion())
-    quick = remember('quick', await Go.QuickUnlockStatus('').catch(() => null))
+    look()
   })
 
   async function set(key, value) {
@@ -29,6 +29,11 @@
     settings[key] = value
     if (!(await run(() => Go.SaveSettings($state.snapshot(settings))))) settings[key] = before
     remember('settings', $state.snapshot(settings))
+  }
+  async function look() { quick = remember('quick', await Go.QuickUnlockStatus('').catch(() => null)) }
+  async function erase() {
+    await run(() => Go.ForgetAllQuickUnlock(), 'Erased from this computer')
+    look()
   }
   async function update() {
     if (check?.available) {
@@ -61,7 +66,16 @@
 
     <h2 class="head">Unlocking and vaults</h2>
     <div class="group">
-      {#if quick?.available}<Toggle label={`Unlock with ${quick.name}`} hint={`Your passphrase is kept behind ${quick.name}; turning this off erases it`} checked={!settings.noQuickUnlock} onchange={(v) => set('noQuickUnlock', !v)} />{/if}
+      {#if quick?.available}<Toggle label={`Unlock with ${quick.name}`} hint={`You choose it with a check mark when you unlock; turning this off erases every passphrase kept here`} checked={!settings.noQuickUnlock} onchange={async (v) => { await set('noQuickUnlock', !v); look() }} />{/if}
+      {#if quick?.available || quick?.kept}
+        <div class="item">
+          <span class="min-w-0 flex-1">
+            <span class="block text-[13.5px] font-medium text-ink">Passphrases kept on this computer</span>
+            <span class="block mt-px text-[12px] leading-[1.4] text-mute">{quick.kept ? `Of ${quick.kept} espvault${quick.kept === 1 ? '' : 's'}, behind ${quick.name}` : 'None'}</span>
+          </span>
+          <button type="button" class="btn" disabled={!quick.kept} onclick={erase}>Erase</button>
+        </div>
+      {/if}
       <Toggle label="Connect automatically" checked={!!settings.autoConnect} onchange={(v) => set('autoConnect', v)} />
       <Toggle label="Stay unlocked" hint={settings.lockOnSleep ? 'Unlocks by itself after a restart, without asking' : 'Unlocks by itself after a restart or sleep, without asking'} checked={!!settings.stayUnlocked} onchange={(v) => set('stayUnlocked', v)} />
       <Toggle label="Open a vault after unlocking" checked={!!settings.openAfterUnlock} onchange={(v) => set('openAfterUnlock', v)} />

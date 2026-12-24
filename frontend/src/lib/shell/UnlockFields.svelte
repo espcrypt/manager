@@ -1,5 +1,5 @@
 <script>
-  import { app, Go, isUnlocking, refreshStatus, cleanError } from '../store.svelte.js'
+  import { app, Go, isUnlocking, refreshStatus, cleanError, run } from '../store.svelte.js'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
   import Password from '../ui/Password.svelte'
@@ -8,6 +8,8 @@
   let asked = false
   let focused = $state(document.hasFocus())
   let value = $state('')
+  // Off every time: on someone else's computer nothing may be kept unasked.
+  let keep = $state(false)
   let unlocking = $state(false)
   let error = $state('')
   let quick = $state(null)
@@ -60,7 +62,11 @@
     if (!value) return
     const passphrase = value
     value = ''
-    await attempt(() => (deviceId ? Go.UnlockVaultDevice(deviceId, passphrase) : Go.Login(passphrase)))
+    await attempt(() => (deviceId ? Go.UnlockVaultDevice(deviceId, passphrase, keep) : Go.Login(passphrase, keep)))
+  }
+  async function forget() {
+    await run(() => Go.ForgetQuickUnlock(deviceId ?? ''), 'Your passphrase is erased from this computer')
+    look()
   }
   function key(e) {
     if (e.key === 'Enter') { e.preventDefault(); unlock() }
@@ -71,15 +77,18 @@
 
 {#if quick?.saved}
   <button type="button" class="btn btn-primary btn-wide !h-9" data-focus disabled={busy || !here} onclick={saved}>{#if busy}<Spinner class="h-4 w-4" /> Unlocking…{:else}<Icon name="shield" /> Unlock with {quick.name}{/if}</button>
-  <p class="hint text-center">or type your passphrase</p>
+  <p class="hint text-center">or type your passphrase · <button type="button" class="underline hover:text-ink" disabled={busy || !here} onclick={forget}>forget it on this computer</button></p>
 {/if}
 <Password class="input input-lg text-center" bind:value data-focus={quick?.saved ? undefined : ''} placeholder="Passphrase" autocomplete="off" disabled={busy} oninput={() => (error = '')} onkeydown={key} aria-label="Passphrase" />
 {#if error}<p class="text-center text-[12px] text-bad">{error}</p>{/if}
 {#if !here}<p class="text-center text-[12px] text-warn">Connect {label} first.</p>{/if}
+{#if quick?.enabled && !quick.saved}
+  <label class="check justify-center"><input type="checkbox" bind:checked={keep} disabled={busy} /> Next time unlock with {quick.name}</label>
+  {#if keep}<p class="hint text-center">Keeps your passphrase on this computer, behind {quick.name}. Only do this on your own computer.</p>{/if}
+{/if}
 {#if value || !quick?.saved}
   <button type="button" class="btn btn-wide {quick?.saved ? '' : 'btn-primary'}" disabled={!value || busy || !here} onclick={unlock}>{#if busy}<Spinner class="h-3.5 w-3.5" /> Unlocking…{:else}Unlock{/if}</button>
 {/if}
-{#if quick?.enabled && !quick.saved}<p class="hint text-center">Next time {quick.name} is enough.</p>{/if}
 {#if busy}
   <div class="pt-1" role="status" aria-live="polite">
     <div class="meter"><div class="indeterminate w-1/3"></div></div>

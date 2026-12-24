@@ -408,7 +408,7 @@ func (m *model) chooseEntries(id string, o *backup.Opened, entries []backup.Entr
 				}
 				msg, err := restoreSome(ctx, m.s.vm, b, o, picked, passkeys, slotsToo, target)
 				if err == nil && b.st.Unlocked {
-					m.s.remember(b.st.DeviceID, target)
+					m.s.remember(b.st.DeviceID, target, false)
 				}
 				return msg, err
 			}))

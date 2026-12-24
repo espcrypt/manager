@@ -19,7 +19,7 @@ func (a *App) allKeyStores() []vault.KeyStore {
 	return out
 }
 
-func (a *App) UnlockVaultDevice(id, pin string) error {
+func (a *App) UnlockVaultDevice(id, pin string, keep bool) error {
 	a.mu.Lock()
 	entry := a.vaultdevs[id]
 	a.mu.Unlock()
@@ -32,7 +32,9 @@ func (a *App) UnlockVaultDevice(id, pin string) error {
 		return err
 	}
 	a.rememberPIN(entry.Info.Serial, pin)
-	a.keepForQuickUnlock(entry, pin)
+	if keep {
+		a.keepForQuickUnlock(entry, pin)
+	}
 	took, how := time.Since(started).Seconds(), ""
 	if st, err := entry.Device.Status(); err == nil && st.KDF != "" {
 		how = " with its " + st.KDF

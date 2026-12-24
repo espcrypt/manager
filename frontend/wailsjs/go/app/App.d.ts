@@ -179,6 +179,10 @@ export function ForgetVault(arg1:string):Promise<void>;
 
 export function ExpandVault(arg1:string,arg2:string,arg3:number):Promise<void>;
 
+export function ForgetAllQuickUnlock():Promise<void>;
+
+export function ForgetQuickUnlock(arg1:string):Promise<void>;
+
 export function FreeSpaceGB(arg1:string):Promise<number>;
 
 export function GenerateKey(arg1:string,arg2:string,arg3:number):Promise<app.RSAKeyView>;
@@ -283,7 +287,7 @@ export function LockVault(arg1:string):Promise<void>;
 
 export function LockVaultDevice(arg1:string):Promise<void>;
 
-export function Login(arg1:string):Promise<void>;
+export function Login(arg1:string,arg2:boolean):Promise<void>;
 
 export function Logout():Promise<void>;
 
@@ -507,7 +511,7 @@ export function TurnOnPassphrase(arg1:string):Promise<void>;
 
 export function UnlockVault(arg1:string,arg2:string):Promise<vault.View>;
 
-export function UnlockVaultDevice(arg1:string,arg2:string):Promise<void>;
+export function UnlockVaultDevice(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 
 export function UnpairWireless(arg1:string,arg2:string):Promise<void>;
 
