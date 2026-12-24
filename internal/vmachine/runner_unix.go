@@ -60,3 +60,14 @@ func isQemu(pid int) bool {
 }
 
 func killPID(pid int) { _ = syscall.Kill(pid, syscall.SIGKILL) }
+
+// began tells a process apart from another one that gets its number later.
+func began(pid int) string {
+	cmd := exec.Command("ps", "-o", "lstart=", "-p", fmt.Sprint(pid))
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(string(out)), " ")
+}

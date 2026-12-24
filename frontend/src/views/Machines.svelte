@@ -36,7 +36,7 @@
     usbList = null
     usbList = (await Go.ListUSBDevices().catch(() => [])) ?? []
   }
-  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', place: '', user: '', password: '', ssh: 'key', desktop: true, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
+  const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', place: '', user: '', password: '', ssh: 'key', desktop: false, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
   let form = $state(blank())
 
   let servers = $state([])
@@ -175,7 +175,7 @@
     reload()
   }
   async function stop(m, force) {
-    await run(() => (m.server ? Go.StopServerMachine(m.id, force) : Go.StopMachine(m.id, force)), force ? 'Stopped' : 'Shutting down')
+    await run(() => (m.server ? Go.StopServerMachine(m.id, force) : Go.StopMachine(m.id, force)), force ? 'Stopped' : m.setup ? 'Turning off' : 'Shutting down')
     reload()
   }
   async function moveToServer(m) {
@@ -379,10 +379,11 @@
           <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os)} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
           <span class="flex shrink-0 items-center gap-2">
           {#if m.setup}
-            <Spinner class="h-4 w-4" />
+            {#if !m.stalled}<Spinner class="h-4 w-4" />{/if}
+            <button type="button" class="btn {m.stopping ? 'btn-danger' : ''}" title={m.stopping ? 'Cut the power now' : 'Turn the machine off. The next start begins its setup again'} onclick={() => stop(m, !!m.stopping)}><Icon name="power" /> {m.stopping ? 'Force stop' : 'Turn off'}</button>
           {:else if m.running}
             {#if m.screen && !m.setup}<button type="button" class="btn btn-primary" title="Show its screen in a window of its own" onclick={() => run(() => Go.OpenMachineScreen(m.id))}><Icon name="vm" /> Connect</button>{/if}
-            <button type="button" class="btn" title="Shut down the machine first to edit it" onclick={() => stop(m, false)}><Icon name="power" /> Shut down</button>
+            <button type="button" class="btn" title="Shut down the machine first to edit it" disabled={m.stopping > 0 && m.stopping < 15} onclick={() => stop(m, false)}>{#if m.stopping > 0 && m.stopping < 15}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="power" />{/if} Shut down</button>
             <button type="button" class="btn btn-danger" title="Cut the power, like pulling the plug" onclick={() => stop(m, true)}>Force stop</button>
             {#if sshItem(m).length && !m.setup}<Menu items={sshItem(m)} />{/if}
           {:else}
@@ -408,7 +409,10 @@
           <div class="flex items-center gap-2 well px-3 py-2 text-sm"><span class="min-w-0 flex-1">This drive only opens on {ov.hostOs === 'darwin' ? 'a Mac' : ov.hostOs === 'windows' ? 'Windows' : 'Linux'}. Making it portable copies it to a new file, which needs about {Math.ceil(m.diskGb * 1.05 + 1)} GB.</span><button type="button" class="btn h-7" disabled={!!busy || !ready} onclick={() => makePortable(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Make portable</button></div>
         {:else if m.exists && !m.portable && !m.running}<p class="hint">Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux.</p>{/if}
         {#each m.notes ?? [] as note}<p class="hint">On this computer: {note.charAt(0).toLowerCase() + note.slice(1)}.</p>{/each}
-        {#if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">Setting up {m.distro || 'the system'}{m.desktop ? ' with its desktop' : ''}…</p><p class="hint truncate">{m.setupText}</p><p class="hint">The window opens by itself when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p></div>{/if}
+        {#if m.running && !m.setup && m.stopping >= 15}<p class="note note-warn">{m.name} does not shut down yet. Its system may be asking something on its screen, or be stuck. Force stop cuts the power; what is not saved is lost.</p>{/if}
+        {#if m.setup && m.stalled && !m.stopping}<p class="note note-warn">{m.stalled}</p>
+        {:else if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">{m.stopping ? 'Turning off' : `Setting up ${m.distro || 'the system'}${m.desktop ? ' with its desktop' : ''}`}…</p>{#if !m.stopping}<p class="hint truncate">{m.setupText}</p><p class="hint">Connect shows its screen when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p>{/if}</div>{/if}
+        {#if m.running && !m.setup && m.distro === 'alpine' && m.iso}<p class="hint">Alpine asks “localhost login:” when it is ready. Sign in as root, without a password, and type setup-alpine to install it.</p>{/if}
         {#if m.running && !m.setup && m.sshCommand}<div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.sshCommand}>SSH: <span class="font-mono select-text">{m.sshCommand}</span></p><button type="button" class="btn btn-icon" title="Copy the SSH command" aria-label="Copy the SSH command" onclick={() => run(() => Go.CopyText(m.sshCommand), 'Copied')}><Icon name="copy" /></button></div>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; its screen shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
         {#if removing === m.id && m.server}
@@ -484,7 +488,8 @@
             {#if archs.length > 1 && !(m.auto && m.seeded)}<label class="field"><span>Processor type</span><select class="input" bind:value={editing.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>{#if editing.iso && isoArch(editing.iso) && isoArch(editing.iso) !== editing.arch}<p class="note note-warn">This disc is for {isoArch(editing.iso) === 'aarch64' ? 'ARM' : 'Intel/AMD'}: choose {isoArch(editing.iso)}.</p>{/if}{/if}
             {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11</label>{/if}
             {#if !m.server}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>{/if}
-            {#if m.auto || m.iso}<button type="button" class="btn btn-wide" onclick={async () => { if (await run(() => (m.server ? Go.RedoServerMachineSetup(m.server, m.id) : Go.RedoMachineSetup(m.id)), m.auto ? 'The next start sets the system up again' : 'The next start begins from the disc')) { editing = null; reload() } }}>{m.auto ? 'Set up again (installs the desktop again)' : 'Start from the installer disc next time'}</button>{/if}
+            {#if m.auto}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.desktop} /> Install a desktop when the system is set up</label>{/if}
+            {#if m.auto || m.iso}<button type="button" class="btn btn-wide" onclick={async () => { if (m.auto && !!editing.desktop !== !!m.desktop && !(await run(() => { const vm = { ...$state.snapshot(m), desktop: editing.desktop }; return m.server ? Go.UpdateServerMachine(m.server, vm) : Go.UpdateMachine(vm) }))) return; if (await run(() => (m.server ? Go.RedoServerMachineSetup(m.server, m.id) : Go.RedoMachineSetup(m.id)), m.auto ? 'The next start sets the system up again' : 'The next start begins from the disc')) { editing = null; reload() } }}>{m.auto ? `Set up again${editing.desktop ? ' (with its desktop)' : ''}` : 'Start from the installer disc next time'}</button>{/if}
             <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks. The drive size is fixed once it is made.</p>
             {#if m.server}<p class="hint">These settings travel along with the machine, encrypted, so every computer starts it the same way.</p>{/if}
             <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>

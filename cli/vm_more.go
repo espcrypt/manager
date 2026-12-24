@@ -107,7 +107,7 @@ func theMachine(ctx context.Context, vmm *vmachine.Manager, name string, bs []*b
 	return m.VM, m.Server, l, nil
 }
 
-const vmSetFlags = "name memory cpus network bridge gpu pci iso arch usb forward cpu-model threads mac extra lock-after bypass"
+const vmSetFlags = "name memory cpus network bridge gpu pci iso arch usb forward cpu-model threads mac extra lock-after bypass with-desktop"
 
 func vmSet(ctx context.Context, vmm *vmachine.Manager, name string, f *flagSet, bs []*board) error {
 	vm, server, l, err := theMachine(ctx, vmm, name, bs)
@@ -147,7 +147,7 @@ func vmSet(ctx context.Context, vmm *vmachine.Manager, name string, f *flagSet, 
 			}
 		}
 	}
-	for n, to := range map[string]*bool{"lock-after": &vm.LockAfter, "bypass": &vm.Bypass} {
+	for n, to := range map[string]*bool{"lock-after": &vm.LockAfter, "bypass": &vm.Bypass, "with-desktop": &vm.Desktop} {
 		if f.has(n) {
 			if *to, err = onOff(f.val[n]); err != nil {
 				return err
@@ -185,7 +185,7 @@ func machineText(vm vmachine.VM) string {
 		{"--memory", fmt.Sprintf("%dMB", vm.MemoryMB)}, {"--cpus", fmt.Sprint(vm.CPUs)}, {"--threads", fmt.Sprint(vm.Threads)},
 		{"--cpu-model", or(vm.CPUModel, "-")}, {"--network", vm.Network}, {"--bridge", or(vm.Bridge, "-")}, {"--mac", or(vm.MAC, "-")},
 		{"--forward", list(vm.Forwards)}, {"--gpu", vm.GPU}, {"--pci", list(vm.PCI)}, {"--usb", list(vm.USB)}, {"--iso", or(vm.ISO, "-")},
-		{"--lock-after", onWord(vm.LockAfter)}, {"--extra", or(vm.Extra, "-")}, {"ssh", or(machineSSHLine(vm), "-")},
+		{"--lock-after", onWord(vm.LockAfter)}, {"--with-desktop", onWord(vm.Desktop)}, {"--extra", or(vm.Extra, "-")}, {"ssh", or(machineSSHLine(vm), "-")},
 	} {
 		fmt.Fprintf(&b, "%-13s %s\n", l[0], l[1])
 	}

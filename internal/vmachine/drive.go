@@ -154,13 +154,16 @@ const withoutInternet = `  <settings pass="oobeSystem">
 `
 
 func (m *Manager) StopForVault(ctx context.Context, vaultID string) error {
-	m.mu.Lock()
 	var target *proc
 	var id string
 	for _, vm := range m.Store.All() {
 		if vm.VaultID == vaultID {
-			target, id = m.running[vm.ID], vm.ID
+			target, id = m.find(vm.ID), vm.ID
 		}
+	}
+	m.mu.Lock()
+	if m.restarting[id] {
+		m.halt[id] = true
 	}
 	m.mu.Unlock()
 	if target == nil {

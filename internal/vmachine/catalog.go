@@ -151,7 +151,8 @@ func Resolve(ctx context.Context, distro, arch string, cloud bool) (Source, erro
 	case "debian":
 		a := suffixArch(arch, "amd64", "arm64")
 		if cloud {
-			file := "debian-12-genericcloud-" + a + ".qcow2"
+			// Not "genericcloud": its kernel has no screen, USB or sound.
+			file := "debian-12-generic-" + a + ".qcow2"
 			base := "https://cloud.debian.org/images/cloud/bookworm/latest/"
 			return Source{URL: base + file, File: file, SHA: "", Cloud: true}, nil
 		}

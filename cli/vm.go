@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
 
 	"espcrypt/internal/vmachine"
 )
@@ -46,6 +49,7 @@ const vmUsage = `usage: espcrypt vm <command>
       --name --memory 4GB --cpus 4 --threads 2 --cpu-model <m> --arch --lock-after on|off
       --network nat|bridged|hostonly|none --bridge br0 --mac <address> --forward tcp:8080:80,...
       --gpu --pci --iso <file> --usb <vendor:product>,... --bypass on|off --extra "<QEMU arguments>"
+      --with-desktop on|off          used when it is set up (again): espcrypt vm redo <name>
       an empty value ("") takes a list or a file away
   vm ssh <name>                    the ssh command that signs in to it
       --ssh password|key|open|off  set that up in a machine on a server that runs here
@@ -119,10 +123,7 @@ func vmCmd(a []string, bs []*board) error {
 			fmt.Println("No virtual machines yet (espcrypt vm new <name> --distro ubuntu)")
 		}
 		for _, v := range list {
-			state := "stopped"
-			if v.Running {
-				state = "running"
-			}
+			state := machineState(v)
 			fmt.Printf("%-20s %-8s %-8s %2d CPU  %5d MB  %4d GB  net %s  gpu %s\n", v.Name, v.OS, state, v.CPUs, v.MemoryMB, v.DiskGB, v.Network, v.GPU)
 			if v.File != "" {
 				missing := ""
@@ -130,6 +131,9 @@ func vmCmd(a []string, bs []*board) error {
 					missing = "  (not found)"
 				}
 				fmt.Printf("  %s%s\n", v.File, missing)
+			}
+			if v.Setup {
+				fmt.Println("  " + or(v.Stalled, v.SetupText))
 			}
 			for _, n := range v.Notes {
 				fmt.Println("  " + n)
@@ -181,6 +185,11 @@ func vmCmd(a []string, bs []*board) error {
 		if err := machineBoard(vmm, name, bs); err != nil {
 			return err
 		}
+		vm, err := vmm.Store.Get(name)
+		if err != nil {
+			return err
+		}
+		name = vm.ID // starting can read another name from its drive
 		if err := vmm.Start(ctx, name); err != nil {
 			return err
 		}
@@ -196,12 +205,20 @@ func vmCmd(a []string, bs []*board) error {
 				fmt.Fprintln(os.Stderr, "SSH is not set up:", err)
 			}
 		}
-		fmt.Println(name, "is running; close its window or press Ctrl+C to stop")
-		vmm.Wait(name)
+		return whileRunning(vmm, name)
 	case "ssh":
 		return errors.New("a machine of this computer gets SSH while it starts: espcrypt vm start <name> --ssh " + f.val["ssh"])
 	case "stop":
-		return vmm.Stop(name, f.has("force"))
+		vm, err := vmm.Store.Get(name)
+		if err != nil {
+			return err
+		}
+		if err := vmm.Stop(name, f.has("force")); err != nil {
+			return err
+		}
+		return waitStopped(vm.Name, func() bool {
+			return slices.ContainsFunc(vmm.List(), func(s vmachine.Status) bool { return s.ID == vm.ID && s.Running })
+		})
 	case "delete":
 		_ = machineBoard(vmm, name, bs)
 		vm, _ := vmm.Store.Get(name)
@@ -353,9 +370,88 @@ func vmOpen(ctx context.Context, path string, f *flagSet, bs []*board) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(r.Machine.Name, "is running; close its window or press Ctrl+C to stop")
-	vmm.Wait(r.Machine.ID)
-	return nil
+	return whileRunning(vmm, r.Machine.ID)
+}
+
+func machineState(v vmachine.Status) string {
+	switch {
+	case !v.Running:
+		return "stopped"
+	case v.Stopping > 0:
+		return "stopping"
+	case v.Setup:
+		return "setup"
+	}
+	return "running"
+}
+
+const stopWait = 30 * time.Second
+
+func waitStopped(name string, runs func() bool) error {
+	for till := time.Now().Add(stopWait); time.Now().Before(till); time.Sleep(300 * time.Millisecond) {
+		if !runs() {
+			fmt.Println(name, "is off")
+			return nil
+		}
+	}
+	return fmt.Errorf("%s does not shut down by itself. Cut its power with: espcrypt vm stop %q --force", name, name)
+}
+
+// whileRunning stays until the machine is off, and shuts it down on Ctrl+C.
+func whileRunning(vmm *vmachine.Manager, name string) error {
+	vm, err := vmm.Store.Get(name)
+	if err != nil {
+		return err
+	}
+	status := func() vmachine.Status {
+		for _, s := range vmm.List() {
+			if s.ID == vm.ID {
+				return s
+			}
+		}
+		return vmachine.Status{}
+	}
+	if status().Setup {
+		fmt.Println(vm.Name, "sets itself up now, without a window; it opens when that is ready. Press Ctrl+C to turn it off")
+	} else {
+		fmt.Println(vm.Name, "is running; close its window or press Ctrl+C to stop")
+	}
+	asked := make(chan os.Signal, 2)
+	signal.Notify(asked, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(asked)
+	done := make(chan struct{})
+	go func() { vmm.Wait(vm.ID); close(done) }()
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	force, setup, said := false, false, ""
+	for {
+		select {
+		case <-done:
+			endReport()
+			return nil
+		case <-asked:
+			endReport()
+			if force {
+				fmt.Println("Cutting the power of", vm.Name)
+			} else {
+				fmt.Println("Shutting down "+vm.Name+"; press Ctrl+C again to cut its power")
+			}
+			if err := vmm.Stop(vm.ID, force); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+			force = true
+		case <-tick.C:
+			s := status()
+			if s.Stalled != "" && s.Stalled != said {
+				said = s.Stalled
+				fmt.Fprintln(os.Stderr, said)
+			}
+			if setup && s.Running && !s.Setup {
+				fmt.Println(vm.Name, "is ready")
+			}
+			setup = s.Setup
+		}
+	}
 }
 
 func vmNew(ctx context.Context, vmm *vmachine.Manager, f *flagSet, bs []*board) error {

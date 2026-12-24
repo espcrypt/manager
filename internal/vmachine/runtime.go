@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"espcrypt/internal/vault"
@@ -49,19 +50,30 @@ type Manager struct {
 	mu         sync.Mutex
 	running    map[string]*proc
 	restarting map[string]bool
+	starting   map[string]bool
+	halt       map[string]bool // switched off during a restart
 }
 
 type proc struct {
-	once   sync.Once
-	setup  bool
-	serial string
-	since  time.Time
-	cmd    *exec.Cmd
-	qmp    *monitor
-	seed   *http.Server
+	once sync.Once
+	// Of a machine that another process started: no cmd and no qmp, but these.
+	pid     int
+	began   string
+	control string
+	slow    bool // no hardware acceleration
+	// When it was asked to switch off, in Unix time.
+	stopping atomic.Int64
+	fetched  atomic.Bool
+	stalled  atomic.Pointer[string]
+	setup    bool
+	serial   string
+	since    time.Time
+	cmd      *exec.Cmd
+	qmp      *monitor
+	seed     *http.Server
 	// sockets is never nil once the machine runs.
 	sockets *sockets
-	done   chan struct{}
+	done    chan struct{}
 }
 
 type Status struct {
@@ -72,6 +84,8 @@ type Status struct {
 	VaultName string   `json:"vaultName"`
 	Setup     bool     `json:"setup"`
 	SetupText string   `json:"setupText"`
+	Stalled   string   `json:"stalled"`
+	Stopping  int      `json:"stopping"` // seconds since it was asked to switch off
 	Screen    bool     `json:"screen"`
 	SSHLine   string   `json:"sshCommand"`
 	File      string   `json:"file"`
@@ -84,7 +98,7 @@ type Status struct {
 }
 
 func NewManager(v Vaults) *Manager {
-	return &Manager{Store: NewStore(), Vaults: v, running: map[string]*proc{}, restarting: map[string]bool{}}
+	return &Manager{Store: NewStore(), Vaults: v, running: map[string]*proc{}, restarting: map[string]bool{}, starting: map[string]bool{}, halt: map[string]bool{}}
 }
 
 func (m *Manager) progress(stage string, done, total int64) {
@@ -128,6 +142,7 @@ func (m *Manager) List() []Status {
 		views[v.ID] = v
 	}
 	host := thisHost(Detect())
+	m.recover()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, vm := range list {
@@ -136,7 +151,10 @@ func (m *Manager) List() []Status {
 		st.Running = ok
 		st.Screen = ok && p.sockets.screen != ""
 		if ok && p.setup {
-			st.Setup, st.SetupText = true, setupText(p)
+			st.Setup, st.SetupText, st.Stalled = true, setupText(p), p.stall()
+		}
+		if ok {
+			st.Stopping = p.stoppingFor()
 		}
 		_, st.Notes = host.fit(vm)
 		if v, ok := views[vm.VaultID]; ok {
@@ -162,10 +180,26 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
+const downloadQuiet = time.Minute
+
 func (m *Manager) Download(ctx context.Context, src Source) (string, error) {
 	dest := filepath.Join(CacheDir(), src.File)
 	if st, err := os.Stat(dest); err == nil && st.Size() > 0 && (src.SHA == "" || fileSHA(dest) == src.SHA) {
 		return dest, nil
+	}
+	// A connection that brings nothing for a minute is given up: it could wait
+	// forever.
+	ctx, giveUp := context.WithCancelCause(ctx)
+	defer giveUp(nil)
+	quiet := time.AfterFunc(downloadQuiet, func() {
+		giveUp(errors.New("the download stopped halfway: nothing came in for a minute. Check the internet connection and try again"))
+	})
+	defer quiet.Stop()
+	why := func(err error) error {
+		if c := context.Cause(ctx); c != nil {
+			return c
+		}
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
 	if err != nil {
@@ -174,7 +208,7 @@ func (m *Manager) Download(ctx context.Context, src Source) (string, error) {
 	long := &http.Client{}
 	resp, err := long.Do(req)
 	if err != nil {
-		return "", err
+		return "", why(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -192,6 +226,7 @@ func (m *Manager) Download(ctx context.Context, src Source) (string, error) {
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
+			quiet.Reset(downloadQuiet)
 			if _, werr := f.Write(buf[:n]); werr != nil {
 				f.Close()
 				_ = os.Remove(tmp)
@@ -209,7 +244,7 @@ func (m *Manager) Download(ctx context.Context, src Source) (string, error) {
 		if rerr != nil {
 			f.Close()
 			_ = os.Remove(tmp)
-			return "", rerr
+			return "", why(rerr)
 		}
 	}
 	if err := f.Close(); err != nil {
@@ -372,7 +407,7 @@ func (m *Manager) Create(ctx context.Context, r Request) (VM, error) {
 	vm := VM{ID: newID(), Name: r.Name, OS: r.OS, Arch: r.Arch, VaultID: view.ID, DiskGB: r.DiskGB, MemoryMB: r.MemoryMB, CPUs: r.CPUs,
 		Network: r.Network, Bridge: r.Bridge, GPU: r.GPU, PCI: r.PCI, ISO: iso, Distro: r.Distro, Auto: r.Auto, User: r.User, Password: r.Password,
 		SSH: r.SSH, SSHKey: r.SSHKey,
-		Desktop: r.Desktop, Win11: r.Win11, Bypass: r.Bypass, Storage: r.Storage, Cipher: r.Cipher, Created: time.Now().Format("2006-01-02 15:04:05"), LockAfter: true}
+		Desktop: r.Auto && r.Desktop, DesktopSet: true, Win11: r.Win11, Bypass: r.Bypass, Storage: r.Storage, Cipher: r.Cipher, Created: time.Now().Format("2006-01-02 15:04:05"), LockAfter: true}
 	if port, err := freePort(); err == nil {
 		vm.SSHPort = port
 	}
@@ -390,12 +425,21 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	if _, ok := m.running[vm.ID]; ok {
-		m.mu.Unlock()
+	if m.isRunning(vm.ID) {
 		return errors.New("this machine is running already")
 	}
+	m.mu.Lock()
+	if m.starting[vm.ID] {
+		m.mu.Unlock()
+		return errors.New("this machine is starting already")
+	}
+	m.starting[vm.ID] = true
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.starting, vm.ID)
+		m.mu.Unlock()
+	}()
 	view, err := m.Vaults.Get(vm.VaultID)
 	if err != nil {
 		return errors.New("the encrypted drive of this machine is missing")
@@ -462,18 +506,20 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	}
 	paths.Vars = prepareVars(view.MountPoint, vm.Arch, paths.UEFI)
 	firstBoot := vm.Auto && !vm.Seeded
-	p := &proc{done: make(chan struct{}), since: time.Now()}
+	p := &proc{done: make(chan struct{}), since: time.Now(), slow: accelFor(vm.Arch) == "tcg"}
 	launchVM, notes := thisHost(info).fit(vm)
 	for _, n := range notes {
 		m.logf("info", "[VM] %s: %s", vm.Name, n)
 	}
 	serial := ""
 	seedPort := 0
+	var ready func()
 	if firstBoot {
 		if seedPort, err = freePort(); err != nil {
 			return err
 		}
-		p.seed = m.seedServer(vm, seedPort, func() { p.once.Do(func() { go m.finishSetup(vm.ID, p) }) })
+		ready = func() { p.once.Do(func() { go m.finishSetup(vm.ID, p) }) }
+		p.seed = m.seedServer(vm, seedPort, p, ready)
 		if p.seed == nil {
 			return errors.New("could not prepare the automatic install")
 		}
@@ -496,7 +542,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	if p.sockets = launch.sockets(vm, m.InApp); p.sockets == nil {
 		p.sockets = &sockets{}
 	}
-	cmd := noConsole(exec.Command(WindowBinary(launch.Binary, vm), WindowArgs(launch.Binary, launch.Args)...))
+	cmd := ownGroup(exec.Command(WindowBinary(launch.Binary, vm), WindowArgs(launch.Binary, launch.Args)...))
 	if p.qmp, err = attachMonitor(cmd, nil); err == nil {
 		err = cmd.Start()
 	}
@@ -507,8 +553,12 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		}
 		return err
 	}
-	p.cmd = cmd
+	p.cmd, p.pid, p.control = cmd, cmd.Process.Pid, p.sockets.control
 	started = true
+	run := hereRun{ID: vm.ID, Qemu: p.pid, Began: began(p.pid), Dir: p.sockets.dir, Control: p.sockets.control, Screen: p.sockets.screen, Agent: p.sockets.agent,
+		Serial: p.serial, Seed: seedPort, Setup: p.setup, Slow: p.slow, Started: p.since.Unix()}
+	run.take()
+	run.save()
 	m.mu.Lock()
 	m.running[vm.ID] = p
 	m.mu.Unlock()
@@ -518,6 +568,9 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	}
 	m.logf("info", "[VM] %s started", vm.Name)
 	m.changed()
+	if p.setup {
+		go watchSetup(p, ready)
+	}
 	if vm.OS == "windows" && paths.ISO != "" && paths.DiscFirst {
 		go pressAnyKey(p.qmp, p.done)
 	}
@@ -525,6 +578,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		_ = cmd.Wait()
 		close(p.done)
 		p.sockets.close()
+		_ = os.Remove(hereFile(vm.ID))
 		if p.seed != nil {
 			_ = p.seed.Close()
 		}
@@ -532,10 +586,8 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 		delete(m.running, vm.ID)
 		restarting := m.restarting[vm.ID]
 		m.mu.Unlock()
-		if vm.LockAfter && !restarting {
-			if err := m.Vaults.Lock(context.Background(), vm.VaultID); err != nil {
-				m.logf("warn", "[VM] The drive of %s stays unlocked: %v", vm.Name, err)
-			}
+		if !restarting {
+			m.lockAfter(vm)
 		}
 		m.logf("info", "[VM] %s stopped", vm.Name)
 		m.changed()
@@ -543,6 +595,8 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	return nil
 }
 
+// finishSetup restarts a machine that is set up into its new system, unless it
+// was switched off in the meantime.
 func (m *Manager) finishSetup(id string, p *proc) {
 	vm, err := m.Store.Get(id)
 	if err != nil {
@@ -550,28 +604,42 @@ func (m *Manager) finishSetup(id string, p *proc) {
 	}
 	m.mu.Lock()
 	m.restarting[id] = true
+	if p.stopping.Load() > 0 {
+		m.halt[id] = true
+	}
 	m.mu.Unlock()
+	halted := func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.halt[id]
+	}
 	defer func() {
 		m.mu.Lock()
 		delete(m.restarting, id)
+		delete(m.halt, id)
+		_, running := m.running[id]
 		m.mu.Unlock()
+		if !running {
+			m.lockAfter(vm)
+		}
+		m.changed()
 	}()
 	vm.Seeded = true
-	_ = m.commit(&vm)
+	if err := m.commit(&vm); err != nil {
+		m.logf("warn", "[VM] The settings of %s could not be saved: %v", vm.Name, err)
+	}
 	m.logf("info", "[VM] %s is set up; restarting into it", vm.Name)
-	_ = p.qmp.run("system_powerdown")
-	select {
-	case <-p.done:
-	case <-time.After(90 * time.Second):
-		_ = p.qmp.run("quit")
-		select {
-		case <-p.done:
-		case <-time.After(5 * time.Second):
-			_ = p.cmd.Process.Kill()
-			<-p.done
+	_ = p.run("system_powerdown")
+	if !p.gone(10 * time.Second) {
+		agentShutdown(p.agent())
+		if !p.gone(50 * time.Second) {
+			if err := p.end(); err != nil {
+				m.logf("error", "[VM] %s: %v", vm.Name, err)
+				return
+			}
 		}
 	}
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 50; i++ {
 		m.mu.Lock()
 		_, still := m.running[id]
 		m.mu.Unlock()
@@ -580,54 +648,37 @@ func (m *Manager) finishSetup(id string, p *proc) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if err := m.Start(context.Background(), id); err != nil {
-		m.logf("warn", "[VM] %s is ready but did not open: %v", vm.Name, err)
+	if halted() {
+		return
 	}
-}
-
-var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]|\r`)
-
-func setupText(p *proc) string {
-	mins := int(time.Since(p.since).Minutes())
-	line := ""
-	if p.serial != "" {
-		if f, err := os.Open(p.serial); err == nil {
-			if st, err := f.Stat(); err == nil {
-				off := max(st.Size()-4096, 0)
-				buf := make([]byte, st.Size()-off)
-				n, _ := f.ReadAt(buf, off)
-				lines := strings.Split(ansi.ReplaceAllString(string(buf[:n]), ""), "\n")
-				for i := len(lines) - 1; i >= 0 && line == ""; i-- {
-					if t := strings.TrimSpace(lines[i]); len(t) > 6 {
-						line = t
-					}
-				}
-			}
-			f.Close()
+	if err := m.Start(context.Background(), id); err != nil {
+		m.logf("error", "[VM] %s is ready but did not open: %v", vm.Name, err)
+		return
+	}
+	if halted() {
+		if p := m.find(id); p != nil {
+			_ = p.end()
 		}
 	}
-	if len(line) > 90 {
-		line = line[:90]
-	}
-	text := fmt.Sprintf("Setting up · %d min", mins)
-	if line != "" {
-		text += " · " + line
-	}
-	return text
 }
 
-func (m *Manager) seedServer(vm VM, port int, onDone func()) *http.Server {
+func (m *Manager) seedServer(vm VM, port int, p *proc, onDone func()) *http.Server {
 	// Only this computer: the page holds the password of the new system. The
 	// machine reaches it through its own network, at 10.0.2.2.
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		return nil
 	}
+	// The same during one start: the system asks for it more than once.
+	instance := vm.ID + "-" + fmt.Sprint(time.Now().Unix())
 	mux := http.NewServeMux()
-	mux.HandleFunc("/user-data", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, UserData(vm, port)) })
+	mux.HandleFunc("/user-data", func(w http.ResponseWriter, _ *http.Request) {
+		p.fetched.Store(true)
+		_, _ = io.WriteString(w, UserData(vm, port))
+	})
 	mux.HandleFunc("/done", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200); onDone() })
 	mux.HandleFunc("/meta-data", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "instance-id: "+vm.ID+"-"+fmt.Sprint(time.Now().Unix())+"\nlocal-hostname: "+hostname(vm.Name)+"\n")
+		_, _ = io.WriteString(w, "instance-id: "+instance+"\nlocal-hostname: "+hostname(vm.Name)+"\n")
 	})
 	mux.HandleFunc("/vendor-data", func(w http.ResponseWriter, _ *http.Request) {})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
@@ -667,6 +718,10 @@ func UserData(vm VM, port int) string {
 	if vm.SSH != "" {
 		cmd("echo " + base64.StdEncoding.EncodeToString([]byte(sshScript(SSHSetup{Mode: vm.SSH, User: vm.User, Key: vm.SSHKey}, ""))) + " | base64 -d | sh")
 	}
+	if vm.Distro == "debian" {
+		// Machines of before have the small kernel, see Resolve.
+		cmd("case $(uname -r) in *cloud*) export DEBIAN_FRONTEND=noninteractive; apt-get install -y linux-image-$(dpkg --print-architecture) && apt-get purge -y 'linux-image-*cloud*';; esac || true")
+	}
 	if vm.OS == "linux" {
 		for i, line := range strings.Split(shareScript, "\n") {
 			op := ">>"
@@ -693,9 +748,12 @@ func UserData(vm VM, port int) string {
 		// The window shows the first console (tty1), so the progress goes
 		// there too: otherwise it looks as if the machine hung.
 		cmd("echo 'espvault - installing the desktop, about 10 to 20 minutes. The machine restarts by itself when it is done.' | tee /dev/tty1 > /dev/console || true")
-		cmd("(DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Progress-Fancy=0 install -y " + pkg + " || (sleep 20; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Progress-Fancy=0 install -y " + pkg + ")) 2>&1 | tee -a /var/log/espvault-desktop.log > /dev/tty1 || true")
+		cmd("(DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Progress-Fancy=0 install -y " + pkg + " || (sleep 20; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Progress-Fancy=0 install -y " + pkg + ")) 2>&1 | tee -a /var/log/espvault-desktop.log /dev/tty1 > /dev/console || true")
 		cmd("systemctl enable " + dm + " || true")
 		cmd("systemctl set-default graphical.target")
+	} else {
+		// Also when it is set up again after a desktop was installed.
+		cmd("systemctl set-default multi-user.target")
 	}
 	b.WriteString(fmt.Sprintf("phone_home:\n  url: http://10.0.2.2:%d/done\n  post: [instance_id]\n  tries: 10\n", port))
 	return b.String()
@@ -706,30 +764,28 @@ func (m *Manager) Stop(id string, force bool) error {
 	if err != nil {
 		return err
 	}
+	p := m.find(vm.ID)
 	m.mu.Lock()
-	p := m.running[vm.ID]
+	restarting := m.restarting[vm.ID]
+	if restarting {
+		m.halt[vm.ID] = true
+	}
 	m.mu.Unlock()
 	if p == nil {
+		if restarting {
+			return nil
+		}
 		return errors.New("this machine is not running")
 	}
+	defer m.changed()
 	if force {
-		_ = p.qmp.run("quit")
-		select {
-		case <-p.done:
-		case <-time.After(3 * time.Second):
-			_ = p.cmd.Process.Kill()
-		}
-		return nil
+		p.stopping.CompareAndSwap(0, time.Now().Unix())
+		return p.end()
 	}
-	return p.qmp.run("system_powerdown")
+	return p.shutDown()
 }
 
-func (m *Manager) isRunning(id string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	_, ok := m.running[id]
-	return ok
-}
+func (m *Manager) isRunning(id string) bool { return m.find(id) != nil }
 
 func (m *Manager) Delete(ctx context.Context, id string, removeDrive bool) (string, error) {
 	vm, err := m.Store.Get(id)
@@ -777,10 +833,7 @@ func (m *Manager) Resetup(id string) error {
 	if !vm.Auto && vm.ISO == "" {
 		return errors.New("choose an installer disc first")
 	}
-	m.mu.Lock()
-	_, running := m.running[vm.ID]
-	m.mu.Unlock()
-	if running {
+	if m.isRunning(vm.ID) {
 		return errors.New("shut the machine down first")
 	}
 	if vm.Auto {
@@ -800,15 +853,13 @@ func (m *Manager) Update(vm VM) error {
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	_, running := m.running[cur.ID]
-	m.mu.Unlock()
-	if running {
+	if m.isRunning(cur.ID) {
 		return errors.New("stop the machine to change it")
 	}
 	cur.MemoryMB = min(max(vm.MemoryMB, 512), 1<<20)
 	cur.CPUs = min(max(vm.CPUs, 1), 256)
 	cur.Bypass = vm.Bypass
+	cur.Desktop, cur.DesktopSet = cur.Auto && vm.Desktop, true
 	if vm.Arch != "" && vm.Arch != cur.Arch {
 		if cur.Seeded && cur.Auto {
 			return errors.New("the processor type of an installed machine cannot change")
@@ -852,12 +903,20 @@ func (m *Manager) Wait(id string) {
 	if err != nil {
 		return
 	}
-	m.mu.Lock()
-	p := m.running[vm.ID]
-	m.mu.Unlock()
-	if p != nil {
-		<-p.done
-		time.Sleep(500 * time.Millisecond)
+	for {
+		p := m.find(vm.ID)
+		if p != nil {
+			<-p.done
+			time.Sleep(500 * time.Millisecond)
+		}
+		m.mu.Lock()
+		restarting := m.restarting[vm.ID]
+		m.mu.Unlock()
+		// After its setup a machine starts again by itself.
+		if p == nil && !restarting {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 
@@ -919,7 +978,7 @@ After=local-fs.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStartPre=/sbin/modprobe 9pnet_virtio
+ExecStartPre=-/sbin/modprobe 9pnet_virtio
 ExecStart=/usr/local/bin/espvault-shares
 [Install]
 WantedBy=multi-user.target`

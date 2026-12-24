@@ -428,9 +428,7 @@ func (m *Manager) SetupSSH(ctx context.Context, id string, s SSHSetup, show func
 	if err != nil {
 		return vm, err
 	}
-	m.mu.Lock()
-	p := m.running[vm.ID]
-	m.mu.Unlock()
+	p := m.find(vm.ID)
 	if p == nil {
 		return vm, errors.New("start the machine first")
 	}

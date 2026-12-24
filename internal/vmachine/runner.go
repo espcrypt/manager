@@ -69,6 +69,10 @@ type RunState struct {
 type RunStatus struct {
 	State string `json:"state"`
 	Text  string `json:"text"`
+	// Why the automatic setup does not go on, and how many seconds ago the
+	// machine was asked to switch off.
+	Stalled  string `json:"stalled"`
+	Stopping int    `json:"stopping"`
 	// What the disk moved over the network; At is 0 from an older version.
 	Read    int64   `json:"read"`
 	Written int64   `json:"written"`
@@ -166,10 +170,13 @@ func (r *runner) set(state, text string) {
 func (r *runner) status() RunStatus {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.state == runSetup && r.proc != nil {
-		return RunStatus{State: r.state, Text: setupText(r.proc)}
+	st := RunStatus{State: r.state, Text: r.text}
+	if r.proc != nil {
+		if st.Stopping = r.proc.stoppingFor(); r.state == runSetup {
+			st.Text, st.Stalled = setupText(r.proc), r.proc.stall()
+		}
 	}
-	return RunStatus{State: r.state, Text: r.text}
+	return st
 }
 
 // measured is the status with what the disk moved over the network.
@@ -320,24 +327,20 @@ func (r *runner) stop(how string) {
 	if p == nil {
 		return
 	}
-	force := func() {
-		_ = p.qmp.run("quit")
-		select {
-		case <-p.done:
-		case <-time.After(3 * time.Second):
-			_ = p.cmd.Process.Kill()
+	switch how {
+	case "force":
+		p.stopping.CompareAndSwap(0, time.Now().Unix())
+		if err := p.end(); err != nil {
+			r.logf("%v", err)
 		}
-	}
-	if how == "force" {
-		force()
-		return
-	}
-	_ = p.qmp.run("system_powerdown")
-	if how == "lock" {
-		select {
-		case <-p.done:
-		case <-time.After(25 * time.Second):
-			force()
+	case "lock":
+		_ = p.shutDown()
+		if !p.gone(25 * time.Second) {
+			_ = p.end()
+		}
+	default:
+		if err := p.shutDown(); err != nil {
+			r.logf("%v", err)
 		}
 	}
 }
@@ -377,6 +380,12 @@ const (
 func (r *runner) nvme() bool { return isWindows(r.job.VM) && r.job.VM.Arch == "aarch64" }
 
 func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
+	r.mu.Lock()
+	stopping := r.stopping // switched off during its restart
+	r.mu.Unlock()
+	if stopping {
+		return false, nil
+	}
 	vm := r.job.VM
 	info := Detect()
 	paths := Paths{Disk: diskMark, DiscFirst: r.job.Blank || vm.BootDisc, Shares: r.job.Shares}
@@ -403,7 +412,7 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	if paths.UEFI.Code != "" && paths.UEFI.VarsSize > 0 {
 		paths.Vars = varsMark
 	}
-	p := &proc{done: make(chan struct{}), since: time.Now()}
+	p := &proc{done: make(chan struct{}), since: time.Now(), slow: accelFor(vm.Arch) == "tcg"}
 	launchVM, notes := thisHost(info).fit(vm)
 	for _, n := range notes {
 		r.logf("%s", n)
@@ -411,11 +420,12 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	serial, seedPort := "", 0
 	first := vm.Auto && !vm.Seeded
 	seeded := make(chan struct{})
+	isReady := func() { p.once.Do(func() { close(seeded) }) }
 	if first {
 		if seedPort, err = freePort(); err != nil {
 			return false, err
 		}
-		if p.seed = (&Manager{}).seedServer(vm, seedPort, func() { p.once.Do(func() { close(seeded) }) }); p.seed == nil {
+		if p.seed = (&Manager{}).seedServer(vm, seedPort, p, isReady); p.seed == nil {
 			return false, errors.New("could not prepare the automatic install")
 		}
 		defer p.seed.Close()
@@ -454,19 +464,25 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 	if err := cmd.Start(); err != nil {
 		return false, err
 	}
-	p.cmd = cmd
+	p.cmd, p.pid, p.control = cmd, cmd.Process.Pid, p.sockets.control
 	r.mu.Lock()
-	r.proc, r.stopping, r.held = p, false, false
+	r.proc, r.held = p, false
+	stopping = r.stopping
 	r.run.Qemu, r.run.Screen, r.run.Agent = cmd.Process.Pid, p.sockets.screen, p.sockets.agent
 	_ = writeJSON(runFile(r.run.ID), r.run)
 	r.mu.Unlock()
 	var exit error
 	go func() { exit = cmd.Wait(); close(p.done) }()
+	if stopping {
+		_ = p.end()
+		return false, nil
+	}
 	if err := r.boot(p, &said); err != nil {
 		return false, err
 	}
 	done()
 	if first {
+		go watchSetup(p, isReady)
 		r.set(runSetup, "")
 	} else {
 		r.set(runRunning, "")
@@ -492,11 +508,12 @@ func (r *runner) once(ctx context.Context, ready func()) (bool, error) {
 			r.job.VM.Seeded, r.job.Blank = true, false
 			r.save(ctx)
 			go func() {
-				_ = p.qmp.run("system_powerdown")
-				select {
-				case <-p.done:
-				case <-time.After(90 * time.Second):
-					_ = p.qmp.run("quit")
+				_ = p.run("system_powerdown")
+				if !p.gone(10 * time.Second) {
+					agentShutdown(p.agent())
+					if !p.gone(50 * time.Second) {
+						_ = p.end()
+					}
 				}
 			}()
 		case err := <-r.dead:

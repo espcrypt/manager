@@ -18,6 +18,8 @@ func listWindows() []MountedVolume { return nil }
 
 func HasDrive(string) bool { return false }
 
+func DriveOf(string, string) string { return "" }
+
 func ownedByMe(st os.FileInfo) bool {
 	if s, ok := st.Sys().(*syscall.Stat_t); ok {
 		return int(s.Uid) == os.Getuid()

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -607,8 +608,9 @@ func (m *Manager) Get(id string) (View, error) {
 
 func mountPointOf(v Vault, mounted []veracrypt.MountedVolume) string {
 	if runtime.GOOS == "windows" {
-		if v.Letter != "" && veracrypt.HasDrive(v.Letter) {
-			return v.Letter + ":"
+		// Its own file, not just any drive: another vault can have this letter now.
+		if letter := veracrypt.DriveOf(v.Path, v.Letter); letter != "" {
+			return letter + ":"
 		}
 		return ""
 	}
@@ -848,6 +850,11 @@ func (m *Manager) unlock(ctx context.Context, id, password string, readOnly bool
 	defer cleanup()
 	target := ""
 	if runtime.GOOS == "windows" {
+		if letter := veracrypt.DriveOf(v.Path, v.Letter); letter != "" {
+			m.log("info", "[Vault] %q was already unlocked at %s:", v.Name, letter)
+			_ = m.update(v.ID, func(x *Vault) { x.Letter = letter })
+			return m.Get(v.ID)
+		}
 		if free := FreeDriveLetters(); len(free) > 0 {
 			target = free[0]
 		}
@@ -867,6 +874,16 @@ func (m *Manager) unlock(ctx context.Context, id, password string, readOnly bool
 	}
 	options := veracrypt.MountOptions{Path: v.Path, Target: target, Password: password, Keyfiles: paths, Hash: v.Hash, PIM: v.PIM, ReadOnly: readOnly}
 	_, err = veracrypt.Mount(ctx, info, options)
+	for try := 0; err != nil && runtime.GOOS == "windows" && target != "" && try < 3 && !slices.Contains(FreeDriveLetters(), target); try++ {
+		// Another program took this letter in the meantime.
+		free := FreeDriveLetters()
+		if len(free) == 0 {
+			break
+		}
+		target = free[0]
+		options.Target = target
+		_, err = veracrypt.Mount(ctx, info, options)
+	}
 	if err != nil && runtime.GOOS != "windows" && strings.Contains(strings.ToLower(err.Error()), "already") {
 		if n, _ := veracrypt.ReapGhosts(ctx, info, v.Path); n > 0 {
 			m.log("info", "[Vault] Cleaned up %d leftover mount(s) of %q, trying again", n, v.Name)
@@ -1107,7 +1124,7 @@ func (m *Manager) ChangeOn(ctx context.Context, v Vault, oldPassword, newPasswor
 // without asking VeraCrypt. When it cannot tell, it says yes.
 func StillMounted(v Vault) bool {
 	if runtime.GOOS == "windows" {
-		return v.Letter != "" && veracrypt.HasDrive(v.Letter)
+		return veracrypt.DriveOf(v.Path, v.Letter) != ""
 	}
 	if v.MountDir == "" {
 		return true

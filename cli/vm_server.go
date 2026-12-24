@@ -42,13 +42,16 @@ func listServerMachines(ctx context.Context, bs []*board) error {
 			state := "stopped"
 			switch {
 			case m.Running:
-				state = "running"
+				state = machineState(m.Status)
 			case m.Owner != nil:
 				state = ownerText(m.Owner)
 			}
 			fmt.Printf("%-20s %-8s %-8s %2d CPU  %5d MB  %4d GB  on server %s\n", m.Name, m.OS, state, m.CPUs, m.MemoryMB, m.DiskGB, s.Name)
 			if m.Error != "" {
 				fmt.Println("  " + m.Error)
+			}
+			if m.Setup {
+				fmt.Println("  " + or(m.Stalled, m.SetupText))
 			}
 			for _, n := range m.Notes {
 				fmt.Println("  " + n)
@@ -132,7 +135,10 @@ func serverMachineCmd(ctx context.Context, cmd, name string, f *flagSet, bs []*b
 		}
 		fmt.Println(m.Name, "has a disk now that is encrypted completely")
 	case "stop":
-		return l.remote.Stop(m.ID, f.has("force"))
+		if err := l.remote.Stop(m.ID, f.has("force")); err != nil {
+			return err
+		}
+		return waitStopped(m.Name, func() bool { return vmachine.RunsHere(m.ID) })
 	case "delete":
 		if err := yes(f, "Delete "+m.Name+" and its disk on "+m.ServerName+" for every computer?"); err != nil {
 			return err

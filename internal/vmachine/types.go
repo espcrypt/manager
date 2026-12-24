@@ -12,37 +12,40 @@ import (
 )
 
 type VM struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	OS        string   `json:"os"`
-	Arch      string   `json:"arch"`
-	VaultID   string   `json:"vaultId"`
-	DiskGB    int      `json:"diskGb"`
-	MemoryMB  int      `json:"memoryMb"`
-	CPUs      int      `json:"cpus"`
-	Network   string   `json:"network"`
-	Bridge    string   `json:"bridge"`
-	GPU       string   `json:"gpu"`
-	PCI       []string `json:"pci"`
-	ISO       string   `json:"iso"`
-	Distro    string   `json:"distro"`
-	Auto      bool     `json:"auto"`
-	User      string   `json:"user"`
-	Password  string   `json:"password,omitempty"`
-	Desktop   bool     `json:"desktop"`
-	SSHPort   int      `json:"sshPort"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	OS       string   `json:"os"`
+	Arch     string   `json:"arch"`
+	VaultID  string   `json:"vaultId"`
+	DiskGB   int      `json:"diskGb"`
+	MemoryMB int      `json:"memoryMb"`
+	CPUs     int      `json:"cpus"`
+	Network  string   `json:"network"`
+	Bridge   string   `json:"bridge"`
+	GPU      string   `json:"gpu"`
+	PCI      []string `json:"pci"`
+	ISO      string   `json:"iso"`
+	Distro   string   `json:"distro"`
+	Auto     bool     `json:"auto"`
+	User     string   `json:"user"`
+	Password string   `json:"password,omitempty"`
+	Desktop  bool     `json:"desktop"`
+	// DesktopSet: somebody really chose Desktop. The form of older versions had it
+	// ticked already, so without this it does not count for a new system.
+	DesktopSet bool `json:"desktopSet"`
+	SSHPort    int  `json:"sshPort"`
 	// SSH is how espcrypt set SSH up in the machine (see SSHSetup), and SSHKey
 	// the public key that signs in. Empty in machines from before that.
-	SSH       string   `json:"ssh"`
-	SSHKey    string   `json:"sshKey"`
-	Seeded    bool     `json:"seeded"`
-	Created   string   `json:"created"`
-	LockAfter bool     `json:"lockAfter"`
-	Win11     bool     `json:"win11"`
-	Bypass    bool     `json:"bypass"`
-	Storage   string   `json:"storage"`
-	Cipher    string   `json:"cipher"`
-	BootDisc  bool     `json:"bootDisc"`
+	SSH       string `json:"ssh"`
+	SSHKey    string `json:"sshKey"`
+	Seeded    bool   `json:"seeded"`
+	Created   string `json:"created"`
+	LockAfter bool   `json:"lockAfter"`
+	Win11     bool   `json:"win11"`
+	Bypass    bool   `json:"bypass"`
+	Storage   string `json:"storage"`
+	Cipher    string `json:"cipher"`
+	BootDisc  bool   `json:"bootDisc"`
 	// Expert options.
 	USB      []string `json:"usb"`      // host USB devices, "vid:pid"
 	Forwards []string `json:"forwards"` // NAT port forwards, "tcp:8080:80" (host:guest)
@@ -54,9 +57,9 @@ type VM struct {
 	// computer decides that, so it is never read from a drive or a server.
 	Shares []string `json:"shares"`
 	// How the disks on a server are made; 0 for a machine of this computer.
-	Layout int `json:"layout"`
-	Rev       int      `json:"rev"`
-	Changed   int64    `json:"changed"`
+	Layout  int   `json:"layout"`
+	Rev     int   `json:"rev"`
+	Changed int64 `json:"changed"`
 }
 
 type Request struct {
@@ -104,6 +107,9 @@ func (s *Store) load() []VM {
 	var list []VM
 	if data, err := os.ReadFile(s.path); err == nil {
 		_ = json.Unmarshal(data, &list)
+	}
+	for i, v := range list {
+		list[i].Desktop = v.Desktop && (v.Seeded || v.DesktopSet)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Created < list[j].Created })
 	return list

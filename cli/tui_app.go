@@ -448,9 +448,15 @@ func (m *model) machineRows() []row {
 		state := sMuted.Render("stopped")
 		enter := line("vm start " + name)
 		if vm.Running {
-			state, enter = sOK.Render("running"), line("vm stop "+name)
+			state, enter = sOK.Render(machineState(vm)), line("vm stop "+name)
+			if vm.Stopping > 0 {
+				state, enter = sWarn.Render("shutting down; enter cuts its power"), line("vm stop "+name+" --force")
+			}
 		}
 		detail := fmt.Sprintf("%s · %s · %d CPU · %d MB · %d GB", state, vm.OS, vm.CPUs, vm.MemoryMB, vm.DiskGB)
+		if vm.Setup {
+			detail += " · " + or(vm.Stalled, vm.SetupText)
+		}
 		if !vm.Exists && vm.File != "" {
 			detail += " · " + sWarn.Render("file not found")
 		}
@@ -495,7 +501,7 @@ func (m *model) newMachine() tea.Cmd {
 			{label: "ISO file instead of that system", input: newInput("empty = download it", false), showIf: func(f *form) bool { return !auto(f) }},
 			{label: "User name", input: newInput("small letters", false), showIf: auto},
 			{label: "Password", input: newInput("", true), showIf: auto},
-			{label: "Desktop", options: []string{"yes", "no"}, showIf: auto},
+			{label: "Desktop", options: []string{"no", "yes"}, showIf: auto},
 			{label: "SSH", options: []string{"password", "key", "open", "off"}, showIf: auto},
 			{label: "Disk", input: newInput("40GB", false)},
 			{label: "Memory", input: newInput("4GB", false)},

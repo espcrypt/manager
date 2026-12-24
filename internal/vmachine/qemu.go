@@ -1,12 +1,15 @@
 package vmachine
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -228,6 +231,30 @@ type Launch struct {
 	Seed   bool
 }
 
+// The desktop of Ubuntu hands the network to NetworkManager, and then every start
+// waits for systemd-networkd without end. So with that desktop a start does not
+// wait, except to set the system up: that needs the network before NetworkManager
+// is there. A machine gets this from outside while it starts and uses it from its
+// next start on, which also frees the ones that hang already.
+var networkFiles = map[string]string{
+	"systemd-networkd-wait-online.service.d": `ExecStart=
+ExecStart=/bin/sh -c '[ -e /usr/lib/netplan/00-network-manager-all.yaml ] && ! grep -q ds=nocloud /sys/class/dmi/id/product_serial || exec /usr/lib/systemd/systemd-networkd-wait-online --any --timeout=60'
+`,
+	"systemd-networkd.service.d": `ExecStartPre=+/bin/sh -c '[ ! -e /usr/lib/netplan/00-network-manager-all.yaml ] || ! grep -q ds=nocloud /sys/class/dmi/id/product_serial || { mkdir -p /run/systemd/network; printf "[Match]\\nName=en* eth*\\n[Network]\\nDHCP=yes\\n" > /run/systemd/network/05-espcrypt.network; }'
+`,
+}
+
+// networkSetup is what systemd-tmpfiles reads to make those files.
+func networkSetup() string {
+	var b strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(networkFiles)) {
+		dir := "/etc/systemd/system/" + name
+		text := base64.StdEncoding.EncodeToString([]byte("[Service]\n" + networkFiles[name]))
+		b.WriteString("d " + dir + " 0755\nf+~ " + dir + "/espcrypt.conf 0644 - - - " + text + "\n")
+	}
+	return b.String()
+}
+
 func isWindows(vm VM) bool { return vm.OS == "windows" }
 
 func inOption(path string) string { return strings.ReplaceAll(path, ",", ",,") }
@@ -441,9 +468,18 @@ func BuildLaunch(vm VM, p Paths, seedPort int, firstBoot bool, serial string) (L
 	}
 	args = append(args, "-qmp", "stdio")
 	args = append(args, SplitArgs(vm.Extra)...)
+	if vm.Auto && vm.Distro == "ubuntu" {
+		args = append(args, "-smbios", "type=11,value=io.systemd.credential.binary:tmpfiles.extra="+base64.StdEncoding.EncodeToString([]byte(networkSetup())))
+	}
 	l := Launch{Binary: bin}
 	if firstBoot && vm.Auto && seedPort > 0 {
-		args = append(args, "-smbios", fmt.Sprintf("type=1,serial=ds=nocloud;s=http://10.0.2.2:%d/", seedPort))
+		// Before version 24.1 cloud-init only looks on the network with this
+		// name; Debian 12 has 22.4. Newer ones want the short name.
+		source := "nocloud"
+		if vm.Distro == "debian" {
+			source = "nocloud-net"
+		}
+		args = append(args, "-smbios", fmt.Sprintf("type=1,serial=ds=%s;s=http://10.0.2.2:%d/", source, seedPort))
 		l.Seed = true
 	}
 	l.Args = args

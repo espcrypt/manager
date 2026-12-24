@@ -16,9 +16,10 @@ import (
 // itself.
 
 type sockets struct {
-	dir    string
-	screen string
-	agent  string
+	dir     string
+	control string // commands for QEMU from another espcrypt, see hereRun
+	screen  string
+	agent   string
 }
 
 // sockets connects a machine that is about to start. It is nil when this
@@ -39,6 +40,8 @@ func (l *Launch) sockets(vm VM, inApp bool) *sockets {
 	_ = c.Close()
 	_ = os.Remove(try)
 	l.Args = slices.Clone(l.Args)
+	s.control = filepath.Join(dir, "c")
+	l.Args = append(l.Args, "-chardev", "socket,id=eccontrol,server=on,wait=off,path="+inOption(s.control), "-mon", "chardev=eccontrol,mode=control")
 	if vm.OS == "linux" {
 		s.agent = filepath.Join(dir, "a")
 		l.Args = append(l.Args, "-device", "virtio-serial-pci,id=ecserial", "-chardev", "socket,id=ecagent,server=on,wait=off,path="+inOption(s.agent),
@@ -77,9 +80,7 @@ func (m *Manager) Screen(id string) (string, string, error) {
 	if err != nil {
 		return "", "", errors.New("this machine is not running")
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p := m.running[vm.ID]
+	p := m.find(vm.ID)
 	if p == nil {
 		return "", "", errors.New("this machine is not running")
 	}

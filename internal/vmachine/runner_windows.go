@@ -89,3 +89,17 @@ func killPID(pid int) {
 		_ = windows.CloseHandle(h)
 	}
 }
+
+// began tells a process apart from another one that gets its number later.
+func began(pid int) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	var start, end, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &start, &end, &kernel, &user) != nil {
+		return ""
+	}
+	return fmt.Sprint(start.Nanoseconds())
+}

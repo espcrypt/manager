@@ -167,6 +167,7 @@ func (r *Remote) List(ctx context.Context, serverID string) ([]ServerMachine, er
 				if st, up := s.Status(); up {
 					m.Running, m.Here, m.State, m.StateText = true, true, st.State, st.Text
 					m.Setup, m.SetupText = st.State == runSetup, st.Text
+					m.Stalled, m.Stopping = st.Stalled, st.Stopping
 					m.Screen = s.Screen != ""
 				} else if mine {
 					m.Owner = nil
@@ -639,7 +640,7 @@ func (r *Remote) Create(ctx context.Context, serverID string, q Request) (VM, er
 		iso = download
 	}
 	vm := VM{ID: newID(), Name: q.Name, OS: q.OS, Arch: q.Arch, DiskGB: q.DiskGB, MemoryMB: q.MemoryMB, CPUs: q.CPUs, Network: q.Network, Bridge: q.Bridge,
-		GPU: q.GPU, PCI: q.PCI, ISO: iso, Distro: q.Distro, Auto: q.Auto, User: q.User, Password: q.Password, SSH: q.SSH, SSHKey: q.SSHKey, Desktop: q.Desktop, Win11: q.Win11, Bypass: q.Bypass,
+		GPU: q.GPU, PCI: q.PCI, ISO: iso, Distro: q.Distro, Auto: q.Auto, User: q.User, Password: q.Password, SSH: q.SSH, SSHKey: q.SSHKey, Desktop: q.Auto && q.Desktop, DesktopSet: true, Win11: q.Win11, Bypass: q.Bypass,
 		Storage: "any", Cipher: "fast", Created: time.Now().Format("2006-01-02 15:04:05"), LockAfter: true}
 	return vm, r.place(ctx, rec, conn, &vm, download)
 }
@@ -817,13 +818,23 @@ func (r *Remote) Stop(id string, force bool) error {
 		how = "force"
 	}
 	if err := s.Stop(how); err != nil {
-		if s.Qemu > 0 && isQemu(s.Qemu) && force {
+		// The espcrypt that connects its disk is gone, so nothing can be saved.
+		if s.Qemu > 0 && isQemu(s.Qemu) {
 			killPID(s.Qemu)
 			return nil
 		}
 		return errors.New("this machine is not running on this computer")
 	}
 	return nil
+}
+
+// RunsHere tells whether a machine on a server runs on this computer.
+func RunsHere(id string) bool {
+	s, ok := findRun(id)
+	if ok {
+		_, ok = s.Status()
+	}
+	return ok
 }
 
 func Wait(ctx context.Context, id string) {
@@ -925,6 +936,7 @@ func (r *Remote) Update(ctx context.Context, serverID string, vm VM) error {
 		cur.BootDisc = vm.ISO != cur.ISO || cur.BootDisc
 	}
 	cur.MemoryMB, cur.CPUs, cur.Bypass = min(max(vm.MemoryMB, 512), 1<<20), min(max(vm.CPUs, 1), 256), vm.Bypass
+	cur.Desktop, cur.DesktopSet = cur.Auto && vm.Desktop, true
 	cur.Network, cur.Bridge, cur.GPU, cur.PCI, cur.ISO = vm.Network, vm.Bridge, vm.GPU, vm.PCI, vm.ISO
 	cur.Shares = vm.Shares
 	if err := applyExpert(&cur, vm); err != nil {

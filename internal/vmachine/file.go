@@ -24,31 +24,32 @@ const (
 )
 
 type Config struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	OS        string `json:"os"`
-	Distro    string `json:"distro"`
-	Arch      string `json:"arch"`
-	DiskGB    int    `json:"diskGb"`
-	MemoryMB  int    `json:"memoryMb"`
-	CPUs      int    `json:"cpus"`
-	Network   string `json:"network"`
-	GPU       string `json:"gpu"`
-	SSHPort   int    `json:"sshPort"`
-	SSH       string `json:"ssh,omitempty"`
-	SSHKey    string `json:"sshKey,omitempty"`
-	Disc      string `json:"disc"`
-	Auto      bool   `json:"auto"`
-	User      string `json:"user"`
-	Password  string `json:"password"`
-	Desktop   bool   `json:"desktop"`
-	Seeded    bool   `json:"seeded"`
-	LockAfter bool   `json:"lockAfter"`
-	Win11     bool   `json:"win11"`
-	Bypass    bool   `json:"bypass"`
-	Storage   string `json:"storage"`
-	Cipher    string `json:"cipher"`
-	Created   string `json:"created"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	OS         string `json:"os"`
+	Distro     string `json:"distro"`
+	Arch       string `json:"arch"`
+	DiskGB     int    `json:"diskGb"`
+	MemoryMB   int    `json:"memoryMb"`
+	CPUs       int    `json:"cpus"`
+	Network    string `json:"network"`
+	GPU        string `json:"gpu"`
+	SSHPort    int    `json:"sshPort"`
+	SSH        string `json:"ssh,omitempty"`
+	SSHKey     string `json:"sshKey,omitempty"`
+	Disc       string `json:"disc"`
+	Auto       bool   `json:"auto"`
+	User       string `json:"user"`
+	Password   string `json:"password"`
+	Desktop    bool   `json:"desktop"`
+	DesktopSet bool   `json:"desktopSet,omitempty"`
+	Seeded     bool   `json:"seeded"`
+	LockAfter  bool   `json:"lockAfter"`
+	Win11      bool   `json:"win11"`
+	Bypass     bool   `json:"bypass"`
+	Storage    string `json:"storage"`
+	Cipher     string `json:"cipher"`
+	Created    string `json:"created"`
 }
 
 type driveFile struct {
@@ -88,7 +89,7 @@ func baseName(p string) string {
 func configOf(vm VM) Config {
 	return Config{ID: vm.ID, Name: vm.Name, OS: vm.OS, Distro: vm.Distro, Arch: vm.Arch, DiskGB: vm.DiskGB, MemoryMB: vm.MemoryMB, CPUs: vm.CPUs,
 		Network: vm.Network, GPU: vm.GPU, SSHPort: vm.SSHPort, SSH: vm.SSH, SSHKey: vm.SSHKey, Disc: baseName(vm.ISO), Auto: vm.Auto, User: vm.User, Password: vm.Password,
-		Desktop: vm.Desktop, Seeded: vm.Seeded, LockAfter: vm.LockAfter, Win11: vm.Win11, Bypass: vm.Bypass, Storage: vm.Storage, Cipher: vm.Cipher, Created: vm.Created}
+		Desktop: vm.Desktop, DesktopSet: vm.DesktopSet, Seeded: vm.Seeded, LockAfter: vm.LockAfter, Win11: vm.Win11, Bypass: vm.Bypass, Storage: vm.Storage, Cipher: vm.Cipher, Created: vm.Created}
 }
 
 func oneOf(v, def string, allowed ...string) string {
@@ -128,7 +129,8 @@ func (c Config) apply(vm VM, near string) VM {
 	vm.ISO = findDisc(baseName(c.Disc), vm.ISO, near)
 	vm.Auto = c.Auto && vm.OS == "linux"
 	vm.User, vm.Password = controlRe.ReplaceAllString(c.User, ""), controlRe.ReplaceAllString(c.Password, "")
-	vm.Desktop, vm.Seeded, vm.LockAfter, vm.Win11, vm.Bypass = c.Desktop, c.Seeded, c.LockAfter, c.Win11, c.Bypass
+	vm.DesktopSet = c.DesktopSet
+	vm.Desktop, vm.Seeded, vm.LockAfter, vm.Win11, vm.Bypass = c.Desktop && (c.Seeded || c.DesktopSet), c.Seeded, c.LockAfter, c.Win11, c.Bypass
 	vm.Storage, vm.Cipher = oneOf(c.Storage, "any", "local"), oneOf(c.Cipher, "fast", "max")
 	if vm.Created == "" {
 		vm.Created = controlRe.ReplaceAllString(c.Created, "")
