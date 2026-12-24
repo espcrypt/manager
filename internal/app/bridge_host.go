@@ -21,6 +21,13 @@ const (
 	nativeHostName = "com.espcrypt.manager"
 )
 
+// extensionOrigins are the extensions that may talk to the app: the one the app
+// puts in a folder, and the one of the Chrome Web Store, which gives its own ID.
+var extensionOrigins = []string{
+	"chrome-extension://" + extensionID + "/",
+	"chrome-extension://ocfofjmiimibbdpkgjckoemlcnflpcgd/",
+}
+
 func isNativeHostLaunch(args []string) bool {
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "chrome-extension://") || strings.HasPrefix(arg, "moz-extension://") {

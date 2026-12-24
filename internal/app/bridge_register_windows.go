@@ -21,7 +21,7 @@ func (a *App) registerNativeHost() {
 	}
 	manifest, _ := json.MarshalIndent(map[string]any{
 		"name": nativeHostName, "description": "espcrypt", "path": exe, "type": "stdio",
-		"allowed_origins": []string{"chrome-extension://" + extensionID + "/"},
+		"allowed_origins": extensionOrigins,
 	}, "", "  ")
 	file := filepath.Join(vault.ConfigDir(), nativeHostName+".json")
 	if err := os.WriteFile(file, manifest, 0o644); err != nil {

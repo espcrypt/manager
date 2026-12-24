@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -102,7 +103,7 @@ func (a *App) serveBridge(c net.Conn) {
 		switch {
 		case !okToken:
 			reply["ok"], reply["error"] = false, "not allowed"
-		case env.Origin != "chrome-extension://"+extensionID+"/":
+		case !slices.Contains(extensionOrigins, env.Origin):
 			reply["ok"], reply["error"] = false, "this browser extension is not the espcrypt extension"
 		default:
 			result, err := a.bridgeHandle(req)

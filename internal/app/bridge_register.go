@@ -39,7 +39,7 @@ func (a *App) registerNativeHost() {
 	}
 	manifest, _ := json.MarshalIndent(map[string]any{
 		"name": nativeHostName, "description": "espcrypt", "path": exe, "type": "stdio",
-		"allowed_origins": []string{"chrome-extension://" + extensionID + "/"},
+		"allowed_origins": extensionOrigins,
 	}, "", "  ")
 	for _, dir := range nativeHostDirs() {
 		parent := filepath.Dir(dir)
