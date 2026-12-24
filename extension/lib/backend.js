@@ -373,7 +373,7 @@ export class Manager {
 }
 
 // The background of the extension keeps the one connection; its pages use that.
-export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
+export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'change', 'unfinished', 'settle', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
   const reply = await chrome.runtime.sendMessage({ target: 'backend', op, args }).catch(() => null)
   if (!reply?.ok) throw new Error(reply?.error || 'The extension did not answer')
   return reply.result

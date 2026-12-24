@@ -336,6 +336,44 @@ export namespace app {
 	        this.folder = source["folder"];
 	    }
 	}
+	export class FileDone {
+	    path: string;
+	    out: string;
+	    error: string;
+	    kept: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FileDone(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.out = source["out"];
+	        this.error = source["error"];
+	        this.kept = source["kept"];
+	    }
+	}
+	export class FileToSeal {
+	    path: string;
+	    name: string;
+	    folder: boolean;
+	    size: number;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FileToSeal(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.folder = source["folder"];
+	        this.size = source["size"];
+	        this.error = source["error"];
+	    }
+	}
 	export class FirmwareRelease {
 	    firmware: string;
 	    chip: string;
@@ -548,6 +586,38 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class OpenedFile {
+	    folder: boolean;
+	    file: sealfile.Opened;
+	
+	    static createFrom(source: any = {}) {
+	        return new OpenedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.folder = source["folder"];
+	        this.file = this.convertValues(source["file"], sealfile.Opened);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PamView {
 	    os: string;
 	    supported: boolean;
@@ -617,6 +687,22 @@ export namespace app {
 		    }
 		    return a;
 		}
+	}
+	export class PendingFiles {
+	    encrypt: string[];
+	    decrypt: string[];
+	    open: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PendingFiles(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.encrypt = source["encrypt"];
+	        this.decrypt = source["decrypt"];
+	        this.open = source["open"];
+	    }
 	}
 	export class QuickUnlockInfo {
 	    available: boolean;
@@ -856,6 +942,52 @@ export namespace app {
 	        this.available = source["available"];
 	    }
 	}
+	export class SealedFile {
+	    path: string;
+	    name: string;
+	    folder?: boolean;
+	    size: number;
+	    key: string;
+	    added: number;
+	    missing: boolean;
+	    board: string;
+	    open?: sealfile.Opened;
+	
+	    static createFrom(source: any = {}) {
+	        return new SealedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.folder = source["folder"];
+	        this.size = source["size"];
+	        this.key = source["key"];
+	        this.added = source["added"];
+	        this.missing = source["missing"];
+	        this.board = source["board"];
+	        this.open = this.convertValues(source["open"], sealfile.Opened);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ServerBackup {
 	    server: string;
 	    file: string;
@@ -981,6 +1113,7 @@ export namespace app {
 	    noStartAtLogin: boolean;
 	    noQuickUnlock: boolean;
 	    noAutoUpdate: boolean;
+	    noFileMenu: boolean;
 	    lockOnScreenLock: boolean;
 	    lockOnSleep: boolean;
 	    lockAfterMinutes: number;
@@ -1017,6 +1150,7 @@ export namespace app {
 	        this.noStartAtLogin = source["noStartAtLogin"];
 	        this.noQuickUnlock = source["noQuickUnlock"];
 	        this.noAutoUpdate = source["noAutoUpdate"];
+	        this.noFileMenu = source["noFileMenu"];
 	        this.lockOnScreenLock = source["lockOnScreenLock"];
 	        this.lockOnSleep = source["lockOnSleep"];
 	        this.lockAfterMinutes = source["lockAfterMinutes"];
@@ -2261,6 +2395,35 @@ export namespace pwdb {
 		}
 	}
 	
+
+}
+
+export namespace sealfile {
+	
+	export class Opened {
+	    id: string;
+	    path: string;
+	    name: string;
+	    local: string;
+	    state: string;
+	    message: string;
+	    saved: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Opened(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.local = source["local"];
+	        this.state = source["state"];
+	        this.message = source["message"];
+	        this.saved = source["saved"];
+	    }
+	}
 
 }
 

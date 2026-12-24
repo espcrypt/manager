@@ -59,6 +59,10 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 - **Vaults:** VeraCrypt containers that only open while your board is plugged
   in and unlocked. Unplug the board and they lock. A vault on this computer can
   be made larger later; the files in it stay.
+- **Loose files:** right-click a file or folder and choose "Encrypt with
+  espcrypt" (`espcrypt encrypt` on the command line). The `.ef32` file opens
+  with a double click while your board is there, and what you change in it is
+  encrypted again when you save.
 - **Virtual machines:** run in QEMU from an encrypted drive. One `.vm32` file
   holds the disk and the settings; copy it to another Windows, Mac or Linux
   computer, open it with your board and it runs there too.
@@ -81,7 +85,7 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
   exports.
 - **Browser extension:** fills in passwords and codes in Chrome, Edge, Brave,
   Firefox and Safari, and makes new passwords with the random generator of the
-  chip.
+  chip. It changes the password of an account on the site itself in one go.
 - **Static keys:** API keys and tokens, encrypted on the board.
 - **Backup and sync:** keep a second board with the same vault keys, static keys
   and SSH keys, over USB or Wi-Fi, or make an encrypted backup file.

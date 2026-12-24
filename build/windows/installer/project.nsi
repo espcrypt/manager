@@ -151,6 +151,10 @@ Section "uninstall"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
 
     !insertmacro wails.unassociateFiles
+    # The entries that espcrypt itself puts in the menu of the right mouse button.
+    DeleteRegKey HKCU "Software\Classes\*\shell\espcrypt"
+    DeleteRegKey HKCU "Software\Classes\Directory\shell\espcrypt"
+    DeleteRegKey HKCU "Software\Classes\SystemFileAssociations\.ef32\shell\espcrypt"
     !insertmacro wails.unassociateCustomProtocols
 
     !insertmacro wails.deleteUninstaller

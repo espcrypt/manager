@@ -39,6 +39,7 @@ var appSettings = func() []appSetting {
 		{"start-at-login", "noStartAtLogin", "Start the app at sign-in", false, true},
 		{"auto-update", "noAutoUpdate", "Look for app updates by itself", false, true},
 		{"auto-backup", "autoBackup", "Save every unlocked board to a file once a day", false, false},
+		{"right-click", "noFileMenu", "Show espcrypt in the right-click menu of files", false, true},
 		{"browser-extension", "noBrowserExtension", "Work with the browser extension", false, true},
 	}
 	if quickunlock.Name != "" {

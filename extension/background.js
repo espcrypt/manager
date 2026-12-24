@@ -1,6 +1,7 @@
 import { pick, getSettings, saveSettings, dropCache, Manager, WIPE_CACHE } from './lib/backend.js'
 import { matches, sameSite, hostOf, registrable } from './lib/domain.js'
-import { generatePassword } from './lib/generate.js'
+import { generatePassword, passwordFor } from './lib/generate.js'
+import { passwordPage, begun, finished, dropped, undone } from './lib/change.js'
 import { ownPage, openPages, inFrame } from './lib/browser.js'
 import { ownsPort } from './lib/transport.js'
 import { usbPort } from './lib/usbport.js'
@@ -89,6 +90,9 @@ const OPS = {
   save: async (account) => (await ready()).save(account),
   remove: async (id) => (await ready()).remove(id),
   passkeys: () => passkeys(),
+  change: (id) => startChange(id),
+  unfinished: async () => (await unfinished()),
+  settle: (id, fresh) => settle(id, fresh),
   generate: async (length, options) => generatePassword(await ready(), length, options),
   refresh: async () => { keys = null; await dropCache() },
   reset: async () => { await dropCache(); await drop() },
@@ -265,6 +269,191 @@ async function saveLogin(url, tabId) {
   return { action: decision.action, title: decision.title }
 }
 
+// ---- a new password for an account, made on the site and saved in one go
+//
+// This knows how far it is, for each tab. The script in the page tells what is
+// on it and shows the next step in a card. Nothing goes to the page before
+// somebody clicks in that card, and only to a page of the site of the account.
+
+const CHANGE_FOR = 30 * 60000
+const changeName = (tabId) => `change-${tabId}`
+
+async function changing(tabId) {
+  const name = changeName(tabId)
+  const p = (await chrome.storage.session.get(name))[name]
+  return p && Date.now() - p.at < CHANGE_FOR ? p : null
+}
+async function keepChange(tabId, p) {
+  const next = { ...p, at: Date.now() }
+  await chrome.storage.session.set({ [changeName(tabId)]: next })
+  return next
+}
+const anyChange = async () => Object.entries(await chrome.storage.session.get(null)).some(([name, p]) => name.startsWith('change-') && Date.now() - p.at < CHANGE_FOR)
+const endChange = (tabId) => chrome.storage.session.remove(changeName(tabId))
+chrome.tabs.onRemoved.addListener((tabId) => endChange(tabId))
+
+// Changes of which it is not known whether the site took them: names only.
+const unfinished = async () => (await chrome.storage.local.get('unfinished')).unfinished ?? {}
+async function setUnfinished(id, title) {
+  const all = await unfinished()
+  if (title) all[id] = { title, at: Date.now() }
+  else delete all[id]
+  await chrome.storage.local.set({ unfinished: all })
+}
+
+async function accountOf(id) {
+  const account = (await (await ready()).list()).find((a) => a.id === id)
+  if (!account) throw new Error('Account not found')
+  return account
+}
+
+async function startChange(id, tabId = 0) {
+  const account = await accountOf(id)
+  const { url, sure } = await passwordPage(account)
+  const p = { id, title: account.title, name: account.username || account.email, hasTotp: account.hasTotp, urls: account.urls, url, sure, phase: 'start', tries: 0 }
+  if (tabId) {
+    await keepChange(tabId, p)
+    await chrome.tabs.update(tabId, { url })
+  } else await keepChange((await chrome.tabs.create({ url })).id, p)
+}
+
+// The app opens the site with the number of the account behind it. Whoever
+// makes such a link gets no further than the question in the card.
+chrome.tabs.onUpdated.addListener(async (tabId, { url }) => {
+  const id = Number(url?.match(/^https?:.*#espcrypt-change=(\d+)$/)?.[1])
+  if (id) await keepChange(tabId, { id, title: site(url), name: '', urls: [new URL(url).origin], phase: 'open' })
+})
+
+async function changeFrames(tabId, p) {
+  const target = { tabId, allFrames: true }
+  const found = await chrome.scripting.executeScript({ target, func: () => ({ url: location.href, ...globalThis.__espcrypt?.change?.() }) }).catch(() => [])
+  return found.filter((f) => f.result && sameSite(p, f.result.url)).map((f) => ({ frameId: f.frameId, documentId: f.documentId, ...f.result })).sort((x, y) => x.frameId - y.frameId)
+}
+const toFrame = (tabId, frame, message) => chrome.tabs.sendMessage(tabId, { ...message, origin: new URL(frame.url).origin }, inFrame(frame)).catch(() => null)
+
+const card = (p, step, more = {}) => ({ step, title: p.title, name: p.name, ...more })
+async function lookChange(tab) {
+  let p = await changing(tab.id)
+  if (!p) return {}
+  if (p.phase === 'done') {
+    if (Date.now() - p.at < 30000) return card(p, 'done')
+    await endChange(tab.id)
+    return {}
+  }
+  if (p.phase === 'open') {
+    if ((await current(true)).state !== 'unlocked') return card(p, 'locked')
+    if (sameSite(await accountOf(p.id), tab.url)) {
+      await startChange(p.id, tab.id)
+      return card(p, 'opening')
+    }
+    await endChange(tab.id)
+    return {}
+  }
+  const frames = await changeFrames(tab.id, p)
+  const form = frames.find((f) => f.form)
+  if (p.phase === 'start') {
+    if (form) return card(p, 'form')
+    if (p.hasTotp && frames.some((f) => f.otp)) return card(p, 'code')
+    if (frames.some((f) => f.login)) {
+      if (!p.login) await keepChange(tab.id, { ...p, login: true })
+      return card(p, 'login')
+    }
+    if (frames.some((f) => f.link)) return card(p, 'link')
+    // Many sites go to their first page after the login.
+    return card(p, p.sure && p.login ? 'again' : 'search')
+  }
+  // Text that was there before says nothing.
+  if (!p.good && frames.some((f) => f.good)) {
+    if ((await current(true)).state !== 'unlocked') return card(p, 'locked')
+    await settle(p.id, true)
+    await keepChange(tab.id, { ...p, phase: 'done' })
+    return card(p, 'done')
+  }
+  const gone = !form
+  if (gone !== !!p.gone) p = await keepChange(tab.id, { ...p, gone: gone ? Date.now() : 0 })
+  if (p.gone) return card(p, Date.now() - p.gone > 2500 ? 'sure' : 'sent')
+  if (p.phase === 'filled') return card(p, 'press')
+  return card(p, Date.now() - p.since > 6000 ? 'refused' : 'sent')
+}
+
+// settle: the site took the new password, or it did not. A page that goes on
+// meanwhile asks for the same.
+const settling = new Map()
+function settle(id, fresh) {
+  if (!settling.has(id)) settling.set(id, (async () => {
+    const b = await ready()
+    const full = await b.reveal(id)
+    await b.save(fresh ? finished(full) : dropped(full))
+    await setUnfinished(id, '')
+  })().finally(() => settling.delete(id)))
+  return settling.get(id)
+}
+
+async function fillChange(tab, p) {
+  const frames = await changeFrames(tab.id, p)
+  const frame = frames.find((f) => f.form)
+  if (!frame) throw new Error('There are no fields for a new password on this page')
+  const b = await ready()
+  const full = await b.reveal(p.id)
+  const password = await passwordFor(b, { ...frame.form, tries: p.tries })
+  await b.save(begun(full, password))
+  await setUnfinished(p.id, p.title)
+  const good = frames.some((f) => f.good)
+  // Before the page can go on: the next one asks how far it is.
+  await keepChange(tab.id, { ...p, phase: 'sent', since: Date.now(), good, gone: 0, tries: p.tries + 1 })
+  const done = await toFrame(tab.id, frame, { type: 'change-fill', current: full.password, fresh: password })
+  if (done && !done.ok) {
+    // Nothing went to the site: as it was.
+    await b.save(full)
+    if (p.phase === 'start') await setUnfinished(p.id, '')
+    await keepChange(tab.id, { ...p, tries: p.tries + 1 })
+    throw new Error(done.cut ? 'This site takes a shorter password; try again' : 'The page changed; try again')
+  }
+  if (done && !done.sent) await keepChange(tab.id, { ...p, phase: 'filled', since: Date.now(), good, gone: 0, tries: p.tries + 1 })
+  return {}
+}
+
+async function stepChange(tab, step) {
+  const p = await changing(tab.id)
+  if (!p) throw new Error('This took too long; start again')
+  switch (step) {
+    case 'form': case 'refused': case 'press': return fillChange(tab, p)
+    case 'locked': {
+      const { state, mode } = await current()
+      if (state === 'unlocked') return {}
+      if (mode === 'manager') await approve()
+      else await openPanel(tab)
+      return {}
+    }
+    case 'login': case 'code': {
+      const frames = await changeFrames(tab.id, p)
+      const frame = frames.find((f) => (step === 'code' ? f.otp : f.login))
+      if (!frame) throw new Error('There is no login on this page any more')
+      const message = step === 'code' ? { type: 'fill', code: (await (await ready()).code(p.id)).code } : { type: 'fill', secret: await secretFor(p.id, frame.url) }
+      if (!(await toFrame(tab.id, frame, message))?.ok) throw new Error('There is no login on this page any more')
+      return {}
+    }
+    case 'link': {
+      const link = (await changeFrames(tab.id, p)).find((f) => f.link)?.link
+      if (!link || !sameSite(p, link)) throw new Error('That link is gone')
+      await chrome.tabs.update(tab.id, { url: link })
+      return {}
+    }
+    case 'again': await keepChange(tab.id, { ...p, login: false }); await chrome.tabs.update(tab.id, { url: p.url }); return {}
+    case 'yes': await settle(p.id, true); await keepChange(tab.id, { ...p, phase: 'done' }); return {}
+    case 'no': await settle(p.id, false); await endChange(tab.id); return {}
+    case 'undo': {
+      const b = await ready()
+      await b.save(undone(await b.reveal(p.id)))
+      await setUnfinished(p.id, p.title)
+      await keepChange(tab.id, { ...p, phase: 'filled', good: true, gone: 1 })
+      return {}
+    }
+    case 'stop': await endChange(tab.id); return {}
+  }
+  throw new Error('Unknown request')
+}
+
 async function forWebsite(message, sender) {
   const url = sender.url || ''
   const tabId = sender.tab?.id
@@ -283,6 +472,8 @@ async function forWebsite(message, sender) {
       return {}
     case 'pending-save': {
       const password = String(message.password ?? '')
+      // The new password of a change is on its way already.
+      if (['sent', 'filled', 'done'].includes((await changing(tabId))?.phase)) return {}
       const { ask, never } = await getSettings()
       if (password.length < 4 || !ask || never.includes(site(url))) return {}
       let username = String(message.username ?? '')
@@ -307,6 +498,8 @@ async function forWebsite(message, sender) {
       await forgetTyped()
       return {}
     }
+    case 'change-look': return sender.frameId ? {} : lookChange(sender.tab)
+    case 'change-step': return stepChange(sender.tab, String(message.step))
     case 'used-email': await touch('emails', String(message.email).toLowerCase()); return {}
     case 'generate': return generatePassword(await ready(), 24)
     case 'unlock': {
@@ -394,7 +587,7 @@ async function newVersion() {
   const { reloadedFor } = await chrome.storage.local.get('reloadedFor')
   if (reloadedFor === name) return // it was tried
   // Not while somebody is busy with it.
-  if (working || approving || (await typed('pendingSave')) || (await openPages('POPUP', 'TAB'))) return
+  if (working || approving || (await typed('pendingSave')) || (await anyChange()) || (await openPages('POPUP', 'TAB'))) return
   await chrome.storage.local.set({ reloadedFor: name })
   chrome.runtime.reload()
 }

@@ -17,8 +17,9 @@ import (
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
 	"espcrypt/internal/quickunlock"
-	"espcrypt/internal/vault"
+	"espcrypt/internal/sealfile"
 	"espcrypt/internal/server"
+	"espcrypt/internal/vault"
 	"espcrypt/internal/vmachine"
 )
 
@@ -119,7 +120,14 @@ Vaults
   vault rekey <vault>             a new keyfile, the old one is deleted; --keyfile 32|64|256
   vault expand <vault> --size 20GB   make it larger; the files in it stay
   veracrypt [install]             the VeraCrypt on this computer
-  filetypes [on|off]              Linux: open .hc32 and .vm32 files from the file manager
+  filetypes [on|off]              Linux: open encrypted files from the file manager, and
+                                  encrypt with the right mouse button
+
+Loose files
+  encrypt <file|folder>...        make an encrypted .ef32 file next to each one, without a
+                                  vault; --remove deletes the original after a check
+  decrypt <file.ef32>...          put the original next to it; --to <folder>, --remove
+  open <file.ef32>                open it in its own program; changes are saved encrypted
 
 Wi-Fi
   wifi [board]                    wireless settings and paired computers
@@ -405,7 +413,7 @@ func boardCommand(cmd string) func(a []string, bs []*board) error {
 	return map[string]func(a []string, bs []*board) error{
 		"status": statusCmd, "info": infoCmd, "unlock": unlockCmd, "lock": lockCmd, "setup": setupCmd,
 		"passphrase": passphraseCmd, "confirm": confirmCmd, "health": healthCmd, "passwords": passwordsCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
-		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "codesign": codesignCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "usage": usageCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd,
+		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "codesign": codesignCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "usage": usageCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd, "encrypt": encryptCmd, "decrypt": decryptCmd,
 		"wifi": wifiCmd, "vm": vmCmd, "server": serverCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
 		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1), "") },
 		"sync":    func(_ []string, bs []*board) error { return mirrorCmd(true, bs) },
@@ -557,7 +565,10 @@ func openCmd(a []string, bs []*board) error {
 	}
 	name := arg(f.args, 0)
 	if name == "" {
-		return errors.New("usage: espcrypt open <vault|file.hc32|file.vm32>")
+		return errors.New("usage: espcrypt open <vault|file.hc32|file.vm32|file.ef32>")
+	}
+	if strings.EqualFold(filepath.Ext(cleanPath(name)), sealfile.Ext) {
+		return openSealed(cleanPath(name), bs)
 	}
 	if strings.EqualFold(filepath.Ext(cleanPath(name)), vault.MachineExt) {
 		return vmOpen(context.Background(), name, f, bs)

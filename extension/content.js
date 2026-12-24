@@ -98,6 +98,123 @@
     el.dispatchEvent(new Event('change', { bubbles: true }))
   }
 
+  // ---- the fields of a new password
+
+  const spaced = (text) => text.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/_/g, ' ')
+  function about(el) {
+    const by = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id ? el.getRootNode().getElementById?.(id)?.textContent : ''))
+    return spaced([words(el), ...[...(el.labels ?? [])].map((l) => l.textContent), ...by].filter(Boolean).join(' '))
+  }
+  const NEW_OR_OLD = /(\bnew|nieuw|\bneue?s?\b|nouveau)|(\b(?:old|current|existing)|huidig|\boude?\b|aktuell|\baltes|bisherig|actuel|ancien)/i
+  const AGAIN = /confirm|repeat|again|re.?(?:type|enter)|verify|herhaal|bevestig|opnieuw|nogmaals|wiederhol|bestätig|erneut|répét|ressaisi/i
+  function kindOf(el) {
+    if (has(el, 'new-password')) return 'new'
+    if (has(el, 'current-password')) return 'old'
+    const text = about(el)
+    const [, fresh, old] = text.match(NEW_OR_OLD) ?? []
+    return fresh ? 'new' : old ? 'old' : AGAIN.test(text) ? 'new' : ''
+  }
+
+  // The form where a password is changed: { scope, old, fresh }, or null.
+  function changeForm() {
+    const groups = new Map()
+    for (const el of inputs()) {
+      if (!isPassword(el) || isOtp(el) || !canType(el)) continue
+      const scope = el.form ?? el.getRootNode()
+      groups.set(scope, [...(groups.get(scope) ?? []), el])
+    }
+    let best = null
+    for (const [scope, list] of groups) {
+      let kinds = list.map(kindOf)
+      const first = kinds.indexOf('new')
+      if (first >= 0) kinds = kinds.map((kind, i) => kind || (i < first ? 'old' : 'new'))
+      else if (list.length > 2) kinds = list.map((_, i) => (i ? 'new' : 'old'))
+      else if (list.length === 2) kinds = ['old', 'new']
+      else continue // one that says nothing is a login
+      const old = list[kinds.indexOf('old')] ?? null
+      const fresh = list.filter((_, i) => kinds[i] === 'new')
+      // Where somebody makes an account there is a name to fill in as well.
+      if (!old && !/passw|wachtwoord|kennwort|mot.?de.?passe|reset|security/i.test(location.pathname) && inputs(scope).some((el) => isName(el) && canType(el))) continue
+      if (!best || (old && !best.old)) best = { scope, old, fresh }
+    }
+    return best
+  }
+
+  // What the site says about the new password, in the field and next to it.
+  function limits({ scope, fresh }) {
+    const text = (scope instanceof HTMLElement ? scope : document.body).innerText.slice(0, 8000)
+    const many = '\\s*(?:characters|chars|tekens|karakters|zeichen|caract)'
+    const between = text.match(new RegExp(`(\\d{1,3})\\s*(?:-|–|to|and|tot|en|t/m|bis|und|à|et)\\s*(\\d{1,3})${many}`, 'i'))
+    const most = text.match(new RegExp(`(?:max(?:imum|imaal|imal)?|at most|no more than|up to|hoogstens|höchstens|au plus)\\D{0,24}(\\d{1,3})${many}`, 'i'))
+    const field = (name, best) => { const all = fresh.map((el) => el[name]).filter((n) => n > 0); return all.length ? best(...all) : 0 }
+    const max = [field('maxLength', Math.min), Number(between?.[2]), Number(most?.[1])].filter((n) => n >= 6)
+    return {
+      rules: fresh.map((el) => el.getAttribute('passwordrules')).find(Boolean) ?? '',
+      pattern: fresh.map((el) => el.getAttribute('pattern')).find(Boolean) ?? '',
+      min: Math.max(field('minLength', Math.max), Number(between?.[1]) || 0), max: max.length ? Math.min(...max) : 0,
+    }
+  }
+
+  const GOOD = /\bpassword (?:(?:has|have|been|was|is|successfully|now) )*(?:changed|updated|reset|saved)\b|(?:you|you['’]ve|you have|successfully) (?:changed|updated|reset) your password\b|wachtwoord (?:(?:is|werd|succesvol|met succes|nu) )*(?:gewijzigd|veranderd|bijgewerkt|aangepast|opgeslagen|ingesteld)|(?:passwort|kennwort) (?:(?:wurde|ist|erfolgreich) )*(?:geändert|aktualisiert|gespeichert)|mot de passe (?:(?:a|été|bien|est) )*(?:modifié|changé|mis à jour|enregistré)/i
+  // Not a sentence about what comes after it, or about how long ago it was.
+  const NOT_NOW = /(?:^|\s)(?:if|when|once|after|until|ago|last|als|wanneer|zodra|nadat|geleden|laatst|wenn|falls|sobald|nachdem|vor|zuletzt|si|quand|lorsque|après|il y a)\s|\bago\b|\bgeleden\b|\?$/i
+  const says = () => (document.body?.innerText ?? '').slice(0, 200000).match(/[^\n.!?]+[.!?]?/g)?.some((line) => line.length < 160 && GOOD.test(line) && !NOT_NOW.test(line)) ?? false
+
+  const LINK = /\b(?:change|update) (?:your |my |the )?password|wachtwoord (?:wijzigen|veranderen|aanpassen)|wijzig (?:je |uw |mijn )?wachtwoord|(?:passwort|kennwort) ändern|(?:changer|modifier) (?:de |le |mon |votre )?mot de passe/i
+  const SIGNS_IN = /log.?[io]n|sign.?in|inloggen|aanmelden|anmelden|connexion|connecter|\bnext\b|continue|volgende|doorgaan|verder|weiter|suivant/i
+  // A page that asks only for the name. A newsletter has an email field too.
+  function asksName(user) {
+    if (!user) return false
+    const buttons = [...(user.form?.querySelectorAll('button, input[type=submit]') ?? [])]
+    return has(user, 'username') || SIGNS_IN.test(location.pathname) || buttons.some((b) => SIGNS_IN.test(textOf(b)))
+  }
+  me.change = () => {
+    const form = changeForm()
+    const { user, password, otp } = loginFields()
+    const link = form ? null : [...document.querySelectorAll('a[href]')].find((a) => /^https?:$/.test(a.protocol) && a.href.split('#')[0] !== location.href.split('#')[0] && a.textContent.length < 80 && LINK.test(a.textContent) && visible(a))
+    return { form: form && limits(form), login: !form && (!!password || asksName(user)), otp: !!otp, link: link?.href ?? '', good: says() }
+  }
+
+  const textOf = (button) => `${button.getAttribute('aria-label') ?? ''} ${button.title ?? ''} ${button.value ?? ''} ${button.textContent}`.trim().slice(0, 200)
+  const CHANGES = /change|save|update|submit|confirm|set|reset|wijzig|opslaan|bijwerken|aanpassen|bevestig|ändern|speichern|bestätig|aktualisier|modifier|enregistrer|valider|confirmer|changer/i
+  const LEAVES = /cancel|back|forgot|delete|remove|log.?out|sign.?out|annule|terug|vergeten|verwijder|uitloggen|abbrechen|zurück|vergessen|löschen|abmelden|retour|oubli|supprimer|déconn/i
+
+  // Presses the button of the site. Not when something else has to be filled in
+  // or when it is not clear which button it is; then somebody does that.
+  async function send({ scope, fresh }) {
+    let box = scope
+    if (!(box instanceof HTMLFormElement)) {
+      box = fresh[0].parentElement
+      for (let i = 0; box?.parentElement && i < 7 && !(fresh.every((el) => box.contains(el)) && box.querySelector('button, [role=button], input[type=submit]')); i++) box = box.parentElement
+    }
+    for (let i = 0; i < 8; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      if (!box?.isConnected || !fresh[0].isConnected) return true
+      if (inputs(box).some((el) => !el.value && canType(el) && (el.required || isOtp(el))) || box.querySelector('iframe[src*=captcha], iframe[src*=challenge], .g-recaptcha, .h-captcha')) return false
+      const all = [...box.querySelectorAll('button, input[type=submit], [role=button]')].filter((b) => visible(b) && !LEAVES.test(textOf(b)) && (sends(b) || CHANGES.test(textOf(b))) && !isEye(b, textOf(b)))
+      const best = all.filter((b) => CHANGES.test(textOf(b)))
+      const one = best.length === 1 ? best[0] : all.length === 1 ? all[0] : null
+      if (!one) return false
+      if (one.disabled || one.getAttribute('aria-disabled') === 'true') continue // the page still looks at it
+      if (box instanceof HTMLFormElement && !box.noValidate && !box.checkValidity()) return false
+      quiet = Date.now() + 1500
+      one.click()
+      return true
+    }
+    return false
+  }
+
+  async function fillChange({ current, fresh }) {
+    const form = changeForm()
+    if (!form) return { ok: false }
+    closeMenu()
+    filled = fresh
+    if (form.old && current) setValue(form.old, current)
+    for (const el of form.fresh) setValue(el, fresh)
+    if (form.fresh.some((el) => el.value !== fresh)) return { ok: false, cut: true }
+    return { ok: true, sent: await send(form) }
+  }
+
   function fill(secret, near) {
     const { user, password } = loginFields(near)
     const mail = user && (user.type === 'email' || has(user, 'email') || /e.?mail/i.test(`${user.name} ${user.id}`)) && !/user/i.test(user.name)
@@ -175,6 +292,7 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
 .top{display:flex;align-items:center;gap:11px}
 .top>span:nth-child(2){min-width:0;flex:1}
 .top .t{font-weight:600;white-space:normal}
+.card .s{white-space:normal;margin-top:2px}
 .x{display:grid;place-items:center;width:26px;height:26px;border-radius:7px;background:none;color:#9696a3;align-self:flex-start;flex:none}
 .x:hover{background:#ffffff12;color:#f4f4f7}
 .acts{display:flex;gap:8px;margin-top:13px}
@@ -444,13 +562,14 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
   // ---- the card in the corner
 
   let card = null
+  const topDialog = () => [...document.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).pop() ?? document.documentElement
   function closeCard() {
     clearTimeout(card?.timer)
     card?.host.remove()
     card = null
   }
 
-  function showCard({ ico, title, sub, buttons = [], onclose = () => {}, stay = 0 }) {
+  function showCard({ ico, title, sub, buttons = [], onclose = () => {}, stay = 0, step = '', low = false }) {
     closeCard()
     const since = Date.now()
     const x = make('button', 'x', icon('close', 14))
@@ -464,8 +583,7 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
         return b
       })))
     }
-    const open = [...document.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).pop()
-    const mine = card = { host: putBox(open ?? document.documentElement, { top: '12px', right: '12px' }, box) }
+    const mine = card = { step, host: putBox(topDialog(), { [low ? 'bottom' : 'top']: '12px', right: '12px' }, box) }
     if (stay) {
       const start = () => { mine.timer = setTimeout(() => { if (card === mine) { closeCard(); onclose() } }, stay) }
       box.addEventListener('mouseenter', () => clearTimeout(mine.timer))
@@ -481,7 +599,7 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
 
   let asking = false
   async function checkPending() {
-    if (window !== window.top || asking) return
+    if (window !== window.top || asking || change) return
     asking = true
     const reply = await ask({ type: 'get-pending' }).finally(() => { asking = false })
     if (!reply.ok || !['new', 'update', 'locked'].includes(reply.result.action)) return
@@ -508,7 +626,75 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
     })
   }
 
+  // ---- a new password in one go: the next step, in the same card
+
+  let change = '' // the step that is on the screen
+  let hidden = ''
+  let changeTimer = 0
+  const STEPS = {
+    search: ['key', 'Go to the page where you change it', 'Mostly in the settings of your account. espcrypt does the rest there.'],
+    link: ['key', 'Change your password', 'This page has a link to it.', 'Open it'],
+    again: ['key', 'You are signed in', 'Go on to the page where the password is changed.', 'Go on'],
+    login: ['lock', 'Sign in first', 'espcrypt fills it in; you press the button of the site.', 'Fill in'],
+    code: ['clock', 'Your one-time code', 'Fill it in to go on.', 'Fill in code'],
+    locked: ['lock', 'Unlock espcrypt', 'Then the password of this site is changed.', 'Unlock'],
+    opening: ['clock', 'Looking for the page…', 'The page where the password is changed opens by itself.'],
+    form: ['dice', 'Make a new password', 'It is saved on your espvault first, so it cannot get lost.', 'Change password'],
+    press: ['key', 'Press the button of the site', 'The new password is filled in and saved on your espvault.', 'Another password'],
+    sent: ['clock', 'Waiting for the site…', 'The new password is saved on your espvault already.'],
+    refused: ['alert', 'Did the site take it?', 'If it says why not, try another password.', 'Another password'],
+    sure: ['key', 'Is your password changed now?', 'Look at what the site says.'],
+    done: ['check', 'New password saved', 'The old one stays with the account, under “Previous password”.'],
+  }
+  async function followChange() {
+    clearTimeout(changeTimer)
+    if (window !== window.top) return
+    // Nobody looks at it now.
+    if (document.hidden && change) { changeTimer = setTimeout(followChange, 1500); return }
+    const reply = await ask({ type: 'change-look' })
+    if (!chrome.runtime?.id) return
+    if (!reply.ok && change) { changeTimer = setTimeout(followChange, 3000); return } // it is busy, or locked just now
+    const now = reply.ok ? reply.result : {}
+    if (!now.step) {
+      if (card?.step) closeCard()
+      change = hidden = ''
+      return
+    }
+    // One that was put away comes back when there is something new to do.
+    // The page can open a window of its own over it.
+    if (now.step !== hidden && (now.step !== card?.step || (card.host.parentNode !== topDialog() && !card.busy))) drawChange(now)
+    change = now.step
+    if (now.step !== 'done') changeTimer = setTimeout(followChange, 1000)
+  }
+  function drawChange({ step, title, name }) {
+    const [ico, head, text, go] = STEPS[step]
+    const run = (what) => async (button) => {
+      button.disabled = true
+      if (card) card.busy = true
+      const done = await get({ type: 'change-step', step: what })
+      if (done !== null || !card) followChange()
+      else setTimeout(followChange, 4000) // the card says what went wrong
+    }
+    const asks = ['press', 'refused', 'sure'].includes(step)
+    hidden = ''
+    showCard({
+      ico, step, title: head, sub: `${name ? `${title} · ${name}` : title}. ${text}`,
+      buttons: [
+        ...(asks ? [['It is changed', step === 'press' ? '' : 'p', run('yes')]] : []),
+        ...(go ? [[go, asks ? '' : 'p', run(step)]] : []),
+        ...(step === 'sure' ? [['It is not', '', run('no')]] : step === 'done' ? [['It was not changed', 'q', run('undo')]] : asks || ['sent', 'opening'].includes(step) ? [] : [['Stop', 'q', run('stop')]]),
+      ],
+      low: true,
+      onclose: () => { if (step === 'done') { change = ''; ask({ type: 'change-step', step: 'stop' }) } else hidden = step },
+      stay: step === 'done' ? 20000 : 0,
+    })
+  }
+
   setTimeout(checkPending, 700)
+  if (window === window.top) {
+    if (/^#espcrypt-change=\d+$/.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search)
+    setTimeout(followChange, 500)
+  }
 
   // ---- from the background
 
@@ -516,7 +702,11 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
     if (sender.id !== chrome.runtime.id) return false
     if (message.type === 'check') checkPending()
     else if (message.type === 'notice') notice(message.text)
-    else if (message.type === 'fill') {
+    else if (message.type === 'change-fill') {
+      if (message.origin !== location.origin) return respond({ ok: false })
+      fillChange(message).then(respond, () => respond({ ok: false }))
+      return true
+    } else if (message.type === 'fill') {
       closeMenu()
       // The page can have gone on to another website in the meantime.
       if (message.origin !== location.origin) return respond({ ok: false })

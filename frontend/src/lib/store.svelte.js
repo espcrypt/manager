@@ -21,6 +21,7 @@ export const app = $state({
   dialog: null,
   pinPrompt: null,
   openRequest: null,
+  filesWaiting: 0,
   machineRequest: null,
   serverRequest: null,
   vaultTab: 'vaults',
@@ -169,6 +170,7 @@ export function startEvents() {
   EventsOn('app:away', () => { if (['account', 'slot', 'key', 'password-import'].includes(app.sheet?.type)) app.sheet = null })
   EventsOn('app:unlock', () => { if (!app.status.pin?.verified) app.pinPrompt = { reason: '' } })
   EventsOn('vault:open-file', openFromComputer)
+  EventsOn('files:pending', () => { app.filesWaiting++ })
   EventsOn('server:note', (text) => toast(text))
   EventsOn('machine:note', (text) => toast(text, 'err'))
   EventsOn('app:navigate', (page) => { if (page) go(page) })
@@ -257,7 +259,7 @@ export async function copyVia(fn, message) {
 
 const places = {
   machines: ['machines'], servers: ['servers'],
-  home: ['home'], dashboard: ['home'], accounts: ['codes'], codes: ['codes'], vaults: ['vaults'], keyfiles: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], codesign: ['codesign'], passkeys: ['passkeys'],
+  home: ['home'], dashboard: ['home'], accounts: ['codes'], codes: ['codes'], vaults: ['vaults'], keyfiles: ['vaults'], files: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], codesign: ['codesign'], passkeys: ['passkeys'],
   esp32: ['device', 'firmware'], security: ['device', 'passphrase'], mirror: ['device', 'backup'], wireless: ['device', 'wireless'], agent: ['device', 'agent'],
   settings: ['settings'], log: ['settings', 'activity'],
 }
@@ -265,7 +267,7 @@ export function go(page) {
   const place = places[page]
   if (!place) return
   app.sheet = null
-  if (place[0] === 'vaults') app.vaultTab = page === 'keyfiles' ? 'keyfiles' : 'vaults'
+  if (place[0] === 'vaults') app.vaultTab = page
   app.tab = place[0]
   app.screen = place[1] ?? ''
 }

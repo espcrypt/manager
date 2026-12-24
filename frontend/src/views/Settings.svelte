@@ -83,6 +83,13 @@
       <Toggle label="Lock vaults when disconnected" hint="When the espvault is unplugged, or gone from Wi-Fi" checked={!!settings.lockOnRemove} onchange={(v) => set('lockOnRemove', v)} />
     </div>
 
+    {#if !web && system === 'Windows'}
+    <h2 class="head">Files</h2>
+    <div class="group">
+      <Toggle label="Encrypt with the right mouse button" hint="“Encrypt with espcrypt” in the menu of your files and folders. Windows 11 keeps it under “Show more options”" checked={!settings.noFileMenu} onchange={(v) => set('noFileMenu', !v)} />
+    </div>
+    {/if}
+
     <h2 class="head">Lock when you are away</h2>
     <div class="group">
       <Toggle label="When the screen is locked" checked={!!settings.lockOnScreenLock} onchange={(v) => set('lockOnScreenLock', v)} />

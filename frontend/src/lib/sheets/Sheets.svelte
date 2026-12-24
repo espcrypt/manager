@@ -12,6 +12,7 @@
   import PgpSheet from './PgpSheet.svelte'
   import CertSheet from './CertSheet.svelte'
   import PamSheet from './PamSheet.svelte'
+  import FilesSheet from './FilesSheet.svelte'
   import ExpandSheet from './ExpandSheet.svelte'
   import SshSheet from './SshSheet.svelte'
   import AccountSheet from './AccountSheet.svelte'
@@ -36,4 +37,5 @@
 {:else if ['pgp-sign', 'pgp-verify'].includes(app.sheet?.type)}<PgpSheet />
 {:else if ['cert-new', 'cert-view', 'cert-import', 'p12', 'cert-verify'].includes(app.sheet?.type)}<CertSheet />
 {:else if app.sheet?.type === 'pam'}<PamSheet />
+{:else if app.sheet?.type === 'files'}{#key app.sheet.mode}<FilesSheet />{/key}
 {/if}

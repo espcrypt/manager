@@ -28,6 +28,9 @@ const labelPrefix = "Vault: "
 
 const ServerApp = "SERVER"
 
+// FilesApp has the key for loose files, see the package sealfile.
+const FilesApp = "FILE"
+
 const (
 	ErrDeviceMissing  = "VAULT_DEVICE_MISSING"
 	ErrVaultLocked    = "VAULT_LOCKED"
@@ -1353,7 +1356,7 @@ func keyfilesFor(boards []KeyStore, path string) ([]boardKeyfile, []KeyfileChoic
 }
 
 func maybeKeyfile(o *espcrypt.DataObject) bool {
-	return o != nil && o.Private && o.App != "TOTP" && o.App != "APIKEY" && o.App != ServerApp
+	return o != nil && o.Private && o.App != "TOTP" && o.App != "APIKEY" && o.App != ServerApp && o.App != FilesApp
 }
 
 func labelFits(label, name, file string, machine bool) bool {

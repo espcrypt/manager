@@ -41,6 +41,7 @@ type Settings struct {
 	NoStartAtLogin bool `json:"noStartAtLogin"`
 	NoQuickUnlock  bool `json:"noQuickUnlock"`
 	NoAutoUpdate   bool `json:"noAutoUpdate"`
+	NoFileMenu     bool `json:"noFileMenu"`
 
 	// Locking when nobody is there; 0 minutes is never.
 	LockOnScreenLock bool `json:"lockOnScreenLock"`
@@ -155,6 +156,9 @@ type App struct {
 	vaultdevs      map[string]*vaultDeviceConnection
 	activeVaultID  string
 
+	sealedOnce sync.Once
+	sealed     sealedFiles
+
 	userDisconnected map[string]bool
 	settings         Settings
 
@@ -217,6 +221,7 @@ func (a *App) startup(ctx context.Context) {
 	a.logf("info", "espcrypt started")
 	if !files.Web {
 		a.applyStartAtLogin()
+		a.applyFileMenu()
 		a.startBridge()
 		go a.updateLoop()
 		go a.reportUpdateResult()
@@ -234,6 +239,7 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}
 	}()
+	go a.sweepFiles()
 	go a.initNotifications()
 	go a.autoConnectLoop()
 	go a.remoteLoop()
@@ -320,6 +326,7 @@ func (a *App) SaveSettings(s Settings) error {
 	t.NoBrowserExtension, t.ConfirmSign, t.AgentAutostart = s.NoBrowserExtension, s.ConfirmSign, s.AgentAutostart
 	t.LockOnRemove, t.OpenAfterUnlock, t.NotifyOnConnect = s.LockOnRemove, s.OpenAfterUnlock, s.NotifyOnConnect
 	t.RunInBackground, t.NoStartAtLogin, t.NoAutoUpdate = s.RunInBackground, s.NoStartAtLogin, s.NoAutoUpdate
+	t.NoFileMenu = s.NoFileMenu
 	t.LockOnScreenLock, t.LockOnSleep, t.LockAfterMinutes = s.LockOnScreenLock, s.LockOnSleep, max(0, s.LockAfterMinutes)
 	a.mu.Unlock()
 	if s.NoQuickUnlock {
@@ -327,6 +334,7 @@ func (a *App) SaveSettings(s Settings) error {
 	}
 	if !files.Web {
 		a.applyStartAtLogin()
+		a.applyFileMenu()
 	}
 	return a.persistSettings()
 }

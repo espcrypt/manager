@@ -38,6 +38,10 @@ others, and `lib/browser.js` has what a browser does in another way:
   `Command+Shift+F`) fills the login or the one-time code of the page. The settings show the keys.
 - After you typed a login it asks to save it, or to change the password it has. "Never here" leaves
   that site alone; the settings have the list.
+- "Change password" with an account (here, or in the app) opens the page of the site for it and makes a
+  new password there in one go. It is on the espvault before the site gets it, and takes the place of
+  the old one once the site took it; the old one stays as "Previous password". When a site does not
+  say whether it did, espcrypt asks. Signing in and, on some sites, the last click are yours.
 - What you copy is taken off the clipboard after 30 seconds, by the app. Without the app it stays there.
 
 ## Two ways to connect

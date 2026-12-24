@@ -64,8 +64,14 @@ func Run(carried Files) {
 	if len(os.Args) > 1 && os.Args[1] == screenArg {
 		os.Exit(runScreen())
 	}
+	// Before the single instance: a right click on many files starts many.
+	args, more := app.FromMenu(os.Args[1:])
+	if !more {
+		return
+	}
+	os.Args = append(os.Args[:1:1], args...)
 	a, in := app.New(app.Carried{Extension: files.Extension})
-	in.OpenArgs(os.Args[1:])
+	in.OpenArgs(args)
 	t := tray{app: a, in: in}
 
 	var appMenu *menu.Menu
@@ -93,6 +99,7 @@ func Run(carried Files) {
 		OnStartup: func(ctx context.Context) {
 			front.Use(window{ctx})
 			ownTitleBar()
+			fileService(in.EncryptFiles)
 			in.Start(ctx)
 			t.start()
 		},
@@ -113,8 +120,9 @@ func Run(carried Files) {
 		SingleInstanceLock: &options.SingleInstanceLock{
 			UniqueId: instanceID,
 			OnSecondInstanceLaunch: func(d options.SecondInstanceData) {
-				a.ShowWindow("")
-				in.OpenArgs(d.Args)
+				if !in.OpenArgs(d.Args) {
+					a.ShowWindow("")
+				}
 			},
 		},
 		Bind: []interface{}{

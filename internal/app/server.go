@@ -81,6 +81,7 @@ func (a *App) serverProgress(text string) server.Progress {
 }
 
 func (a *App) closeServers(serial string, stopMachines bool) {
+	a.closeFiles(serial, !stopMachines)
 	if stopMachines {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()

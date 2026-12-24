@@ -1,11 +1,13 @@
 <script>
   import { onMount } from 'svelte'
-  import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
+  import { EventsOn, OnFileDrop, OnFileDropOff, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
   import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, newKeyfile, expandVault, openVaultPath, openVaultFile, moveVaultToServer, deleteVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
   import { remote, loadServerVaults } from '../lib/serverVaults.svelte.js'
   import * as actions from '../lib/actions.js'
+  import { siteUrl, changeUrl } from '../lib/site.js'
+  import { sealedRow, openSealedFile, dropFiles, web } from '../lib/files.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
   import { brandFor } from '../lib/brands.js'
@@ -31,9 +33,9 @@
   let searchBox
 
   const titles = { home: 'Home', vaults: 'Vaults', codes: 'Passwords & 2FA', keys: 'Static keys', ssh: 'SSH keys', rsa: 'Keys & certs', passkeys: 'Passkeys' }
-  const inTab = { home: ['vaults', 'accounts', 'codes', 'keys', 'ssh'], vaults: ['vaults', 'keyfiles'], codes: ['accounts', 'codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
+  const inTab = { home: ['vaults', 'accounts', 'codes', 'keys', 'ssh', 'files'], vaults: ['vaults', 'files', 'keyfiles'], codes: ['accounts', 'codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], passkeys: ['passkeys'] }
   let tab = $derived(app.tab in inTab ? app.tab : 'home')
-  let vsub = $derived(app.vaultTab === 'keyfiles' ? 'keyfiles' : 'vaults')
+  let vsub = $derived(['files', 'keyfiles'].includes(app.vaultTab) ? app.vaultTab : 'vaults')
   const wants = (id) => (tab === 'vaults' ? id === vsub : inTab[tab].includes(id))
   let deviceState = $derived(app.devices.map((d) => `${d.id}:${d.unlocked}`).join(','))
   const vaults = resource('vaults', () => Go.ListVaults(), { watch: () => '', stamp: () => [app.status.serial, phase, deviceState, contentStamp()].join(), every: 60000, ready: () => tab === 'vaults' || tab === 'home' })
@@ -44,6 +46,7 @@
   const rsa = resource('rsa', () => Go.ListRSAKeys(), { stamp: contentStamp, ready: () => unlocked && !!app.status.rsaKeys && wants('rsa') })
   const vmKeys = resource('vmkeys', () => Go.VMKeyfiles(), { stamp: contentStamp, ready: () => unlocked && wants('keyfiles') })
   const files = resource('keyfiles', () => Go.ListDataObjects(), { stamp: contentStamp, ready: () => unlocked && wants('keyfiles') })
+  const sealed = resource('files', () => Go.ListSealedFiles(), { watch: () => '', every: 60000, ready: () => tab === 'home' || (tab === 'vaults' && vsub === 'files') })
   const passkeys = resource('passkeys', async () => {
     const devices = (await Go.ListPasskeyDevices()) ?? []
     const device = devices.find((d) => d.port === app.devices.find((x) => x.active)?.port) ?? devices[0]
@@ -102,12 +105,18 @@
 
   onMount(() => {
     const off = EventsOn('vaults:changed', () => vaults.reload())
+    const offFiles = EventsOn('files:changed', () => sealed.reload())
     const timer = setInterval(() => {
       now = Date.now()
       if (!slots.loading && (slots.data ?? []).some((s) => s.kind === 'totp' && s.remaining - Math.floor((now - fetched) / 1000) <= 0)) slots.reload()
       if (!accounts.loading && (accounts.data ?? []).some((a) => a.hasTotp && a.remaining - Math.floor((now - fetched) / 1000) <= 0)) accounts.reload()
     }, 1000)
-    return () => { off(); clearInterval(timer) }
+    return () => { off(); offFiles(); clearInterval(timer) }
+  })
+  $effect(() => {
+    if (web || tab !== 'vaults' || vsub !== 'files') return
+    OnFileDrop((x, y, paths) => dropFiles(paths), true)
+    return OnFileDropOff
   })
 
   async function copy(id, fn) {
@@ -209,7 +218,8 @@
     const left = a.hasTotp ? Math.max(0, a.remaining - Math.floor((now - fetched) / 1000)) : 0
     const field = a.hasPassword ? 'password' : a.hasTotp ? 'code' : a.username ? 'username' : 'email'
     const press = () => copy(id, () => Go.CopyAccountField(a.id, field))
-    const site = a.urls[0] ? (a.urls[0].includes('://') ? a.urls[0] : 'https://' + a.urls[0]) : ''
+    const site = siteUrl(a.urls[0])
+    const change = a.hasPassword ? changeUrl(a.id, a.urls) : ''
     const who = a.username || a.email
     return {
       id, icon: 'password', title: a.title, press, copyable: true, compact: true, site: siteOf(a), tag: a.folder || '', brand: brandFor(a.urls, a.title),
@@ -221,6 +231,7 @@
         ...(a.email ? [{ icon: 'copy', label: 'Copy email', run: () => copy(id, () => Go.CopyAccountField(a.id, 'email')) }] : []),
         ...(a.hasTotp ? [{ icon: 'copy', label: 'Copy code', run: () => copy(id, () => Go.CopyAccountField(a.id, 'code')) }] : []),
         ...(site ? [{ icon: 'external', label: 'Open site', run: () => BrowserOpenURL(site) }] : []),
+        ...(change ? [{ icon: 'refresh', label: 'Change password on the site…', run: () => BrowserOpenURL(change) }] : []),
         { icon: 'edit', label: 'Edit', run: () => (app.sheet = { type: 'account', account: a }) },
         { icon: 'trash', label: 'Delete', danger: true, run: () => actions.removeAccount(a) },
       ],
@@ -347,7 +358,8 @@
       { id: 'ssh', label: 'SSH keys', source: ssh, open: reachable && actions.canSSH(), make: () => (ssh.data ?? []).map(sshRow) },
       { id: 'rsa', label: 'Keys & certificates', source: rsa, open: unlocked && !!app.status.rsaKeys, make: () => (rsa.data ?? []).map(rsaRow) },
       { id: 'passkeys', label: 'Passkeys', source: passkeys, open: reachable, make: () => (passkeys.data ?? []).map(passkeyRow) },
-      { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => !['TOTP', 'APIKEY', 'SERVER'].includes(o.app)).map(fileRow) },
+      { id: 'files', label: 'Encrypted files', source: sealed, open: true, make: () => (sealed.data ?? []).map(sealedRow) },
+      { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => !['TOTP', 'APIKEY', 'SERVER', 'FILE'].includes(o.app)).map(fileRow) },
     ]
     return all
       .filter((s) => s.open && wants(s.id))
@@ -367,7 +379,7 @@
   let flat = $derived(sections.flatMap((s) => s.rows))
   let overview = $derived(tab === 'home' && (!query.trim() || !unlocked))
   let openVaults = $derived((vaults.data ?? []).some((v) => v.mounted))
-  let offline = $derived((phase === 'none' || phase === 'searching') && !(tab === 'vaults' && openVaults))
+  let offline = $derived((phase === 'none' || phase === 'searching') && !(tab === 'vaults' && (openVaults || (vsub === 'files' && sealed.data?.length))))
   let loading = $derived(sections.some((s) => s.source.pending))
   let failed = $derived(sections.find((s) => s.source.error))
   // What the firmware on the board is too old for: trying again does not help.
@@ -387,7 +399,7 @@
   $effect(() => { if (index >= 0) document.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' }) })
 
   const lockedText = {
-    vaults: 'Unlock it to open your vaults and see the ones on your servers.', keyfiles: 'It holds your keyfiles.', codes: 'It holds your passwords and codes.', keys: 'It holds your static keys.',
+    vaults: 'Unlock it to open your vaults and see the ones on your servers.', keyfiles: 'It holds your keyfiles.', files: 'Unlock it to encrypt and open files.', codes: 'It holds your passwords and codes.', keys: 'It holds your static keys.',
     ssh: 'Unlock it to use your SSH keys.', rsa: 'It holds your keys and certificates.', passkeys: 'Unlock it to manage your passkeys.',
   }
   const empty = {
@@ -396,6 +408,7 @@
     accounts: ['password', 'No accounts yet', 'Add one, or import an export from your password manager.', 'Add account', { type: 'account' }],
     keys: ['code', 'No static keys yet', 'Keep API keys and tokens on your espvault.', 'New key', { type: 'key' }],
     vaults: ['disk', 'No vaults yet', 'An encrypted drive that only opens with your espvault.', 'New vault', { type: 'vault' }],
+    files: ['file', 'No encrypted files yet', 'Encrypt a file or folder without a vault. Drop it here, or right-click it on your computer and choose “Encrypt with espcrypt”.', 'Encrypt files', { type: 'files', mode: 'encrypt', paths: [], busy: false }],
     ssh: ['terminal', 'No SSH keys yet', 'The key is made on the espvault and never leaves it.', 'New SSH key', { type: 'ssh' }],
     rsa: ['shield', 'No keys yet', 'Import a .pem or other key file, or generate an RSA, Ed25519 or ECDSA key on the espvault.', 'Generate', { type: 'rsa-generate' }],
     passkeys: ['key', 'No passkeys yet', 'Create one on a website and choose security key.'],
@@ -431,15 +444,18 @@
 {:else if tab === 'codes' && app.screen === 'check' && unlocked && app.status.accounts}
   <PasswordCheck back={() => (app.screen = '')} />
 {:else}
-<PageHead title={tab === 'vaults' && vsub === 'keyfiles' ? 'Keyfiles' : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : gated || (!unlocked && tab !== 'vaults' && tab !== 'ssh') ? (phase === 'locked' ? 'Locked' : 'No espvault') : failed && !count ? 'Could not be read' : old && !count ? 'Needs newer firmware' : `${count} item${count === 1 ? '' : 's'}`}>
+<PageHead title={tab === 'vaults' && vsub !== 'vaults' ? (vsub === 'files' ? 'Files' : 'Keyfiles') : titles[tab]} sub={loading && reachable ? 'Reading…' : tab === 'home' ? 'Your espvault at a glance' : gated || (!unlocked && tab !== 'vaults' && tab !== 'ssh') ? (phase === 'locked' ? 'Locked' : 'No espvault') : failed && !count ? 'Could not be read' : old && !count ? 'Needs newer firmware' : `${count} item${count === 1 ? '' : 's'}`}>
   {#if tab === 'home'}<button type="button" class="btn btn-primary" onclick={() => add({ type: 'add' })}><Icon name="plus" /> Add</button>
   {:else if tab === 'vaults'}
     <div class="seg" role="group" aria-label="Show">
-      {#each [['vaults', 'Vaults'], ['keyfiles', 'Keyfiles']] as [id, label]}<button type="button" aria-pressed={vsub === id} onclick={() => { app.vaultTab = id; query = ''; index = -1 }}>{label}</button>{/each}
+      {#each [['vaults', 'Vaults'], ['files', 'Files'], ['keyfiles', 'Keyfiles']] as [id, label]}<button type="button" aria-pressed={vsub === id} onclick={() => { app.vaultTab = id; query = ''; index = -1 }}>{label}</button>{/each}
     </div>
     {#if vsub === 'keyfiles'}
       <button type="button" class="btn" onclick={() => add(actions.newKeyfileFromFile)}><Icon name="upload" /> Import file</button>
       <button type="button" class="btn btn-primary" onclick={() => add({ type: 'keyfile' })}><Icon name="plus" /> Generate</button>
+    {:else if vsub === 'files'}
+      <button type="button" class="btn" disabled={!app.status.connected} onclick={openSealedFile}><Icon name="folder" /> Open file</button>
+      <button type="button" class="btn btn-primary" onclick={() => add({ type: 'files', mode: 'encrypt', paths: [], busy: false })}><Icon name="lock" /> Encrypt files</button>
     {:else}
       <button type="button" class="btn" disabled={!app.status.connected || app.busy.open} onclick={openVaultFile}><Icon name="folder" /> Open file</button>
       <button type="button" class="btn btn-primary" onclick={() => add({ type: 'vault' })}><Icon name="plus" /> New vault</button>
@@ -466,7 +482,7 @@
   <input bind:this={searchBox} bind:value={query} onkeydown={key} data-search class="input !pl-9" placeholder={tab === 'home' ? 'Search everything' : 'Search, then ↵ to copy or open'} autocomplete="off" spellcheck="false" />
 </div>{/if}
 
-<div class="min-h-0 flex-1 overflow-y-auto pb-8">
+<div class="min-h-0 flex-1 overflow-y-auto pb-8" style={tab === 'vaults' && vsub === 'files' ? '--wails-drop-target:drop' : ''}>
   {#if overview}
     <Home {sections} />
   {:else if !unlocked}
@@ -484,7 +500,8 @@
   {#each overview ? [] : shown as section (section.id)}
     {@const tools = section.id === 'accounts' && tab === 'codes' && ((accounts.data ?? []).length > 10 || (accounts.data ?? []).some((a) => a.folder)) && !section.folded}
     {@const lockAll = section.id === 'vaults' && section.rows.filter((r) => r.button?.label === 'Lock').length > 1}
-    {#if shown.length > 1 || tools || lockAll || (tab === 'codes' && (section.id === 'codes' || section.fold))}
+    {@const closeAll = section.id === 'files' && section.rows.filter((r) => r.opened).length > 1}
+    {#if shown.length > 1 || tools || lockAll || closeAll || (tab === 'codes' && (section.id === 'codes' || section.fold))}
       <div class="flex items-center gap-2 px-6 pb-2 {section === shown[0] ? 'min-h-8' : 'pt-6'}">
         {#if section.fold}
           <button type="button" class="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={!section.folded} onclick={() => (unfolded[section.id] = !unfolded[section.id])}>
@@ -492,7 +509,7 @@
             <h2 class="label">{section.label}</h2>
             <span class="text-[12px] text-mute tabular-nums">{section.total}</span>
           </button>
-        {:else}<h2 class="label flex-1">{shown.length === 1 && lockAll ? `${section.rows.filter((r) => r.button?.label === 'Lock').length} open` : section.label}</h2>{/if}
+        {:else}<h2 class="label flex-1">{shown.length === 1 && lockAll ? `${section.rows.filter((r) => r.button?.label === 'Lock').length} open` : shown.length === 1 && closeAll ? `${section.rows.filter((r) => r.opened).length} open` : section.label}</h2>{/if}
         {#if tools}
           <div class="seg" role="group" aria-label="Group accounts">
             {#each [['site', 'Site'], ['tag', 'Tag'], ['none', 'None']] as [id, label]}<button type="button" aria-pressed={accGroup === id} onclick={() => (accGroup = id)}>{label}</button>{/each}
@@ -500,6 +517,7 @@
           {#if accGroup !== 'none'}<button type="button" class="btn btn-quiet" onclick={() => (accOpen = accOpen.size ? new Set() : new Set(section.groups.map((g) => g.key)))}>{accOpen.size ? 'Collapse all' : 'Expand all'}</button>{/if}
         {/if}
         {#if lockAll}<button type="button" class="btn" onclick={lockAllVaults}><Icon name="lock" /> Lock all</button>{/if}
+        {#if closeAll}<button type="button" class="btn" onclick={() => run(() => Go.CloseAllSealedFiles(), 'All files are closed')}><Icon name="lock" /> Close all</button>{/if}
       </div>
     {/if}
     {#if section.folded}

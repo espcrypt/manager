@@ -167,6 +167,9 @@ func (a *App) pairedAs(serial string) string {
 }
 
 func (a *App) anyVaultOpen() bool {
+	if len(a.desk().List()) > 0 {
+		return true
+	}
 	for _, v := range a.vm.List() {
 		if v.Mounted {
 			return true

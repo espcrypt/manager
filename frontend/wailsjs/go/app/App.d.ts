@@ -73,7 +73,11 @@ export function ClearTransfers():Promise<void>;
 
 export function ClipboardFiles():Promise<Array<string>>;
 
+export function CloseAllSealedFiles():Promise<void>;
+
 export function CloseBackup():Promise<void>;
+
+export function CloseSealedFile(arg1:string):Promise<void>;
 
 export function CloseServerFile(arg1:string,arg2:boolean):Promise<void>;
 
@@ -117,6 +121,8 @@ export function CreateVault(arg1:vault.CreateRequest):Promise<vault.View>;
 
 export function DecryptBackup(arg1:string):Promise<Array<app.BackupEntry>>;
 
+export function DecryptFiles(arg1:Array<string>,arg2:boolean):Promise<Array<app.FileDone>>;
+
 export function DeleteAccount(arg1:number):Promise<void>;
 
 export function DeleteDataObject(arg1:number):Promise<void>;
@@ -128,6 +134,8 @@ export function DeletePasskey(arg1:string,arg2:string):Promise<void>;
 export function DeleteRSAKey(arg1:number):Promise<void>;
 
 export function DeleteSSHKey(arg1:string,arg2:number):Promise<void>;
+
+export function DeleteSealedFile(arg1:string):Promise<void>;
 
 export function DeleteServerContainer(arg1:string,arg2:string,arg3:boolean):Promise<string>;
 
@@ -155,6 +163,8 @@ export function EnableChipKey():Promise<void>;
 
 export function EnableSecureBoot():Promise<void>;
 
+export function EncryptFiles(arg1:Array<string>,arg2:boolean):Promise<Array<app.FileDone>>;
+
 export function ExpandVault(arg1:string,arg2:string,arg3:number):Promise<void>;
 
 export function ExportCertificate(arg1:number,arg2:string):Promise<string>;
@@ -180,6 +190,8 @@ export function ForgetAllQuickUnlock():Promise<void>;
 export function ForgetPickedRSAKey():Promise<void>;
 
 export function ForgetQuickUnlock(arg1:string):Promise<void>;
+
+export function ForgetSealedFile(arg1:string):Promise<void>;
 
 export function ForgetVault(arg1:string):Promise<void>;
 
@@ -261,6 +273,8 @@ export function ListRSAKeys():Promise<Array<app.RSAKeyView>>;
 
 export function ListSSHKeys():Promise<Array<app.SSHKeyView>>;
 
+export function ListSealedFiles():Promise<Array<app.SealedFile>>;
+
 export function ListSerialPorts():Promise<Array<esp.PortInfo>>;
 
 export function ListServerFolder(arg1:string,arg2:string):Promise<Array<server.Entry>>;
@@ -290,6 +304,8 @@ export function LockVaultDevice(arg1:string):Promise<void>;
 export function Login(arg1:string,arg2:boolean):Promise<void>;
 
 export function Logout():Promise<void>;
+
+export function LookAtFiles(arg1:Array<string>):Promise<Array<app.FileToSeal>>;
 
 export function MakeMachinePortable(arg1:string):Promise<vmachine.VM>;
 
@@ -325,6 +341,8 @@ export function OpenMachineScreen(arg1:string):Promise<void>;
 
 export function OpenPath(arg1:string):Promise<void>;
 
+export function OpenSealedFile(arg1:string):Promise<app.OpenedFile>;
+
 export function OpenServerBackup(arg1:string,arg2:string):Promise<app.BackupOutline>;
 
 export function OpenServerContainer(arg1:string,arg2:string,arg3:boolean,arg4:string):Promise<vault.View>;
@@ -343,11 +361,15 @@ export function PamRegister():Promise<number>;
 
 export function PamStatus():Promise<app.PamView>;
 
+export function PickFilesToSeal(arg1:boolean):Promise<Array<string>>;
+
 export function PickFirmwareFile():Promise<string>;
 
 export function PickMachineFile():Promise<string>;
 
 export function PickRSAKeyFile():Promise<app.RSAKeyFile>;
+
+export function PickSealedFile():Promise<string>;
 
 export function PickVaultFile(arg1:boolean,arg2:string):Promise<string>;
 
@@ -487,6 +509,8 @@ export function StartTransfer(arg1:server.TransferRequest):Promise<server.Transf
 
 export function StopAgent():Promise<void>;
 
+export function StopFiles():Promise<void>;
+
 export function StopGitSigning():Promise<void>;
 
 export function StopMachine(arg1:string,arg2:boolean):Promise<void>;
@@ -500,6 +524,8 @@ export function StopServerMachine(arg1:string,arg2:boolean):Promise<void>;
 export function SwapMirror():Promise<void>;
 
 export function SyncMirrorNow():Promise<app.MirrorStatus>;
+
+export function TakePendingFiles():Promise<app.PendingFiles>;
 
 export function TakePendingVaultOpen():Promise<string>;
 

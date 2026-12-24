@@ -6,6 +6,7 @@
   import { loadServerVaults, forgetServerVaults } from './lib/serverVaults.svelte.js'
   import { loadMachines, forgetMachines } from './lib/machines.svelte.js'
   import { canSSH } from './lib/actions.js'
+  import { takeFiles } from './lib/files.js'
   import Icon from './lib/ui/Icon.svelte'
   import Logo from './lib/ui/Logo.svelte'
   import TitleBar from './lib/ui/TitleBar.svelte'
@@ -38,6 +39,7 @@
   }
 
   let phase = $derived(boardState())
+  $effect(() => { app.filesWaiting; untrack(takeFiles) })
   $effect(() => { if ((phase === 'storage' || phase === 'setup') && !app.setupDone) app.setupRunning = true })
   let active = $derived(app.devices.find((d) => d.active))
   let visible = $derived(top.filter(([id]) => (id !== 'ssh' || canSSH()) && (id !== 'passkeys' || app.status.passkey) && (id !== 'codesign' || app.status.certificates)))

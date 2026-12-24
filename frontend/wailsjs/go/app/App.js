@@ -114,8 +114,16 @@ export function ClipboardFiles() {
   return window['go']['app']['App']['ClipboardFiles']();
 }
 
+export function CloseAllSealedFiles() {
+  return window['go']['app']['App']['CloseAllSealedFiles']();
+}
+
 export function CloseBackup() {
   return window['go']['app']['App']['CloseBackup']();
+}
+
+export function CloseSealedFile(arg1) {
+  return window['go']['app']['App']['CloseSealedFile'](arg1);
 }
 
 export function CloseServerFile(arg1, arg2) {
@@ -202,6 +210,10 @@ export function DecryptBackup(arg1) {
   return window['go']['app']['App']['DecryptBackup'](arg1);
 }
 
+export function DecryptFiles(arg1, arg2) {
+  return window['go']['app']['App']['DecryptFiles'](arg1, arg2);
+}
+
 export function DeleteAccount(arg1) {
   return window['go']['app']['App']['DeleteAccount'](arg1);
 }
@@ -224,6 +236,10 @@ export function DeleteRSAKey(arg1) {
 
 export function DeleteSSHKey(arg1, arg2) {
   return window['go']['app']['App']['DeleteSSHKey'](arg1, arg2);
+}
+
+export function DeleteSealedFile(arg1) {
+  return window['go']['app']['App']['DeleteSealedFile'](arg1);
 }
 
 export function DeleteServerContainer(arg1, arg2, arg3) {
@@ -278,6 +294,10 @@ export function EnableSecureBoot() {
   return window['go']['app']['App']['EnableSecureBoot']();
 }
 
+export function EncryptFiles(arg1, arg2) {
+  return window['go']['app']['App']['EncryptFiles'](arg1, arg2);
+}
+
 export function ExpandVault(arg1, arg2, arg3) {
   return window['go']['app']['App']['ExpandVault'](arg1, arg2, arg3);
 }
@@ -328,6 +348,10 @@ export function ForgetPickedRSAKey() {
 
 export function ForgetQuickUnlock(arg1) {
   return window['go']['app']['App']['ForgetQuickUnlock'](arg1);
+}
+
+export function ForgetSealedFile(arg1) {
+  return window['go']['app']['App']['ForgetSealedFile'](arg1);
 }
 
 export function ForgetVault(arg1) {
@@ -490,6 +514,10 @@ export function ListSSHKeys() {
   return window['go']['app']['App']['ListSSHKeys']();
 }
 
+export function ListSealedFiles() {
+  return window['go']['app']['App']['ListSealedFiles']();
+}
+
 export function ListSerialPorts() {
   return window['go']['app']['App']['ListSerialPorts']();
 }
@@ -548,6 +576,10 @@ export function Login(arg1, arg2) {
 
 export function Logout() {
   return window['go']['app']['App']['Logout']();
+}
+
+export function LookAtFiles(arg1) {
+  return window['go']['app']['App']['LookAtFiles'](arg1);
 }
 
 export function MakeMachinePortable(arg1) {
@@ -618,6 +650,10 @@ export function OpenPath(arg1) {
   return window['go']['app']['App']['OpenPath'](arg1);
 }
 
+export function OpenSealedFile(arg1) {
+  return window['go']['app']['App']['OpenSealedFile'](arg1);
+}
+
 export function OpenServerBackup(arg1, arg2) {
   return window['go']['app']['App']['OpenServerBackup'](arg1, arg2);
 }
@@ -654,6 +690,10 @@ export function PamStatus() {
   return window['go']['app']['App']['PamStatus']();
 }
 
+export function PickFilesToSeal(arg1) {
+  return window['go']['app']['App']['PickFilesToSeal'](arg1);
+}
+
 export function PickFirmwareFile() {
   return window['go']['app']['App']['PickFirmwareFile']();
 }
@@ -664,6 +704,10 @@ export function PickMachineFile() {
 
 export function PickRSAKeyFile() {
   return window['go']['app']['App']['PickRSAKeyFile']();
+}
+
+export function PickSealedFile() {
+  return window['go']['app']['App']['PickSealedFile']();
 }
 
 export function PickVaultFile(arg1, arg2) {
@@ -942,6 +986,10 @@ export function StopAgent() {
   return window['go']['app']['App']['StopAgent']();
 }
 
+export function StopFiles() {
+  return window['go']['app']['App']['StopFiles']();
+}
+
 export function StopGitSigning() {
   return window['go']['app']['App']['StopGitSigning']();
 }
@@ -968,6 +1016,10 @@ export function SwapMirror() {
 
 export function SyncMirrorNow() {
   return window['go']['app']['App']['SyncMirrorNow']();
+}
+
+export function TakePendingFiles() {
+  return window['go']['app']['App']['TakePendingFiles']();
 }
 
 export function TakePendingVaultOpen() {
