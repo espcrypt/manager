@@ -164,7 +164,7 @@
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {s.connected ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}"><Icon name="server" class="h-5 w-5" /></span>
           <div class="min-w-0 flex-1">
             <p class="truncate text-[15px] font-semibold text-ink">{s.name}</p>
-            <p class="hint truncate" title={`Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`}>{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? 'connected' : s.error ? s.error : 'not connected'}</p>
+            <p class="hint truncate" title={`Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`}>{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? tr('connected') : s.error ? tr(s.error) : 'not connected'}</p>
           </div>
           <span class="flex shrink-0 items-center gap-2">
           {#if !s.connected}<button type="button" class="btn" disabled={!!checking[s.id] || phase !== 'unlocked'} onclick={() => check(s.id)}>{#if checking[s.id]}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if} Connect</button>{/if}
@@ -222,7 +222,7 @@
               <div>
               <div class="flex items-center gap-3 py-2.5">
                 <span class="mark {c.mounted ? '' : 'mark-dim'}"><Icon name={c.mounted ? 'unlock' : 'disk'} class="h-4 w-4" /></span>
-                <span class="min-w-0 flex-1 text-sm"><span class="title block">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}{c.error ? ' · ' + c.error : ''}</span></span>
+                <span class="min-w-0 flex-1 text-sm"><span class="title block">{c.name}</span><span class="hint block truncate">{fmtBytes(c.size)}{c.mounted ? ' · open, live on the server' : elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}{c.error ? ' · ' + tr(c.error) : ''}</span></span>
                 <span class="flex shrink-0 items-center gap-2">
                 {#if c.mounted}
                   <button type="button" class="btn min-w-[84px]" disabled={working} onclick={() => lockVault({ id: c.vaultId, name: c.name, mounted: true })}>{#if working}<Spinner class="h-3.5 w-3.5" />{/if}Lock</button>

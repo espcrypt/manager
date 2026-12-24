@@ -8,6 +8,7 @@ espcrypt turns a cheap ESP32 board into a hardware key for your computer:
 encrypted VeraCrypt vaults, codes and passwords, SSH keys and passkeys,
 protected by your passphrase. The app installs the firmware on the board for
 you and keeps itself up to date.
+It speaks English, Dutch, German and French.
 
 | | |
 | --- | --- |

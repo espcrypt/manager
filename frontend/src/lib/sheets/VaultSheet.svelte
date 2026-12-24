@@ -83,7 +83,7 @@
     </div>
     {#if form.size === 0}
       <SizeSlider bind:value={form.customGB} max={most} disabled={!!creating} label="Custom size" />
-      {#if free >= 0}<p class="hint">{fmtBytes(free * 1024 ** 3)} is free {where ? 'on this server' : 'here'}.</p>{/if}
+      {#if free >= 0}<p class="hint">{where ? `${fmtBytes(free * 1024 ** 3)} is free on this server.` : `${fmtBytes(free * 1024 ** 3)} is free here.`}</p>{/if}
     {/if}
     <label class="check"><input type="checkbox" bind:checked={usePassword} /> Also require a password</label>
     {#if usePassword}

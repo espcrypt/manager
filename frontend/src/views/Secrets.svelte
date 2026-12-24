@@ -317,7 +317,7 @@
     }
   }
   function passkeyRow(c) {
-    const name = c.displayName && c.displayName !== c.userName ? `${c.displayName} (${c.userName || 'account'})` : c.userName || c.displayName || 'account'
+    const name = c.displayName && c.displayName !== c.userName ? `${c.displayName} (${c.userName || tr('account')})` : c.userName || c.displayName || tr('account')
     const protect = c.protect === 3 ? 'PIN only' : c.protect === 2 ? 'PIN to find' : ''
     const usage = c.uses ? `used ${c.uses}×${c.lastUsed ? ' · ' + fmtAgo(c.lastUsed) : ''}` : app.status.usage ? 'never used' : ''
     const site = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(c.rpId) ? 'https://' + c.rpId : ''
