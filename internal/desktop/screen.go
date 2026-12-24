@@ -27,7 +27,9 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"espcrypt/internal/front"
+	"espcrypt/internal/i18n"
 	"espcrypt/internal/vault"
+	"espcrypt/internal/vmachine"
 )
 
 // The screen of a virtual machine has a window of its own, which is a second
@@ -38,6 +40,10 @@ const screenArg = "--espcrypt-screen"
 type screenJob struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
+	// Picture is where QEMU gives the picture straight from its memory, when it
+	// can do that.
+	Picture  string `json:"picture"`
+	Language string `json:"language"`
 }
 
 type openScreen struct {
@@ -71,7 +77,7 @@ func showScreen(id, name, path string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("the window could not be opened: %w", err)
 	}
-	job, _ := json.Marshal(screenJob{Name: name, Path: path})
+	job, _ := json.Marshal(screenJob{Name: name, Path: path, Picture: vmachine.Picture(path), Language: i18n.Language()})
 	if _, err := in.Write(append(job, '\n')); err != nil {
 		return fmt.Errorf("the window could not be opened: %w", err)
 	}
@@ -96,6 +102,9 @@ type Screen struct {
 
 	mu  sync.Mutex
 	ctx context.Context
+
+	fast fast
+	keys keyGrab
 }
 
 type ScreenInfo struct {
@@ -106,6 +115,8 @@ type ScreenInfo struct {
 func (s *Screen) Info() ScreenInfo {
 	return ScreenInfo{Name: s.job.Name, URL: fmt.Sprintf("ws://localhost:%d/%s", s.port, s.token)}
 }
+
+func (s *Screen) Language() string { return s.job.Language }
 
 func (s *Screen) Fullscreen() bool {
 	s.mu.Lock()
@@ -119,6 +130,9 @@ func (s *Screen) Fullscreen() bool {
 	}
 	return full
 }
+
+// CatchKeys gives the machine also the keys that this computer keeps for itself.
+func (s *Screen) CatchKeys(on bool) { s.keys.grab(s.ctx, on) }
 
 func (s *Screen) Clipboard() (string, error) { return runtime.ClipboardGetText(s.ctx) }
 

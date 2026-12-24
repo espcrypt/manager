@@ -11,7 +11,7 @@
   const MAX = 8
   const slot = app.sheet.slot
   const holds = [[0, 'short press'], [1000, 'hold 1 s'], [2000, 'hold 2 s']]
-  const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`)
+  const times = (n) => (n === 1 ? 'press once' : n === 2 ? 'press twice' : `press ${n} times`)
   let slots = $state(cached('slots') ?? null)
   let form = $state({
     kind: slot?.kind ?? app.sheet.kind, label: slot?.label ?? '', secret: '', password: '', show: false, enter: !!slot?.enter, advanced: false,

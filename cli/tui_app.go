@@ -669,6 +669,7 @@ func (m *model) backupSettingRows() []row {
 			return setBackupFolder(s)
 		})},
 		{label: "Daily backups of a board that stay", detail: fmt.Sprint(keep), enter: change("Daily backups of a board that stay", "From 1 to 365; the oldest go.", fmt.Sprint(keep), setBackupKeep)},
+		{label: "Daily backups on a server too", detail: or(backupServerName(m.snap.Settings), "no") + " · change it with: espcrypt backup server <name>", style: sDim},
 	}
 }
 

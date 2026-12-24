@@ -20,7 +20,7 @@ const names = {
   StopMachine: 'Stopping the machine…', StopServerMachine: 'Stopping the machine…', DeleteMachine: 'Deleting the machine…', DeleteServerMachine: 'Deleting the machine from the server…',
   UpdateMachine: 'Saving the machine…', UpdateServerMachine: 'Saving the machine…', UpgradeServerMachine: 'Making the disk safer…', OpenMachineFile: 'Opening the machine…',
   MoveMachineToServer: 'Copying the machine to the server…', MoveMachineToComputer: 'Copying the machine to this computer…', MakeMachinePortable: 'Copying the machine…',
-  RedoMachineSetup: 'Preparing the setup…', RedoServerMachineSetup: 'Preparing the setup…', PrepareUSBDevice: 'Preparing the USB device…', InstallQEMU: 'Installing QEMU…', VCInstall: 'Installing VeraCrypt…',
+  RedoMachineSetup: 'Preparing the setup…', RedoServerMachineSetup: 'Preparing the setup…', InstallQEMU: 'Installing QEMU…', VCInstall: 'Installing VeraCrypt…',
   SetupMachineSSH: '',
   NewSSHKey: 'Making the SSH key on your espvault…', GenerateSSHKey: 'Making the SSH key on your espvault…', DeleteSSHKey: 'Deleting the SSH key…', RenameSSHKey: 'Renaming…', UseKeyForSSH: 'Saving…',
   GenerateKey: 'Making the key on your espvault…', GenerateRSAKey: 'Making the key on your espvault…', DeleteRSAKey: 'Deleting the key…', RenameRSAKey: 'Renaming…',
@@ -30,7 +30,8 @@ const names = {
   SaveAccount: 'Saving the account…', DeleteAccount: 'Deleting the account…', CommitPasswordImport: 'Storing the accounts on your espvault…',
   AddTOTPSlot: 'Saving on your espvault…', AddPasswordSlot: 'Saving on your espvault…', UpdateSlot: 'Saving on your espvault…', DeleteTOTPSlot: 'Deleting…',
   AddStaticKey: 'Saving on your espvault…', DeleteStaticKey: 'Deleting the key…', DeletePasskey: 'Deleting the passkey…', RenamePasskey: 'Renaming…',
-  SyncMirrorNow: 'Comparing your espvaults…', SwapMirror: 'Swapping…', StartMirror: 'Starting the sync…', ResolveMirrorConflict: 'Syncing your espvaults…', BackupNow: 'Making a backup…', DecryptBackup: '', RestoreBackup: 'Restoring the backup…',
+  SyncMirrorNow: 'Comparing your espvaults…', SwapMirror: 'Swapping…', StartMirror: 'Starting the sync…', ResolveMirrorConflict: 'Syncing your espvaults…', BackupNow: 'Making a backup…', ServerBackups: 'Looking for backups on the server…', OpenServerBackup: 'Getting the backup from the server…', DecryptBackup: '', RestoreBackup: 'Restoring the backup…',
+  EncryptFiles: 'Encrypting…', DecryptFiles: 'Decrypting…', OpenSealedFile: 'Opening the file…', CloseSealedFile: 'Saving and closing…', CloseAllSealedFiles: 'Saving and closing…',
   SetWireless: 'Saving the Wi-Fi settings…', PairWireless: 'Pairing this computer…', UnpairWireless: 'Removing the computer…', SetLEDBrightness: '',
   FlashFirmware: 'Installing the firmware…', UpdateVaultFirmware: 'Updating the firmware…', UpdatePasskeyFirmware: 'Updating the firmware…', ESPChipInfo: 'Reading the chip…', InstallUpdate: 'Downloading the update…',
   BackupToFile: '', RestoreFromFile: '', SignPrograms: '', SignFileWithRSAKey: '', VerifyFileWithRSAKey: '',
@@ -39,7 +40,7 @@ const names = {
 // Every kind of progress event, and the calls that can cause it. One call often
 // reports in two kinds (the server, then the vault): still one job, one bar.
 const STORE = ['server', 'vault', 'vm']
-const causes = { flash: /^FlashFirmware$/, vaultupdate: /^UpdateVaultFirmware$/, passkeyupdate: /^UpdatePasskeyFirmware$/, update: /^InstallUpdate$/, vcinstall: /^VCInstall$/ }
+const causes = { flash: /^FlashFirmware$/, vaultupdate: /^UpdateVaultFirmware$/, passkeyupdate: /^UpdatePasskeyFirmware$/, update: /^InstallUpdate$/, vcinstall: /^VCInstall$/, files: /^(EncryptFiles|DecryptFiles|OpenSealedFile)$/ }
 const stores = /Vault|Container|Machine|Server|Keyfile|QEMU/
 const canCause = (name, task) => (STORE.includes(task) ? stores.test(name) && !causes.vaultupdate.test(name) : causes[task]?.test(name) ?? false)
 

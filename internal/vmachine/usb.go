@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,7 +24,41 @@ type USBDevice struct {
 	// use the device: a WinUSB driver on Windows, access rights on Linux.
 	Ready  bool   `json:"ready"`
 	Driver string `json:"driver,omitempty"`
+	// Input is a keyboard or mouse of this computer, and Last is the only one.
+	Input bool `json:"input,omitempty"`
+	Last  bool `json:"last,omitempty"`
 	bus    string
+}
+
+const boardUSB = "303a:" // an espvault
+
+// HandUSB follows a change of the USB devices of a machine: the new ones are
+// made ready for it, and those that no machine has any more go back to this
+// computer.
+func (m *Manager) HandUSB(ctx context.Context, before, after []string) error {
+	var used []string
+	for _, vm := range m.Store.All() {
+		used = append(used, vm.USB...)
+	}
+	var back []string
+	for _, id := range before {
+		if !slices.Contains(after, id) && !slices.Contains(used, id) {
+			back = append(back, id)
+		}
+	}
+	return ShareUSB(ctx, after, back)
+}
+
+// readyUSB is for a machine that starts: its devices may be new to this
+// computer. Without them it starts too.
+func readyUSB(ctx context.Context, vm VM, progress func(string, int64, int64), logf func(string, string, ...any)) {
+	if len(vm.USB) == 0 {
+		return
+	}
+	progress("Getting its USB devices ready", 0, 0)
+	if err := ShareUSB(ctx, vm.USB, nil); err != nil {
+		logf("warn", "[VM] %s starts without a USB device: %v", vm.Name, err)
+	}
 }
 
 // ListUSB lists the USB devices on this computer, without hubs and without
@@ -41,7 +76,7 @@ func ListUSB() []USBDevice {
 	seen := map[string]bool{}
 	list := out[:0]
 	for _, d := range out {
-		if seen[d.ID] || strings.HasPrefix(d.ID, "303a:") || strings.HasPrefix(d.ID, "1d6b:") {
+		if seen[d.ID] || strings.HasPrefix(d.ID, boardUSB) || strings.HasPrefix(d.ID, "1d6b:") {
 			continue
 		}
 		seen[d.ID] = true
@@ -118,34 +153,6 @@ func listUSBMac() []USBDevice {
 		if sub, ok := bus["_items"].([]any); ok {
 			walk(sub)
 		}
-	}
-	return out
-}
-
-func listUSBWindows() []USBDevice {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	script := `Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match '^USB\\VID_[0-9A-F]{4}&PID_[0-9A-F]{4}\\[^&]*$' -and $_.Class -notin 'USB' } | ForEach-Object { $_.InstanceId.Substring(8,4) + ':' + $_.InstanceId.Substring(17,4) + '|' + (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_Service -ErrorAction SilentlyContinue).Data + '|' + $_.FriendlyName }`
-	cmd := noConsole(exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script))
-	raw, err := cmd.Output()
-	if err != nil {
-		return nil
-	}
-	var out []USBDevice
-	for _, line := range strings.Split(string(raw), "\n") {
-		parts := strings.SplitN(strings.TrimSpace(line), "|", 3)
-		if len(parts) != 3 || !usbRe.MatchString(strings.ToLower(parts[0])) {
-			continue
-		}
-		drv := strings.TrimSpace(parts[1])
-		switch strings.ToLower(drv) {
-		case "winusb", "libusbk", "libusb0":
-		default:
-			// Not a driver QEMU can use; the device is still listed.
-			out = append(out, USBDevice{ID: strings.ToLower(parts[0]), Name: strings.TrimSpace(parts[2]), Driver: drv})
-			continue
-		}
-		out = append(out, USBDevice{ID: strings.ToLower(parts[0]), Name: strings.TrimSpace(parts[2]), Driver: drv, Ready: true})
 	}
 	return out
 }

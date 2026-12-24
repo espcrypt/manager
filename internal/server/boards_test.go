@@ -172,3 +172,25 @@ func TestBusyVaultGivesUp(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBackupFindsItsServerOnAnyBoard(t *testing.T) {
+	s3, c3 := testboard.New("ESP32-S3 AABBCCDDEEFF"), testboard.New("ESP32-C3 112233445566")
+	m := NewManager(func() []Board { return []Board{s3, c3} }, func() (Board, error) { return c3, nil })
+	m.Records.Chosen = func() (Board, error) { return c3, nil }
+	home := serverOn(t, m, s3, "Home")
+	if err := m.Meet(home.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, err := m.Open(home.ID); err != nil || r.serial != s3.Serial() {
+		t.Fatalf("%q %v", r.serial, err)
+	}
+	if err := m.Records.Mine(home.ID); !errors.Is(err, ErrOther) {
+		t.Fatalf("it became a server of the chosen espvault: %v", err)
+	}
+	if list, err := m.List(); err != nil || len(list) != 0 {
+		t.Fatalf("it shows: %+v %v", list, err)
+	}
+	if err := m.Meet("ffffff"); !errors.Is(err, ErrNoServer) {
+		t.Fatal(err)
+	}
+}

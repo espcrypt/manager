@@ -50,6 +50,17 @@ func Daily(d *espcrypt.Device, serial, folder string, keep int) (path, note stri
 	return path, note, nil
 }
 
+// Newest is the last backup of a board in folder.
+func Newest(folder, serial string) (path string, at time.Time) {
+	files, _ := filepath.Glob(filepath.Join(folder, "espcrypt-backup-*-"+strings.ToLower(serial[max(0, len(serial)-6):])+".espcrypt"))
+	for _, f := range files {
+		if info, err := os.Stat(f); err == nil && info.ModTime().After(at) {
+			path, at = f, info.ModTime()
+		}
+	}
+	return path, at
+}
+
 func prune(folder, suffix string, keep int) {
 	files, err := filepath.Glob(filepath.Join(folder, "espcrypt-backup-*"+suffix+".espcrypt"))
 	if err != nil || len(files) <= keep {

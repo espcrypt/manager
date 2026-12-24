@@ -147,6 +147,10 @@ export namespace app {
 	    last: string;
 	    next: string;
 	    files: number;
+	    server: string;
+	    serverName: string;
+	    serverLast: string;
+	    serverError: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AutoBackupInfo(source);
@@ -160,6 +164,10 @@ export namespace app {
 	        this.last = source["last"];
 	        this.next = source["next"];
 	        this.files = source["files"];
+	        this.server = source["server"];
+	        this.serverName = source["serverName"];
+	        this.serverLast = source["serverLast"];
+	        this.serverError = source["serverError"];
 	    }
 	}
 	export class BackupEntry {
@@ -298,20 +306,72 @@ export namespace app {
 	        this.baud = source["baud"];
 	    }
 	}
-	export class ExtensionInfo {
-	    folder: string;
+	export class ExtensionBrowser {
 	    id: string;
-	    enabled: boolean;
+	    name: string;
+	    found: boolean;
 	
 	    static createFrom(source: any = {}) {
-	        return new ExtensionInfo(source);
+	        return new ExtensionBrowser(source);
 	    }
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.folder = source["folder"];
 	        this.id = source["id"];
-	        this.enabled = source["enabled"];
+	        this.name = source["name"];
+	        this.found = source["found"];
+	    }
+	}
+	export class ExtensionInstall {
+	    steps: string[];
+	    folder: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionInstall(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.steps = source["steps"];
+	        this.folder = source["folder"];
+	    }
+	}
+	export class FileDone {
+	    path: string;
+	    out: string;
+	    error: string;
+	    kept: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FileDone(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.out = source["out"];
+	        this.error = source["error"];
+	        this.kept = source["kept"];
+	    }
+	}
+	export class FileToSeal {
+	    path: string;
+	    name: string;
+	    folder: boolean;
+	    size: number;
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FileToSeal(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.folder = source["folder"];
+	        this.size = source["size"];
+	        this.error = source["error"];
 	    }
 	}
 	export class FirmwareRelease {
@@ -526,6 +586,38 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class OpenedFile {
+	    folder: boolean;
+	    file: sealfile.Opened;
+	
+	    static createFrom(source: any = {}) {
+	        return new OpenedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.folder = source["folder"];
+	        this.file = this.convertValues(source["file"], sealfile.Opened);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PamView {
 	    os: string;
 	    supported: boolean;
@@ -595,6 +687,22 @@ export namespace app {
 		    }
 		    return a;
 		}
+	}
+	export class PendingFiles {
+	    encrypt: string[];
+	    decrypt: string[];
+	    open: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PendingFiles(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.encrypt = source["encrypt"];
+	        this.decrypt = source["decrypt"];
+	        this.open = source["open"];
+	    }
 	}
 	export class QuickUnlockInfo {
 	    available: boolean;
@@ -834,6 +942,70 @@ export namespace app {
 	        this.available = source["available"];
 	    }
 	}
+	export class SealedFile {
+	    path: string;
+	    name: string;
+	    folder?: boolean;
+	    size: number;
+	    key: string;
+	    added: number;
+	    missing: boolean;
+	    board: string;
+	    open?: sealfile.Opened;
+	
+	    static createFrom(source: any = {}) {
+	        return new SealedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.folder = source["folder"];
+	        this.size = source["size"];
+	        this.key = source["key"];
+	        this.added = source["added"];
+	        this.missing = source["missing"];
+	        this.board = source["board"];
+	        this.open = this.convertValues(source["open"], sealfile.Opened);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ServerBackup {
+	    server: string;
+	    file: string;
+	    made: number;
+	    at: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ServerBackup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.server = source["server"];
+	        this.file = source["file"];
+	        this.made = source["made"];
+	        this.at = source["at"];
+	    }
+	}
 	export class ServerProbe {
 	    request: server.SetupRequest;
 	    fingerprint: string;
@@ -941,6 +1113,8 @@ export namespace app {
 	    noStartAtLogin: boolean;
 	    noQuickUnlock: boolean;
 	    noAutoUpdate: boolean;
+	    noFileMenu: boolean;
+	    language: string;
 	    lockOnScreenLock: boolean;
 	    lockOnSleep: boolean;
 	    lockAfterMinutes: number;
@@ -951,6 +1125,9 @@ export namespace app {
 	    autoBackup: boolean;
 	    backupFolder: string;
 	    backupKeep: number;
+	    backupServer?: string;
+	    backupServerName?: string;
+	    serverBackups?: Record<string, ServerBackup>;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -974,6 +1151,8 @@ export namespace app {
 	        this.noStartAtLogin = source["noStartAtLogin"];
 	        this.noQuickUnlock = source["noQuickUnlock"];
 	        this.noAutoUpdate = source["noAutoUpdate"];
+	        this.noFileMenu = source["noFileMenu"];
+	        this.language = source["language"];
 	        this.lockOnScreenLock = source["lockOnScreenLock"];
 	        this.lockOnSleep = source["lockOnSleep"];
 	        this.lockAfterMinutes = source["lockAfterMinutes"];
@@ -984,6 +1163,9 @@ export namespace app {
 	        this.autoBackup = source["autoBackup"];
 	        this.backupFolder = source["backupFolder"];
 	        this.backupKeep = source["backupKeep"];
+	        this.backupServer = source["backupServer"];
+	        this.backupServerName = source["backupServerName"];
+	        this.serverBackups = this.convertValues(source["serverBackups"], ServerBackup, true);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2222,6 +2404,35 @@ export namespace pwdb {
 
 }
 
+export namespace sealfile {
+	
+	export class Opened {
+	    id: string;
+	    path: string;
+	    name: string;
+	    local: string;
+	    state: string;
+	    message: string;
+	    saved: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Opened(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.local = source["local"];
+	        this.state = source["state"];
+	        this.message = source["message"];
+	        this.saved = source["saved"];
+	    }
+	}
+
+}
+
 export namespace server {
 	
 	export class SetupRequest {
@@ -2310,6 +2521,24 @@ export namespace server {
 	        this.already = source["already"];
 	        this.works = source["works"];
 	        this.note = source["note"];
+	    }
+	}
+	export class BackupFile {
+	    path: string;
+	    name: string;
+	    size: number;
+	    modified: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.modified = source["modified"];
 	    }
 	}
 	export class BoardKey {
@@ -2880,6 +3109,7 @@ export namespace vault {
 	    keyReady: boolean;
 	    own: boolean;
 	    board: string;
+	    otherBoard: boolean;
 	    size: number;
 	
 	    static createFrom(source: any = {}) {
@@ -2914,6 +3144,7 @@ export namespace vault {
 	        this.keyReady = source["keyReady"];
 	        this.own = source["own"];
 	        this.board = source["board"];
+	        this.otherBoard = source["otherBoard"];
 	        this.size = source["size"];
 	    }
 	}
@@ -3365,6 +3596,7 @@ export namespace vmachine {
 	    keyReady: boolean;
 	    own: boolean;
 	    board: string;
+	    otherBoard: boolean;
 	    notes: string[];
 	    server: string;
 	    serverName: string;
@@ -3438,6 +3670,7 @@ export namespace vmachine {
 	        this.keyReady = source["keyReady"];
 	        this.own = source["own"];
 	        this.board = source["board"];
+	        this.otherBoard = source["otherBoard"];
 	        this.notes = source["notes"];
 	        this.server = source["server"];
 	        this.serverName = source["serverName"];
@@ -3525,6 +3758,7 @@ export namespace vmachine {
 	    keyReady: boolean;
 	    own: boolean;
 	    board: string;
+	    otherBoard: boolean;
 	    notes: string[];
 	
 	    static createFrom(source: any = {}) {
@@ -3590,6 +3824,7 @@ export namespace vmachine {
 	        this.keyReady = source["keyReady"];
 	        this.own = source["own"];
 	        this.board = source["board"];
+	        this.otherBoard = source["otherBoard"];
 	        this.notes = source["notes"];
 	    }
 	}
@@ -3598,6 +3833,8 @@ export namespace vmachine {
 	    name: string;
 	    ready: boolean;
 	    driver?: string;
+	    input?: boolean;
+	    last?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new USBDevice(source);
@@ -3609,6 +3846,8 @@ export namespace vmachine {
 	        this.name = source["name"];
 	        this.ready = source["ready"];
 	        this.driver = source["driver"];
+	        this.input = source["input"];
+	        this.last = source["last"];
 	    }
 	}
 

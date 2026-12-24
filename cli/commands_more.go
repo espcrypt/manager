@@ -505,8 +505,13 @@ func mirrorCmds(a []string, bs []*board) error {
 // ---- backup ----
 
 func backupCmd(a []string, bs []*board) error {
-	if cmd, _ := sub(a, "daily"); cmd == "daily" {
+	switch cmd, rest := sub(a, "daily server get"); cmd {
+	case "daily":
 		return backupDailyCmd(bs)
+	case "server":
+		return backupServerCmd(rest, bs)
+	case "get":
+		return backupGetCmd(rest, bs)
 	}
 	b, err := pick(bs, "")
 	if err != nil {

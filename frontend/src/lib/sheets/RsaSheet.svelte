@@ -4,6 +4,7 @@
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
   import Password from '../ui/Password.svelte'
+  import { tr } from '../i18n.js'
 
   const generate = app.sheet.type === 'rsa-generate'
   let name = $state('')
@@ -103,7 +104,7 @@
       <textarea class="input !h-28 font-mono text-[11px]" bind:value={text} oninput={pasted} spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----  or  ssh-ed25519 AAAA…" disabled={busy}></textarea>
     </label>
     {#if info}
-      {#if info.error}<p class="note note-warn">{info.error}</p>
+      {#if info.error}<p class="note note-warn">{tr(info.error)}</p>
       {:else if info.needsPassphrase}
         <label class="field"><span>Passphrase of the key file</span><Password class="input" bind:value={passphrase} autocomplete="off" disabled={busy} /></label>
       {:else}<p class="hint text-ok">{info.algName} {info.private ? 'private key' : 'public key'}{info.hasCert ? ' with its certificate' : ''}</p>{/if}

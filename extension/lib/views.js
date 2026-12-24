@@ -4,6 +4,7 @@ import { el, button, iconButton, spinner, avatar, copy, toast, confirmed, pretty
 import { icon } from './icons.js'
 import { readTotp } from './totp.js'
 import { hostOf } from './domain.js'
+import { hasSite } from './change.js'
 
 const DOTS = '••••••••••••'
 const link = (url) => (/^https?:\/\//i.test(url) ? url : 'https://' + url.replace(/^[a-z][a-z\d+.-]*:\/\//i, ''))
@@ -68,7 +69,26 @@ export function accountDetail(a, { act, codes, onedit, onfill, onchange }) {
         toast(`${a.title} deleted`)
         await onchange(null)
       }) }, 'trash')),
-    el('div', { class: 'group' }, rows.length ? rows : el('div', { class: 'field' }, el('span', { class: 'hint' }, 'Nothing is filled in yet.'))))
+    el('div', { class: 'group' }, rows.length ? rows : el('div', { class: 'field' }, el('span', { class: 'hint' }, 'Nothing is filled in yet.'))),
+    a.hasPassword && hasSite(a) ? changer(a, { act, onchange }) : null)
+}
+
+// ---- a new password, made on the site and saved in one go
+
+function changer(a, { act, onchange }) {
+  const start = button('Change password', { class: 'grow', onclick: () => act(async () => {
+    start.disabled = true
+    start.lastChild.textContent = 'Looking for the page…'
+    try { await backend.change(a.id) } finally { start.disabled = false; start.lastChild.textContent = 'Change password' }
+  }) }, 'refresh')
+  const box = el('div', { class: 'changer' }, el('div', { class: 'actions' }, start), el('p', { class: 'hint' }, 'Opens the right page of the site, makes a strong password there and saves it here.'))
+  backend.unfinished().then((all) => {
+    if (!all[a.id]) return
+    const settle = (fresh, text) => () => act(async () => { await backend.settle(a.id, fresh); toast(text); await onchange(a.id) })
+    box.replaceChildren(el('p', { class: 'title' }, 'A password change was not finished'), el('p', { class: 'hint' }, 'Which password does the site take now? The new one is with the account, under “New password, not confirmed yet”.'),
+      el('div', { class: 'actions' }, button('The new one', { class: 'primary grow', onclick: settle(true, 'The new password is saved') }), button('The old one', { class: 'grow', onclick: settle(false, 'The old password stays') })))
+  }).catch(() => {})
+  return box
 }
 
 // ---- change one, or make one

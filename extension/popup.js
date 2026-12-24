@@ -1,4 +1,5 @@
 import { shared as backend } from './lib/backend.js'
+import { everySite, askEverySite } from './lib/browser.js'
 import { liveCodes } from './lib/codes.js'
 import { matches, passkeyMatches, registrable, hostOf } from './lib/domain.js'
 import { el, button, iconButton, spinner, empty, avatar, toast, copy } from './lib/ui.js'
@@ -234,6 +235,14 @@ async function start() {
   chip.textContent = 'Connecting…'
   lock.hidden = true
   const wait = setTimeout(() => render(gate('usb', 'Connecting…', 'The espcrypt app is started when it does not run yet.', el('p', { class: 'hint wait' }, spinner()))), 250)
+  if (!(await everySite())) sites()
   try { await look() } finally { clearTimeout(wait) }
+}
+
+// In Firefox and Safari an extension can be there and still not be allowed on
+// websites, and then nothing is filled in.
+function sites() {
+  const bar = el('div', { class: 'sites' }, el('span', {}, 'Not allowed on every website yet'), button('Allow', { onclick: () => act(async () => { if (await askEverySite()) bar.remove() }) }))
+  document.querySelector('header').after(bar)
 }
 start().catch((error) => { render(gate('alert', 'Something went wrong', error.message, button('Try again', { class: 'primary', onclick: () => location.reload() }))) })

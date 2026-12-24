@@ -28,6 +28,9 @@ const labelPrefix = "Vault: "
 
 const ServerApp = "SERVER"
 
+// FilesApp has the key for loose files, see the package sealfile.
+const FilesApp = "FILE"
+
 const (
 	ErrDeviceMissing  = "VAULT_DEVICE_MISSING"
 	ErrVaultLocked    = "VAULT_LOCKED"
@@ -84,7 +87,9 @@ type View struct {
 	KeyReady        bool   `json:"keyReady"`
 	Own             bool   `json:"own"`
 	Board           string `json:"board"`
-	Size            int64  `json:"size"`
+	// OtherBoard: an espvault is connected, but not the one of this vault.
+	OtherBoard bool  `json:"otherBoard"`
+	Size       int64 `json:"size"`
 }
 
 type CreateRequest struct {
@@ -497,7 +502,10 @@ func (m *Manager) keyfileIDOn(d KeyStore, v Vault) (int, error) {
 			atID = o
 		}
 	}
-	if atID != nil && (atID.Label == want || !strings.HasPrefix(atID.Label, labelPrefix)) {
+	// A keyfile that somebody named otherwise is still the one, but on another
+	// espvault only when none there has the name.
+	renamed := atID != nil && !strings.HasPrefix(atID.Label, labelPrefix)
+	if atID != nil && atID.Label == want || renamed && (v.DeviceSerial == "" || deviceHasSerial(d, v.DeviceSerial)) {
 		return v.KeyfileID, nil
 	}
 	for _, o := range objs {
@@ -505,6 +513,9 @@ func (m *Manager) keyfileIDOn(d KeyStore, v Vault) (int, error) {
 			m.log("info", "[Vault] %q: keyfile %d on %s (it is keyfile %d on %s)", v.Name, o.ID, ChipLabel(d.Serial()), v.KeyfileID, ChipLabel(v.DeviceSerial))
 			return o.ID, nil
 		}
+	}
+	if renamed {
+		return v.KeyfileID, nil
 	}
 	held := "nothing"
 	if atID != nil {
@@ -586,6 +597,8 @@ func (m *Manager) List() []View {
 		vv := View{Vault: v, Own: activeDevice == nil || matchesActive, Board: ChipLabel(v.DeviceSerial), KeyfileOnDevice: matchesActive && onDevice[v.KeyfileFID], KeyfileChecked: matchesActive && listed}
 		if d := m.ownBoard(v); d != nil {
 			vv.KeyReady = d.PinVerified()
+		} else {
+			vv.OtherBoard = activeDevice != nil && v.DeviceSerial != ""
 		}
 		if st, err := os.Stat(v.Path); err == nil {
 			vv.Exists, vv.Size = true, st.Size()
@@ -916,8 +929,12 @@ func (m *Manager) unlock(ctx context.Context, id, password string, readOnly bool
 		if v.HasPassword && strings.Contains(err.Error(), "Incorrect password") {
 			return View{}, errors.New("could not unlock: wrong password?")
 		}
+		if m.notItsBoard(v) != nil {
+			return View{}, fmt.Errorf("%s: %q belongs to %s; connect that espvault", ErrDeviceMismatch, v.Name, ChipLabel(v.DeviceSerial))
+		}
 		return View{}, fmt.Errorf("could not unlock: %v", err)
 	}
+	m.moveTo(m.notItsBoard(v), v)
 	if runtime.GOOS == "windows" {
 		_ = m.update(v.ID, func(x *Vault) { x.Letter = target })
 	} else {
@@ -1344,7 +1361,7 @@ func keyfilesFor(boards []KeyStore, path string) ([]boardKeyfile, []KeyfileChoic
 }
 
 func maybeKeyfile(o *espcrypt.DataObject) bool {
-	return o != nil && o.Private && o.App != "TOTP" && o.App != "APIKEY" && o.App != ServerApp
+	return o != nil && o.Private && o.App != "TOTP" && o.App != "APIKEY" && o.App != ServerApp && o.App != FilesApp
 }
 
 func labelFits(label, name, file string, machine bool) bool {
@@ -1424,6 +1441,39 @@ func (m *Manager) Destroy(ctx context.Context, id string) (string, error) {
 		m.log("info", "[Vault] %q was deleted; %s", v.Name, left)
 	}
 	return left, m.Forget(id)
+}
+
+// notItsBoard is the active espvault when the one of the vault is not connected.
+// It can still have the keyfile, from a restored backup, but its keyfile with
+// the same number can also be of something else.
+func (m *Manager) notItsBoard(v Vault) KeyStore {
+	if v.DeviceSerial == "" || m.ownBoard(v) != nil {
+		return nil
+	}
+	d, err := m.device()
+	if err != nil {
+		return nil
+	}
+	return d
+}
+
+// moveTo notes that the keyfile of the vault is on d now, after it opened with
+// that one: a backup was restored on another espvault.
+func (m *Manager) moveTo(d KeyStore, v Vault) {
+	if d == nil || v.Server != "" {
+		return
+	}
+	id, err := m.keyfileIDOn(d, v)
+	if err != nil {
+		return
+	}
+	o := objectAt(d, id)
+	if o == nil {
+		return
+	}
+	if m.update(v.ID, func(x *Vault) { x.DeviceSerial, x.KeyfileID, x.KeyfileFID = d.Serial(), id, o.FID }) == nil {
+		m.log("info", "[Vault] %q now belongs to %s", v.Name, ChipLabel(d.Serial()))
+	}
 }
 
 func (m *Manager) ownBoard(v Vault) KeyStore {

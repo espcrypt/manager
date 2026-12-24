@@ -13,6 +13,7 @@
   import Busy from '../lib/ui/Busy.svelte'
   import Empty from '../lib/ui/Empty.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
+  import { tr } from '../lib/i18n.js'
   let { back } = $props()
 
   const report = resource('pwcheck', () => Go.CheckPasswords(), { stamp: contentStamp, ready: () => true })
@@ -24,12 +25,12 @@
   let rows = $derived(report.data?.rows ?? [])
   // A result says nothing any more once the account was changed.
   let leaks = $derived(new Map((known ?? []).map((l) => [`${l.id}.${l.updated}`, l.count])))
-  const times = (n) => `Seen ${n.toLocaleString('en')} time${n === 1 ? '' : 's'} in stolen data`
+  const times = (n) => `Seen ${n.toLocaleString(document.documentElement.lang)} time${n === 1 ? '' : 's'} in stolen data`
   const sharedWith = (same) => `Same password as ${same.slice(0, 3).join(', ')}${same.length > 3 ? ` and ${same.length - 3} more` : ''}`
   let groups = $derived([
     { id: 'leaked', label: 'Leaked', hint: 'Change these first: attackers try them everywhere.', rows: rows.filter((r) => leaks.has(`${r.id}.${r.updated}`)).map((r) => ({ r, sub: times(leaks.get(`${r.id}.${r.updated}`)) })) },
     { id: 'reused', label: 'Reused', hint: 'When one site is hacked, the others are open too.', rows: rows.filter((r) => r.same.length).map((r) => ({ r, sub: sharedWith(r.same) })) },
-    { id: 'weak', label: 'Weak', hint: 'Easy to guess.', rows: rows.filter((r) => r.weak).map((r) => ({ r, sub: r.weak.charAt(0).toUpperCase() + r.weak.slice(1) })) },
+    { id: 'weak', label: 'Weak', hint: 'Easy to guess.', rows: rows.filter((r) => r.weak).map((r) => ({ r, sub: ((s) => s.charAt(0).toUpperCase() + s.slice(1))(tr(r.weak)) })) },
     { id: 'old', label: 'Old', hint: 'The account was not changed for more than a year.', rows: rows.filter((r) => r.old).map((r) => ({ r, sub: `Last changed ${fmtAgo(r.updated)}` })) },
   ].filter((g) => g.rows.length))
   let bad = $derived(new Set(groups.flatMap((g) => g.rows.map((x) => x.r.id))).size)
@@ -51,7 +52,7 @@
 
 <Screen title="Password check" {back} busy={report.loading && !!report.data}>
   {#if report.error && !report.data}
-    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1 break-words">{report.error}</span><button type="button" class="btn h-7" onclick={() => report.reload()}>Retry</button></div>
+    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1 break-words">{tr(report.error)}</span><button type="button" class="btn h-7" onclick={() => report.reload()}>Retry</button></div>
   {:else if !report.data}
     <Busy text="Reading from your espvault…" rows={3} />
   {:else}

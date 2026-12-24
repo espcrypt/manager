@@ -200,6 +200,8 @@ func Describe(raw json.RawMessage) (kind, label string) {
 		kind = "key"
 	case strings.EqualFold(e.App, "SERVER"):
 		kind = "server"
+	case strings.EqualFold(e.App, "FILE"):
+		kind = "files"
 	case e.Kind == "" && e.ID > 0:
 		kind = "keyfile"
 	default:

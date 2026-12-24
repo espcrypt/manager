@@ -6,6 +6,7 @@
   import Busy from '../../lib/ui/Busy.svelte'
   import Row from '../../lib/ui/Row.svelte'
   import { remember, remembered } from '../../lib/resource.svelte.js'
+  import { tr } from '../../lib/i18n.js'
   let { back } = $props()
   import Toggle from '../../lib/ui/Toggle.svelte'
   import Password from '../../lib/ui/Password.svelte'
@@ -81,7 +82,7 @@
     <Busy text="Looking for security keys…" rows={2} />
   {:else if dev?.error}
     {#if devices.length > 1}<div class="px-3 py-2"><select class="input" value={port} onchange={pick} aria-label="Security key">{#each devices as d (d.port)}<option value={d.port}>{fmtId(d)}</option>{/each}</select></div>{/if}
-    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">{dev.error}</span><button type="button" class="btn h-7" onclick={loadDevices}>Retry</button></div>
+    <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">{tr(dev.error)}</span><button type="button" class="btn h-7" onclick={loadDevices}>Retry</button></div>
   {:else if !devices.length || !dev || !st}
     <p class="hint px-6 py-8 text-center">{app.status.connected ? 'Passkeys need an espvault with espcrypt on an ESP32-S3.' : 'Connect your espvault first.'}</p>
   {:else}

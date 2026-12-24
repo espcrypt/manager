@@ -6,6 +6,7 @@
   import Busy from '../lib/ui/Busy.svelte'
   import Locked from '../lib/ui/Locked.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
+  import { tr } from '../lib/i18n.js'
 
   let phase = $derived(boardState())
   let keys = $state(null)
@@ -26,7 +27,7 @@
     try {
       keys = await Go.CodeSigningKeys()
       if (!usable.some((k) => k.id === keyId)) keyId = usable[0]?.id ?? 0
-    } catch (e) { keys = []; error = String(e?.message ?? e) }
+    } catch (e) { keys = []; error = tr(String(e?.message ?? e)) }
   }
   $effect(() => { if (phase === 'unlocked') { void app.reload; untrack(load) } })
   onMount(() => { Go.TimestampURL().then((u) => { if (!tsa) tsa = u }).catch(() => {}) })
@@ -64,7 +65,7 @@
             {#each usable as k (k.id)}<option value={k.id}>{k.label} · {k.subject} · {k.algName}{k.selfSigned ? ' · self-signed' : ''}</option>{/each}
           </select>
         </label>
-        {#if chosen}<p class="hint">Certificate “{chosen.subject}”, issued by {chosen.selfSigned ? 'itself' : chosen.issuer}, valid until {chosen.until}.</p>{/if}
+        {#if chosen}<p class="hint">{chosen.selfSigned ? `Certificate “${chosen.subject}”, issued by itself, valid until ${chosen.until}.` : `Certificate “${chosen.subject}”, issued by ${chosen.issuer}, valid until ${chosen.until}.`}</p>{/if}
         <label class="field"><span>Description (shown in the signature details, optional)</span><input class="input" bind:value={description} placeholder="e.g. My tool" disabled={busy} /></label>
         <label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={stamp} disabled={busy} /> Add a timestamp, so the signature stays valid after the certificate expires</label>
         {#if stamp}<label class="field"><span>Timestamp service</span><input class="input font-mono text-[12px]" bind:value={tsa} disabled={busy} /></label>{/if}
@@ -75,13 +76,13 @@
       {:else}
         <p>No key can sign programs yet. A code-signing key needs a certificate “for code signing”:</p>
         <ol class="ml-4 list-decimal space-y-1 text-sm">
-          <li>On <button type="button" class="text-accent hover:underline" onclick={() => go('rsa')}>Keys & certificates</button>, generate an RSA or ECDSA P-256 key.</li>
+          <li>Go to <button type="button" class="text-accent hover:underline" onclick={() => go('rsa')}>Keys & certificates</button> and generate an RSA or ECDSA P-256 key.</li>
           <li>In its menu: “Make self-signed certificate” with Used for: Code signing (for your own computers), or “Make certificate request (CSR)” and send it to a CA that issues code-signing certificates (trusted by every Windows computer).</li>
         </ol>
       {/if}
       {#if keys.some((k) => k.problem)}
         <details class="text-sm"><summary class="text-mute cursor-pointer">Keys with a certificate that cannot sign programs</summary>
-          <ul class="mt-1 space-y-0.5">{#each keys.filter((k) => k.problem) as k (k.id)}<li><b>{k.label}</b>: {k.problem}</li>{/each}</ul>
+          <ul class="mt-1 space-y-0.5">{#each keys.filter((k) => k.problem) as k (k.id)}<li><b>{k.label}</b>: {tr(k.problem)}</li>{/each}</ul>
         </details>
       {/if}
       {#if error}<p class="note note-warn">{error}</p>{/if}
@@ -94,7 +95,7 @@
           {#each results as r (r.path)}
             <div class="flex items-center gap-2 card px-3 py-2 text-sm" title={r.path}>
               <Icon name={r.ok ? 'check' : 'warning'} class="h-4 w-4 shrink-0 {r.ok ? 'text-ok' : 'text-bad'}" />
-              <span class="min-w-0 flex-1 truncate"><b>{r.name}</b> · {r.message}{r.ok && r.timestamped ? ' · timestamped' : ''}</span>
+              <span class="min-w-0 flex-1 truncate"><b>{r.name}</b> · {tr(r.message)}{r.ok && r.timestamped ? ' · timestamped' : ''}</span>
             </div>
           {/each}
         </div>
@@ -102,7 +103,7 @@
     {/if}
 
     {#if check}
-      <p class="note {check.ok ? '' : 'note-warn'}"><b>{check.name}</b>: {check.message}</p>
+      <p class="note {check.ok ? '' : 'note-warn'}"><b>{check.name}</b>: {tr(check.message)}</p>
     {/if}
 
     <p class="hint">Windows trusts the signature when it trusts the certificate: a code-signing certificate from a public CA, or your own CA certificate added to “Trusted Root Certification Authorities” (and the certificate to “Trusted Publishers”) on your computers. The private key never leaves the espvault.</p>

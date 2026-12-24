@@ -196,16 +196,35 @@ func (a *App) PickVaultFile(create bool, name string) (string, error) {
 	return p, nil
 }
 
-func (a *App) handleArgs(args []string) {
+// handleArgs does what the program was started for. It returns false when that
+// was only to show its window.
+func (a *App) handleArgs(args []string) bool {
+	if len(args) > 0 && (args[0] == EncryptArg || args[0] == DecryptArg) {
+		a.askForFiles(takeHandedIn())
+		return true
+	}
+	var sealed []string
 	for _, arg := range args {
+		if isSealed(arg) {
+			sealed = append(sealed, arg)
+			continue
+		}
 		if ext := strings.ToLower(filepath.Ext(arg)); ext == VaultExt || ext == vault.MachineExt || ext == ".hc" {
 			a.openVaultFromOS(arg)
-			return
+			return true
 		}
 	}
+	if len(sealed) > 0 {
+		a.openSealedFromOS(sealed)
+	}
+	return len(sealed) > 0
 }
 
 func (a *App) openVaultFromOS(path string) {
+	if isSealed(path) {
+		a.openSealedFromOS([]string{path})
+		return
+	}
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}

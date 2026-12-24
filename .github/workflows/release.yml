@@ -32,6 +32,8 @@ jobs:
     # The Apple silicon runners (macos-latest) are often all taken; GitHub then
     # drops the job after 15 minutes. The build is universal on either.
     runs-on: macos-15-intel
+    env:
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -52,10 +54,10 @@ jobs:
             d="build/$a"; mkdir -p "$d"
             ditto "build/bin/espcrypt.app" "$d/espcrypt.app"
             for f in "$d/espcrypt.app/Contents/MacOS/"*; do lipo "$f" -thin $a -output "$f.thin" && mv "$f.thin" "$f"; done
-            codesign --force --deep --sign - "$d/espcrypt.app"
+            sh scripts/sign-macos.sh "$d/espcrypt.app" -
           done
       - name: Sign and notarize
-        if: env.MACOS_CERT_P12 != ''
+        if: env.HAS_CERT == 'true'
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -71,7 +73,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc"
           security list-keychains -d user -s "$kc" login.keychain
           for app in "build/bin/espcrypt.app" "build/arm64/espcrypt.app" "build/x86_64/espcrypt.app"; do
-            codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$app"
+            sh scripts/sign-macos.sh "$app" "$MACOS_SIGN_IDENTITY" --options runtime --timestamp
             ditto -c -k --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
             xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
             xcrun stapler staple "$app"
@@ -161,17 +163,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - name: Browser extension
         run: |
           v="${{ needs.version.outputs.version }}"
-          mkdir -p work/espcrypt-extension
-          cp -R extension/. work/espcrypt-extension/
-          rm -f work/espcrypt-extension/README.md
-          jq --arg v "$v" '.version = $v' extension/manifest.json > work/espcrypt-extension/manifest.json
+          go run ./scripts/extension chrome work/espcrypt-extension "$v"
+          go run ./scripts/extension firefox work/firefox "$v"
           (cd work && zip -qr ../dist/espcrypt-extension.zip espcrypt-extension)
-          rm -rf work
+          (cd work/firefox && zip -qr ../../dist/espcrypt-extension-firefox.zip .)
+          # Where a copy that Firefox keeps looks for a newer one.
+          sum=$(sha256sum dist/espcrypt-extension-firefox.zip | cut -d' ' -f1)
+          jq -n --arg v "$v" --arg sum "sha256:$sum" --arg link "https://github.com/${{ github.repository }}/releases/download/v$v/espcrypt-extension-firefox.zip" \
+            '{addons: {"extension@espcrypt.org": {updates: [{version: $v, update_link: $link, update_hash: $sum}]}}}' > dist/espcrypt-firefox-updates.json
       - name: Fixed download names
         run: |
           v="${{ needs.version.outputs.version }}"; cd dist

@@ -3,52 +3,68 @@
 package app
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+
+	"espcrypt/internal/webext"
 )
 
-func nativeHostDirs() []string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil
-	}
-	if goruntime.GOOS == "darwin" {
-		base := filepath.Join(home, "Library", "Application Support")
-		return []string{
-			filepath.Join(base, "Google", "Chrome", "NativeMessagingHosts"),
-			filepath.Join(base, "Chromium", "NativeMessagingHosts"),
-			filepath.Join(base, "Microsoft Edge", "NativeMessagingHosts"),
-			filepath.Join(base, "BraveSoftware", "Brave-Browser", "NativeMessagingHosts"),
-		}
-	}
-	base := filepath.Join(home, ".config")
-	return []string{
-		filepath.Join(base, "google-chrome", "NativeMessagingHosts"),
-		filepath.Join(base, "chromium", "NativeMessagingHosts"),
-		filepath.Join(base, "microsoft-edge", "NativeMessagingHosts"),
-		filepath.Join(base, "BraveSoftware", "Brave-Browser", "NativeMessagingHosts"),
-	}
+// nativeHostPlace is where a browser looks for the programs an extension may
+// talk to. It is there when one of the folders in seen is: the browser was used.
+type nativeHostPlace struct {
+	browser webext.Browser
+	dir     string
+	seen    []string
 }
 
+func nativeHostPlaces(home string) []nativeHostPlace {
+	if goruntime.GOOS == "darwin" {
+		base := filepath.Join(home, "Library", "Application Support")
+		out := []nativeHostPlace{{webext.Firefox, filepath.Join(base, "Mozilla", "NativeMessagingHosts"), []string{filepath.Join(base, "Firefox"), filepath.Join(base, "Mozilla")}}}
+		for _, name := range []string{"Google/Chrome", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser"} {
+			dir := filepath.Join(base, filepath.FromSlash(name))
+			out = append(out, nativeHostPlace{webext.Chrome, filepath.Join(dir, "NativeMessagingHosts"), []string{dir}})
+		}
+		return out
+	}
+	var out []nativeHostPlace
+	// A new Firefox keeps its files with the settings of the other programs.
+	for _, dir := range []string{filepath.Join(home, ".mozilla"), filepath.Join(home, ".config", "mozilla")} {
+		out = append(out, nativeHostPlace{webext.Firefox, filepath.Join(dir, "native-messaging-hosts"), []string{dir}})
+	}
+	for _, name := range []string{"google-chrome", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser"} {
+		dir := filepath.Join(home, ".config", filepath.FromSlash(name))
+		out = append(out, nativeHostPlace{webext.Chrome, filepath.Join(dir, "NativeMessagingHosts"), []string{dir}})
+	}
+	return out
+}
+
+// registerNativeHost tells the browsers of this user where the app is. Safari
+// needs none of it: the app carries the extension along for that one.
 func (a *App) registerNativeHost() {
-	exe, err := os.Executable()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return
 	}
-	manifest, _ := json.MarshalIndent(map[string]any{
-		"name": nativeHostName, "description": "espcrypt", "path": exe, "type": "stdio",
-		"allowed_origins": []string{"chrome-extension://" + extensionID + "/"},
-	}, "", "  ")
-	for _, dir := range nativeHostDirs() {
-		parent := filepath.Dir(dir)
-		if _, err := os.Stat(parent); err != nil {
+	for _, place := range nativeHostPlaces(home) {
+		used := false
+		for _, dir := range place.seen {
+			_, err := os.Stat(dir)
+			used = used || err == nil
+		}
+		if !used {
 			continue
 		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			continue
+		manifest, err := nativeManifest(place.browser)
+		if err == nil {
+			err = os.MkdirAll(place.dir, 0o755)
 		}
-		_ = os.WriteFile(filepath.Join(dir, nativeHostName+".json"), manifest, 0o644)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(place.dir, nativeHostName+".json"), manifest, 0o644)
+		}
+		if err != nil {
+			a.logf("warn", "The browser extension cannot reach this app: %v", err)
+		}
 	}
 }

@@ -6,6 +6,7 @@
   import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import UnlockFields from '../lib/shell/UnlockFields.svelte'
+  import { tr } from '../lib/i18n.js'
 
   let { sections } = $props()
   let phase = $derived(boardState())
@@ -115,11 +116,11 @@
       </div>
       <div class="group !mx-0">
         {#each health.items as item (item.key)}
-          <button type="button" class="item !min-h-[46px] {item.action ? 'item-press' : 'cursor-default'}" title={item.detail} onclick={() => item.action && go(actions[item.action])}>
+          <button type="button" class="item !min-h-[46px] {item.action ? 'item-press' : 'cursor-default'}" title={tr(item.detail)} onclick={() => item.action && go(actions[item.action])}>
             <span class="h-2 w-2 shrink-0 rounded-full {dot[item.level]}"></span>
-            <span class="min-w-0 flex-1"><span class="title block">{item.title}</span><span class="sub block">{item.detail}</span></span>
+            <span class="min-w-0 flex-1"><span class="title block">{tr(item.title)}</span><span class="sub block">{tr(item.detail)}</span></span>
             {#if item.percent >= 0}<span class="meter w-24 shrink-0"><span class="block h-full rounded-full {item.level === 'bad' ? 'bg-bad' : item.level === 'warn' ? 'bg-warn' : 'bg-accent'}" style="width:{Math.max(2, item.percent)}%"></span></span>{/if}
-            <span class="max-w-[40%] shrink-0 truncate text-right text-[13px] font-medium {tone[item.level]}">{item.value}</span>
+            <span class="max-w-[40%] shrink-0 truncate text-right text-[13px] font-medium {tone[item.level]}">{tr(item.value)}</span>
           </button>
         {/each}
       </div>

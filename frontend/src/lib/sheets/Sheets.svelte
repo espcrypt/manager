@@ -12,9 +12,11 @@
   import PgpSheet from './PgpSheet.svelte'
   import CertSheet from './CertSheet.svelte'
   import PamSheet from './PamSheet.svelte'
+  import FilesSheet from './FilesSheet.svelte'
   import ExpandSheet from './ExpandSheet.svelte'
   import SshSheet from './SshSheet.svelte'
   import AccountSheet from './AccountSheet.svelte'
+  import ExtensionSheet from './ExtensionSheet.svelte'
   import PasswordImportSheet from './PasswordImportSheet.svelte'
 </script>
 
@@ -23,6 +25,7 @@
 {:else if app.sheet?.type === 'import'}<ImportSheet />
 {:else if app.sheet?.type === 'account'}<AccountSheet />
 {:else if app.sheet?.type === 'password-import'}<PasswordImportSheet />
+{:else if app.sheet?.type === 'extension'}<ExtensionSheet />
 {:else if app.sheet?.type === 'vault'}<VaultSheet />
 {:else if app.sheet?.type === 'machine-ssh'}<MachineSshSheet />
 {:else if app.sheet?.type === 'rekey'}<RekeySheet />
@@ -34,4 +37,5 @@
 {:else if ['pgp-sign', 'pgp-verify'].includes(app.sheet?.type)}<PgpSheet />
 {:else if ['cert-new', 'cert-view', 'cert-import', 'p12', 'cert-verify'].includes(app.sheet?.type)}<CertSheet />
 {:else if app.sheet?.type === 'pam'}<PamSheet />
+{:else if app.sheet?.type === 'files'}{#key app.sheet.mode}<FilesSheet />{/key}
 {/if}

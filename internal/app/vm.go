@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	goruntime "runtime"
@@ -96,22 +97,35 @@ func (a *App) DeleteMachine(id string, removeDrive bool) (string, error) {
 	if err == nil && removeDrive {
 		a.dropMachineKey(vm)
 	}
+	if err == nil {
+		_ = a.handUSB(vm.USB, nil)
+	}
 	return left, err
 }
 
 func (a *App) RedoMachineSetup(id string) error { return a.machines().Resetup(id) }
 
-// PrepareUSBDevice lets this computer give a USB device to a machine: the
-// WinUSB driver on Windows (Zadig, started with one click left for you), a udev
-// rule on Linux.
-func (a *App) PrepareUSBDevice(id string) (string, error) {
-	return vmachine.PrepareUSB(a.ctxOrBg(), id)
-}
-
 // ListUSBDevices lists the USB devices that can be handed to a machine.
 func (a *App) ListUSBDevices() []vmachine.USBDevice { return vmachine.ListUSB() }
 
-func (a *App) UpdateMachine(vm vmachine.VM) error { return a.machines().Update(vm) }
+func (a *App) UpdateMachine(vm vmachine.VM) error {
+	was, _ := a.machines().Store.Get(vm.ID)
+	if err := a.machines().Update(vm); err != nil {
+		return err
+	}
+	return a.handUSB(was.USB, vm.USB)
+}
+
+// handUSB gives this computer or its machines the USB devices they should have.
+func (a *App) handUSB(before, after []string) error {
+	if len(before) == 0 && len(after) == 0 {
+		return nil
+	}
+	if err := a.machines().HandUSB(a.ctxOrBg(), before, after); err != nil {
+		return fmt.Errorf("the settings are saved, but %w", err)
+	}
+	return nil
+}
 
 func (a *App) ChooseISO() (string, error) {
 	path, err := front.OpenFile(front.Files{Title: "Choose an ISO file", InPlace: true, Filters: []front.Filter{{Name: "Disc image (*.iso)", Pattern: "*.iso"}}})

@@ -136,7 +136,8 @@
     clip.place = place
     clip.paths = chosen.map((e) => joinPath(dir, e.name))
     clip.at = Date.now()
-    toast(`${chosen.length === 1 ? chosen[0].name : chosen.length + ' items'} ${op === 'cut' ? 'cut' : 'copied'}. Paste with ${mod}V.`)
+    const what = chosen.length === 1 ? chosen[0].name : `${chosen.length} items`
+    toast(op === 'cut' ? `${what} cut. Paste with ${mod}V.` : `${what} copied. Paste with ${mod}V.`)
   }
 
   async function paste() {

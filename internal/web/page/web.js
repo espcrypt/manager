@@ -179,6 +179,11 @@
         else await document.documentElement.requestFullscreen()
         return !!document.fullscreenElement
       },
+      Language: async () => about.get('language'),
+      FastPicture: async () => false,
+      ShowThrough: () => {},
+      // Chrome and Edge can give a page in full screen the keys of the system.
+      CatchKeys: (on) => { const k = parent.navigator.keyboard; (on ? k?.lock?.() : k?.unlock?.())?.catch?.(() => {}) },
       Clipboard: () => navigator.clipboard.readText(),
       Close: () => parent.postMessage('espcrypt:close-screen', location.origin),
     } } }

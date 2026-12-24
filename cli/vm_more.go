@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -117,6 +118,7 @@ func vmSet(ctx context.Context, vmm *vmachine.Manager, name string, f *flagSet, 
 	if l != nil {
 		defer l.CloseAll()
 	}
+	usb := vm.USB
 	changed := false
 	for _, n := range strings.Fields(vmSetFlags) {
 		changed = changed || f.has(n)
@@ -174,6 +176,9 @@ func vmSet(ctx context.Context, vmm *vmachine.Manager, name string, f *flagSet, 
 		return err
 	}
 	fmt.Println(vm.Name, "saved")
+	if f.has("usb") {
+		return vmm.HandUSB(ctx, usb, vm.USB)
+	}
 	return nil
 }
 
@@ -275,16 +280,11 @@ func machineSSHSetup(ctx context.Context, b *board, vm vmachine.VM, f *flagSet, 
 }
 
 func vmUSB(ctx context.Context, f *flagSet) error {
-	if cmd, rest := sub(f.args, "allow"); cmd == "allow" {
+	if cmd, rest := sub(f.args, "back"); cmd == "back" {
 		if len(rest) != 1 {
-			return errors.New("usage: espcrypt vm usb allow <vendor:product>")
+			return errors.New("usage: espcrypt vm usb back <vendor:product>")
 		}
-		text, err := vmachine.PrepareUSB(ctx, rest[0])
-		if err != nil {
-			return err
-		}
-		fmt.Println(text)
-		return nil
+		return vmachine.ShareUSB(ctx, nil, []string{strings.ToLower(rest[0])})
 	}
 	list := vmachine.ListUSB()
 	if len(list) == 0 {
@@ -293,11 +293,11 @@ func vmUSB(ctx context.Context, f *flagSet) error {
 	}
 	var rows []string
 	for _, d := range list {
-		ready := "yes"
-		if !d.Ready {
-			ready = "no: espcrypt vm usb allow " + d.ID
+		by := "this computer"
+		if runtime.GOOS == "windows" && d.Ready {
+			by = "machines"
 		}
-		rows = append(rows, d.ID+"\t"+d.Name+"\t"+ready)
+		rows = append(rows, d.ID+"\t"+d.Name+"\t"+by)
 	}
-	return table("DEVICE\tNAME\tREADY", rows)
+	return table("DEVICE\tNAME\tUSED BY", rows)
 }

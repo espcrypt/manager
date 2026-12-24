@@ -76,13 +76,13 @@
       {#each actions as [id, label, color] (id)}
         <label class="item">
           <span class="mark mark-dim"><span class="h-3 w-3 rounded-full" style="background: {led.colors?.[id] ?? color}"></span></span>
-          <span class="title w-40 shrink-0">{label}</span>
+          <span class="title w-56 shrink-0">{label}</span>
           <input type="range" min="0" max="100" class="min-w-0 flex-1" style="--fill: {values[id]}%" disabled={saving} bind:value={values[id]} onchange={() => save({ [id]: level(values[id]) })} />
           <span class="secret w-12 shrink-0 text-right">{values[id]}%</span>
         </label>
       {/each}
     </div>
-    <p class="hint px-6 pt-3">0% turns a light off; the BOOT prompt stays faintly visible.{#if !led.colors} The firmware of this board is older and has fewer colours; update it to give every state its own.{/if}</p>
+    <p class="hint px-6 pt-3">0% turns a light off; the BOOT prompt stays faintly visible. {#if !led.colors}The firmware of this board is older and has fewer colours; update it to give every state its own.{/if}</p>
   {:else if led?.switchable}
     <div class="group">
       <Toggle label="Status LED" hint={anyOn ? 'Blinks in the states below' : 'Off; only blinks when the board waits for BOOT'} checked={anyOn} disabled={saving} onchange={all} />

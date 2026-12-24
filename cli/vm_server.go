@@ -46,7 +46,7 @@ func listServerMachines(ctx context.Context, bs []*board) error {
 			case m.Owner != nil:
 				state = ownerText(m.Owner)
 			}
-			fmt.Printf("%-20s %-8s %-8s %2d CPU  %5d MB  %4d GB  on server %s\n", m.Name, m.OS, state, m.CPUs, m.MemoryMB, m.DiskGB, s.Name)
+			fmt.Printf("%-20s %-8s %-8s %2d CPU  %5d MB  %4d GB  on %s (%s)\n", m.Name, m.OS, state, m.CPUs, m.MemoryMB, m.DiskGB, s.Name, s.Host)
 			if m.Error != "" {
 				fmt.Println("  " + m.Error)
 			}

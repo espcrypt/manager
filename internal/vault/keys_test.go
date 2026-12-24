@@ -23,8 +23,8 @@ func (b *testBoard) PinVerified() bool                                { return !
 func (b *testBoard) Serial() string                                   { return b.serial }
 func (b *testBoard) NewKeyfileBytes(n int) ([]byte, error)            { return bytes.Repeat([]byte{7}, n), nil }
 func (b *testBoard) ListDataObjects() ([]*espcrypt.DataObject, error) { return b.objects, nil }
-func (b *testBoard) ReadDataObject(int) ([]byte, error)              { return []byte("key"), nil }
-func (b *testBoard) RenameDataObject(int, string) error              { return nil }
+func (b *testBoard) ReadDataObject(int) ([]byte, error)               { return []byte("key"), nil }
+func (b *testBoard) RenameDataObject(int, string) error               { return nil }
 func (b *testBoard) CreateDataObject(label, app string, private bool, _ []byte) (int, error) {
 	id := len(b.objects) + 1
 	b.objects = append(b.objects, &espcrypt.DataObject{ID: id, FID: fmt.Sprintf("EV%04X", id), Label: label, App: app, Private: private})
@@ -176,5 +176,44 @@ func TestDestroyKeyfile(t *testing.T) {
 				t.Errorf("board holds %q, want %q", c.board.labels(), c.left)
 			}
 		})
+	}
+}
+
+// A vault of another espvault says so, and goes along to an espvault that
+// really has its keyfile.
+func TestOtherBoard(t *testing.T) {
+	mine := Vault{ID: "one", Name: "Photos", KeyfileID: 1, KeyfileFID: "EV0001", DeviceSerial: "A"}
+	for name, c := range map[string]struct {
+		board   *testBoard
+		partner bool
+		other   bool
+	}{
+		"its own":       {board("A", "Vault: Photos"), false, false},
+		"another":       {board("B", "SSH key"), false, true},
+		"mirror of it":  {board("B", "Vault: Photos"), true, false},
+		"none is there": {nil, false, false},
+	} {
+		m, dir := newTestManager(t, c.board)
+		m.SameData = func(x, y string) bool { return c.partner }
+		v := mine
+		v.Path = container(t, dir, "Photos.hc32")
+		if err := m.save([]Vault{v}); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.List()[0].OtherBoard; got != c.other || (m.notItsBoard(v) != nil) != c.other {
+			t.Errorf("%s: other board %v", name, got)
+		}
+	}
+
+	restored := board("B", "SSH key", "Vault: Photos")
+	m, dir := newTestManager(t, restored)
+	mine.Path = container(t, dir, "Photos.hc32")
+	if err := m.save([]Vault{mine}); err != nil {
+		t.Fatal(err)
+	}
+	m.moveTo(m.notItsBoard(mine), mine)
+	got, _ := m.Find("one")
+	if got.DeviceSerial != "B" || got.KeyfileID != 2 || got.KeyfileFID != "EV0002" || m.List()[0].OtherBoard {
+		t.Errorf("after opening: %+v", got)
 	}
 }

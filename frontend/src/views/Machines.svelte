@@ -3,11 +3,13 @@
   import { onMount, untrack } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, choose, boardState, askUnlock, toast, fmtBytes, fmtAgo, go } from '../lib/store.svelte.js'
-  import { remote as serverVaults, listServers, within } from '../lib/serverVaults.svelte.js'
+  import { remote as serverVaults, serverTitle } from '../lib/serverVaults.svelte.js'
+  import { machines, loadMachines } from '../lib/machines.svelte.js'
   import { openMachine, openMachineFile, otherBoards, chooseBoard } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
   import { BRANDS } from '../lib/brands.js'
+  import { tr } from '../lib/i18n.js'
   const osSlug = (m) => (m.os === 'windows' ? 'windows' : m.distro === 'mint' ? 'linuxmint' : m.distro === 'arch' ? 'archlinux' : m.distro === 'kali' ? 'kalilinux' : m.distro === 'alpine' ? 'alpinelinux' : BRANDS[m.distro] ? m.distro : m.os === 'linux' ? 'linux' : m.os === 'macos' ? 'apple' : '')
   import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
@@ -19,18 +21,15 @@
   import Password from '../lib/ui/Password.svelte'
 
   let phase = $derived(boardState())
-  let ov = $state(null)
+  let ov = $derived(machines.overview)
   let creating = $state(false)
   let busy = $state('')
   let editing = $state(null)
   let usbList = $state(null)
-  let preparing = $state('')
-  async function prepareUSB(d) {
-    preparing = d.id
-    const msg = await run(() => Go.PrepareUSBDevice(d.id))
-    preparing = ''
-    if (typeof msg === 'string' && msg) toast(msg)
-    loadUSB()
+  // This computer cannot type or point with it any more, so that is asked first.
+  async function pickUSB(d, on, box) {
+    if (on && d.input && !(await ask({ title: `Give ${d.name} to the machine?`, message: 'It is a keyboard or mouse of this computer. As long as it is ticked here it only works in the machine.', confirmText: 'Give it' }))) return (box.checked = false)
+    editing.usb = on ? [...(editing.usb ?? []), d.id] : (editing.usb ?? []).filter((x) => x !== d.id)
   }
   async function loadUSB() {
     usbList = null
@@ -39,31 +38,16 @@
   const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', place: '', user: '', password: '', ssh: 'key', desktop: false, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
   let form = $state(blank())
 
-  let servers = $state([])
-  let remote = $state([])
-  let remoteErr = $state({})
-  let remoteLoaded = $state(false)
-  let shownFor = ''
-  async function loadRemote() {
-    const mine = shownFor
-    const list = await listServers().catch(() => [])
-    if (mine !== shownFor) return
-    servers = list
-    const got = await Promise.all(list.map((sv) => within(Go.ServerMachines(sv.id), 30000, 'the server takes too long to answer').then((l) => { delete remoteErr[sv.id]; return l ?? [] }).catch((e) => { remoteErr[sv.id] = String(e?.message ?? e).replace(/^SERVER_[A-Z_]+: /, ''); return remote.filter((m) => m.server === sv.id) })))
-    if (mine !== shownFor) return
-    remote = got.flat()
-    remoteLoaded = true
-  }
-  let remoteTimer = 0
-  async function load() {
-    ov = await Go.VMOverview().catch(() => null)
-    if (ov && !form.arch) form.arch = ov.qemu.hostArch
-    if (Date.now() - remoteTimer > 12000) { remoteTimer = Date.now(); loadRemote() }
-  }
-  const reload = () => { remoteTimer = 0; return load() }
-  let here = $derived((ov?.machines ?? []).filter((m) => m.own))
+  let servers = $derived(machines.servers ?? [])
+  let remote = $derived(machines.remote)
+  let remoteErr = $derived(machines.errors)
+  const load = () => loadMachines()
+  const reload = () => loadMachines(true)
+  $effect(() => { if (ov && !form.arch) form.arch = ov.qemu.hostArch })
+  let showOthers = $state(false)
   let others = $derived(otherBoards((ov?.machines ?? []).filter((m) => !m.own), (m) => m.running))
-  let all = $derived([...here, ...remote])
+  let gone = $derived(others.filter((b) => !b.device).map((b) => b.board))
+  let shown = $derived([...(ov?.machines ?? []).filter((m) => m.own || (gone.includes(m.board) && (showOthers || m.running || m.unlocked))), ...remote])
   onMount(() => {
     load()
     const off = EventsOn('vms:changed', reload)
@@ -103,21 +87,13 @@
   let maxMem = $derived(ov?.memoryMb > 0 ? Math.max(2, Math.floor(ov.memoryMb / 1024)) : 64)
   let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
   let ready = $derived(phase === 'unlocked')
-  // The machines on servers are known once the espvault is unlocked.
-  let board = $derived(ready ? app.status.serial : '')
+  let shownFor = ''
   $effect(() => {
-    const now = board
+    const now = ready ? app.status.serial : ''
     if (!now) return
     untrack(() => {
-      if (now !== shownFor) {
-        shownFor = now
-        servers = []
-        remote = []
-        remoteErr = {}
-        form.place = ''
-      }
-      remoteLoaded = false
-      reload()
+      if (shownFor && now !== shownFor) { form.place = ''; showOthers = false }
+      shownFor = now
     })
   })
   const fill = (v, min, max) => `--fill: ${max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0}%`
@@ -203,7 +179,7 @@
   }
   async function moveToServer(m) {
     if (!servers.length) { toast('Add a server first'); go('servers'); return }
-    const to = servers.length === 1 ? servers[0].id : await choose(`Which server for ${m.name}?`, servers.map((x) => [x.id, x.name]), '', 'Next')
+    const to = servers.length === 1 ? servers[0].id : await choose(`Which server for ${m.name}?`, servers.map((x) => [x.id, serverTitle(x)]), '', 'Next')
     if (!to) return
     const how = await choose(`Put ${m.name} on ${servers.find((x) => x.id === to).name}`, [['move', 'Move it: only on the server afterwards'], ['copy', 'Copy it: also stays on this computer']],
       `Its disk (${m.diskGb} GB at most) is copied to the server, encrypted. It then runs on any computer with this espvault, on one at a time. Large disks take a while.`, 'Start')
@@ -249,7 +225,11 @@
     vm.forwards = (vm._forwards ?? '').split(/\n/).map((x) => x.trim()).filter(Boolean)
     delete vm._forwards
     vm.threads = Number(vm.threads) || 0
-    if (await run(() => (vm.server ? Go.UpdateServerMachine(vm.server, vm) : Go.UpdateMachine(vm)), 'Saved')) { editing = null; reload() }
+    busy = 'save'
+    const ok = await run(() => (vm.server ? Go.UpdateServerMachine(vm.server, vm) : Go.UpdateMachine(vm)), 'Saved')
+    busy = ''
+    if (ok) editing = null
+    reload()
   }
   async function installQemu() {
     busy = 'qemu'
@@ -295,7 +275,7 @@
             <div class="grid grid-cols-2 gap-2">
               {#each ov.distros.filter((d) => d.arches.includes(form.arch || ov.qemu.hostArch)) as d (d.id)}
                 <button type="button" class="rounded-lg border px-2.5 py-2 text-left {form.distro === d.id && !form.iso ? 'border-accent bg-accent/10' : 'border-line hover:bg-raised'}" onclick={() => { form.distro = d.id; form.iso = '' }}>
-                  <span class="block text-[13px] font-medium">{d.name}</span><span class="block text-[11.5px] text-mute">{d.note}{d.auto ? ' · automatic' : ''}</span>
+                  <span class="block text-[13px] font-medium">{d.name}</span><span class="block text-[11.5px] text-mute">{tr(d.note)}{d.auto ? ' · automatic' : ''}</span>
                 </button>
               {/each}
             </div>
@@ -362,7 +342,7 @@
 
         {#if servers.length}
           <label class="field"><span>Keep the disk on</span>
-            <select class="input" bind:value={form.place}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>Server {x.name}{remoteErr[x.id] ? ' (not reachable)' : ''}</option>{/each}</select>
+            <select class="input" bind:value={form.place}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>{serverTitle(x)}{remoteErr[x.id] ? ' (not reachable)' : ''}</option>{/each}</select>
           </label>
           {#if form.place}<p class="hint">The machine runs on this computer; only its disk lives on the server, encrypted here before it leaves. It runs on one computer at a time. Use a network cable for the best speed.</p>{/if}
         {/if}
@@ -390,21 +370,17 @@
     {/if}
 
     {#each ready ? servers.filter((x) => remoteErr[x.id]) : [] as x (x.id)}<p class="note note-warn">Machines on {x.name} cannot be shown: {remoteErr[x.id]}</p>{/each}
-    {#if ready && !all.length && !creating && !remoteLoaded}<Busy text="Looking on your servers…" rows={2} />
-    {:else if ready && !all.length && !creating}
+    {#if ready && !shown.length && !creating && !machines.listed}<Busy text="Looking on your servers…" rows={2} />
+    {:else if ready && !shown.length && !creating && !Object.keys(remoteErr).length}
       <Empty icon="vm" title="No machines yet" text="Run Linux, Windows or anything else, safely locked away on an encrypted drive."><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button><button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}><Icon name="folder" /> Open a .vm32 file</button></Empty>
     {/if}
 
-    {#each others as b (b.board)}
-      <div class="note !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1 truncate">{b.count} machine{b.count === 1 ? '' : 's'} of {b.board}{b.open.length ? ` · ${b.open.length} running` : ''}{b.device ? '' : ' · not connected'}</span>{#if b.device}<button type="button" class="btn h-7" onclick={() => chooseBoard(b.device)}>Choose</button>{/if}</div>
-    {/each}
-
-    {#each all as m ((m.server || '') + m.id)}
+    {#each shown as m ((m.server || '') + m.id)}
       {@const elsewhere = !!m.server && !!m.owner && !m.owner.mine && !m.here}
       <section class="space-y-3 card p-4">
         <div class="flex items-center gap-3">
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {m.running ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" class="h-5 w-5" />{/if}</span>
-          <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os)} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
+          <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{tr(((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os))} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? tr('running') : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : m.otherBoard ? `of ${m.board}` : tr('locked')}</p></div>
           <span class="flex shrink-0 items-center gap-2">
           {#if m.setup}
             {#if !m.stalled}<Spinner class="h-4 w-4" />{/if}
@@ -416,7 +392,7 @@
             {#if sshItem(m).length && !m.setup}<Menu items={sshItem(m)} />{/if}
           {:else}
             {#if elsewhere}<button type="button" class="btn" disabled={!!busy || !ready} onclick={() => start(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Take over</button>
-            {:else if m.error}<span class="hint">{m.error}</span>
+            {:else if m.error}<span class="hint">{tr(m.error)}</span>
             {:else if m.exists}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
             {:else}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={openFile}><Icon name="search" /> Find file</button>{/if}
             <button type="button" class="btn" onclick={() => { editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])], usb: [...(m.usb ?? [])], _forwards: (m.forwards ?? []).join('\n') }; if (editing) loadUSB() }}><Icon name="edit" /> Edit</button>
@@ -436,10 +412,10 @@
         {:else if m.exists && m.storage === 'local' && !m.running}
           <div class="flex items-center gap-2 well px-3 py-2 text-sm"><span class="min-w-0 flex-1">This drive only opens on {ov.hostOs === 'darwin' ? 'a Mac' : ov.hostOs === 'windows' ? 'Windows' : 'Linux'}. Making it portable copies it to a new file, which needs about {Math.ceil(m.diskGb * 1.05 + 1)} GB.</span><button type="button" class="btn h-7" disabled={!!busy || !ready} onclick={() => makePortable(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Make portable</button></div>
         {:else if m.exists && !m.portable && !m.running}<p class="hint">Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux.</p>{/if}
-        {#each m.notes ?? [] as note}<p class="hint">On this computer: {note.charAt(0).toLowerCase() + note.slice(1)}.</p>{/each}
+        {#each m.notes ?? [] as note}<p class="hint">On this computer: {((n) => n.charAt(0).toLowerCase() + n.slice(1))(tr(note))}.</p>{/each}
         {#if m.running && !m.setup && m.stopping >= 15}<p class="note note-warn">{m.name} does not shut down yet. Its system may be asking something on its screen, or be stuck. Force stop cuts the power; what is not saved is lost.</p>{/if}
-        {#if m.setup && m.stalled && !m.stopping}<p class="note note-warn">{m.stalled}</p>
-        {:else if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">{m.stopping ? 'Turning off' : `Setting up ${m.distro || 'the system'}${m.desktop ? ' with its desktop' : ''}`}…</p>{#if !m.stopping}<p class="hint truncate">{m.setupText}</p><p class="hint">Connect shows its screen when everything is ready. {emulated(m) ? `It imitates another processor here, so this takes many times longer than the usual ${m.desktop ? '10 to 20' : '2 to 5'} minutes.` : `This takes about ${m.desktop ? '10 to 20' : '2 to 5'} minutes.`}</p>{/if}</div>{/if}
+        {#if m.setup && m.stalled && !m.stopping}<p class="note note-warn">{tr(m.stalled)}</p>
+        {:else if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">{m.stopping ? 'Turning off' : `Setting up ${m.distro || 'the system'}${m.desktop ? ' with its desktop' : ''}`}…</p>{#if !m.stopping}<p class="hint truncate">{tr(m.setupText)}</p><p class="hint">Connect shows its screen when everything is ready. {emulated(m) ? `It imitates another processor here, so this takes many times longer than the usual ${m.desktop ? '10 to 20' : '2 to 5'} minutes.` : `This takes about ${m.desktop ? '10 to 20' : '2 to 5'} minutes.`}</p>{/if}</div>{/if}
         {#if m.running && !m.setup && m.distro === 'alpine' && m.iso}<p class="hint">Alpine asks “localhost login:” when it is ready. Sign in as root, without a password, and type setup-alpine to install it.</p>{/if}
         {#if m.running && !m.setup && m.sshCommand}<div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.sshCommand}>SSH: <span class="font-mono select-text">{m.sshCommand}</span></p><button type="button" class="btn btn-icon" title="Copy the SSH command" aria-label="Copy the SSH command" onclick={() => run(() => Go.CopyText(m.sshCommand), 'Copied')}><Icon name="copy" /></button></div>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; its screen shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
@@ -495,11 +471,11 @@
                     {#if usbList === null}<span class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Looking for USB devices…</span>
                     {:else if !usbList.length && !(editing.usb ?? []).length}<span class="hint">No USB devices found.</span>{/if}
                     {#each [...(usbList ?? []), ...(editing.usb ?? []).filter((id) => !(usbList ?? []).some((d) => d.id === id)).map((id) => ({ id, name: 'Not connected now' }))] as d (d.id)}
-                      <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.usb ?? []).includes(d.id)} onchange={(e) => (editing.usb = e.currentTarget.checked ? [...(editing.usb ?? []), d.id] : (editing.usb ?? []).filter((x) => x !== d.id))} /> <span class="font-mono text-[12px]">{d.id}</span> <span class="min-w-0 flex-1 truncate">{d.name}</span>{#if d.ready === false}<span class="text-[12px] text-warn">{ov.hostOs === 'windows' ? 'needs WinUSB driver' : 'needs access'}</span><button type="button" class="btn" disabled={preparing === d.id} onclick={(e) => { e.preventDefault(); prepareUSB(d) }}>{#if preparing === d.id}<Spinner class="h-3.5 w-3.5" />{/if}Set up</button>{/if}</label>
+                      <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.usb ?? []).includes(d.id)} disabled={d.last && !(editing.usb ?? []).includes(d.id)} onchange={(e) => pickUSB(d, e.currentTarget.checked, e.currentTarget)} /> <span class="min-w-0 flex-1 truncate">{d.name}</span>{#if d.last}<span class="text-[12px] text-mute">your only keyboard or mouse</span>{/if}<span class="font-mono text-[12px] text-mute">{d.id}</span></label>
                     {/each}
                     <button type="button" class="btn" onclick={loadUSB}><Icon name="refresh" /> Refresh</button>
                   </div>
-                  <p class="hint">The machine takes the device over while it runs; this computer cannot use it then. A device marked “Set up” still needs a WinUSB driver (Windows) or access rights (Linux): Set up does that for you.</p>
+                  <p class="hint">{#if ov.hostOs === 'windows'}A ticked device is for the machine only. Take the tick away and this computer has it back. When you save, Windows asks once whether espcrypt may do that.{:else}The machine takes the device over while it runs; this computer cannot use it then. {#if ov.hostOs === 'linux'}The first time, your system asks for your password.{/if}{/if}</p>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                   <label class="field"><span>Processor model</span><input class="input font-mono" bind:value={editing.cpuModel} placeholder="automatic (host)" /></label>
@@ -521,10 +497,14 @@
             {#if m.auto || m.iso}<button type="button" class="btn btn-wide" onclick={async () => { if (m.auto && !!editing.desktop !== !!m.desktop && !(await run(() => { const vm = { ...$state.snapshot(m), desktop: editing.desktop }; return m.server ? Go.UpdateServerMachine(m.server, vm) : Go.UpdateMachine(vm) }))) return; if (await run(() => (m.server ? Go.RedoServerMachineSetup(m.server, m.id) : Go.RedoMachineSetup(m.id)), m.auto ? 'The next start sets the system up again' : 'The next start begins from the disc')) { editing = null; reload() } }}>{m.auto ? `Set up again${editing.desktop ? ' (with its desktop)' : ''}` : 'Start from the installer disc next time'}</button>{/if}
             <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks. The drive size is fixed once it is made.</p>
             {#if m.server}<p class="hint">These settings travel along with the machine, encrypted, so every computer starts it the same way.</p>{/if}
-            <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>
+            <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" disabled={busy === 'save'} onclick={saveEdit}>{#if busy === 'save'}<Spinner class="h-3.5 w-3.5" />{/if}Save</button></div>
           </div>
         {/if}
       </section>
+    {/each}
+
+    {#each others as b (b.board)}
+      <p class="hint text-center">{b.count} machine{b.count === 1 ? '' : 's'} of another espvault: {b.board}. {#if b.device}<button type="button" class="underline hover:text-ink" onclick={() => chooseBoard(b.device)}>Choose</button>{:else}<button type="button" class="underline hover:text-ink" onclick={() => (showOthers = !showOthers)}>{showOthers ? 'Hide' : 'Show'}</button>{/if}</p>
     {/each}
   {/if}
 </div>

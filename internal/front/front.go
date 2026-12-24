@@ -2,7 +2,12 @@
 // window of the app, or a browser with espcrypt --web.
 package front
 
-import "errors"
+import (
+	"errors"
+	"slices"
+
+	"espcrypt/internal/i18n"
+)
 
 // ErrNone: nothing shows the pages (yet).
 var ErrNone = errors.New("no window is open")
@@ -62,39 +67,57 @@ func Emit(event string, data any) {
 	}
 }
 
+// in is o in the language of the user.
+func (o Files) in() Files {
+	o.Title = i18n.Text(o.Title)
+	o.Filters = slices.Clone(o.Filters)
+	for i := range o.Filters {
+		o.Filters[i].Name = i18n.Text(o.Filters[i].Name)
+	}
+	return o
+}
+
 func OpenFile(o Files) (string, error) {
 	if now == nil {
 		return "", ErrNone
 	}
-	return now.OpenFile(o)
+	return now.OpenFile(o.in())
 }
 
 func OpenFiles(o Files) ([]string, error) {
 	if now == nil {
 		return nil, ErrNone
 	}
-	return now.OpenFiles(o)
+	return now.OpenFiles(o.in())
 }
 
 func OpenFolder(o Files) (string, error) {
 	if now == nil {
 		return "", ErrNone
 	}
-	return now.OpenFolder(o)
+	return now.OpenFolder(o.in())
 }
 
 func SaveFile(o Files) (string, error) {
 	if now == nil {
 		return "", ErrNone
 	}
-	return now.SaveFile(o)
+	return now.SaveFile(o.in())
 }
 
 func Ask(title, message string, buttons ...string) (string, error) {
 	if now == nil {
 		return "", ErrNone
 	}
-	return now.Ask(title, message, buttons...)
+	shown := make([]string, len(buttons))
+	for i, b := range buttons {
+		shown[i] = i18n.Text(b)
+	}
+	answer, err := now.Ask(i18n.Text(title), i18n.Text(message), shown...)
+	if i := slices.Index(shown, answer); i >= 0 {
+		answer = buttons[i]
+	}
+	return answer, err
 }
 
 func Clipboard() (string, error) {
@@ -148,7 +171,7 @@ func Notify(id, title, body, page string) error {
 	if now == nil {
 		return ErrNone
 	}
-	return now.Notify(id, title, body, page)
+	return now.Notify(id, i18n.Text(title), i18n.Text(body), page)
 }
 
 func Screen(id, name, path string) error {

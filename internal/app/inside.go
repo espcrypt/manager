@@ -38,13 +38,15 @@ func New(carried Carried) (*App, Inside) {
 	}
 	a := NewApp()
 	a.loadSettings()
+	a.useLanguage()
 	return a, Inside{a}
 }
 
 func (i Inside) Start(ctx context.Context)             { i.a.startup(ctx) }
 func (i Inside) Stop()                                 { i.a.shutdown() }
-func (i Inside) OpenArgs(args []string)                { i.a.handleArgs(args) }
+func (i Inside) OpenArgs(args []string) bool           { return i.a.handleArgs(args) }
 func (i Inside) OpenFile(path string)                  { i.a.openVaultFromOS(path) }
+func (i Inside) EncryptFiles(paths []string)           { i.a.askForFiles(PendingFiles{Encrypt: paths}) }
 func (i Inside) Log(level, format string, args ...any) { i.a.logf(level, format, args...) }
 func (i Inside) Notify(title, body, page string)       { i.a.notifyForce(title, body, page) }
 

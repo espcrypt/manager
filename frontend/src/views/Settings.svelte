@@ -7,7 +7,9 @@
   import Busy from '../lib/ui/Busy.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
   import Activity from './Activity.svelte'
+  import Extension from './Extension.svelte'
   import { remember, remembered } from '../lib/resource.svelte.js'
+  import { languages, tr } from '../lib/i18n.js'
 
   let settings = $state(remembered('settings'))
   let version = $state(remembered('version') ?? '')
@@ -30,6 +32,13 @@
     if (!(await run(() => Go.SaveSettings($state.snapshot(settings))))) settings[key] = before
     remember('settings', $state.snapshot(settings))
   }
+  // Every page is made again: some of its texts are there from the start.
+  async function speak(id) {
+    await set('language', id)
+    if (settings.language !== id) return
+    sessionStorage.setItem('page', 'settings')
+    location.reload()
+  }
   async function look() { quick = remember('quick', await Go.QuickUnlockStatus('').catch(() => null)) }
   async function erase() {
     await run(() => Go.ForgetAllQuickUnlock(), 'Erased from this computer')
@@ -42,12 +51,12 @@
       return
     }
     checking = true
-    try { check = await Go.CheckForUpdate() } catch (e) { check = { error: String(e) } }
+    try { check = await Go.CheckForUpdate() } catch (e) { check = { error: tr(String(e)) } }
     checking = false
   }
   // A number set with the espcrypt command stays in the list.
   let waits = $derived([...new Set([0, 1, 2, 5, 10, 15, 30, 60, 120, settings?.lockAfterMinutes ?? 0])].sort((a, b) => a - b))
-  let updateText = $derived(checking ? 'Checking…' : installing ? 'Installing…' : !check ? `Version ${version === 'dev' ? 'development' : version}` : check.error ? check.error : check.available ? `${check.latest} is available` : 'You have the latest version')
+  let updateText = $derived(checking ? 'Checking…' : installing ? 'Installing…' : !check ? `Version ${version === 'dev' ? tr('development') : version}` : check.error ? tr(check.error) : check.available ? `${check.latest} is available` : 'You have the latest version')
 </script>
 
 {#if app.screen === 'activity'}
@@ -82,6 +91,13 @@
       <Toggle label="Lock vaults when disconnected" hint="When the espvault is unplugged, or gone from Wi-Fi" checked={!!settings.lockOnRemove} onchange={(v) => set('lockOnRemove', v)} />
     </div>
 
+    {#if !web && system === 'Windows'}
+    <h2 class="head">Files</h2>
+    <div class="group">
+      <Toggle label="Encrypt with the right mouse button" hint="“Encrypt with espcrypt” in the menu of your files and folders. Windows 11 keeps it under “Show more options”" checked={!settings.noFileMenu} onchange={(v) => set('noFileMenu', !v)} />
+    </div>
+    {/if}
+
     <h2 class="head">Lock when you are away</h2>
     <div class="group">
       <Toggle label="When the screen is locked" checked={!!settings.lockOnScreenLock} onchange={(v) => set('lockOnScreenLock', v)} />
@@ -100,12 +116,21 @@
     <h2 class="head">Browser extension</h2>
     <div class="group">
       <Toggle label="Let the browser extension use this app" hint="It asks for your approval here before it reads anything. Restart the app after changing this" checked={!settings.noBrowserExtension} onchange={(v) => set('noBrowserExtension', !v)} />
-      <Row title="Install the extension" sub="Chrome, Edge or Brave: open the extensions page, turn on developer mode and load this folder" onclick={() => run(() => Go.ShowExtensionFolder())} />
     </div>
+    <p class="hint px-6 pt-4 pb-2">Add it to a browser:</p>
+    <Extension />
     {/if}
 
     <h2 class="head">App</h2>
     <div class="group">
+      <Row title="Language">
+        {#snippet right()}
+          <select class="input !w-48" value={settings.language ?? ''} onchange={(e) => speak(e.currentTarget.value)} aria-label="Language">
+            <option value="">{web ? 'As in this browser' : 'As on this computer'}</option>
+            {#each languages as [id, name] (id)}<option value={id} lang={id}>{name}</option>{/each}
+          </select>
+        {/snippet}
+      </Row>
       <Row title="Updates" sub={updateText}>
         {#snippet right()}
           <button type="button" class="btn h-7 {check?.available ? 'btn-primary' : ''}" disabled={checking || installing} onclick={update}>{#if checking || installing}<Spinner class="h-3 w-3" />{/if}{check?.available ? 'Update' : 'Check'}</button>

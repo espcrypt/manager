@@ -1,7 +1,8 @@
-import { b64, unb64, oneByOne, withTimeout } from './util.js'
+import { b64, unb64, oneByOne, sleep, withTimeout } from './util.js'
 import { decode, encode, addAccount, removeAccount, normalize } from './codec.js'
 import { code as totpCode } from './totp.js'
 import { WifiLink, UsbLink, NO_PORT } from './transport.js'
+import { SAFARI, nativePort } from './browser.js'
 
 export const HOST_NAME = 'com.espcrypt.manager'
 // menu: show the logins under a field. ask: offer to save a login that was
@@ -235,10 +236,14 @@ export class Direct {
   }
 }
 
+// Chrome, and Firefox when it does not know the program or cannot find it.
+const NO_APP = /host not found|no such native application|does not exist, or is not executable/i
+const FORBIDDEN = /forbidden|does not have permission to use native/i
+
 // What the browser says about the program of the app, in words that help.
 function plain(text) {
-  if (/host not found/i.test(text)) return 'The espcrypt app is not on this computer, or was never started here. Start it once and try again.'
-  if (/forbidden/i.test(text)) return 'The espcrypt app does not know this extension. Install it again from the settings of the app.'
+  if (NO_APP.test(text)) return 'The espcrypt app is not on this computer, or was never started here. Start it once and try again.'
+  if (FORBIDDEN.test(text)) return 'The espcrypt app does not know this extension. Install it again from the settings of the app.'
   if (/host has exited|failed to start|error when communicating/i.test(text)) return 'The espcrypt app stopped. Start it and try again.'
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
@@ -250,13 +255,14 @@ export class Manager {
 
   connect() {
     if (this.port) return this.port
-    const port = chrome.runtime.connectNative(HOST_NAME)
+    const port = nativePort(HOST_NAME)
     port.onMessage.addListener((msg) => {
       const waiter = this.pending.get(msg.rid)
       if (waiter) { this.pending.delete(msg.rid); waiter(msg) }
     })
     port.onDisconnect.addListener(() => {
-      const reason = chrome.runtime.lastError?.message || 'The espcrypt app is not running'
+      // Firefox has the reason with the connection.
+      const reason = chrome.runtime.lastError?.message || port.error?.message || 'The espcrypt app is not running'
       if (this.port !== port) return // closed here, and maybe opened again
       this.port = null
       this.drop(reason)
@@ -279,7 +285,7 @@ export class Manager {
       port.postMessage({ rid: id, op, params })
     })
     const msg = await withTimeout(reply, timeout, 'The espcrypt app did not answer').finally(() => this.pending.delete(id))
-    if (!msg.ok) throw Object.assign(new Error(plain(msg.error || 'The espcrypt app refused')), { reason: msg.error })
+    if (!msg.ok) throw Object.assign(new Error(plain(msg.error || 'The espcrypt app refused')), { reason: msg.error, lost: !!msg.lost })
     return msg.result
   }
 
@@ -291,7 +297,7 @@ export class Manager {
       await this.call('hello', {}, 25000)
       return true
     } catch (error) {
-      if (!/host not found|failed to start|forbidden/i.test(error.reason ?? '')) return true
+      if (!NO_APP.test(error.reason ?? '') && !FORBIDDEN.test(error.reason ?? '') && !/failed to start/i.test(error.reason ?? '')) return true
       await this.close()
       return false
     }
@@ -321,7 +327,21 @@ export class Manager {
     try { return await own.call(op, {}, timeout) } finally { await own.close() }
   }
 
-  async approve() { await this.aside('approve', 180000) }
+  async approve() {
+    const until = Date.now() + 180000
+    try { await this.aside('approve', 180000) } catch (error) {
+      if (!error.lost) throw error
+      // Safari can give up on an answer that takes long, while the app is
+      // still asking. What came of it is in the state.
+      for (;;) {
+        await sleep(1500)
+        const { state, asking } = await this.state()
+        if (state === 'unlocked') return
+        if (!asking || Date.now() > until) throw error
+      }
+    }
+  }
+
   async lock() { await this.call('lock') }
   list() { return this.call('list') }
   reveal(id) { return this.call('reveal', { id }, 30000) }
@@ -353,7 +373,7 @@ export class Manager {
 }
 
 // The background of the extension keeps the one connection; its pages use that.
-export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
+export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'change', 'unfinished', 'settle', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
   const reply = await chrome.runtime.sendMessage({ target: 'backend', op, args }).catch(() => null)
   if (!reply?.ok) throw new Error(reply?.error || 'The extension did not answer')
   return reply.result
@@ -361,6 +381,7 @@ export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 
 
 export async function pick() {
   const settings = await getSettings()
+  if (SAFARI) return new Manager() // it has no USB, also not to pair for Wi-Fi
   if (settings.mode !== 'direct') {
     const manager = new Manager()
     if (settings.mode === 'manager' || (await manager.installed())) return manager

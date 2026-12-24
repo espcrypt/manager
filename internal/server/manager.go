@@ -128,6 +128,20 @@ func (m *Manager) lookup(id string) (Record, error) {
 	return Record{}, err
 }
 
+func (m *Manager) Meet(id string) error {
+	if _, err := m.lookup(id); err == nil {
+		return nil
+	}
+	r, err := m.Records.anywhere(id)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.known[r.ID] = r
+	m.mu.Unlock()
+	return nil
+}
+
 func (m *Manager) record(id string) (Record, error) {
 	r, err := m.lookup(id)
 	m.mu.Lock()

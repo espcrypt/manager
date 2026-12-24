@@ -357,6 +357,26 @@ func (s *Records) at(serial, id string) (Record, error) {
 	return Record{}, ErrNoBoard
 }
 
+func (s *Records) anywhere(id string) (Record, error) {
+	var failed error = ErrNoServer
+	for _, b := range s.Boards() {
+		if !b.PinVerified() {
+			continue
+		}
+		list, err := s.onBoard(b)
+		if err != nil {
+			failed = err
+			continue
+		}
+		for _, r := range list {
+			if r.ID == id {
+				return r, nil
+			}
+		}
+	}
+	return Record{}, failed
+}
+
 func (s *Records) Mine(id string) error {
 	if s.Chosen == nil {
 		return nil
@@ -366,6 +386,14 @@ func (s *Records) Mine(id string) error {
 		return ErrOther
 	}
 	return err
+}
+
+// title is the name with the address behind it.
+func (r *Record) title() string {
+	if r.Name == r.Host {
+		return r.Name
+	}
+	return r.Name + " (" + r.Host + ")"
 }
 
 func cleanLabel(name string) string {

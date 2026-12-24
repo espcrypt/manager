@@ -186,3 +186,6 @@ func (m *Manager) othersHold() bool {
 	}
 	return false
 }
+
+// ProcessAlive reports whether a program with this id runs.
+func ProcessAlive(pid int) bool { return processAlive(pid) }

@@ -832,6 +832,7 @@ func updateSelf(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		renewFileTypes(path)
 		return "espcrypt " + latest + " installed in " + path + "; start it again to use it", nil
 	}
 	return "", fmt.Errorf("release %s has no espcrypt for this computer", rel.Tag)

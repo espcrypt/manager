@@ -21,6 +21,7 @@ func (a *App) unlockDevice(e *vaultDeviceConnection, pin string) error {
 	err := e.Device.Unlock(pin)
 	if err == nil {
 		releaseLock(e.Info.Serial)
+		go a.recoverFiles(e)
 	}
 	return err
 }

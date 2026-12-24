@@ -4,6 +4,7 @@
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
   import Password from '../ui/Password.svelte'
+  import { tr } from '../i18n.js'
 
   // app.sheet: { type: 'cert-new', key, mode: 'self'|'ca'|'csr'|'issue'|'sign-csr', keys }
   //            { type: 'cert-view', key } · { type: 'cert-import', key }
@@ -67,7 +68,7 @@
       }
     } catch (e) {
       const text = String(e?.message ?? e)
-      if (text !== 'cancelled') error = text
+      if (text !== 'cancelled') error = tr(text)
     }
     busy = false
   }
@@ -128,7 +129,7 @@
       <dt class="text-mute">Name</dt><dd class="min-w-0 break-words">{c.commonName || '—'}</dd>
       <dt class="text-mute">Subject</dt><dd class="min-w-0 break-words">{c.subject}</dd>
       <dt class="text-mute">Issued by</dt><dd class="min-w-0 break-words">{c.selfSigned ? 'itself (self-signed)' : c.issuer}</dd>
-      <dt class="text-mute">Valid</dt><dd class={c.expired ? 'text-bad' : c.daysLeft < 30 ? 'text-warn' : ''}>{c.notBefore} to {c.notAfter} · {c.expired ? 'expired' : `${c.daysLeft} days left`}</dd>
+      <dt class="text-mute">Valid</dt><dd class={c.expired ? 'text-bad' : c.daysLeft < 30 ? 'text-warn' : ''}>{c.expired ? `${c.notBefore} to ${c.notAfter} · no longer valid` : `${c.notBefore} to ${c.notAfter} · ${c.daysLeft} days left`}</dd>
       {#if c.names?.length}<dt class="text-mute">For</dt><dd class="min-w-0 break-words">{c.names.join(', ')}</dd>{/if}
       {#if c.usage?.length}<dt class="text-mute">Use</dt><dd>{c.usage.join(', ')}</dd>{/if}
       <dt class="text-mute">Signature</dt><dd>{c.sigAlg}</dd>
@@ -175,7 +176,7 @@
       {#if check.valid}
         <p class="note">Valid: {check.subject}</p>
         <ol class="ml-4 list-decimal text-sm">{#each check.chain as s, i (i)}<li class="break-words">{s}</li>{/each}</ol>
-      {:else}<p class="note note-warn">NOT valid{check.subject ? `: ${check.subject}` : ''}. {check.problem}</p>{/if}
+      {:else}<p class="note note-warn">NOT valid{check.subject ? `: ${check.subject}` : ''}. {tr(check.problem)}</p>{/if}
     {/if}
     {#if error}<p class="note note-warn">{error}</p>{/if}
     {#snippet footer()}

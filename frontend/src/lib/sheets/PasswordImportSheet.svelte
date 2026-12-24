@@ -5,6 +5,7 @@
   import Spinner from '../ui/Spinner.svelte'
   import Busy from '../ui/Busy.svelte'
   import Icon from '../ui/Icon.svelte'
+  import { tr } from '../i18n.js'
 
   let preview = $state(null)
   let rows = $state([])
@@ -62,7 +63,7 @@
         </label>
       {/each}
     </div>
-    {#each preview.skipped as line}<p class="hint">Skipped {line}.</p>{/each}
+    {#each preview.skipped as line}<p class="hint">Skipped {tr(line)}.</p>{/each}
   {/if}
   {#snippet footer()}
     <button type="button" class="btn" disabled={busy} onclick={close}>Cancel</button>

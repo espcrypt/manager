@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -25,8 +25,27 @@ jobs:
           go vet -unsafeptr=false ./internal/...
           go test ./internal/...
 
+  firefox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: go run ./scripts/extension firefox build/extension-firefox 0.0.1
+      - name: Look for mistakes in the extension
+        run: npx --yes web-ext@8 lint --self-hosted --source-dir build/extension-firefox
+      - name: Use the extension in Firefox
+        shell: bash
+        run: node scripts/firefox-test.mjs build/extension-firefox 2>&1 | tee test.txt
+      - name: Tell what went wrong
+        if: failure()
+        run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
+
   macos-app:
-    runs-on: macos-latest
+    # As in release.yml: the Apple silicon runners are often all taken.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -42,6 +61,12 @@ jobs:
         run: |
           test -d "build/bin/espcrypt.app"
           lipo -info "build/bin/espcrypt.app/Contents/MacOS/"*
+      - name: Check the extension for Safari
+        shell: bash
+        run: sh scripts/safari-test.sh build/bin/espcrypt.app 2>&1 | tee test.txt
+      - name: Tell what went wrong
+        if: failure()
+        run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
 
   windows-app:
     runs-on: windows-latest

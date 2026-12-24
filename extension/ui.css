@@ -102,6 +102,7 @@ input[type=range]::-webkit-slider-thumb { appearance:none; width:18px; height:18
 .dhead { display:flex; align-items:center; gap:13px; min-width:0; }
 .dhead h2 { font-size:17px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
 .actions { display:flex; gap:8px; }
+.changer { display:grid; gap:9px; padding:0 2px; }
 .field { display:flex; align-items:center; gap:6px; min-height:50px; padding:8px 8px 8px 14px; }
 .field > .switch, .field > b { margin-right:6px; }
 .field .k { display:block; color:var(--mute); font-size:12px; }

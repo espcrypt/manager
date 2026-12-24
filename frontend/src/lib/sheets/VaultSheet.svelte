@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { app, Go, run, withVaultPIN, changed, go, toast, folderOf, fmtBytes } from '../store.svelte.js'
+  import { serverTitle } from '../serverVaults.svelte.js'
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Busy from '../ui/Busy.svelte'
@@ -82,7 +83,7 @@
     </div>
     {#if form.size === 0}
       <SizeSlider bind:value={form.customGB} max={most} disabled={!!creating} label="Custom size" />
-      {#if free >= 0}<p class="hint">{fmtBytes(free * 1024 ** 3)} is free {where ? 'on this server' : 'here'}.</p>{/if}
+      {#if free >= 0}<p class="hint">{where ? `${fmtBytes(free * 1024 ** 3)} is free on this server.` : `${fmtBytes(free * 1024 ** 3)} is free here.`}</p>{/if}
     {/if}
     <label class="check"><input type="checkbox" bind:checked={usePassword} /> Also require a password</label>
     {#if usePassword}
@@ -92,7 +93,7 @@
     <KeyLength bind:value={form.keyfileSize} disabled={!!creating} />
     {#if servers.length}
       <label class="field"><span>Keep it on</span>
-        <select class="input" bind:value={where} disabled={!!creating}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>Server {x.name}</option>{/each}</select>
+        <select class="input" bind:value={where} disabled={!!creating}><option value="">This computer</option>{#each servers as x (x.id)}<option value={x.id}>{serverTitle(x)}</option>{/each}</select>
       </label>
       {#if where}<p class="hint">It stays on the server and opens live as a drive, on one computer at a time; others see who has it.</p>{/if}
     {/if}

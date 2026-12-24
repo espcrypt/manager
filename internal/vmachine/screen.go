@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The screen of a machine and its guest agent go through socket files in a folder
@@ -58,11 +60,42 @@ func (l *Launch) sockets(vm VM, inApp bool) *sockets {
 	}
 	s.screen = filepath.Join(dir, "s")
 	l.Args[at+1] = "none"
-	if gl {
+	switch {
+	case gl:
 		l.Args[at+1] = "egl-headless"
+	case givesPicture(l.Binary):
+		l.Args[at+1] = "dbus,p2p=on"
+		l.Args = append(l.Args, "-chardev", "socket,id=ecpicture,server=on,wait=off,path="+inOption(picture(s.screen)), "-mon", "chardev=ecpicture,mode=control")
 	}
 	l.Args = slices.Insert(l.Args, at+2, "-vnc", "unix:"+inOption(s.screen))
 	return s
+}
+
+// The VNC server of QEMU sends 33 pictures a second at most. On Windows it can
+// also share the memory with the picture, and then there is no such limit.
+func picture(screen string) string { return filepath.Join(filepath.Dir(screen), "p") }
+
+// Picture is the socket for that, next to the one of the screen, or "".
+func Picture(screen string) string {
+	if _, err := os.Lstat(picture(screen)); err != nil {
+		return ""
+	}
+	return picture(screen)
+}
+
+var pictures sync.Map // QEMU program to whether it has this
+
+func givesPicture(bin string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	if v, ok := pictures.Load(bin); ok {
+		return v.(bool)
+	}
+	out, _ := noConsole(exec.Command(bin, "-display", "help")).CombinedOutput()
+	ok := slices.Contains(strings.Fields(string(out)), "dbus")
+	pictures.Store(bin, ok)
+	return ok
 }
 
 func (s *sockets) close() {

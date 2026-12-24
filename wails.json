@@ -7,7 +7,7 @@
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
   "postBuildHooks": {
-    "darwin/*": "sh ../../scripts/touchid.sh"
+    "darwin/*": "sh ../../scripts/macos-parts.sh"
   },
   "author": {
     "name": "Jeffrey Reij",
@@ -32,6 +32,13 @@
         "name": "espcrypt machine",
         "description": "Encrypted virtual machine protected by custom ESP32 firmware",
         "iconName": "vmicon",
+        "role": "Editor"
+      },
+      {
+        "ext": "ef32",
+        "name": "espcrypt file",
+        "description": "File encrypted with an ESP32",
+        "iconName": "fileicon",
         "role": "Editor"
       }
     ]

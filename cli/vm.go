@@ -53,7 +53,8 @@ const vmUsage = `usage: espcrypt vm <command>
       an empty value ("") takes a list or a file away
   vm ssh <name>                    the ssh command that signs in to it
       --ssh password|key|open|off  set that up in a machine on a server that runs here
-  vm usb [allow <vendor:product>]  USB devices a machine can use, and let this computer hand one over
+  vm usb                          the USB devices of this computer, for vm set --usb
+  vm usb back <vendor:product>    give a USB device back to this computer
   vm redo <name>                   start from the installer again the next time
   vm share <name> <vault>          let this Linux machine use a vault while it is open; --off stops it
   vm upgrade <name>                a safer disk for a server machine of an older espcrypt (once)
@@ -231,6 +232,9 @@ func vmCmd(a []string, bs []*board) error {
 		}
 		if b, berr := pick(bs, ""); berr == nil && vm.SSHKey != "" {
 			boardKeys{b}.drop(vm)
+		}
+		if err := vmm.HandUSB(ctx, vm.USB, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "warning:", err)
 		}
 		if left != "" {
 			left = "; " + left

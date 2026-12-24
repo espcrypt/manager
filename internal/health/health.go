@@ -79,6 +79,8 @@ func ago(t time.Time) string {
 	switch {
 	case d < time.Hour:
 		return "just now"
+	case d < 2*time.Hour:
+		return "1 hour ago"
 	case d < 24*time.Hour:
 		return fmt.Sprintf("%d hours ago", int(d.Hours()))
 	case d < 48*time.Hour:

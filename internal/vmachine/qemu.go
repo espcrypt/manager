@@ -449,6 +449,10 @@ func BuildLaunch(vm VM, p Paths, seedPort int, firstBoot bool, serial string) (L
 	default:
 		if arm {
 			args = append(args, "-device", "virtio-gpu-pci", "-display", display)
+		} else if vm.OS == "linux" {
+			// Every Linux has its driver. It is faster than plain VGA, and
+			// follows the size and the speed of the screen.
+			args = append(args, "-device", "virtio-vga", "-display", display)
 		} else {
 			args = append(args, "-device", "VGA", "-display", display)
 		}

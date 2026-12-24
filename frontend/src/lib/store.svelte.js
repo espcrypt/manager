@@ -1,5 +1,6 @@
 import { Go, onProgress } from './jobs.svelte.js'
 import { EventsOn } from '../../wailsjs/runtime/runtime.js'
+import { tr } from './i18n.js'
 
 export { Go }
 
@@ -21,6 +22,7 @@ export const app = $state({
   dialog: null,
   pinPrompt: null,
   openRequest: null,
+  filesWaiting: 0,
   machineRequest: null,
   serverRequest: null,
   vaultTab: 'vaults',
@@ -40,7 +42,7 @@ let toastId = 0
 export const dismissToast = (id) => { app.toasts = app.toasts.filter((t) => t.id !== id) }
 export function toast(msg, kind = 'ok') {
   const id = ++toastId
-  const text = String(msg).replace(/^Error: /, '')
+  const text = tr(String(msg).replace(/^Error: /, ''))
   app.toasts = [...app.toasts.filter((t) => t.msg !== text), { id, msg: text, kind }].slice(-4)
   setTimeout(() => dismissToast(id), kind === 'err' ? 8000 : 3200)
 }
@@ -169,6 +171,7 @@ export function startEvents() {
   EventsOn('app:away', () => { if (['account', 'slot', 'key', 'password-import'].includes(app.sheet?.type)) app.sheet = null })
   EventsOn('app:unlock', () => { if (!app.status.pin?.verified) app.pinPrompt = { reason: '' } })
   EventsOn('vault:open-file', openFromComputer)
+  EventsOn('files:pending', () => { app.filesWaiting++ })
   EventsOn('server:note', (text) => toast(text))
   EventsOn('machine:note', (text) => toast(text, 'err'))
   EventsOn('app:navigate', (page) => { if (page) go(page) })
@@ -193,7 +196,7 @@ function requireDeviceUnlock(dev, reason = '') {
 }
 
 export function cleanError(msg) {
-  return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_IN_USE|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '').replace(/^SERVER_[A-Z_]+: /, '')
+  return tr(String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_IN_USE|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '').replace(/^SERVER_[A-Z_]+: /, ''))
 }
 
 export async function withVaultPIN(fn, ok, reason = 'Unlock your espvault to continue.', attempts = 3) {
@@ -211,7 +214,7 @@ export async function withVaultPIN(fn, ok, reason = 'Unlock your espvault to con
     if (locked && attempts > 0) {
       await refreshStatus()
       const dev = app.devices.find((d) => d.key === locked[1])
-      if (dev && (await requireDeviceUnlock(dev, locked[2]))) return withVaultPIN(fn, ok, reason, attempts - 1)
+      if (dev && (await requireDeviceUnlock(dev, tr(locked[2])))) return withVaultPIN(fn, ok, reason, attempts - 1)
       if (!dev) toast(cleanError(msg), 'err')
       return undefined
     }
@@ -257,7 +260,7 @@ export async function copyVia(fn, message) {
 
 const places = {
   machines: ['machines'], servers: ['servers'],
-  home: ['home'], dashboard: ['home'], accounts: ['codes'], codes: ['codes'], vaults: ['vaults'], keyfiles: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], codesign: ['codesign'], passkeys: ['passkeys'],
+  home: ['home'], dashboard: ['home'], accounts: ['codes'], codes: ['codes'], vaults: ['vaults'], keyfiles: ['vaults'], files: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], codesign: ['codesign'], passkeys: ['passkeys'],
   esp32: ['device', 'firmware'], security: ['device', 'passphrase'], mirror: ['device', 'backup'], wireless: ['device', 'wireless'], agent: ['device', 'agent'],
   settings: ['settings'], log: ['settings', 'activity'],
 }
@@ -265,7 +268,7 @@ export function go(page) {
   const place = places[page]
   if (!place) return
   app.sheet = null
-  if (place[0] === 'vaults') app.vaultTab = page === 'keyfiles' ? 'keyfiles' : 'vaults'
+  if (place[0] === 'vaults') app.vaultTab = page
   app.tab = place[0]
   app.screen = place[1] ?? ''
 }

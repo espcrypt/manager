@@ -4,6 +4,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
+  import { tr } from '../i18n.js'
 
   // Sign in to sudo (and the Linux login screen) with the espvault: pam-u2f.
   let st = $state(null)
@@ -19,7 +20,7 @@
     try {
       await Go.PamRegister()
     } catch (e) {
-      error = String(e?.message ?? e)
+      error = tr(String(e?.message ?? e))
     }
     busy = false
     await load()
@@ -31,7 +32,7 @@
   {#if !st}
     <p class="hint">Looking…</p>
   {:else if !st.supported}
-    <p class="note">{st.note}</p>
+    <p class="note">{tr(st.note)}</p>
   {:else}
     <p class="hint">With pam-u2f, <span class="font-mono">sudo</span>{st.os === 'linux' ? ' and the login screen' : ''} accept a BOOT press on the espvault (plugged in over USB) instead of your password. Your password keeps working when the board is not there.</p>
 
@@ -63,7 +64,7 @@
         <p class="text-[12.5px] text-ink">3. Turn it on (as root)</p>
         <p class="hint">Add this line to <span class="font-mono">{st.pamFile}</span>:</p>
         <button type="button" class="btn btn-cmd" onclick={() => copy(st.pamLine)}><Icon name="copy" />{st.pamLine}</button>
-        <p class="hint">{st.note}</p>
+        <p class="hint">{tr(st.note)}</p>
         {#if st.loginFile}<p class="hint">For the login screen: the same line in {st.loginFile}.</p>{/if}
         <p class="note note-warn">Keep a root terminal open while you try <span class="font-mono">sudo -k; sudo true</span>, so a typo in the PAM file cannot lock you out. The app never changes files in /etc itself.</p>
       </div>

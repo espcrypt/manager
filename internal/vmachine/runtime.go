@@ -78,24 +78,26 @@ type proc struct {
 
 type Status struct {
 	VM
-	Running   bool     `json:"running"`
-	Unlocked  bool     `json:"unlocked"`
-	DiskPath  string   `json:"diskPath"`
-	VaultName string   `json:"vaultName"`
-	Setup     bool     `json:"setup"`
-	SetupText string   `json:"setupText"`
-	Stalled   string   `json:"stalled"`
-	Stopping  int      `json:"stopping"` // seconds since it was asked to switch off
-	Screen    bool     `json:"screen"`
-	SSHLine   string   `json:"sshCommand"`
-	File      string   `json:"file"`
-	Exists    bool     `json:"exists"`
-	Size      int64    `json:"size"`
-	Portable  bool     `json:"portable"`
-	KeyReady  bool     `json:"keyReady"`
-	Own       bool     `json:"own"`
-	Board     string   `json:"board"`
-	Notes     []string `json:"notes"`
+	Running   bool   `json:"running"`
+	Unlocked  bool   `json:"unlocked"`
+	DiskPath  string `json:"diskPath"`
+	VaultName string `json:"vaultName"`
+	Setup     bool   `json:"setup"`
+	SetupText string `json:"setupText"`
+	Stalled   string `json:"stalled"`
+	Stopping  int    `json:"stopping"` // seconds since it was asked to switch off
+	Screen    bool   `json:"screen"`
+	SSHLine   string `json:"sshCommand"`
+	File      string `json:"file"`
+	Exists    bool   `json:"exists"`
+	Size      int64  `json:"size"`
+	Portable  bool   `json:"portable"`
+	KeyReady  bool   `json:"keyReady"`
+	Own       bool   `json:"own"`
+	Board     string `json:"board"`
+	// OtherBoard: an espvault is connected, but not the one of this machine.
+	OtherBoard bool     `json:"otherBoard"`
+	Notes      []string `json:"notes"`
 }
 
 func NewManager(v Vaults) *Manager {
@@ -161,7 +163,7 @@ func (m *Manager) List() []Status {
 		if v, ok := views[vm.VaultID]; ok {
 			st.Unlocked, st.VaultName = v.Mounted, v.Name
 			st.File, st.Exists, st.Size = v.Path, v.Exists, v.Size
-			st.KeyReady, st.Own, st.Board = v.KeyReady, v.Own, vault.ChipLabel(v.DeviceSerial)
+			st.KeyReady, st.Own, st.Board, st.OtherBoard = v.KeyReady, v.Own, vault.ChipLabel(v.DeviceSerial), v.OtherBoard
 			st.Portable = vm.Rev > 0 && vm.Storage != "local" && strings.EqualFold(filepath.Ext(v.Path), Ext)
 			if v.Mounted {
 				st.DiskPath = inDrive(v.MountPoint, diskName)
@@ -480,6 +482,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	if !info.has(vm.Arch) {
 		return fmt.Errorf("this machine needs qemu-system-%s, which is not installed on this computer (%s)", vm.Arch, info.Install)
 	}
+	readyUSB(ctx, vm, m.progress, m.logf)
 	vm = m.freeSSHPort(vm)
 	blank := fileSize(disk) < 1<<30
 	paths := Paths{Disk: disk, DiscFirst: blank || vm.BootDisc}

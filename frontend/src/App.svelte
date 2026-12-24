@@ -4,7 +4,9 @@
   import { app, Go, startEvents, refreshStatus, run, askUnlock, boardState, lockBoard, shortPort, go } from './lib/store.svelte.js'
   import { forgetCached } from './lib/resource.svelte.js'
   import { loadServerVaults, forgetServerVaults } from './lib/serverVaults.svelte.js'
+  import { loadMachines, forgetMachines } from './lib/machines.svelte.js'
   import { canSSH } from './lib/actions.js'
+  import { takeFiles } from './lib/files.js'
   import Icon from './lib/ui/Icon.svelte'
   import Logo from './lib/ui/Logo.svelte'
   import TitleBar from './lib/ui/TitleBar.svelte'
@@ -37,6 +39,7 @@
   }
 
   let phase = $derived(boardState())
+  $effect(() => { app.filesWaiting; untrack(takeFiles) })
   $effect(() => { if ((phase === 'storage' || phase === 'setup') && !app.setupDone) app.setupRunning = true })
   let visible = $derived(top.filter(([id]) => (id !== 'ssh' || canSSH()) && (id !== 'passkeys' || app.status.passkey) && (id !== 'codesign' || app.status.certificates)))
   let all = $derived([...visible, ...bottom])
@@ -44,14 +47,18 @@
   const dots = { unlocked: 'bg-ok', locked: 'bg-warn', setup: 'bg-warn', storage: 'bg-warn', reading: 'bg-warn', searching: 'bg-warn', none: 'bg-faint', boot: 'bg-faint' }
   $effect(() => { if (phase === 'locked' || phase === 'none') forgetCached('slots', 'accounts', 'keys', 'keyfiles', 'passkeys', 'rsa', 'pwcheck') })
   $effect(() => { if (phase === 'unlocked') app.askedFor = '' })
-  let serverKey = $derived(phase === 'unlocked' ? 'on ' + app.status.serial : ['locked', 'none', 'setup', 'storage'].includes(phase) ? 'off' : '')
+  let serverKey = $derived(phase === 'unlocked' ? 'on ' + app.status.serial : ['locked', 'none', 'setup', 'storage'].includes(phase) ? 'off ' + (app.status.serial ?? '') : '')
   let shownFor = ''
   $effect(() => {
     const key = serverKey
     if (key) untrack(() => {
-      if (key !== shownFor) forgetServerVaults()
+      if (key !== shownFor) {
+        forgetMachines(key.split(' ')[1] !== shownFor.split(' ')[1])
+        forgetServerVaults()
+      }
       shownFor = key
-      if (key !== 'off') loadServerVaults()
+      if (phase === 'unlocked') loadServerVaults()
+      loadMachines(true)
     })
   })
   onMount(() => {
@@ -78,6 +85,9 @@
 
   onMount(() => {
     let timer
+    // After another language was chosen: back to where that was.
+    const page = sessionStorage.getItem('page')
+    if (page) { sessionStorage.removeItem('page'); go(page) }
     ;(async () => {
       startEvents()
       app.logs = (await Go.GetLogs().catch(() => [])) ?? []

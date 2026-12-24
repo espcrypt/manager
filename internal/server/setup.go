@@ -659,7 +659,7 @@ func (s *Setup) makeKey(ctx context.Context) (string, error) {
 		return "uses the SSH key you chose", nil
 	}
 	s.detail("Your espvault makes the key; its private part never leaves it")
-	label := cleanLabel("Server " + s.record.Name)
+	label := cleanLabel(s.record.title())
 	k, err := s.record.board.NewSSHKey(label, espcrypt.AlgEd25519, 0)
 	if err != nil && strings.Contains(err.Error(), "only ECDSA P-256") {
 		k, err = s.record.board.NewSSHKey(label, espcrypt.AlgP256, 0)
@@ -924,7 +924,7 @@ func (s *Setup) folder(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if mark == nil {
-		out, err := s.run(ctx, "[ -d "+Quote(folder)+" ] && [ -n \"$(ls -A "+Quote(folder)+" 2>/dev/null)\" ] && [ ! -d "+Quote(path.Join(folder, ".espcrypt"))+" ] && echo full; true")
+		out, err := s.run(ctx, "[ -d "+Quote(folder)+" ] && [ -n \"$(ls -A "+Quote(folder)+" 2>/dev/null | grep -vx "+backupDir+")\" ] && [ ! -d "+Quote(path.Join(folder, ".espcrypt"))+" ] && echo full; true")
 		if err != nil {
 			return "", err
 		}

@@ -5,6 +5,7 @@
   import Icon from '../../lib/ui/Icon.svelte'
   import Spinner from '../../lib/ui/Spinner.svelte'
   import Password from '../../lib/ui/Password.svelte'
+  import { tr } from '../../lib/i18n.js'
 
   let { done, cancel } = $props()
 
@@ -136,9 +137,9 @@
             {#if s.state === 'running'}<Spinner class="h-3.5 w-3.5" />{:else if marks[s.state]?.[0]}<Icon name={marks[s.state][0]} class="h-4 w-4" />{:else}<span class="h-1.5 w-1.5 rounded-full bg-faint"></span>{/if}
           </span>
           <span class="min-w-0 flex-1">
-            <span class="block {s.state === 'waiting' ? 'text-mute' : ''}">{s.title}</span>
-            {#if s.detail && s.state !== 'failed'}<span class="hint block">{s.detail}</span>{/if}
-            {#if s.error}<span class="block text-[12px] text-bad">{s.error.charAt(0).toUpperCase() + s.error.slice(1)}</span>{/if}
+            <span class="block {s.state === 'waiting' ? 'text-mute' : ''}">{tr(s.title)}</span>
+            {#if s.detail && s.state !== 'failed'}<span class="hint block">{tr(s.detail)}</span>{/if}
+            {#if s.error}<span class="block text-[12px] text-bad">{((e) => e.charAt(0).toUpperCase() + e.slice(1))(tr(s.error))}</span>{/if}
           </span>
         </li>
       {/each}

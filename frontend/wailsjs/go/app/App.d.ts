@@ -73,7 +73,11 @@ export function ClearTransfers():Promise<void>;
 
 export function ClipboardFiles():Promise<Array<string>>;
 
+export function CloseAllSealedFiles():Promise<void>;
+
 export function CloseBackup():Promise<void>;
+
+export function CloseSealedFile(arg1:string):Promise<void>;
 
 export function CloseServerFile(arg1:string,arg2:boolean):Promise<void>;
 
@@ -117,6 +121,8 @@ export function CreateVault(arg1:vault.CreateRequest):Promise<vault.View>;
 
 export function DecryptBackup(arg1:string):Promise<Array<app.BackupEntry>>;
 
+export function DecryptFiles(arg1:Array<string>,arg2:boolean):Promise<Array<app.FileDone>>;
+
 export function DeleteAccount(arg1:number):Promise<void>;
 
 export function DeleteDataObject(arg1:number):Promise<void>;
@@ -128,6 +134,8 @@ export function DeletePasskey(arg1:string,arg2:string):Promise<void>;
 export function DeleteRSAKey(arg1:number):Promise<void>;
 
 export function DeleteSSHKey(arg1:string,arg2:number):Promise<void>;
+
+export function DeleteSealedFile(arg1:string):Promise<void>;
 
 export function DeleteServerContainer(arg1:string,arg2:string,arg3:boolean):Promise<string>;
 
@@ -155,6 +163,10 @@ export function EnableChipKey():Promise<void>;
 
 export function EnableSecureBoot():Promise<void>;
 
+export function EncryptFiles(arg1:Array<string>,arg2:boolean):Promise<Array<app.FileDone>>;
+
+export function ExpandVault(arg1:string,arg2:string,arg3:number):Promise<void>;
+
 export function ExportCertificate(arg1:number,arg2:string):Promise<string>;
 
 export function ExportDataObject(arg1:number,arg2:string):Promise<string>;
@@ -173,15 +185,15 @@ export function FlashFirmware(arg1:app.FlashRequest):Promise<void>;
 
 export function ForceLockVault(arg1:string):Promise<void>;
 
-export function ForgetPickedRSAKey():Promise<void>;
-
-export function ForgetVault(arg1:string):Promise<void>;
-
-export function ExpandVault(arg1:string,arg2:string,arg3:number):Promise<void>;
-
 export function ForgetAllQuickUnlock():Promise<void>;
 
+export function ForgetPickedRSAKey():Promise<void>;
+
 export function ForgetQuickUnlock(arg1:string):Promise<void>;
+
+export function ForgetSealedFile(arg1:string):Promise<void>;
+
+export function ForgetVault(arg1:string):Promise<void>;
 
 export function FreeSpaceGB(arg1:string):Promise<number>;
 
@@ -197,7 +209,7 @@ export function GetAccount(arg1:number):Promise<pwdb.Account>;
 
 export function GetAutoBackup():Promise<app.AutoBackupInfo>;
 
-export function GetExtensionInfo():Promise<app.ExtensionInfo>;
+export function GetExtensionBrowsers():Promise<Array<app.ExtensionBrowser>>;
 
 export function GetLEDSettings():Promise<espcrypt.LEDSettings>;
 
@@ -237,7 +249,7 @@ export function ImportRSAKeyText(arg1:string,arg2:string,arg3:string):Promise<ap
 
 export function InitializeVaultStorage():Promise<void>;
 
-export function InstallExtensionInBrowser():Promise<string>;
+export function InstallExtension(arg1:string):Promise<app.ExtensionInstall>;
 
 export function InstallQEMU():Promise<void>;
 
@@ -246,6 +258,8 @@ export function InstallUpdate():Promise<void>;
 export function IssueCertificate(arg1:number,arg2:number,arg3:certs.Request):Promise<certs.View>;
 
 export function KeyTypes():Promise<Array<string>>;
+
+export function Language():Promise<string>;
 
 export function ListAccounts():Promise<Array<accounts.View>>;
 
@@ -260,6 +274,8 @@ export function ListPasskeys(arg1:string):Promise<Array<passkey.Credential>>;
 export function ListRSAKeys():Promise<Array<app.RSAKeyView>>;
 
 export function ListSSHKeys():Promise<Array<app.SSHKeyView>>;
+
+export function ListSealedFiles():Promise<Array<app.SealedFile>>;
 
 export function ListSerialPorts():Promise<Array<esp.PortInfo>>;
 
@@ -291,6 +307,8 @@ export function Login(arg1:string,arg2:boolean):Promise<void>;
 
 export function Logout():Promise<void>;
 
+export function LookAtFiles(arg1:Array<string>):Promise<Array<app.FileToSeal>>;
+
 export function MakeMachinePortable(arg1:string):Promise<vmachine.VM>;
 
 export function MakeServerFolder(arg1:string,arg2:string,arg3:string):Promise<string>;
@@ -317,11 +335,17 @@ export function NotificationsStatus():Promise<string>;
 
 export function OpenBackup():Promise<app.BackupOutline>;
 
+export function OpenExtensionsPage():Promise<void>;
+
 export function OpenMachineFile(arg1:string,arg2:number):Promise<vmachine.OpenResult>;
 
 export function OpenMachineScreen(arg1:string):Promise<void>;
 
 export function OpenPath(arg1:string):Promise<void>;
+
+export function OpenSealedFile(arg1:string):Promise<app.OpenedFile>;
+
+export function OpenServerBackup(arg1:string,arg2:string):Promise<app.BackupOutline>;
 
 export function OpenServerContainer(arg1:string,arg2:string,arg3:boolean,arg4:string):Promise<vault.View>;
 
@@ -339,15 +363,17 @@ export function PamRegister():Promise<number>;
 
 export function PamStatus():Promise<app.PamView>;
 
+export function PickFilesToSeal(arg1:boolean):Promise<Array<string>>;
+
 export function PickFirmwareFile():Promise<string>;
 
 export function PickMachineFile():Promise<string>;
 
 export function PickRSAKeyFile():Promise<app.RSAKeyFile>;
 
-export function PickVaultFile(arg1:boolean,arg2:string):Promise<string>;
+export function PickSealedFile():Promise<string>;
 
-export function PrepareUSBDevice(arg1:string):Promise<string>;
+export function PickVaultFile(arg1:boolean,arg2:string):Promise<string>;
 
 export function ProbeServer(arg1:server.SetupRequest):Promise<app.ServerProbe>;
 
@@ -413,6 +439,8 @@ export function SelectPasswordImportFile():Promise<accounts.ImportPreview>;
 
 export function SelectTOTPImportFile():Promise<Array<app.TOTPImportItem>>;
 
+export function ServerBackups(arg1:string):Promise<Array<server.BackupFile>>;
+
 export function ServerBoardKeys():Promise<Array<server.BoardKey>>;
 
 export function ServerContents(arg1:string):Promise<server.Contents>;
@@ -435,6 +463,8 @@ export function SetAgentEnvironment():Promise<void>;
 
 export function SetAutoBackup(arg1:boolean,arg2:string,arg3:number):Promise<void>;
 
+export function SetBackupServer(arg1:string):Promise<void>;
+
 export function SetBoardConfirm(arg1:boolean):Promise<void>;
 
 export function SetLEDBrightness(arg1:Record<string, number>):Promise<espcrypt.LEDSettings>;
@@ -454,8 +484,6 @@ export function SetupMachineSSH(arg1:string,arg2:string,arg3:vmachine.SSHSetup):
 export function SetupVaultPIN(arg1:string):Promise<void>;
 
 export function ShowBackupFolder():Promise<void>;
-
-export function ShowExtensionFolder():Promise<void>;
 
 export function ShowWindow(arg1:string):Promise<void>;
 
@@ -483,6 +511,8 @@ export function StartTransfer(arg1:server.TransferRequest):Promise<server.Transf
 
 export function StopAgent():Promise<void>;
 
+export function StopFiles():Promise<void>;
+
 export function StopGitSigning():Promise<void>;
 
 export function StopMachine(arg1:string,arg2:boolean):Promise<void>;
@@ -496,6 +526,8 @@ export function StopServerMachine(arg1:string,arg2:boolean):Promise<void>;
 export function SwapMirror():Promise<void>;
 
 export function SyncMirrorNow():Promise<app.MirrorStatus>;
+
+export function TakePendingFiles():Promise<app.PendingFiles>;
 
 export function TakePendingVaultOpen():Promise<string>;
 

@@ -25,6 +25,7 @@
     <Row icon="password" title="BOOT password" sub="Typed by the BOOT button on the board" onclick={() => open({ type: 'slot', kind: 'password' })} />{/if}
     <Row icon="code" title="Static key" sub="API key or token" onclick={() => open({ type: 'key' })} />
     <Row icon="disk" title="Vault" sub="New encrypted drive" onclick={() => open({ type: 'vault' })} />
+    <Row icon="file" title="Encrypted file" sub="Encrypt loose files, without a vault" onclick={() => open({ type: 'files', mode: 'encrypt', paths: [], busy: false })} />
     {#if canSSH()}<Row icon="terminal" title="SSH key" sub="Made on the espvault" onclick={() => open({ type: 'ssh' })} />{/if}
   </div>
   <p class="hint pt-1">Already have one?</p>

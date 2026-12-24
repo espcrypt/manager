@@ -3,6 +3,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
+  import { tr } from '../i18n.js'
 
   // 'pgp-sign' (with app.sheet.key) or 'pgp-verify'
   const sign = app.sheet.type === 'pgp-sign'
@@ -21,7 +22,7 @@
     if (sign) {
       output = (await run(() => Go.SignPGPMessage(key.id, text))) ?? ''
     } else {
-      try { result = await Go.VerifyPGPMessage(text) } catch (e) { result = { valid: false, error: String(e?.message ?? e) } }
+      try { result = await Go.VerifyPGPMessage(text) } catch (e) { result = { valid: false, error: tr(String(e?.message ?? e)) } }
     }
     busy = false
   }
@@ -45,7 +46,7 @@
     </label>
     <p class="hint">Checked against the RSA and ECDSA keys on this espvault.</p>
     {#if result}
-      {#if result.error}<p class="note note-warn">{result.error}</p>
+      {#if result.error}<p class="note note-warn">{tr(result.error)}</p>
       {:else if result.valid}<p class="note text-ok">Valid signature by “{result.key}”{result.signed ? `, signed ${result.signed}` : ''}.<br /><span class="font-mono text-[10px]">{result.fingerprint}</span></p>
       {:else}<p class="note note-warn">NOT valid: the message was changed, or the signature does not belong to “{result.key}”.</p>{/if}
     {/if}

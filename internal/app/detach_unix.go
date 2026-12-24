@@ -7,6 +7,9 @@ import (
 	"syscall"
 )
 
-func installedBrowser() string { return "" }
+func installedBrowser(...string) string { return "" }
+
+// outlive lets a program stay when the browser ends the one that started it.
+func outlive(cmd *exec.Cmd) { detach(cmd) }
 
 func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }

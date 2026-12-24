@@ -1,5 +1,6 @@
 <script>
   import { app, Go, run, refreshStatus, shortPort, isUnlocking, askUnlock, lockBoard, mod } from '../store.svelte.js'
+  import { tr } from '../i18n.js'
   import Icon from '../ui/Icon.svelte'
   import Spinner from '../ui/Spinner.svelte'
   let { phase, state: stateName, dot } = $props()
@@ -64,7 +65,7 @@
       {#each joining as who (who)}
         <div class="flex h-11 items-center gap-3 border-l-2 border-transparent pr-3.5 pl-3"><Spinner class="h-4 w-4 shrink-0" /><span class="min-w-0 flex-1 truncate text-[12px] text-mute">Connecting to {who}…</span></div>
       {/each}
-      {#if problem}<div class="flex items-start gap-3 border-l-2 border-transparent py-2.5 pr-3.5 pl-3"><Icon name="wifi" class="mt-px h-4 w-4 shrink-0 text-warn" /><span class="min-w-0 flex-1 text-[11.5px] leading-4 text-mute">{problem}</span></div>{/if}
+      {#if problem}<div class="flex items-start gap-3 border-l-2 border-transparent py-2.5 pr-3.5 pl-3"><Icon name="wifi" class="mt-px h-4 w-4 shrink-0 text-warn" /><span class="min-w-0 flex-1 text-[11.5px] leading-4 text-mute">{tr(problem)}</span></div>{/if}
     </div>
   {/if}
   <div class="flex h-14 items-stretch">

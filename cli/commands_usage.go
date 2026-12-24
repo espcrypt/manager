@@ -72,6 +72,8 @@ func usageCmd(a []string, bs []*board) error {
 			rows = append(rows, row{"static key", o.Label, o.Usage})
 		case o.App == vault.ServerApp:
 			rows = append(rows, row{"server", o.Label, o.Usage})
+		case o.App == vault.FilesApp:
+			rows = append(rows, row{"files", o.Label, o.Usage})
 		default:
 			rows = append(rows, row{"keyfile", o.Label, o.Usage})
 		}

@@ -8,12 +8,13 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
-// installedBrowser is the first browser here that takes Chrome extensions.
-func installedBrowser() string {
-	for _, name := range []string{"chrome.exe", "brave.exe", "msedge.exe"} {
+// installedBrowser is the first of these programs that is here.
+func installedBrowser(names ...string) string {
+	for _, name := range names {
 		for _, root := range []registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE} {
 			k, err := registry.OpenKey(root, `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\`+name, registry.QUERY_VALUE)
 			if err != nil {
@@ -31,6 +32,12 @@ func installedBrowser() string {
 		}
 	}
 	return ""
+}
+
+// outlive lets a program stay when the browser ends the one that started it:
+// Firefox ends everything that belongs to it.
+func outlive(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
 }
 
 func detach(cmd *exec.Cmd) {
