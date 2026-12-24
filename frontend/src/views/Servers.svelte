@@ -84,9 +84,14 @@
   const mbs = (n) => (n >= 10 ? Math.round(n) : n.toFixed(1)) + ' MB/s'
 
   async function askRemove(s) {
-    removing = { server: s, contents: null, serverKey: true, boardKey: true, data: false }
+    // Delete the data by default, so re-adding this server later starts clean.
+    // When the server cannot be reached, nothing can be deleted and the box is off.
+    removing = { server: s, contents: null, serverKey: true, boardKey: true, data: true }
     const c = await Go.ServerContents(s.id).catch(() => null)
-    if (removing?.server.id === s.id) removing.contents = c ?? { reachable: false }
+    if (removing?.server.id === s.id) {
+      removing.contents = c ?? { reachable: false }
+      removing.data = !!removing.contents.reachable
+    }
   }
   async function remove() {
     const r = removing

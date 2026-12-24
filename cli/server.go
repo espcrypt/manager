@@ -29,9 +29,9 @@ const serverUsage = `usage: espcrypt server <command>
   server test <server>             is it there, what is on it, and how fast is it
   server rename <server> <name>
   server address <server> <host[:port]>   the same server at another address, such as a VPN
-  server remove <server>           forget it, and take the key off the server and your espvault
+  server remove <server>           forget it, delete its vaults and machines, and take the key off the server and your espvault
       --keep-key                   leave the key on the server (also when it no longer answers)
-      --delete-files               delete the vaults and machines on it too
+      --keep-files                 leave the vaults and machines on the server
 
 Files; add --vault <vault> to work inside an encrypted vault on the server
   server ls <server> [folder]
@@ -411,7 +411,7 @@ func yes(f *flagSet, question string) error {
 
 func serverCmd(a []string, bs []*board) error {
 	cmd, rest := sub(a, "list add test rename address remove ls get put mkdir mv rm edit vaults vault")
-	f, err := parseFlags(rest, "name key folder fingerprint vault to password keyfile size encryption hash filesystem pim", "full keep-key delete-files replace keep-both skip keep take-over yes force")
+	f, err := parseFlags(rest, "name key folder fingerprint vault to password keyfile size encryption hash filesystem pim", "full keep-key keep-files replace keep-both skip keep take-over yes force")
 	if err != nil {
 		return err
 	}
@@ -486,14 +486,15 @@ func serverCmd(a []string, bs []*board) error {
 		}
 		return l.Move(ctx, s.ID, host, port)
 	case "remove":
+		data := !f.has("keep-files")
 		question := "Remove " + s.Name + " from your espvault?"
-		if f.has("delete-files") {
+		if data {
 			question = "Remove " + s.Name + " and delete every vault and machine espcrypt keeps on it? This cannot be undone."
 		}
 		if err := yes(f, question); err != nil {
 			return err
 		}
-		if err := l.Remove(ctx, s.ID, server.RemoveOptions{ServerKey: !f.has("keep-key"), BoardKey: true, Data: f.has("delete-files")}); err != nil {
+		if err := l.Remove(ctx, s.ID, server.RemoveOptions{ServerKey: !f.has("keep-key"), BoardKey: true, Data: data}); err != nil {
 			return err
 		}
 		fmt.Println(s.Name, "is removed")
