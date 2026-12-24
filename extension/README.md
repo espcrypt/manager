@@ -8,9 +8,12 @@ can and says what is left to do there.
 
 - **Chrome, Edge, Brave:** `chrome://extensions`, developer mode, "Load unpacked", and the folder the
   app opens. After an update of the app the extension sees the new files and starts again by itself.
-- **Firefox** (140 or newer): only keeps extensions that Mozilla signed. When the release has a signed
-  copy (`espcrypt-firefox.xpi`) the app opens it in Firefox. Otherwise load it at `about:debugging`; it
-  is gone when Firefox closes.
+- **Firefox** (140 or newer): load `manifest.json` from the folder the app opens at `about:debugging`.
+  It is gone when Firefox closes: the normal Firefox only keeps extensions that Mozilla signed, and
+  this one does not go to Mozilla. Firefox Developer Edition, Nightly and ESR can keep it: set
+  `xpinstall.signatures.required` to `false` in `about:config`, and choose
+  `espcrypt-extension-firefox.zip` of the release at `about:addons`, "Install Add-on From File". That
+  Firefox then takes any other extension without a signature too.
 - **Safari** (18.4 or newer): the extension is inside the app for macOS, so there is nothing to load.
   Turn it on in the settings of Safari, under Extensions. Without a certificate of Apple you first turn
   on "Allow unsigned extensions" under Developer, each time Safari was closed.

@@ -161,8 +161,6 @@ jobs:
   release:
     needs: [version, macos, windows, cli]
     runs-on: ubuntu-latest
-    env:
-      HAS_MOZILLA: ${{ secrets.AMO_API_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -176,21 +174,9 @@ jobs:
           go run ./scripts/extension firefox work/firefox "$v"
           (cd work && zip -qr ../dist/espcrypt-extension.zip espcrypt-extension)
           (cd work/firefox && zip -qr ../../dist/espcrypt-extension-firefox.zip .)
-      # Firefox only keeps an extension that Mozilla signed. The keys are of
-      # addons.mozilla.org/developers/addon/api/key. Without them, or when Mozilla
-      # does not answer, the release has no signed copy and the app says so.
-      - name: Extension for Firefox, signed by Mozilla
-        if: env.HAS_MOZILLA == 'true'
-        continue-on-error: true
-        env:
-          WEB_EXT_API_KEY: ${{ secrets.AMO_API_KEY }}
-          WEB_EXT_API_SECRET: ${{ secrets.AMO_API_SECRET }}
-        run: |
-          v="${{ needs.version.outputs.version }}"
-          npx --yes web-ext@8 sign --channel unlisted --source-dir work/firefox --artifacts-dir work/signed
-          cp work/signed/*.xpi dist/espcrypt-firefox.xpi
-          sum=$(sha256sum dist/espcrypt-firefox.xpi | cut -d' ' -f1)
-          jq -n --arg v "$v" --arg sum "sha256:$sum" --arg link "https://github.com/${{ github.repository }}/releases/download/v$v/espcrypt-firefox.xpi" \
+          # Where a copy that Firefox keeps looks for a newer one.
+          sum=$(sha256sum dist/espcrypt-extension-firefox.zip | cut -d' ' -f1)
+          jq -n --arg v "$v" --arg sum "sha256:$sum" --arg link "https://github.com/${{ github.repository }}/releases/download/v$v/espcrypt-extension-firefox.zip" \
             '{addons: {"extension@espcrypt.org": {updates: [{version: $v, update_link: $link, update_hash: $sum}]}}}' > dist/espcrypt-firefox-updates.json
       - name: Fixed download names
         run: |

@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: go run ./scripts/extension firefox build/extension-firefox 0.0.1
-      - name: What Mozilla looks at before it signs
+      - name: Look for mistakes in the extension
         run: npx --yes web-ext@8 lint --self-hosted --source-dir build/extension-firefox
       - name: Use the extension in Firefox
         shell: bash

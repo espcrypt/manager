@@ -45,7 +45,8 @@ func Origin(b Browser) string {
 
 const Manifest = "manifest.json"
 
-// updates is where a signed copy for Firefox looks for a newer one.
+// updates is where a copy that Firefox keeps looks for a newer one. Without it
+// Firefox would ask Mozilla, which does not have this extension.
 const updates = "https://github.com/espcrypt/manager/releases/latest/download/espcrypt-firefox-updates.json"
 
 type object = map[string]any

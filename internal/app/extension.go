@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -257,13 +256,10 @@ func (a *App) OpenExtensionsPage() error {
 func (a *App) installSteps(b webext.Browser) ([]string, error) {
 	switch b {
 	case webext.Firefox:
-		if steps, err := a.installSigned(); steps != nil || err != nil {
-			return steps, err
-		}
 		return a.installFolder(b, "about:debugging#/runtime/this-firefox", []string{
-			"On the page about:debugging, under This Firefox, click Load Temporary Add-on",
+			"Type about:debugging in the address bar of Firefox. Under This Firefox, click Load Temporary Add-on",
 			"Pick the file manifest.json in the folder that just opened",
-			"Firefox takes it away again when it closes: it only keeps extensions that Mozilla signed, and this version is not signed yet",
+			"Firefox takes it away again when it closes, so do this again then. Only Firefox Developer Edition, Nightly and ESR can keep it: the README of the extension says how",
 		})
 	case webext.Safari:
 		return a.installSafari()
@@ -282,42 +278,6 @@ func (a *App) installFolder(b webext.Browser, page string, steps []string) ([]st
 		return append([]string{"This browser was not found here. Open it yourself"}, steps...), nil
 	}
 	return steps, program.Start()
-}
-
-const signedFirefox = "https://github.com/" + updateRepo + "/releases/latest/download/espcrypt-firefox.xpi"
-
-// installSigned gives Firefox the copy that Mozilla signed. A release has none
-// when nobody signed it: then there are no steps and no error.
-func (a *App) installSigned() ([]string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, signedFirefox, nil)
-	req.Header.Set("User-Agent", "espcrypt-app")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("could not reach GitHub: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub answered %s", resp.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	if err != nil {
-		return nil, fmt.Errorf("download failed: %w", err)
-	}
-	// Firefox reads it when it is open; the app is long gone from here then.
-	file := filepath.Join(vault.ConfigDir(), "espcrypt-firefox.xpi")
-	if err := os.WriteFile(file, data, 0o644); err != nil {
-		return nil, err
-	}
-	program := browserProgram(webext.Firefox, file)
-	if program == nil {
-		return nil, errors.New("Firefox was not found on this computer")
-	}
-	return []string{"Firefox asks whether to add espcrypt: choose Add"}, program.Start()
 }
 
 func (a *App) installSafari() ([]string, error) {
