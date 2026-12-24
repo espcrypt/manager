@@ -59,6 +59,11 @@ type Settings struct {
 	AutoBackup   bool   `json:"autoBackup"`
 	BackupFolder string `json:"backupFolder"`
 	BackupKeep   int    `json:"backupKeep"`
+	// BackupServer is the server that gets the daily backups too, with its name
+	// for while the espvault is locked.
+	BackupServer     string                  `json:"backupServer,omitempty"`
+	BackupServerName string                  `json:"backupServerName,omitempty"`
+	ServerBackups    map[string]ServerBackup `json:"serverBackups,omitempty"`
 }
 
 type LogEntry struct {

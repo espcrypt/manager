@@ -924,7 +924,7 @@ func (s *Setup) folder(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if mark == nil {
-		out, err := s.run(ctx, "[ -d "+Quote(folder)+" ] && [ -n \"$(ls -A "+Quote(folder)+" 2>/dev/null)\" ] && [ ! -d "+Quote(path.Join(folder, ".espcrypt"))+" ] && echo full; true")
+		out, err := s.run(ctx, "[ -d "+Quote(folder)+" ] && [ -n \"$(ls -A "+Quote(folder)+" 2>/dev/null | grep -vx "+backupDir+")\" ] && [ ! -d "+Quote(path.Join(folder, ".espcrypt"))+" ] && echo full; true")
 		if err != nil {
 			return "", err
 		}

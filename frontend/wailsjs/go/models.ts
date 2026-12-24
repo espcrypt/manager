@@ -147,6 +147,10 @@ export namespace app {
 	    last: string;
 	    next: string;
 	    files: number;
+	    server: string;
+	    serverName: string;
+	    serverLast: string;
+	    serverError: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AutoBackupInfo(source);
@@ -160,6 +164,10 @@ export namespace app {
 	        this.last = source["last"];
 	        this.next = source["next"];
 	        this.files = source["files"];
+	        this.server = source["server"];
+	        this.serverName = source["serverName"];
+	        this.serverLast = source["serverLast"];
+	        this.serverError = source["serverError"];
 	    }
 	}
 	export class BackupEntry {
@@ -848,6 +856,24 @@ export namespace app {
 	        this.available = source["available"];
 	    }
 	}
+	export class ServerBackup {
+	    server: string;
+	    file: string;
+	    made: number;
+	    at: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ServerBackup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.server = source["server"];
+	        this.file = source["file"];
+	        this.made = source["made"];
+	        this.at = source["at"];
+	    }
+	}
 	export class ServerProbe {
 	    request: server.SetupRequest;
 	    fingerprint: string;
@@ -965,6 +991,9 @@ export namespace app {
 	    autoBackup: boolean;
 	    backupFolder: string;
 	    backupKeep: number;
+	    backupServer?: string;
+	    backupServerName?: string;
+	    serverBackups?: Record<string, ServerBackup>;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -998,6 +1027,9 @@ export namespace app {
 	        this.autoBackup = source["autoBackup"];
 	        this.backupFolder = source["backupFolder"];
 	        this.backupKeep = source["backupKeep"];
+	        this.backupServer = source["backupServer"];
+	        this.backupServerName = source["backupServerName"];
+	        this.serverBackups = this.convertValues(source["serverBackups"], ServerBackup, true);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2322,6 +2354,24 @@ export namespace server {
 	        this.note = source["note"];
 	    }
 	}
+	export class BackupFile {
+	    path: string;
+	    name: string;
+	    size: number;
+	    modified: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.modified = source["modified"];
+	    }
+	}
 	export class BoardKey {
 	    label: string;
 	    type: string;
@@ -3606,6 +3656,8 @@ export namespace vmachine {
 	    name: string;
 	    ready: boolean;
 	    driver?: string;
+	    input?: boolean;
+	    last?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new USBDevice(source);
@@ -3617,6 +3669,8 @@ export namespace vmachine {
 	        this.name = source["name"];
 	        this.ready = source["ready"];
 	        this.driver = source["driver"];
+	        this.input = source["input"];
+	        this.last = source["last"];
 	    }
 	}
 

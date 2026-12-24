@@ -481,6 +481,7 @@ func (m *Manager) Start(ctx context.Context, id string) error {
 	if !info.has(vm.Arch) {
 		return fmt.Errorf("this machine needs qemu-system-%s, which is not installed on this computer (%s)", vm.Arch, info.Install)
 	}
+	readyUSB(ctx, vm, m.progress, m.logf)
 	vm = m.freeSSHPort(vm)
 	blank := fileSize(disk) < 1<<30
 	paths := Paths{Disk: disk, DiscFirst: blank || vm.BootDisc}

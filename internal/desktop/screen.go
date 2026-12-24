@@ -28,6 +28,7 @@ import (
 
 	"espcrypt/internal/front"
 	"espcrypt/internal/vault"
+	"espcrypt/internal/vmachine"
 )
 
 // The screen of a virtual machine has a window of its own, which is a second
@@ -38,6 +39,9 @@ const screenArg = "--espcrypt-screen"
 type screenJob struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
+	// Picture is where QEMU gives the picture straight from its memory, when it
+	// can do that.
+	Picture string `json:"picture"`
 }
 
 type openScreen struct {
@@ -71,7 +75,7 @@ func showScreen(id, name, path string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("the window could not be opened: %w", err)
 	}
-	job, _ := json.Marshal(screenJob{Name: name, Path: path})
+	job, _ := json.Marshal(screenJob{Name: name, Path: path, Picture: vmachine.Picture(path)})
 	if _, err := in.Write(append(job, '\n')); err != nil {
 		return fmt.Errorf("the window could not be opened: %w", err)
 	}
@@ -96,6 +100,9 @@ type Screen struct {
 
 	mu  sync.Mutex
 	ctx context.Context
+
+	fast fast
+	keys keyGrab
 }
 
 type ScreenInfo struct {
@@ -119,6 +126,9 @@ func (s *Screen) Fullscreen() bool {
 	}
 	return full
 }
+
+// CatchKeys gives the machine also the keys that this computer keeps for itself.
+func (s *Screen) CatchKeys(on bool) { s.keys.grab(s.ctx, on) }
 
 func (s *Screen) Clipboard() (string, error) { return runtime.ClipboardGetText(s.ctx) }
 

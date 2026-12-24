@@ -764,6 +764,7 @@ func (r *Remote) Start(ctx context.Context, serverID, id string, take bool) erro
 			return fmt.Errorf("this installer disc is for %s but the machine is %s. Edit the machine: set the processor type to %s (emulated, slower), or choose another disc", archLabel(a), archLabel(vm.Arch), a)
 		}
 	}
+	readyUSB(ctx, vm, r.progress, r.logf)
 	if vm.SSHPort <= 0 || !portFree(vm.SSHPort) {
 		vm.SSHPort, _ = freePort()
 	}

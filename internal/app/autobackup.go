@@ -22,6 +22,11 @@ type AutoBackupInfo struct {
 	Last    string `json:"last"`
 	Next    string `json:"next"`
 	Files   int    `json:"files"`
+	// The server that gets them too, when it last did, and what went wrong since.
+	Server      string `json:"server"`
+	ServerName  string `json:"serverName"`
+	ServerLast  string `json:"serverLast"`
+	ServerError string `json:"serverError"`
 }
 
 func (a *App) backupSettings() (bool, string, int) {
@@ -48,7 +53,20 @@ func (a *App) GetAutoBackup() AutoBackupInfo {
 			last = t
 		}
 	}
+	info.Server, info.ServerName = a.settings.BackupServer, a.settings.BackupServerName
+	if info.Server != "" {
+		var there time.Time
+		for _, b := range a.settings.ServerBackups {
+			if t, err := time.Parse(time.RFC3339, b.At); err == nil && b.Server == info.Server && t.After(there) {
+				there = t
+			}
+		}
+		if !there.IsZero() {
+			info.ServerLast = there.Format("2006-01-02 15:04")
+		}
+	}
 	a.mu.Unlock()
+	info.ServerError = serverBackup.problem()
 	if !last.IsZero() {
 		info.Last = last.Format("2006-01-02 15:04")
 		if enabled {
@@ -113,6 +131,9 @@ func (a *App) BackupNow() (string, error) {
 	if made == 0 {
 		return "", errors.New("unlock an espvault first: a backup is only made while one is connected and unlocked")
 	}
+	if problem := serverBackup.problem(); problem != "" {
+		return "", fmt.Errorf("the backup is saved on this computer, but not on your server: %s", problem)
+	}
 	return fmt.Sprintf("%d backup%s saved", made, map[bool]string{true: "", false: "s"}[made == 1]), nil
 }
 
@@ -166,6 +187,9 @@ func (a *App) runAutoBackup(force bool) int {
 		_ = a.persistSettings()
 		a.logf("info", "[Backup] Daily backup of %s saved to %s%s", e.Info.Label, path, note)
 		made++
+	}
+	if a.sendBackups(entries, folder, keep, force) {
+		made = max(made, 1)
 	}
 	if made > 0 {
 		front.Emit("backup:done", made)

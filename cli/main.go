@@ -141,6 +141,9 @@ Mirror and backup
   backup daily                    save it now in the folder for daily backups, and remove the
                                   oldest ones there (settings auto-backup on does it every day,
                                   while the app, espcrypt or espcrypt --web is open)
+  backup server [name|off]        put the daily backups on a server of yours too, and list the
+                                  ones that are there
+  backup get [file|latest] [to]   bring a backup from the server to this computer
   backup show <file>              what is in a backup
   restore <file>                  put a backup back; --only a,b --no-passkeys --no-codes
 
@@ -284,6 +287,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == vmachine.RunnerArg {
 		os.Exit(vmachine.RunRunner())
+	}
+	if len(os.Args) > 1 && os.Args[1] == vmachine.USBArg {
+		os.Exit(vmachine.RunUSB(os.Args[2:]))
 	}
 	if len(os.Args) < 2 {
 		if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {

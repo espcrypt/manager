@@ -5,6 +5,7 @@
   import { app, Go, run, ask, promptText, toast, fmtBytes, boardState, askUnlock, go, withVaultPIN } from '../lib/store.svelte.js'
   import { lockVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
   import { remote, loadServer, loadServerVaults } from '../lib/serverVaults.svelte.js'
+  import { machines } from '../lib/machines.svelte.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
@@ -17,7 +18,7 @@
   import Activity from './servers/Activity.svelte'
 
   let phase = $derived(boardState())
-  let servers = $state(null)
+  let servers = $derived(machines.servers)
   let adding = $state(false)
   let current = $state('')
   let browsing = $state(null)
@@ -28,8 +29,8 @@
   let shownKey = $state(null)
 
   async function load() {
-    try { servers = (await Go.ListServers()) ?? []; failed = '' }
-    catch (e) { servers ??= []; failed = String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '') }
+    try { machines.servers = (await Go.ListServers()) ?? []; failed = '' }
+    catch (e) { machines.servers ??= []; failed = String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '') }
     if (current && !servers.some((s) => s.id === current)) current = ''
     if (!current && servers.length === 1) current = servers[0].id
   }
@@ -49,7 +50,7 @@
     const t = setInterval(load, 15000)
     return () => { a(); clearInterval(t) }
   })
-  $effect(() => { if (phase === 'unlocked') untrack(() => { if (!servers?.length) servers = null; load() }) })
+  $effect(() => { if (phase === 'unlocked') untrack(() => { if (failed && !servers?.length) machines.servers = null; load() }) })
   $effect(() => { if (phase === 'unlocked' && servers) for (const s of servers) if (!s.connected && !s.checked && !checking[s.id]) check(s.id) })
   // Another page asked for a server, or for a shared vault on it.
   $effect(() => {
@@ -195,7 +196,7 @@
             {:else}<p class="note note-warn">The server cannot be reached, so nothing can be taken off it now.</p>{/if}
             <label class="check"><input type="checkbox" bind:checked={removing.serverKey} disabled={!removing.contents?.reachable} /> Take the espvault key off the server (from authorized_keys)</label>
             <label class="check"><input type="checkbox" bind:checked={removing.boardKey} /> Delete the SSH key from my espvault</label>
-            <label class="check"><input type="checkbox" bind:checked={removing.data} disabled={!removing.contents?.reachable} /> Also delete all espcrypt data on the server</label>
+            <label class="check"><input type="checkbox" bind:checked={removing.data} disabled={!removing.contents?.reachable} /> Also delete the vaults and machines on the server; backups of your espvault stay</label>
             {#if !removing.data}<p class="hint">The encrypted data stays on the server. Without this espvault nobody can read it.</p>{/if}
             <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" onclick={() => (removing = null)}>Cancel</button><button type="button" class="btn btn-danger" disabled={busy === s.id || !removing.contents} onclick={remove}>{#if busy === s.id}<Spinner class="h-3.5 w-3.5" />{/if}Remove</button></div>
           </div>

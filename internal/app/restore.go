@@ -118,6 +118,11 @@ func (a *App) OpenBackup() (BackupOutline, error) {
 	if err != nil {
 		return BackupOutline{}, err
 	}
+	return holdBackup(path, raw)
+}
+
+// holdBackup keeps a backup file for the steps after it.
+func holdBackup(path string, raw []byte) (BackupOutline, error) {
 	var f backupFile
 	if json.Unmarshal(raw, &f) != nil || f.Format != "espcrypt-backup" || f.Container == "" {
 		return BackupOutline{}, errors.New("this is not an espvault backup file")

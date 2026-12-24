@@ -4,6 +4,7 @@
   import { app, Go, startEvents, refreshStatus, run, askUnlock, boardState, lockBoard, isUnlocking, shortPort, go, mod } from './lib/store.svelte.js'
   import { forgetCached } from './lib/resource.svelte.js'
   import { loadServerVaults, forgetServerVaults } from './lib/serverVaults.svelte.js'
+  import { loadMachines, forgetMachines } from './lib/machines.svelte.js'
   import { canSSH } from './lib/actions.js'
   import Icon from './lib/ui/Icon.svelte'
   import Logo from './lib/ui/Logo.svelte'
@@ -48,7 +49,13 @@
   let serverKey = $derived(phase === 'unlocked' ? 'on ' + app.status.serial : ['locked', 'none', 'setup', 'storage'].includes(phase) ? 'off' : '')
   $effect(() => {
     const key = serverKey
-    if (key) untrack(() => (key === 'off' ? forgetServerVaults() : loadServerVaults()))
+    if (!key) return
+    untrack(() => {
+      forgetMachines()
+      if (key === 'off') return forgetServerVaults()
+      loadServerVaults()
+      loadMachines(true)
+    })
   })
   onMount(() => {
     const load = () => { if (phase === 'unlocked') loadServerVaults() }

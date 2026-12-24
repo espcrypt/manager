@@ -325,6 +325,8 @@ export function OpenMachineScreen(arg1:string):Promise<void>;
 
 export function OpenPath(arg1:string):Promise<void>;
 
+export function OpenServerBackup(arg1:string,arg2:string):Promise<app.BackupOutline>;
+
 export function OpenServerContainer(arg1:string,arg2:string,arg3:boolean,arg4:string):Promise<vault.View>;
 
 export function OpenServerFile(arg1:string,arg2:string):Promise<server.OpenFile>;
@@ -348,8 +350,6 @@ export function PickMachineFile():Promise<string>;
 export function PickRSAKeyFile():Promise<app.RSAKeyFile>;
 
 export function PickVaultFile(arg1:boolean,arg2:string):Promise<string>;
-
-export function PrepareUSBDevice(arg1:string):Promise<string>;
 
 export function ProbeServer(arg1:server.SetupRequest):Promise<app.ServerProbe>;
 
@@ -415,6 +415,8 @@ export function SelectPasswordImportFile():Promise<accounts.ImportPreview>;
 
 export function SelectTOTPImportFile():Promise<Array<app.TOTPImportItem>>;
 
+export function ServerBackups(arg1:string):Promise<Array<server.BackupFile>>;
+
 export function ServerBoardKeys():Promise<Array<server.BoardKey>>;
 
 export function ServerContents(arg1:string):Promise<server.Contents>;
@@ -436,6 +438,8 @@ export function SetActiveVaultDevice(arg1:string):Promise<void>;
 export function SetAgentEnvironment():Promise<void>;
 
 export function SetAutoBackup(arg1:boolean,arg2:string,arg3:number):Promise<void>;
+
+export function SetBackupServer(arg1:string):Promise<void>;
 
 export function SetBoardConfirm(arg1:boolean):Promise<void>;
 

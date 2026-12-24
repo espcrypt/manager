@@ -1,7 +1,8 @@
 <script>
   import { onMount } from 'svelte'
   import { EventsOn } from '../../../wailsjs/runtime/runtime.js'
-  import { app, Go, run, ask, refreshStatus, transportLabel, firmwareName, isUnlocking } from '../../lib/store.svelte.js'
+  import { app, Go, run, ask, choose, refreshStatus, transportLabel, isUnlocking, boardState, go } from '../../lib/store.svelte.js'
+  import { serverTitle } from '../../lib/serverVaults.svelte.js'
   import Screen from '../../lib/ui/Screen.svelte'
   import Spinner from '../../lib/ui/Spinner.svelte'
   import Busy from '../../lib/ui/Busy.svelte'
@@ -29,6 +30,21 @@
 
   let auto = $state(null)
   async function loadAuto() { auto = await Go.GetAutoBackup().catch(() => null) }
+  // The servers are on the espvault, so they are only known while it is unlocked.
+  let servers = $state(null)
+  let phase = $derived(boardState())
+  $effect(() => {
+    if (phase !== 'unlocked') { servers = null; return }
+    Go.ListServers().then((l) => (servers = l ?? [])).catch(() => {})
+  })
+  let there = $derived(auto?.server ? serverTitle(servers?.find((s) => s.id === auto.server) ?? { name: auto.serverName }) : '')
+  let sending = $state(false)
+  async function setServer(id) {
+    sending = !!id
+    const name = serverTitle(servers?.find((s) => s.id === id) ?? { name: '' })
+    if (!(await run(() => Go.SetBackupServer(id), id ? `Backups go to ${name} too` : 'Backups stay on this computer'))) sending = false
+    await loadAuto()
+  }
   async function saveAuto(patch) {
     const next = { ...auto, ...patch }
     if (await run(() => Go.SetAutoBackup(next.enabled, next.folder, Number(next.keep)), patch.enabled === undefined ? 'Saved' : next.enabled ? 'Daily backup is on' : 'Daily backup is off')) await loadAuto()
@@ -39,7 +55,7 @@
   }
   async function backupNow() {
     busy = 'now'
-    await run(() => Go.BackupNow(), 'Backup saved')
+    await run(() => Go.BackupNow(), auto.server ? `Backup saved, also on ${there}` : 'Backup saved')
     busy = ''
     await loadAuto()
   }
@@ -51,7 +67,7 @@
   onMount(() => {
     load()
     loadAuto()
-    const offs = [EventsOn('mirror:changed', load), EventsOn('devices:changed', load), EventsOn('backup:done', loadAuto)]
+    const offs = [EventsOn('mirror:changed', load), EventsOn('devices:changed', load), EventsOn('backup:done', () => { sending = false; loadAuto() })]
     const t = setInterval(load, 3000)
     return () => { offs.forEach((o) => o()); clearInterval(t) }
   })
@@ -106,8 +122,23 @@
   async function restoreFile() {
     const target = backupTarget
     if (!target) return
+    let from = 'file'
+    if (servers?.length) {
+      from = await choose('Restore a backup', [['file', 'From a file on this computer'], ...servers.map((s) => [s.id, `From ${serverTitle(s)}`])], '', 'Next')
+      if (!from) return
+    }
     let outline
-    try { outline = await Go.OpenBackup() } catch (e) {
+    try {
+      if (from === 'file') outline = await Go.OpenBackup()
+      else {
+        busy = 'restore'
+        const list = (await Go.ServerBackups(from).finally(() => { busy = '' })) ?? []
+        if (!list.length) throw 'There are no backups on this server yet'
+        const path = await choose('Which backup?', list.map((b) => [b.path, `${b.name.replace(/^espcrypt-backup-|\.espcrypt$/g, '')} · ${kb(b.size)}`]), 'The newest is at the top. Each name has the chip, the date and the end of the ID of the espvault.', 'Next')
+        if (!path) return
+        outline = await Go.OpenServerBackup(from, path)
+      }
+    } catch (e) {
       if (String(e?.message ?? e) !== 'cancelled') run(() => Promise.reject(e))
       return
     }
@@ -211,6 +242,19 @@
       {#if auto.enabled}
         <button type="button" class="btn btn-wide" onclick={pickFolder}>Folder: {auto.folder}</button>
         <label class="flex items-center justify-between gap-3 text-[13.5px] font-medium"><span>Backups to keep</span><input class="input !w-20 text-center" type="number" min="1" max="365" value={auto.keep} onchange={(e) => saveAuto({ keep: e.currentTarget.value })} /></label>
+        {#if servers === null}
+          {#if auto.server}<p class="hint">Also goes to {there}. Unlock your espvault to change that.</p>{/if}
+        {:else if servers.length}
+          <label class="flex items-center justify-between gap-3 text-[13.5px] font-medium"><span class="shrink-0">Also on a server</span>
+            <select class="input !w-64" value={auto.server} disabled={!!busy} onchange={(e) => setServer(e.currentTarget.value)}><option value="">No</option>{#each servers as s (s.id)}<option value={s.id}>{serverTitle(s)}</option>{/each}</select>
+          </label>
+        {:else}
+          <p class="hint">Do you have a server of your own? <button type="button" class="font-medium text-accent hover:underline" onclick={() => go('servers')}>Add it</button>, and the backups can go there too.</p>
+        {/if}
+        {#if auto.server}
+          {#if auto.serverError && !sending}<p class="note note-warn !mx-0">Not on {there}: {auto.serverError}. The app keeps trying.</p>
+          {:else}<p class="hint flex items-center gap-2">{#if sending}<Spinner class="h-3 w-3" /> Sending it to {there}…{:else if auto.serverLast}Last one on {there}: {auto.serverLast}, in the folder “backups”. The server cannot open it.{:else}{there} gets it with the next backup.{/if}</p>{/if}
+        {/if}
         <p class="hint">{auto.last ? `Last backup ${auto.last}` : 'No backup yet'}{auto.next ? ` · next ${auto.next}` : ''} · {auto.files} file{auto.files === 1 ? '' : 's'} in the folder</p>
         <div class="grid grid-cols-2 gap-1.5">
           <button type="button" class="btn" disabled={!!busy} onclick={backupNow}>{#if busy === 'now'}<Spinner class="h-3.5 w-3.5" />{/if}Back up now</button>

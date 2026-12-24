@@ -58,6 +58,9 @@ func Run(carried Files) {
 	if len(os.Args) > 1 && os.Args[1] == vmachine.RunnerArg {
 		os.Exit(vmachine.RunRunner())
 	}
+	if len(os.Args) > 1 && os.Args[1] == vmachine.USBArg {
+		os.Exit(vmachine.RunUSB(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == screenArg {
 		os.Exit(runScreen())
 	}

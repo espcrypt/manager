@@ -618,6 +618,10 @@ export function OpenPath(arg1) {
   return window['go']['app']['App']['OpenPath'](arg1);
 }
 
+export function OpenServerBackup(arg1, arg2) {
+  return window['go']['app']['App']['OpenServerBackup'](arg1, arg2);
+}
+
 export function OpenServerContainer(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['OpenServerContainer'](arg1, arg2, arg3, arg4);
 }
@@ -664,10 +668,6 @@ export function PickRSAKeyFile() {
 
 export function PickVaultFile(arg1, arg2) {
   return window['go']['app']['App']['PickVaultFile'](arg1, arg2);
-}
-
-export function PrepareUSBDevice(arg1) {
-  return window['go']['app']['App']['PrepareUSBDevice'](arg1);
 }
 
 export function ProbeServer(arg1) {
@@ -798,6 +798,10 @@ export function SelectTOTPImportFile() {
   return window['go']['app']['App']['SelectTOTPImportFile']();
 }
 
+export function ServerBackups(arg1) {
+  return window['go']['app']['App']['ServerBackups'](arg1);
+}
+
 export function ServerBoardKeys() {
   return window['go']['app']['App']['ServerBoardKeys']();
 }
@@ -840,6 +844,10 @@ export function SetAgentEnvironment() {
 
 export function SetAutoBackup(arg1, arg2, arg3) {
   return window['go']['app']['App']['SetAutoBackup'](arg1, arg2, arg3);
+}
+
+export function SetBackupServer(arg1) {
+  return window['go']['app']['App']['SetBackupServer'](arg1);
 }
 
 export function SetBoardConfirm(arg1) {

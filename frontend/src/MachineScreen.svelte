@@ -5,6 +5,8 @@
   import TitleBar from './lib/ui/TitleBar.svelte'
   import Spinner from './lib/ui/Spinner.svelte'
   import { typeText } from './lib/typeText.js'
+  import { fastPicture } from './lib/fastPicture.js'
+  import { codeOf, numpad } from './lib/scanCodes.js'
 
   const Go = window.go.desktop.Screen
   let name = $state('')
@@ -17,6 +19,8 @@
   let tries = 0
   let noteTimer
   const mac = /Mac/.test(navigator.userAgent)
+  // On Windows the picture comes straight from the machine, over this page.
+  let fast = $state.raw(null)
   // In full screen the bar goes away. It comes back when the mouse rests
   // against the top, in the middle: the corners belong to the machine.
   let bar = $state(true)
@@ -40,6 +44,23 @@
     window.addEventListener('mousemove', move, true)
     return () => { clearTimeout(timer); window.removeEventListener('mousemove', move, true) }
   })
+  $effect(() => fast?.showThrough(full && bar ? barBox : null))
+
+  // In full screen the machine gets every key, also the Windows key and Alt+Tab.
+  let held = new Set()
+  $effect(() => {
+    const on = full && status === 'connected'
+    if (on) held.clear()
+    Go.CatchKeys(on)
+  })
+  function key({ scan, key, down }) {
+    const code = codeOf(scan)
+    if (!rfb || !code) return
+    if (down && code === 'Enter' && ['ControlLeft', 'ControlRight'].some((c) => held.has(c)) && ['AltLeft', 'AltRight'].some((c) => held.has(c))) return fullscreen()
+    if (down) held.add(code)
+    else held.delete(code)
+    rfb.sendKey(numpad(key), code, down)
+  }
 
   function say(text) {
     note = text
@@ -56,9 +77,19 @@
     rfb.resizeSession = true
     rfb.qualityLevel = 9
     rfb.compressionLevel = 0
-    rfb.addEventListener('connect', () => { status = 'connected'; tries = 0; rfb.focus() })
+    const mine = rfb
+    rfb.addEventListener('connect', async () => {
+      status = 'connected'
+      tries = 0
+      rfb.focus()
+      const got = await fastPicture(mine, area)
+      if (mine === rfb) fast = got
+      else got?.stop()
+    })
     rfb.addEventListener('disconnect', () => {
       rfb = null
+      fast?.stop()
+      fast = null
       if (tries++ < 3) { status = 'connecting'; setTimeout(connect, 700) } else status = 'stopped'
     })
   }
@@ -67,6 +98,7 @@
     const info = await Go.Info()
     name = info.name
     url = info.url
+    window.runtime.EventsOn?.('screen:key', key)
     connect()
   })
 
@@ -82,11 +114,11 @@
 </script>
 
 <div class="relative flex h-full flex-col overflow-hidden bg-black text-ink">
-  <div bind:this={barBox} class={full ? `bar-float ${mac ? 'top-16' : 'top-2'} ${bar ? '' : 'is-away'}` : 'shrink-0'} inert={full && !bar}>
+  <div bind:this={barBox} class={full ? `bar-float ${mac ? 'top-16' : 'top-2'} ${bar ? '' : 'is-away'} ${fast ? '!transition-none' : ''}` : 'shrink-0'} inert={full && !bar}>
   <TitleBar class="h-11" bind:full onclose={() => Go.Close()}>
     <Icon name="vm" class="h-4 w-4 text-accent" />
     <p class="min-w-0 truncate text-[13px] font-semibold">{name}</p>
-    <span class="hint min-w-0 flex-1 truncate" role="status">{note || (status === 'connected' ? (full ? 'Move the mouse to the top for this bar' : '') : status === 'connecting' ? 'Connecting…' : 'Not running')}</span>
+    <span class="hint min-w-0 flex-1 truncate" role="status">{note || (status === 'connected' ? (full ? 'This bar: mouse to the top. Leave: Ctrl+Alt+Enter' : '') : status === 'connecting' ? 'Connecting…' : 'Not running')}</span>
     <button type="button" class="btn h-7" disabled={status !== 'connected'} title="Type the text on your clipboard into the machine (US keyboard)" onclick={paste}><Icon name="copy" /> Type clipboard</button>
     <button type="button" class="btn h-7" disabled={status !== 'connected'} title="Send Ctrl+Alt+Del to the machine" onclick={() => { rfb.sendCtrlAltDel(); rfb.focus() }}>Ctrl+Alt+Del</button>
     <button type="button" class="btn h-7" aria-pressed={full} onclick={fullscreen}><Icon name="vm" /> {full ? 'Leave full screen' : 'Full screen'}</button>

@@ -303,7 +303,16 @@ func (a *App) RemoveServer(id string, o server.RemoveOptions) error {
 			return fmt.Errorf("the vault %s from this server is still open; lock it first", v.Name)
 		}
 	}
-	return a.servers().Remove(a.ctxOrBg(), id, o)
+	if err := a.servers().Remove(a.ctxOrBg(), id, o); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	backups := a.settings.BackupServer == id
+	a.mu.Unlock()
+	if backups {
+		return a.SetBackupServer("")
+	}
+	return nil
 }
 
 func (a *App) ServerHome(place string) (string, error) {
@@ -598,7 +607,11 @@ func (a *App) StopServerMachine(id string, force bool) error {
 }
 
 func (a *App) UpdateServerMachine(serverID string, vm vmachine.VM) error {
-	return a.remoteMachines().Update(a.ctxOrBg(), serverID, vm)
+	was, _ := a.remoteMachines().Get(a.ctxOrBg(), serverID, vm.ID)
+	if err := a.remoteMachines().Update(a.ctxOrBg(), serverID, vm); err != nil {
+		return err
+	}
+	return a.handUSB(was.USB, vm.USB)
 }
 
 func (a *App) RedoServerMachineSetup(serverID, id string) error {
@@ -610,6 +623,7 @@ func (a *App) DeleteServerMachine(serverID, id string, force bool) error {
 	err := a.remoteMachines().Delete(a.ctxOrBg(), serverID, id, force)
 	if err == nil {
 		a.dropMachineKey(vm)
+		_ = a.handUSB(vm.USB, nil)
 	}
 	return err
 }

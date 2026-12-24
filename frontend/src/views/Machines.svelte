@@ -1,9 +1,10 @@
 <script>
   import Empty from '../lib/ui/Empty.svelte'
-  import { onMount, untrack } from 'svelte'
+  import { onMount } from 'svelte'
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, choose, boardState, askUnlock, toast, fmtBytes, fmtAgo, go } from '../lib/store.svelte.js'
   import { remote as serverVaults, serverTitle } from '../lib/serverVaults.svelte.js'
+  import { machines, loadMachines } from '../lib/machines.svelte.js'
   import { openMachine, openMachineFile } from '../lib/vaults.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
@@ -19,18 +20,15 @@
   import Password from '../lib/ui/Password.svelte'
 
   let phase = $derived(boardState())
-  let ov = $state(null)
+  let ov = $derived(machines.overview)
   let creating = $state(false)
   let busy = $state('')
   let editing = $state(null)
   let usbList = $state(null)
-  let preparing = $state('')
-  async function prepareUSB(d) {
-    preparing = d.id
-    const msg = await run(() => Go.PrepareUSBDevice(d.id))
-    preparing = ''
-    if (typeof msg === 'string' && msg) toast(msg)
-    loadUSB()
+  // This computer cannot type or point with it any more, so that is asked first.
+  async function pickUSB(d, on, box) {
+    if (on && d.input && !(await ask({ title: `Give ${d.name} to the machine?`, message: 'It is a keyboard or mouse of this computer. As long as it is ticked here it only works in the machine.', confirmText: 'Give it' }))) return (box.checked = false)
+    editing.usb = on ? [...(editing.usb ?? []), d.id] : (editing.usb ?? []).filter((x) => x !== d.id)
   }
   async function loadUSB() {
     usbList = null
@@ -39,23 +37,12 @@
   const blank = () => ({ name: '', os: 'linux', distro: 'ubuntu', iso: '', auto: false, win11: false, bypass: false, storage: 'any', cipher: 'fast', folder: '', place: '', user: '', password: '', ssh: 'key', desktop: false, diskGb: 40, memoryMb: 4096, cpus: 2, network: 'nat', bridge: '', gpu: 'virtio', pci: [], arch: '' })
   let form = $state(blank())
 
-  let servers = $state([])
-  let remote = $state([])
-  let remoteErr = $state({})
-  let remoteLoaded = $state(false)
-  async function loadRemote() {
-    servers = (await Go.ListServers().catch(() => [])) ?? []
-    const got = await Promise.all(servers.map((sv) => Go.ServerMachines(sv.id).then((l) => { delete remoteErr[sv.id]; return l ?? [] }).catch((e) => { remoteErr[sv.id] = String(e?.message ?? e).replace(/^SERVER_[A-Z_]+: /, ''); return remote.filter((m) => m.server === sv.id) })))
-    remote = got.flat()
-    remoteLoaded = true
-  }
-  let remoteTimer = 0
-  async function load() {
-    ov = await Go.VMOverview().catch(() => null)
-    if (ov && !form.arch) form.arch = ov.qemu.hostArch
-    if (Date.now() - remoteTimer > 12000) { remoteTimer = Date.now(); loadRemote() }
-  }
-  const reload = () => { remoteTimer = 0; return load() }
+  let servers = $derived(machines.servers ?? [])
+  let remote = $derived(machines.remote)
+  let remoteErr = $derived(machines.errors)
+  const load = () => loadMachines()
+  const reload = () => loadMachines(true)
+  $effect(() => { if (ov && !form.arch) form.arch = ov.qemu.hostArch })
   let all = $derived([...(ov?.machines ?? []), ...remote])
   // Machines of another espvault do not start with this one, so they are not in
   // the way; one that is still open or runs always shows.
@@ -101,8 +88,6 @@
   let maxMem = $derived(ov?.memoryMb > 0 ? Math.max(2, Math.floor(ov.memoryMb / 1024)) : 64)
   let gpus = $derived((ov?.pci ?? []).filter((d) => d.class === 'GPU' || d.class === 'Audio'))
   let ready = $derived(phase === 'unlocked')
-  // The machines on servers are known once the espvault is unlocked.
-  $effect(() => { if (ready) untrack(() => { remoteLoaded = false; reload() }) })
   const fill = (v, min, max) => `--fill: ${max > min ? Math.max(0, Math.min(100, ((v - min) / (max - min)) * 100)) : 0}%`
   const gb = (mb) => `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`
 
@@ -232,7 +217,11 @@
     vm.forwards = (vm._forwards ?? '').split(/\n/).map((x) => x.trim()).filter(Boolean)
     delete vm._forwards
     vm.threads = Number(vm.threads) || 0
-    if (await run(() => (vm.server ? Go.UpdateServerMachine(vm.server, vm) : Go.UpdateMachine(vm)), 'Saved')) { editing = null; reload() }
+    busy = 'save'
+    const ok = await run(() => (vm.server ? Go.UpdateServerMachine(vm.server, vm) : Go.UpdateMachine(vm)), 'Saved')
+    busy = ''
+    if (ok) editing = null
+    reload()
   }
   async function installQemu() {
     busy = 'qemu'
@@ -373,8 +362,8 @@
     {/if}
 
     {#each ready ? servers.filter((x) => remoteErr[x.id]) : [] as x (x.id)}<p class="note note-warn">Machines on {x.name} cannot be shown: {remoteErr[x.id]}</p>{/each}
-    {#if ready && !all.length && !creating && !remoteLoaded}<Busy text="Looking on your servers…" rows={2} />
-    {:else if ready && !shown.length && !creating}
+    {#if ready && !shown.length && !creating && !machines.listed}<Busy text="Looking on your servers…" rows={2} />
+    {:else if ready && !shown.length && !creating && !Object.keys(remoteErr).length}
       <Empty icon="vm" title="No machines yet" text="Run Linux, Windows or anything else, safely locked away on an encrypted drive."><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button><button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}><Icon name="folder" /> Open a .vm32 file</button></Empty>
     {/if}
 
@@ -474,11 +463,11 @@
                     {#if usbList === null}<span class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Looking for USB devices…</span>
                     {:else if !usbList.length && !(editing.usb ?? []).length}<span class="hint">No USB devices found.</span>{/if}
                     {#each [...(usbList ?? []), ...(editing.usb ?? []).filter((id) => !(usbList ?? []).some((d) => d.id === id)).map((id) => ({ id, name: 'Not connected now' }))] as d (d.id)}
-                      <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.usb ?? []).includes(d.id)} onchange={(e) => (editing.usb = e.currentTarget.checked ? [...(editing.usb ?? []), d.id] : (editing.usb ?? []).filter((x) => x !== d.id))} /> <span class="font-mono text-[12px]">{d.id}</span> <span class="min-w-0 flex-1 truncate">{d.name}</span>{#if d.ready === false}<span class="text-[12px] text-warn">{ov.hostOs === 'windows' ? 'needs WinUSB driver' : 'needs access'}</span><button type="button" class="btn" disabled={preparing === d.id} onclick={(e) => { e.preventDefault(); prepareUSB(d) }}>{#if preparing === d.id}<Spinner class="h-3.5 w-3.5" />{/if}Set up</button>{/if}</label>
+                      <label class="flex items-center gap-2"><input type="checkbox" class="accent-accent" checked={(editing.usb ?? []).includes(d.id)} disabled={d.last && !(editing.usb ?? []).includes(d.id)} onchange={(e) => pickUSB(d, e.currentTarget.checked, e.currentTarget)} /> <span class="min-w-0 flex-1 truncate">{d.name}</span>{#if d.last}<span class="text-[12px] text-mute">your only keyboard or mouse</span>{/if}<span class="font-mono text-[12px] text-mute">{d.id}</span></label>
                     {/each}
                     <button type="button" class="btn" onclick={loadUSB}><Icon name="refresh" /> Refresh</button>
                   </div>
-                  <p class="hint">The machine takes the device over while it runs; this computer cannot use it then. A device marked “Set up” still needs a WinUSB driver (Windows) or access rights (Linux): Set up does that for you.</p>
+                  <p class="hint">{#if ov.hostOs === 'windows'}A ticked device is for the machine only. Take the tick away and this computer has it back. When you save, Windows asks once whether espcrypt may do that.{:else}The machine takes the device over while it runs; this computer cannot use it then.{#if ov.hostOs === 'linux'} The first time, your system asks for your password.{/if}{/if}</p>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                   <label class="field"><span>Processor model</span><input class="input font-mono" bind:value={editing.cpuModel} placeholder="automatic (host)" /></label>
@@ -500,7 +489,7 @@
             {#if m.auto || m.iso}<button type="button" class="btn btn-wide" onclick={async () => { if (m.auto && !!editing.desktop !== !!m.desktop && !(await run(() => { const vm = { ...$state.snapshot(m), desktop: editing.desktop }; return m.server ? Go.UpdateServerMachine(m.server, vm) : Go.UpdateMachine(vm) }))) return; if (await run(() => (m.server ? Go.RedoServerMachineSetup(m.server, m.id) : Go.RedoMachineSetup(m.id)), m.auto ? 'The next start sets the system up again' : 'The next start begins from the disc')) { editing = null; reload() } }}>{m.auto ? `Set up again${editing.desktop ? ' (with its desktop)' : ''}` : 'Start from the installer disc next time'}</button>{/if}
             <p class="hint">When your espvault locks (or is unplugged), a running machine is shut down first, then its drive locks. The drive size is fixed once it is made.</p>
             {#if m.server}<p class="hint">These settings travel along with the machine, encrypted, so every computer starts it the same way.</p>{/if}
-            <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" onclick={saveEdit}>Save</button></div>
+            <div class="grid grid-cols-2 gap-2"><button type="button" class="btn" onclick={() => (editing = null)}>Cancel</button><button type="button" class="btn btn-primary" disabled={busy === 'save'} onclick={saveEdit}>{#if busy === 'save'}<Spinner class="h-3.5 w-3.5" />{/if}Save</button></div>
           </div>
         {/if}
       </section>
