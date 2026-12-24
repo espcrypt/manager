@@ -13,6 +13,7 @@ import (
 
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/front"
+	"espcrypt/internal/i18n"
 	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/server"
 	"espcrypt/internal/sshagent"
@@ -42,6 +43,8 @@ type Settings struct {
 	NoQuickUnlock  bool `json:"noQuickUnlock"`
 	NoAutoUpdate   bool `json:"noAutoUpdate"`
 	NoFileMenu     bool `json:"noFileMenu"`
+	// Language: "nl" and so on, or "" for that of the computer.
+	Language string `json:"language"`
 
 	// Locking when nobody is there; 0 minutes is never.
 	LockOnScreenLock bool `json:"lockOnScreenLock"`
@@ -326,9 +329,10 @@ func (a *App) SaveSettings(s Settings) error {
 	t.NoBrowserExtension, t.ConfirmSign, t.AgentAutostart = s.NoBrowserExtension, s.ConfirmSign, s.AgentAutostart
 	t.LockOnRemove, t.OpenAfterUnlock, t.NotifyOnConnect = s.LockOnRemove, s.OpenAfterUnlock, s.NotifyOnConnect
 	t.RunInBackground, t.NoStartAtLogin, t.NoAutoUpdate = s.RunInBackground, s.NoStartAtLogin, s.NoAutoUpdate
-	t.NoFileMenu = s.NoFileMenu
+	t.NoFileMenu, t.Language = s.NoFileMenu, s.Language
 	t.LockOnScreenLock, t.LockOnSleep, t.LockAfterMinutes = s.LockOnScreenLock, s.LockOnSleep, max(0, s.LockAfterMinutes)
 	a.mu.Unlock()
+	a.useLanguage()
 	if s.NoQuickUnlock {
 		_ = quickunlock.ForgetAll()
 	}
@@ -337,6 +341,21 @@ func (a *App) SaveSettings(s Settings) error {
 		a.applyFileMenu()
 	}
 	return a.persistSettings()
+}
+
+func (a *App) useLanguage() {
+	if !files.Web {
+		i18n.Use(a.GetSettings().Language)
+	}
+}
+
+// Language is the one the pages are in. In a browser "" is that of the browser,
+// and there the page translates everything.
+func (a *App) Language() string {
+	if files.Web {
+		return a.GetSettings().Language
+	}
+	return i18n.Language()
 }
 
 func (a *App) applyStartAtLogin() {

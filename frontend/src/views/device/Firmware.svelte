@@ -7,6 +7,7 @@
   import Row from '../../lib/ui/Row.svelte'
   import Disclosure from '../../lib/ui/Disclosure.svelte'
   import { remember, remembered } from '../../lib/resource.svelte.js'
+  import { tr } from '../../lib/i18n.js'
   let { back } = $props()
   import Toggle from '../../lib/ui/Toggle.svelte'
 
@@ -254,7 +255,7 @@
         <p class="text-[12.5px] {overAir ? 'text-warn' : 'text-mute'}">{overAir ? 'Plug it in by USB to update.' : 'Everything on it is kept.'}</p>
         {#if sealed || st.secureBoot}
           <p class="text-[12.5px] {st.chipKey === 'fault' || st.chipKey === 'partial' ? 'text-warn' : 'text-mute'}">
-            {[sealed ? chipKeyText[st.chipKey] ?? st.chipKey : '', st.secureBoot ? 'secure boot on' : 'secure boot off', st.jtagDisabled ? 'JTAG off' : ''].filter(Boolean).join(' · ')}{st.chipKeyNote ? ` (${st.chipKeyNote})` : ''}
+            {[sealed ? chipKeyText[st.chipKey] ?? st.chipKey : '', st.secureBoot ? 'secure boot on' : 'secure boot off', st.jtagDisabled ? 'JTAG off' : ''].filter(Boolean).join(' · ')}{st.chipKeyNote ? ` (${tr(st.chipKeyNote)})` : ''}
           </p>
           {#if sealed}<p class="text-[12.5px] text-mute">Backups and syncs of its vault data need it unlocked. It only takes signed updates from this app, never older firmware.</p>{/if}
         {/if}
@@ -267,7 +268,7 @@
     <div class="group">
       <div class="space-y-2 px-4 py-3.5">
         <p class="text-[12px] {harden.step?.startsWith('blocked') || harden.step === 'error' ? 'text-warn' : 'text-mute'}">
-          {#if harden.step?.startsWith('blocked')}{harden.step.endsWith('chipkey') ? 'The chip key' : 'Secure boot'} cannot be turned on: {harden.reason}{:else}{hardenText[harden.step] ?? harden.reason ?? ''}{/if}
+          {#if harden.step?.startsWith('blocked')}{harden.step.endsWith('chipkey') ? 'The chip key' : 'Secure boot'} cannot be turned on: {tr(harden.reason)}{:else}{hardenText[harden.step] ?? tr(harden.reason) ?? ''}{/if}
         </p>
         {#if harden.step === 'chipkey' || harden.step === 'secureboot'}
           <button type="button" class="btn btn-wide btn-danger" disabled={!!busy || overAir} onclick={hardenStep}>

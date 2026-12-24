@@ -259,6 +259,8 @@ export function IssueCertificate(arg1:number,arg2:number,arg3:certs.Request):Pro
 
 export function KeyTypes():Promise<Array<string>>;
 
+export function Language():Promise<string>;
+
 export function ListAccounts():Promise<Array<accounts.View>>;
 
 export function ListDataObjects():Promise<Array<espcrypt.DataObject>>;

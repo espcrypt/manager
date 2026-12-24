@@ -9,6 +9,7 @@
   import Icon from '../lib/ui/Icon.svelte'
   import Brand from '../lib/ui/Brand.svelte'
   import { BRANDS } from '../lib/brands.js'
+  import { tr } from '../lib/i18n.js'
   const osSlug = (m) => (m.os === 'windows' ? 'windows' : m.distro === 'mint' ? 'linuxmint' : m.distro === 'arch' ? 'archlinux' : m.distro === 'kali' ? 'kalilinux' : m.distro === 'alpine' ? 'alpinelinux' : BRANDS[m.distro] ? m.distro : m.os === 'linux' ? 'linux' : m.os === 'macos' ? 'apple' : '')
   import Live from '../lib/ui/Live.svelte'
   import Spinner from '../lib/ui/Spinner.svelte'
@@ -267,7 +268,7 @@
             <div class="grid grid-cols-2 gap-2">
               {#each ov.distros.filter((d) => d.arches.includes(form.arch || ov.qemu.hostArch)) as d (d.id)}
                 <button type="button" class="rounded-lg border px-2.5 py-2 text-left {form.distro === d.id && !form.iso ? 'border-accent bg-accent/10' : 'border-line hover:bg-raised'}" onclick={() => { form.distro = d.id; form.iso = '' }}>
-                  <span class="block text-[13px] font-medium">{d.name}</span><span class="block text-[11.5px] text-mute">{d.note}{d.auto ? ' · automatic' : ''}</span>
+                  <span class="block text-[13px] font-medium">{d.name}</span><span class="block text-[11.5px] text-mute">{tr(d.note)}{d.auto ? ' · automatic' : ''}</span>
                 </button>
               {/each}
             </div>
@@ -372,7 +373,7 @@
       <section class="space-y-3 card p-4">
         <div class="flex items-center gap-3">
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {m.running ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" class="h-5 w-5" />{/if}</span>
-          <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os)} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : m.otherBoard ? `of ${m.board}` : 'locked'}</p></div>
+          <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{tr(((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os))} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? tr('running') : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : m.otherBoard ? `of ${m.board}` : tr('locked')}</p></div>
           <span class="flex shrink-0 items-center gap-2">
           {#if m.setup}
             {#if !m.stalled}<Spinner class="h-4 w-4" />{/if}
@@ -384,7 +385,7 @@
             {#if sshItem(m).length && !m.setup}<Menu items={sshItem(m)} />{/if}
           {:else}
             {#if elsewhere}<button type="button" class="btn" disabled={!!busy || !ready} onclick={() => start(m, true)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Take over</button>
-            {:else if m.error}<span class="hint">{m.error}</span>
+            {:else if m.error}<span class="hint">{tr(m.error)}</span>
             {:else if m.exists}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={() => start(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="play" />{/if} Start</button>
             {:else}<button type="button" class="btn btn-primary" disabled={!!busy || !ready || app.busy.machine} onclick={openFile}><Icon name="search" /> Find file</button>{/if}
             <button type="button" class="btn" onclick={() => { editing = editing?.id === m.id ? null : { ...m, pci: [...(m.pci ?? [])], usb: [...(m.usb ?? [])], _forwards: (m.forwards ?? []).join('\n') }; if (editing) loadUSB() }}><Icon name="edit" /> Edit</button>
@@ -404,10 +405,10 @@
         {:else if m.exists && m.storage === 'local' && !m.running}
           <div class="flex items-center gap-2 well px-3 py-2 text-sm"><span class="min-w-0 flex-1">This drive only opens on {ov.hostOs === 'darwin' ? 'a Mac' : ov.hostOs === 'windows' ? 'Windows' : 'Linux'}. Making it portable copies it to a new file, which needs about {Math.ceil(m.diskGb * 1.05 + 1)} GB.</span><button type="button" class="btn h-7" disabled={!!busy || !ready} onclick={() => makePortable(m)}>{#if busy === m.id}<Spinner class="h-3.5 w-3.5" />{/if}Make portable</button></div>
         {:else if m.exists && !m.portable && !m.running}<p class="hint">Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux.</p>{/if}
-        {#each m.notes ?? [] as note}<p class="hint">On this computer: {note.charAt(0).toLowerCase() + note.slice(1)}.</p>{/each}
+        {#each m.notes ?? [] as note}<p class="hint">On this computer: {((n) => n.charAt(0).toLowerCase() + n.slice(1))(tr(note))}.</p>{/each}
         {#if m.running && !m.setup && m.stopping >= 15}<p class="note note-warn">{m.name} does not shut down yet. Its system may be asking something on its screen, or be stuck. Force stop cuts the power; what is not saved is lost.</p>{/if}
-        {#if m.setup && m.stalled && !m.stopping}<p class="note note-warn">{m.stalled}</p>
-        {:else if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">{m.stopping ? 'Turning off' : `Setting up ${m.distro || 'the system'}${m.desktop ? ' with its desktop' : ''}`}…</p>{#if !m.stopping}<p class="hint truncate">{m.setupText}</p><p class="hint">Connect shows its screen when everything is ready. {emulated(m) ? `It imitates another processor here, so this takes many times longer than the usual ${m.desktop ? '10 to 20' : '2 to 5'} minutes.` : `This takes about ${m.desktop ? '10 to 20' : '2 to 5'} minutes.`}</p>{/if}</div>{/if}
+        {#if m.setup && m.stalled && !m.stopping}<p class="note note-warn">{tr(m.stalled)}</p>
+        {:else if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">{m.stopping ? 'Turning off' : `Setting up ${m.distro || 'the system'}${m.desktop ? ' with its desktop' : ''}`}…</p>{#if !m.stopping}<p class="hint truncate">{tr(m.setupText)}</p><p class="hint">Connect shows its screen when everything is ready. {emulated(m) ? `It imitates another processor here, so this takes many times longer than the usual ${m.desktop ? '10 to 20' : '2 to 5'} minutes.` : `This takes about ${m.desktop ? '10 to 20' : '2 to 5'} minutes.`}</p>{/if}</div>{/if}
         {#if m.running && !m.setup && m.distro === 'alpine' && m.iso}<p class="hint">Alpine asks “localhost login:” when it is ready. Sign in as root, without a password, and type setup-alpine to install it.</p>{/if}
         {#if m.running && !m.setup && m.sshCommand}<div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.sshCommand}>SSH: <span class="font-mono select-text">{m.sshCommand}</span></p><button type="button" class="btn btn-icon" title="Copy the SSH command" aria-label="Copy the SSH command" onclick={() => run(() => Go.CopyText(m.sshCommand), 'Copied')}><Icon name="copy" /></button></div>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; its screen shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
@@ -467,7 +468,7 @@
                     {/each}
                     <button type="button" class="btn" onclick={loadUSB}><Icon name="refresh" /> Refresh</button>
                   </div>
-                  <p class="hint">{#if ov.hostOs === 'windows'}A ticked device is for the machine only. Take the tick away and this computer has it back. When you save, Windows asks once whether espcrypt may do that.{:else}The machine takes the device over while it runs; this computer cannot use it then.{#if ov.hostOs === 'linux'} The first time, your system asks for your password.{/if}{/if}</p>
+                  <p class="hint">{#if ov.hostOs === 'windows'}A ticked device is for the machine only. Take the tick away and this computer has it back. When you save, Windows asks once whether espcrypt may do that.{:else}The machine takes the device over while it runs; this computer cannot use it then. {#if ov.hostOs === 'linux'}The first time, your system asks for your password.{/if}{/if}</p>
                 </div>
                 <div class="grid grid-cols-2 gap-2">
                   <label class="field"><span>Processor model</span><input class="input font-mono" bind:value={editing.cpuModel} placeholder="automatic (host)" /></label>
@@ -496,7 +497,7 @@
     {/each}
 
     {#if others.length}
-      <p class="hint text-center">{others.length === 1 ? '1 machine belongs' : `${others.length} machines belong`} to another espvault ({[...new Set(others.map((m) => m.board))].join(', ')}). <button type="button" class="underline hover:text-ink" onclick={() => (showOthers = !showOthers)}>{showOthers ? 'Hide' : 'Show'}</button></p>
+      <p class="hint text-center">{others.length} machine{others.length === 1 ? '' : 's'} of another espvault: {[...new Set(others.map((m) => m.board))].join(', ')}. <button type="button" class="underline hover:text-ink" onclick={() => (showOthers = !showOthers)}>{showOthers ? 'Hide' : 'Show'}</button></p>
     {/if}
   {/if}
 </div>

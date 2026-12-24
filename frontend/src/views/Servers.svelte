@@ -16,6 +16,7 @@
   import Wizard from './servers/Wizard.svelte'
   import Browser from './servers/Browser.svelte'
   import Activity from './servers/Activity.svelte'
+  import { tr } from '../lib/i18n.js'
 
   let phase = $derived(boardState())
   let servers = $derived(machines.servers)
@@ -30,7 +31,7 @@
 
   async function load() {
     try { machines.servers = (await Go.ListServers()) ?? []; failed = '' }
-    catch (e) { machines.servers ??= []; failed = String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '') }
+    catch (e) { machines.servers ??= []; failed = tr(String(e?.message ?? e).replace(/^[A-Z]+(_[A-Z]+)+: /, '')) }
     if (current && !servers.some((s) => s.id === current)) current = ''
     if (!current && servers.length === 1) current = servers[0].id
   }
@@ -211,7 +212,7 @@
           </div>
           <p class="hint">Vaults stay on the server and open live here: only what you use is read, and every change is saved there right away. Everything is encrypted on this computer first.</p>
           {#if !v || (!v.items && v.loading)}<p class="hint flex items-center gap-2"><Spinner class="h-3 w-3" /> Reading…</p>
-          {:else if v.error && !v.items}<div class="note note-warn !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1">{v.error}</span><button type="button" class="btn h-7" onclick={loadServerVaults}>Retry</button></div>
+          {:else if v.error && !v.items}<div class="note note-warn !mx-0 flex items-center gap-2"><span class="min-w-0 flex-1">{tr(v.error)}</span><button type="button" class="btn h-7" onclick={loadServerVaults}>Retry</button></div>
           {:else if !v.folders?.length && !v.items?.length}<p class="hint">None yet.</p>
           {:else}
             <div class="divide-y divide-line border-t border-line">
@@ -237,7 +238,7 @@
             {#each v.folders ?? [] as f (f.id)}
               <div class="flex items-center gap-3 py-2.5">
                 <span class="mark {f.open ? '' : 'mark-dim'}"><Icon name={f.open ? 'unlock' : 'folder'} class="h-4 w-4" /></span>
-                <button type="button" class="min-w-0 flex-1 text-left text-sm" onclick={() => browseVault(s, f)}><span class="title block">{f.name}</span>{#if f.error}<span class="block text-[12px] text-warn">{f.error}</span>{/if}</button>
+                <button type="button" class="min-w-0 flex-1 text-left text-sm" onclick={() => browseVault(s, f)}><span class="title block">{f.name}</span>{#if f.error}<span class="block text-[12px] text-warn">{tr(f.error)}</span>{/if}</button>
                 <span class="flex shrink-0 items-center gap-2">
                 <button type="button" class="btn min-w-[84px] btn-primary" disabled={busy === f.id || phase !== 'unlocked'} onclick={() => browseVault(s, f)}>{#if busy === f.id}<Spinner class="h-3.5 w-3.5" />{/if}Open</button>
                 <Menu items={[

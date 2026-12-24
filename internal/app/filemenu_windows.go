@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
+	"espcrypt/internal/i18n"
 	"espcrypt/internal/sealfile"
 )
 
@@ -38,7 +39,7 @@ func setFileMenu(on bool) error {
 		}
 		command := `"` + exe + `" ` + e.args + ` "%1"`
 		// Player: the entry is there for any number of files, not only up to 15.
-		for _, v := range [][3]string{{e.key, "MUIVerb", e.text}, {e.key, "Icon", `"` + exe + `",0`}, {e.key, "MultiSelectModel", "Player"}, {e.key, "AppliesTo", e.only}, {e.key + `\command`, "", command}} {
+		for _, v := range [][3]string{{e.key, "MUIVerb", i18n.Text(e.text)}, {e.key, "Icon", `"` + exe + `",0`}, {e.key, "MultiSelectModel", "Player"}, {e.key, "AppliesTo", e.only}, {e.key + `\command`, "", command}} {
 			if v[2] == "" {
 				continue
 			}

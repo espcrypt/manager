@@ -1,5 +1,6 @@
 import { app, Go, run, ask, choose, promptText, withVaultPIN, toast, changed, go, isMachineFile, fmtAgo } from './store.svelte.js'
 import { loadServer, serverTitle } from './serverVaults.svelte.js'
+import { tr } from './i18n.js'
 
 async function during(id, work) {
   app.busy[id] = true
@@ -32,7 +33,7 @@ export async function lockAllVaults() {
   changed()
 }
 
-const failure = (e) => String(e?.message ?? e)
+const failure = (e) => tr(String(e?.message ?? e))
 
 // Deleting asks once more when a program or another computer still has it.
 async function removeVault(id, name, work) {

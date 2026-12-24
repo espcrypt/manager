@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"espcrypt/internal/front"
+	"espcrypt/internal/i18n"
 	"espcrypt/internal/quickunlock"
 )
 
@@ -46,7 +47,7 @@ func (a *App) QuickUnlock(deviceID string) error {
 	if e == nil {
 		return errors.New("connect your espvault first")
 	}
-	secret, err := quickunlock.Open(e.Info.Serial, "unlock your espvault")
+	secret, err := quickunlock.Open(e.Info.Serial, i18n.Text("unlock your espvault"))
 	if err != nil {
 		return err
 	}

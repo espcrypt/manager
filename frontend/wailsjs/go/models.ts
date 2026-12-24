@@ -1114,6 +1114,7 @@ export namespace app {
 	    noQuickUnlock: boolean;
 	    noAutoUpdate: boolean;
 	    noFileMenu: boolean;
+	    language: string;
 	    lockOnScreenLock: boolean;
 	    lockOnSleep: boolean;
 	    lockAfterMinutes: number;
@@ -1151,6 +1152,7 @@ export namespace app {
 	        this.noQuickUnlock = source["noQuickUnlock"];
 	        this.noAutoUpdate = source["noAutoUpdate"];
 	        this.noFileMenu = source["noFileMenu"];
+	        this.language = source["language"];
 	        this.lockOnScreenLock = source["lockOnScreenLock"];
 	        this.lockOnSleep = source["lockOnSleep"];
 	        this.lockAfterMinutes = source["lockAfterMinutes"];

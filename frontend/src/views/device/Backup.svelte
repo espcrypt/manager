@@ -8,6 +8,7 @@
   import Busy from '../../lib/ui/Busy.svelte'
   import Row from '../../lib/ui/Row.svelte'
   import { remember, remembered } from '../../lib/resource.svelte.js'
+  import { tr } from '../../lib/i18n.js'
   let { back } = $props()
   import Sheet from '../../lib/ui/Sheet.svelte'
   import Toggle from '../../lib/ui/Toggle.svelte'
@@ -102,7 +103,7 @@
   async function resolve(keep) {
     const keepDev = keep === 'main' ? ms.main : ms.backup
     const loseDev = keep === 'main' ? ms.backup : ms.main
-    if (!(await ask({ title: `Keep ${keepDev.label}?`, danger: true, board: 'confirm', confirmText: `Keep ${keep}`,
+    if (!(await ask({ title: `Keep ${keepDev.label}?`, danger: true, board: 'confirm', confirmText: keep === 'main' ? 'Keep main' : 'Keep backup',
       message: `The changes made on ${loseDev.label} since the last sync are overwritten with the data of ${keepDev.label}.` }))) return
     await withBusy('resolve', () => Go.ResolveMirrorConflict(keep), 'Conflict resolved')
   }
@@ -175,7 +176,7 @@
     try {
       opened(await Go.DecryptBackup(rs.pass))
     } catch (err) {
-      rs.err = String(err?.message ?? err).replace(/^Error: /, '')
+      rs.err = tr(String(err?.message ?? err).replace(/^Error: /, ''))
     }
     rs.busy = false
   }
@@ -212,7 +213,7 @@
       await load()
       await refreshStatus()
     } catch (err) {
-      if (rs) rs.err = String(err?.message ?? err).replace(/^Error: /, '')
+      if (rs) rs.err = tr(String(err?.message ?? err).replace(/^Error: /, ''))
     }
     busy = ''
     if (rs) rs.busy = false
@@ -269,22 +270,22 @@
     <Busy text="Reading sync status…" />
   {:else if ms.configured && step === 0}
     <div class="group">
-      <Row title={ms.state === 'waiting' ? 'Waiting for both espvaults' : ms.message} sub={ms.lastSync ? `Last sync ${ms.lastSync}` : ''} />
+      <Row title={ms.state === 'waiting' ? 'Waiting for both espvaults' : tr(ms.message)} sub={ms.lastSync ? `Last sync ${ms.lastSync}` : ''} />
       {#each [['Main', ms.main], ['Backup', ms.backup]] as [role, b]}
-        <Row title={`${role}: ${b.label}`} sub={b.connected ? `${transportLabel(b.transport)} · ${b.unlocked ? 'unlocked' : 'locked'}` : 'Not connected'}>
+        <Row title={`${role}: ${b.label}`} sub={b.connected ? `${transportLabel(b.transport)} · ${b.unlocked ? tr('unlocked') : tr('locked')}` : 'Not connected'}>
           {#snippet right()}
             {#if b.connected && !b.unlocked && ms.state === 'unlock'}<button type="button" class="btn h-7" disabled={isUnlocking(b.id)} onclick={() => (app.pinPrompt = { reason: 'Unlock to sync the passkeys and codes.', deviceId: b.id, label: b.label })}>Unlock</button>{/if}
           {/snippet}
         </Row>
       {/each}
     </div>
-    {#if ms.state === 'waiting'}<p class="hint px-6 pt-3">{ms.message}</p>{/if}
-    {#if ms.note}<p class="hint px-6 pt-3">{ms.note}</p>{/if}
+    {#if ms.state === 'waiting'}<p class="hint px-6 pt-3">{tr(ms.message)}</p>{/if}
+    {#if ms.note}<p class="hint px-6 pt-3">{tr(ms.note)}</p>{/if}
     {#if outside.length}
-      <p class="note note-warn">{outside.map(short).join(', ')} {outside.length === 1 ? 'is' : 'are'} connected but not part of this sync.</p>
+      <p class="note note-warn">Connected, but not part of this sync: {outside.map(short).join(', ')}.</p>
       <div class="px-6 pt-2"><button type="button" class="btn btn-wide" disabled={!!busy} onclick={() => (step = 2)}>Sync other espvaults…</button></div>
     {/if}
-    {#if ms.state === 'error'}<p class="note note-warn">{ms.error}. The app keeps retrying.</p>{/if}
+    {#if ms.state === 'error'}<p class="note note-warn">{tr(ms.error)}. The app keeps retrying.</p>{/if}
     {#if ms.state === 'conflict'}
       <p class="note note-warn">Both changed separately. Keep one; the other is overwritten.</p>
       <div class="grid grid-cols-2 gap-2 px-6 pt-3">

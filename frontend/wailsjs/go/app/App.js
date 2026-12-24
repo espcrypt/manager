@@ -486,6 +486,10 @@ export function KeyTypes() {
   return window['go']['app']['App']['KeyTypes']();
 }
 
+export function Language() {
+  return window['go']['app']['App']['Language']();
+}
+
 export function ListAccounts() {
   return window['go']['app']['App']['ListAccounts']();
 }

@@ -52,6 +52,7 @@ func methods(a *app.App) map[string]reflect.Value {
 		"DecryptFiles":                  a.DecryptFiles,
 		"DeleteSealedFile":              a.DeleteSealedFile,
 		"ForgetSealedFile":              a.ForgetSealedFile,
+		"Language":                      a.Language,
 		"ListSealedFiles":               a.ListSealedFiles,
 		"LookAtFiles":                   a.LookAtFiles,
 		"OpenSealedFile":                a.OpenSealedFile,

@@ -9,6 +9,7 @@
   import Activity from './Activity.svelte'
   import Extension from './Extension.svelte'
   import { remember, remembered } from '../lib/resource.svelte.js'
+  import { languages, tr } from '../lib/i18n.js'
 
   let settings = $state(remembered('settings'))
   let version = $state(remembered('version') ?? '')
@@ -31,6 +32,13 @@
     if (!(await run(() => Go.SaveSettings($state.snapshot(settings))))) settings[key] = before
     remember('settings', $state.snapshot(settings))
   }
+  // Every page is made again: some of its texts are there from the start.
+  async function speak(id) {
+    await set('language', id)
+    if (settings.language !== id) return
+    sessionStorage.setItem('page', 'settings')
+    location.reload()
+  }
   async function look() { quick = remember('quick', await Go.QuickUnlockStatus('').catch(() => null)) }
   async function erase() {
     await run(() => Go.ForgetAllQuickUnlock(), 'Erased from this computer')
@@ -43,12 +51,12 @@
       return
     }
     checking = true
-    try { check = await Go.CheckForUpdate() } catch (e) { check = { error: String(e) } }
+    try { check = await Go.CheckForUpdate() } catch (e) { check = { error: tr(String(e)) } }
     checking = false
   }
   // A number set with the espcrypt command stays in the list.
   let waits = $derived([...new Set([0, 1, 2, 5, 10, 15, 30, 60, 120, settings?.lockAfterMinutes ?? 0])].sort((a, b) => a - b))
-  let updateText = $derived(checking ? 'Checking…' : installing ? 'Installing…' : !check ? `Version ${version === 'dev' ? 'development' : version}` : check.error ? check.error : check.available ? `${check.latest} is available` : 'You have the latest version')
+  let updateText = $derived(checking ? 'Checking…' : installing ? 'Installing…' : !check ? `Version ${version === 'dev' ? tr('development') : version}` : check.error ? tr(check.error) : check.available ? `${check.latest} is available` : 'You have the latest version')
 </script>
 
 {#if app.screen === 'activity'}
@@ -115,6 +123,14 @@
 
     <h2 class="head">App</h2>
     <div class="group">
+      <Row title="Language">
+        {#snippet right()}
+          <select class="input !w-48" value={settings.language ?? ''} onchange={(e) => speak(e.currentTarget.value)} aria-label="Language">
+            <option value="">{web ? 'As in this browser' : 'As on this computer'}</option>
+            {#each languages as [id, name] (id)}<option value={id} lang={id}>{name}</option>{/each}
+          </select>
+        {/snippet}
+      </Row>
       <Row title="Updates" sub={updateText}>
         {#snippet right()}
           <button type="button" class="btn h-7 {check?.available ? 'btn-primary' : ''}" disabled={checking || installing} onclick={update}>{#if checking || installing}<Spinner class="h-3 w-3" />{/if}{check?.available ? 'Update' : 'Check'}</button>

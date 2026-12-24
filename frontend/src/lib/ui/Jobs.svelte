@@ -1,5 +1,6 @@
 <script>
   import { shownJobs, reach } from '../jobs.svelte.js'
+  import { tr } from '../i18n.js'
 
   // sheet: the window whose jobs these are; without it, all others.
   let { sheet = null, class: extra = '' } = $props()
@@ -37,8 +38,8 @@
       {@const r = reach(j, now)}
       {@const words = note(j, r)}
       <div class="fade flex h-9 items-center gap-3 text-[12.5px]">
-        <span class="max-w-[60%] shrink-0 truncate text-ink" title={j.text}>{j.text}</span>
-        <div class="meter !h-1 min-w-0 flex-1" role="progressbar" aria-label={j.text} aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.part === null ? undefined : Math.floor(r.part * 100)}>
+        <span class="max-w-[60%] shrink-0 truncate text-ink" title={tr(j.text)}>{tr(j.text)}</span>
+        <div class="meter !h-1 min-w-0 flex-1" role="progressbar" aria-label={tr(j.text)} aria-valuemin="0" aria-valuemax="100" aria-valuenow={r.part === null ? undefined : Math.floor(r.part * 100)}>
           {#if r.part !== null}<div style="width:{Math.max(1, r.part * 100)}%"></div>{:else}<div class="indeterminate w-1/3"></div>{/if}
         </div>
         {#if words}<span class="shrink-0 text-right tabular-nums {j.ended ? 'text-accent' : 'text-mute'}">{words}</span>{/if}

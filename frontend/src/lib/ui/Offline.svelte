@@ -2,6 +2,7 @@
   import { app, go } from '../store.svelte.js'
   import Icon from './Icon.svelte'
   import Spinner from './Spinner.svelte'
+  import { tr } from '../i18n.js'
   let { searching = false } = $props()
   let problem = $derived(searching && !app.search.connecting ? app.search.problem ?? '' : '')
   let title = $derived(!searching ? 'Not connected' : problem === 'blocked' ? 'Local network is blocked' : problem === 'silent' ? 'No answer on Wi-Fi' : 'Checking Wi-Fi…')
@@ -16,7 +17,7 @@
   <p class="mt-1 max-w-xs text-[13px] text-mute">
     {#if problem === 'blocked'}Allow espcrypt in System Settings → Privacy &amp; Security → Local Network, then open the app again.
     {:else if problem === 'silent'}Still trying. Check that the espvault has power, Wi-Fi is on for it and this computer is on the same network.
-    {:else if problem}{problem}
+    {:else if problem}{tr(problem)}
     {:else if searching}{app.search.connecting ? `Connecting to ${app.search.connecting}…` : `Looking for your ${app.search.paired > 1 ? `${app.search.paired} paired espvaults` : 'espvault'}. Or plug it in by USB.`}
     {:else}Plug in your espvault by USB. It connects by itself.{/if}
   </p>

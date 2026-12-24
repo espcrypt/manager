@@ -4,6 +4,7 @@
   import { nameOf, web } from '../files.js'
   import Sheet from '../ui/Sheet.svelte'
   import Icon from '../ui/Icon.svelte'
+  import { tr } from '../i18n.js'
 
   const encrypt = app.sheet.mode === 'encrypt'
   const keep = encrypt ? 'files-remove-original' : 'files-remove-encrypted'
@@ -14,7 +15,8 @@
   let busy = $derived(!!app.sheet?.busy)
   let good = $derived(paths.filter((p) => !known[p]?.error))
   let total = $derived(good.reduce((n, p) => n + (known[p]?.size ?? 0), 0))
-  const verb = encrypt ? 'Encrypt' : 'Decrypt'
+  const why = (todo) => (todo.length > 1 ? (encrypt ? 'Unlock your espvault to encrypt these files.' : 'Unlock your espvault to decrypt these files.')
+    : encrypt ? `Unlock your espvault to encrypt ${nameOf(todo[0])}.` : `Unlock your espvault to decrypt ${nameOf(todo[0])}.`)
 
   $effect(() => {
     const fresh = paths.filter((p) => !untrack(() => known[p]))
@@ -42,12 +44,12 @@
     sheet.busy = true
     failed = {}
     const work = () => (encrypt ? Go.EncryptFiles(todo, remove) : Go.DecryptFiles(todo, remove))
-    const list = await withVaultPIN(work, null, `Unlock your espvault to ${verb.toLowerCase()} ${todo.length === 1 ? nameOf(todo[0]) : 'these files'}.`).catch(() => undefined)
+    const list = await withVaultPIN(work, null, why(todo)).catch(() => undefined)
     if (app.sheet !== sheet) return
     sheet.busy = false
     if (!Array.isArray(list)) return
     const ok = list.filter((d) => !d.error)
-    for (const d of list) if (d.error) failed[d.path] = d.error
+    for (const d of list) if (d.error) failed[d.path] = tr(d.error)
     for (const d of ok) if (d.kept) toast(d.kept, 'err')
     if (ok.length) toast(ok.length === 1 ? `${nameOf(ok[0].out)} is ready` : `${ok.length} files are ready`)
     if (ok.length === list.length) {
@@ -86,7 +88,7 @@
     {#if paths.length}
       <label class="flex items-start gap-2.5 text-[13.5px] text-ink">
         <input type="checkbox" class="mt-[3px] accent-accent" bind:checked={remove} disabled={busy} />
-        <span>{encrypt ? `Delete the original${paths.length === 1 ? '' : 's'} afterwards` : `Delete the encrypted file${paths.length === 1 ? '' : 's'} afterwards`}
+        <span>{encrypt ? `Delete the original${good.length === 1 ? '' : 's'} afterwards` : `Delete the encrypted file${good.length === 1 ? '' : 's'} afterwards`}
           {#if encrypt}<span class="hint block">For good, not to the recycle bin. Only after the encrypted file was read back and is the same.</span>{/if}</span>
       </label>
     {/if}
@@ -94,6 +96,6 @@
   </div>
   {#snippet footer()}
     <button type="button" class="btn" onclick={close}>{busy ? 'Stop' : 'Cancel'}</button>
-    <button type="submit" class="btn btn-primary" data-focus={paths.length ? '' : undefined} disabled={busy || !good.length || !app.status.connected}>{busy ? `${verb}ing…` : total ? `${verb} ${fmtBytes(total)}` : verb}</button>
+    <button type="submit" class="btn btn-primary" data-focus={paths.length ? '' : undefined} disabled={busy || !good.length || !app.status.connected}>{busy ? (encrypt ? 'Encrypting…' : 'Decrypting…') : encrypt ? 'Encrypt' : 'Decrypt'}{total && !busy ? ` ${fmtBytes(total)}` : ''}</button>
   {/snippet}
 </Sheet>

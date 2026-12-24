@@ -2,15 +2,16 @@
   import { onMount } from 'svelte'
   import { live, liveKey, watchLive, speedLevel, delayLevel, fmtSpeed, BARS } from '../live.svelte.js'
   import { fmtBytes } from '../store.svelte.js'
+  import { tr } from '../i18n.js'
 
   let { kind, server, id, class: cls = '' } = $props()
   onMount(watchLive)
 
   let t = $derived(live[liveKey(kind, server, id)])
   const speedTone = ['var(--color-faint)', 'var(--color-slow)', 'var(--color-mid)', 'var(--color-fast)']
-  const speedWord = ['idle', 'slow', 'normal', 'fast']
+  const speedWord = [tr('idle'), tr('slow'), tr('normal'), tr('fast')]
   const delayTone = ['var(--color-faint)', 'var(--color-bad)', 'var(--color-slow)', 'var(--color-fast)', 'var(--color-fast)']
-  const delayWord = ['measuring', 'slow connection', 'fair connection', 'good connection', 'excellent connection']
+  const delayWord = [tr('measuring'), 'slow connection', 'fair connection', 'good connection', 'excellent connection']
   let signal = $derived(t?.on ? delayLevel(t.ms) : 0)
   // Small traffic stays visible next to a big peak: the height is a square root.
   let top = $derived(Math.max(1024 ** 2, ...(t?.bars ?? []).flat()))

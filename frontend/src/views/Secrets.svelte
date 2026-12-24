@@ -21,6 +21,7 @@
   import Home from './Home.svelte'
   import Offline from '../lib/ui/Offline.svelte'
   import PasswordCheck from './PasswordCheck.svelte'
+  import { tr } from '../lib/i18n.js'
 
   let phase = $derived(boardState())
   let unlocked = $derived(phase === 'unlocked')
@@ -76,11 +77,11 @@
     const menu = [{ icon: 'server', label: 'Show on Servers page', run: () => go('servers') }]
     const retry = { label: 'Retry', run: loadServerVaults }
     if (!remote.listed) return [{ note: true, id: 'sl', icon: 'server', title: 'Servers', sub: 'Looking for vaults on your servers…', busy: true, press: null, menu }]
-    if (remote.error && !remote.servers.length) return [{ note: true, id: 'se', icon: 'server', title: 'Servers', sub: `Could not read your servers: ${remote.error}`, tone: 'text-warn', press: null, button: retry, menu }]
+    if (remote.error && !remote.servers.length) return [{ note: true, id: 'se', icon: 'server', title: 'Servers', sub: `Could not read your servers: ${tr(remote.error)}`, tone: 'text-warn', press: null, button: retry, menu }]
     return remote.servers.flatMap((s) => {
       if (s.items) return [...s.items.filter((c) => !localRows.some((l) => l.server === s.id && l.serverItem === c.id)).map((c) => serverVaultRow(s, c)), ...(s.folders ?? []).map((f) => folderRow(s, f))]
       if (s.loading) return [{ note: true, id: 'sl' + s.id, icon: 'server', title: s.name, sub: 'Fetching vaults from the server…', busy: true, press: null, menu }]
-      return [{ note: true, id: 'se' + s.id, icon: 'server', title: s.name, sub: `Could not get the vaults from this server: ${s.error}`, tone: 'text-warn', press: null, button: retry, menu }]
+      return [{ note: true, id: 'se' + s.id, icon: 'server', title: s.name, sub: `Could not get the vaults from this server: ${tr(s.error)}`, tone: 'text-warn', press: null, button: retry, menu }]
     })
   })
   function serverVaultRow(s, c) {
@@ -89,7 +90,7 @@
     const run = () => openServerVault(s, c)
     return {
       id: 'sv' + s.id + c.id, icon: 'disk', title: c.name, busy,
-      sub: busy ? 'Working on the server…' : `On ${s.name} · ${fmtBytes(c.size)}${elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}${c.error ? ` · ${c.error}` : ''}`,
+      sub: busy ? 'Working on the server…' : `On ${s.name} · ${fmtBytes(c.size)}${elsewhere ? ` · open on ${c.owner.pc || 'another computer'}` : ''}${c.error ? ` · ${tr(c.error)}` : ''}`,
       tone: elsewhere || c.error ? 'text-warn' : '',
       button: { label: elsewhere ? 'Take over' : 'Unlock', run, primary: !elsewhere, disabled: !app.status.connected || isUnlocking() },
       press: app.status.connected && !busy ? run : null,
@@ -193,12 +194,12 @@
     }
     const map = new Map()
     for (const r of rows) {
-      const key = (accGroup === 'site' ? r.site : r.tag) || (accGroup === 'site' ? 'No website' : 'No tag')
+      const key = (accGroup === 'site' ? r.site : r.tag) || ''
       if (!map.has(key)) map.set(key, [])
       map.get(key).push(r)
     }
     const entries = [...map.entries()]
-    entries.sort((x, y) => x[0].startsWith('No ') - y[0].startsWith('No ') || x[0].localeCompare(y[0]))
+    entries.sort((x, y) => !x[0] - !y[0] || x[0].localeCompare(y[0]))
     const groups = []
     const visible = []
     let hidden = 0
@@ -208,7 +209,7 @@
       const room = Math.max(0, accLimit - visible.length)
       if (take.length > room) { hidden += take.length - room; take = take.slice(0, room) }
       visible.push(...take)
-      groups.push({ key, count: list.length, open, rows: take, brand: accGroup === 'site' && !key.startsWith('No ') ? brandFor([key], '') : null })
+      groups.push({ key, name: key || (accGroup === 'site' ? 'No website' : 'No tag'), count: list.length, open, rows: take, brand: accGroup === 'site' && key ? brandFor([key], '') : null })
     }
     return { groups, visible, more: hidden }
   }
@@ -268,7 +269,7 @@
     const all = rsa.data ?? []
     const c = k.cert
     const certs = !!app.status.certificates
-    const certText = c ? ` · cert ${c.commonName || 'attached'}${c.isCA ? ' (CA)' : ''}${c.expired ? ' · EXPIRED' : c.daysLeft < 30 ? ` · ${c.daysLeft} days left` : ''}` : ''
+    const certText = c ? ` · cert ${c.commonName || tr('attached')}${c.isCA ? ' (CA)' : ''}${c.expired ? ' · EXPIRED' : c.daysLeft < 30 ? ` · ${c.daysLeft} days left` : ''}` : ''
     const pgp = k.alg !== 'ed25519'
     return {
       id, public: true, icon: 'shield', title: k.label, press, copyable: true,
@@ -383,7 +384,7 @@
   let loading = $derived(sections.some((s) => s.source.pending))
   let failed = $derived(sections.find((s) => s.source.error))
   // What the firmware on the board is too old for: trying again does not help.
-  let old = $derived(!unlocked || !app.status.connected ? '' : tab === 'codes' && !app.status.accounts ? 'accounts' : tab === 'rsa' && !app.status.rsaKeys ? 'keys and certificates' : '')
+  let old = $derived(!unlocked || !app.status.connected ? '' : tab === 'codes' && !app.status.accounts ? 'Update the firmware of this espvault to keep accounts on it.' : tab === 'rsa' && !app.status.rsaKeys ? 'Update the firmware of this espvault to keep keys and certificates on it.' : '')
   // A section is only called empty when it could be read.
   let shown = $derived(sections.filter((s) => s.rows.length || (unlocked && tab !== 'home' && !s.source.pending && !s.source.error)))
   let gated = $derived(!overview && !unlocked && !flat.length)
@@ -490,7 +491,7 @@
   {/if}
 
   {#if old}
-    <div class="note note-warn mb-4 flex items-center gap-3"><span class="min-w-0 flex-1">Update the firmware of this espvault to keep {old} on it.{app.status.firmwareVersion ? ` It runs version ${app.status.firmwareVersion} now.` : ''} Everything on it stays.</span><button type="button" class="btn btn-primary" onclick={() => go('esp32')}>Update firmware</button></div>
+    <div class="note note-warn mb-4 flex items-center gap-3"><span class="min-w-0 flex-1">{old}{app.status.firmwareVersion ? ` It runs version ${app.status.firmwareVersion} now.` : ''}{' Everything on it stays.'}</span><button type="button" class="btn btn-primary" onclick={() => go('esp32')}>Update firmware</button></div>
   {/if}
 
   {#if failed}
@@ -528,7 +529,7 @@
             <button type="button" class="flex h-10 w-full items-center gap-2.5 bg-[#ffffff05] px-3.5 text-left transition-colors hover:bg-[#ffffff0d]" aria-expanded={g.open} onclick={() => toggleGroup(g.key)}>
               <Icon name="chevron" class="h-3.5 w-3.5 text-mute transition-transform {g.open ? 'rotate-90' : ''}" />
               {#if g.brand}<Brand slug={g.brand} class="h-3.5 w-3.5" />{/if}
-              <span class="title flex-1">{g.key}</span>
+              <span class="title flex-1">{g.name}</span>
               <span class="text-[12px] text-mute tabular-nums">{g.count}</span>
             </button>
           {/if}

@@ -27,7 +27,7 @@
   <input bind:this={box} class="input {options.length ? '!pr-9' : ''}" bind:value {maxlength} {placeholder} autocomplete="off" role="combobox" aria-label={label} aria-expanded={open && !!list.length} aria-controls="combo-list"
     onclick={show} oninput={() => { typed = true; at = -1; open = true }} onkeydown={key} />
   {#if options.length}
-    <button type="button" class="absolute inset-y-0 right-0 grid w-9 place-items-center text-mute hover:text-ink" tabindex="-1" aria-label="Show {label.toLowerCase()}s" onclick={() => { if (open) open = false; else { show(); box.focus() } }}><Icon name="chevron" class="h-3.5 w-3.5 transition-transform {open ? '-rotate-90' : 'rotate-90'}" /></button>
+    <button type="button" class="absolute inset-y-0 right-0 grid w-9 place-items-center text-mute hover:text-ink" tabindex="-1" aria-label={label} onclick={() => { if (open) open = false; else { show(); box.focus() } }}><Icon name="chevron" class="h-3.5 w-3.5 transition-transform {open ? '-rotate-90' : 'rotate-90'}" /></button>
   {/if}
   {#if open && list.length}
     <div id="combo-list" role="listbox" class="absolute inset-x-0 top-full z-10 mt-1 max-h-[118px] overflow-y-auto rounded-[10px] border border-edge bg-surface p-1 shadow-xl shadow-black/60">

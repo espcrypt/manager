@@ -5,6 +5,7 @@
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
   import Password from '../ui/Password.svelte'
+  import { tr } from '../i18n.js'
 
   // 'ssh' (make), 'ssh-import', 'ssh-server', 'git-sign', 'ssh-cert'
   const type = app.sheet.type
@@ -156,7 +157,7 @@
             <input type="radio" class="mt-1" name="sshtype" value={`${t.alg}:${t.bits}`} bind:group={choice} disabled={busy || !t.available} />
             <span class="min-w-0 flex-1">
               <span class="block text-[12.5px] text-ink">{t.label}{#if t.alg === 'ed25519'}<span class="ml-1.5 text-accent">recommended</span>{/if}{#if t.hardware}<span class="ml-1.5 rounded-sm bg-raised px-1 text-[10.5px] text-ok">RSA accelerator</span>{/if}</span>
-              <span class="hint block">{t.available ? t.note : 'Update the firmware for this type'}</span>
+              <span class="hint block">{t.available ? tr(t.note) : 'Update the firmware for this type'}</span>
             </span>
           </label>
         {/each}
@@ -173,7 +174,7 @@
       <textarea class="input !h-28 font-mono text-[11px]" bind:value={text} oninput={pasted} spellcheck="false" autocomplete="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" disabled={busy}></textarea>
     </label>
     {#if info}
-      {#if info.error}<p class="note note-warn">{info.error}</p>
+      {#if info.error}<p class="note note-warn">{tr(info.error)}</p>
       {:else if info.needsPassphrase}<label class="field"><span>Passphrase of the key file</span><Password class="input" bind:value={passphrase} autocomplete="off" disabled={busy} /></label>
       {:else}<p class="hint {info.private ? 'text-ok' : 'text-warn'}">{info.algName} {info.private ? 'private key' : 'public key only: an SSH key needs its private key'}</p>{/if}
     {/if}
@@ -182,7 +183,7 @@
   {:else if type === 'ssh-server'}
     {#if added}
       <p class="note text-ok">{added.already ? `${added.server} knew this key already.` : `The key is on ${added.server} now.`}{added.works ? ' Signing in with it works.' : ''}</p>
-      {#if added.note}<p class="note note-warn">{added.note}</p>{/if}
+      {#if added.note}<p class="note note-warn">{tr(added.note)}</p>{/if}
     {:else}
       <p class="hint">espcrypt signs in, puts the public key in ~/.ssh/authorized_keys and tries it.{key.makeSSH ? ' The key is used for SSH from then on.' : ''}</p>
       {#if servers.length}

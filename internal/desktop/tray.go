@@ -9,12 +9,27 @@ import (
 
 	"espcrypt/internal/app"
 	"espcrypt/internal/front"
+	"espcrypt/internal/i18n"
 	"espcrypt/internal/vault"
 )
 
 type tray struct {
 	app *app.App
 	in  app.Inside
+}
+
+// said is an item with a text of the app, which changes with the language.
+type said struct {
+	item           *systray.MenuItem
+	title, tooltip string
+}
+
+var texts []said
+
+func say(title, tooltip string, add func(title, tooltip string) *systray.MenuItem) *systray.MenuItem {
+	item := add(i18n.Text(title), i18n.Text(tooltip))
+	texts = append(texts, said{item, title, tooltip})
+	return item
 }
 
 func number(s string) int {
@@ -30,7 +45,7 @@ type trayList struct {
 }
 
 func newTrayList(title, tooltip string, size int, pick func(id string)) *trayList {
-	l := &trayList{parent: systray.AddMenuItem(title, tooltip), ids: make([]string, size)}
+	l := &trayList{parent: say(title, tooltip, systray.AddMenuItem), ids: make([]string, size)}
 	l.parent.Hide()
 	for i := range size {
 		item := l.parent.AddSubMenuItem("", "")
@@ -104,9 +119,9 @@ func (a tray) vault(id string) {
 
 func vaultTitle(v vault.View) string {
 	if v.Mounted {
-		return "Lock " + v.Name
+		return i18n.Text("Lock " + v.Name)
 	}
-	return "Unlock " + v.Name
+	return i18n.Text("Unlock " + v.Name)
 }
 
 func (a tray) ready() {
@@ -120,13 +135,13 @@ func (a tray) ready() {
 		systray.SetOnTapped(func() { a.app.ShowWindow("") })
 	}
 
-	open := systray.AddMenuItem("Open espcrypt", "Show the espcrypt window")
+	open := say("Open espcrypt", "Show the espcrypt window", systray.AddMenuItem)
 	systray.AddSeparator()
-	state := systray.AddMenuItem("No espvault connected", "")
+	state := systray.AddMenuItem(i18n.Text("No espvault connected"), "")
 	state.Disable()
-	unlock := systray.AddMenuItem("Unlock…", "Enter the passphrase of the espvault")
+	unlock := say("Unlock…", "Enter the passphrase of the espvault", systray.AddMenuItem)
 	unlock.Hide()
-	lock := systray.AddMenuItem("Lock espvault", "Lock the espvault and close its open vaults")
+	lock := say("Lock espvault", "Lock the espvault and close its open vaults", systray.AddMenuItem)
 	lock.Hide()
 	systray.AddSeparator()
 
@@ -137,21 +152,23 @@ func (a tray) ready() {
 	keys := newTrayList("Copy static key", "From the espvault", 20, func(id string) {
 		a.copied("Key", a.app.CopyStaticKey(number(id)))
 	})
-	lockAll := systray.AddMenuItem("Lock all vaults", "")
+	lockAll := say("Lock all vaults", "", systray.AddMenuItem)
 	lockAll.Hide()
-	agent := systray.AddMenuItemCheckbox("SSH agent", "Sign in with the keys on the espvault", false)
+	agent := say("SSH agent", "Sign in with the keys on the espvault", func(title, tooltip string) *systray.MenuItem {
+		return systray.AddMenuItemCheckbox(title, tooltip, false)
+	})
 	systray.AddSeparator()
-	show := systray.AddMenuItem("Go to", "Open a page")
+	show := say("Go to", "Open a page", systray.AddMenuItem)
 	pages := [][2]string{{"vaults", "Vaults"}, {"slots", "Slots"}, {"keys", "Static keys"}, {"ssh", "SSH keys"}, {"esp32", "Firmware"}, {"settings", "Settings"}, {"log", "Activity"}}
 	for _, page := range pages {
-		item := show.AddSubMenuItem(page[1], "")
+		item := say(page[1], "", show.AddSubMenuItem)
 		go func() {
 			for range item.ClickedCh {
 				a.app.ShowWindow(page[0])
 			}
 		}()
 	}
-	quit := systray.AddMenuItem("Quit espcrypt", "Lock open vaults and stop espcrypt")
+	quit := say("Quit espcrypt", "Lock open vaults and stop espcrypt", systray.AddMenuItem)
 
 	go func() {
 		for {
@@ -192,9 +209,16 @@ func (a tray) ready() {
 }
 
 func (a tray) loop(state, unlock, lock, lockAll, agent *systray.MenuItem, vaults, codes, keys *trayList) {
-	last, lastUnlocked := "", false
+	last, lastUnlocked, language := "", false, i18n.Language()
 	var listed time.Time
 	for {
+		if l := i18n.Language(); l != language {
+			language, last, listed = l, "", time.Time{}
+			for _, s := range texts {
+				s.item.SetTitle(i18n.Text(s.title))
+				s.item.SetTooltip(i18n.Text(s.tooltip))
+			}
+		}
 		st := a.app.GetStatus()
 		text := "No espvault connected"
 		unlocked, locked := false, false
@@ -213,7 +237,7 @@ func (a tray) loop(state, unlock, lock, lockAll, agent *systray.MenuItem, vaults
 		}
 		if text != last {
 			last = text
-			state.SetTitle(text)
+			state.SetTitle(i18n.Text(text))
 			toggle(unlock, locked)
 			toggle(lock, unlocked)
 		}

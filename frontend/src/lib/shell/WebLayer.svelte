@@ -8,6 +8,7 @@
   import Sheet from '../ui/Sheet.svelte'
   import Icon from '../ui/Icon.svelte'
   import Spinner from '../ui/Spinner.svelte'
+  import { tr } from '../i18n.js'
 
   const web = window.espcryptWeb
   let list = $state([])
@@ -33,7 +34,7 @@
     } catch (e) {
       // The folder it starts in may be gone.
       if (!at && path) return open('')
-      error = String(e)
+      error = tr(String(e))
     } finally {
       loading = false
     }
@@ -118,15 +119,15 @@
 </script>
 
 {#if ask?.kind === 'ask'}
-  <Sheet title={ask.title} onclose={cancel} z="z-50">
-    <p class="whitespace-pre-line text-text">{ask.message}</p>
+  <Sheet title={tr(ask.title)} onclose={cancel} z="z-50">
+    <p class="whitespace-pre-line text-text">{tr(ask.message)}</p>
     {#if error}<p class="text-bad" role="alert">{error}</p>{/if}
     {#snippet footer()}
-      {#each [...ask.buttons].reverse() as b, i (b)}<button type="button" class="btn {i ? 'btn-primary' : ''}" disabled={busy} onclick={() => answer({ button: b })}>{b}</button>{/each}
+      {#each [...ask.buttons].reverse() as b, i (b)}<button type="button" class="btn {i ? 'btn-primary' : ''}" disabled={busy} onclick={() => answer({ button: b })}>{tr(b)}</button>{/each}
     {/snippet}
   </Sheet>
 {:else if ask}
-  <Sheet title={ask.title} onclose={cancel} onsubmit={done} z="z-50">
+  <Sheet title={tr(ask.title)} onclose={cancel} onsubmit={done} z="z-50">
     {#if ask.copy}
       {#if ask.kind === 'save'}
         <button type="button" class="btn w-full" disabled={busy} onclick={() => answer({ download: true })}><Icon name="download" /> Download to this device</button>
@@ -162,7 +163,7 @@
 {/if}
 
 {#if screen}
-  <iframe class="fixed inset-0 z-[60] h-full w-full border-0 bg-black" title={screen.name} allow="fullscreen; clipboard-read" src={'/?screen=' + encodeURIComponent(screen.token) + '&name=' + encodeURIComponent(screen.name)}></iframe>
+  <iframe class="fixed inset-0 z-[60] h-full w-full border-0 bg-black" title={screen.name} allow="fullscreen; clipboard-read" src={'/?screen=' + encodeURIComponent(screen.token) + '&language=' + document.documentElement.lang + '&name=' + encodeURIComponent(screen.name)}></iframe>
 {/if}
 
 {#if lost || sending}

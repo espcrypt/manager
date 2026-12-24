@@ -38,6 +38,7 @@ func New(carried Carried) (*App, Inside) {
 	}
 	a := NewApp()
 	a.loadSettings()
+	a.useLanguage()
 	return a, Inside{a}
 }
 

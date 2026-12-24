@@ -1,4 +1,5 @@
 import { app, Go, run, ask, withVaultPIN, toast, go, boardState, fmtBytes, folderOf, deviceLabel } from './store.svelte.js'
+import { tr } from './i18n.js'
 
 export const web = !!window.espcryptWeb
 const EXT = /\.ef32$/i
@@ -75,7 +76,7 @@ export function sealedRow(f) {
   const lift = f.folder || web ? { label: 'Decrypt', run: () => filesSheet('decrypt', [path]) } : { label: 'Open', run: () => openSealed(path) }
   return {
     id: 's' + path, icon: f.open ? 'unlock' : f.folder ? 'folder' : 'file', title: plain(f.name), busy, opened: f.open,
-    sub: f.open ? f.open.message || states[f.open.state] || states.open : f.missing ? `Not found in ${folderOf(path)}` : `${fmtBytes(f.size)} · ${folderOf(path)}${elsewhere}`,
+    sub: f.open ? tr(f.open.message) || states[f.open.state] || states.open : f.missing ? `Not found in ${folderOf(path)}` : `${fmtBytes(f.size)} · ${folderOf(path)}${elsewhere}`,
     tone: f.missing || ['failed', 'inuse'].includes(f.open?.state) ? 'text-warn' : f.open ? 'text-ok' : '',
     button: f.open ? { label: 'Close', run: () => closeSealed(f) } : { ...lift, primary: true, disabled: f.missing || !app.status.connected },
     press: f.missing || busy ? null : lift.run,

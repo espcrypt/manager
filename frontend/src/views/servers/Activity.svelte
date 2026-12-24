@@ -5,6 +5,7 @@
   import Icon from '../../lib/ui/Icon.svelte'
   import Spinner from '../../lib/ui/Spinner.svelte'
   import { conflict } from './clip.svelte.js'
+  import { tr } from '../../lib/i18n.js'
 
   let transfers = $state([])
   let files = $state([])
@@ -71,7 +72,7 @@
     {#each files as f (f.id)}
       <div class="flex items-center gap-2 text-sm">
         {#if f.state === 'saving'}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="file" class="h-3.5 w-3.5 {f.state === 'conflict' || f.state === 'failed' || f.state === 'waiting' ? 'text-warn' : 'text-mute'}" />{/if}
-        <span class="min-w-0 flex-1"><span class="block truncate">{f.name}</span><span class="hint block truncate">{f.message || fileText[f.state] || f.state}</span></span>
+        <span class="min-w-0 flex-1"><span class="block truncate">{f.name}</span><span class="hint block truncate">{tr(f.message) || fileText[f.state] || f.state}</span></span>
         <button type="button" class="btn h-7" onclick={() => run(() => Go.OpenPath(f.local))}>Open</button>
         <button type="button" class="btn h-7" disabled={f.state === 'saving'} onclick={() => run(() => Go.SaveServerFile(f.id), 'Saved on the server')}>Save now</button>
         <button type="button" class="btn btn-icon" title="Close" onclick={() => closeFile(f)}><Icon name="x" /></button>
@@ -90,10 +91,10 @@
           <Icon name={t.kind === 'delete' ? 'trash' : t.to === 'local' ? 'download' : 'upload'} class="h-3.5 w-3.5 shrink-0 text-mute" />
           <span class="min-w-0 flex-1"><span class="block truncate">{t.title}</span>
             <span class="hint block truncate {t.state === 'failed' ? '!text-bad' : ''}">
-              {#if t.state === 'running'}{t.note || t.current} · {t.filesDone}/{t.files} files{t.total ? ` · ${fmtBytes(t.done)} of ${fmtBytes(t.total)}` : ''}{t.speed > 0 ? ` · ${fmtBytes(t.speed)}/s` : ''}
+              {#if t.state === 'running'}{tr(t.note) || t.current} · {t.filesDone}/{t.files} files{t.total ? ` · ${fmtBytes(t.done)} of ${fmtBytes(t.total)}` : ''}{t.speed > 0 ? ` · ${fmtBytes(t.speed)}/s` : ''}
               {:else if t.state === 'done'}Done{t.skipped ? ` · ${t.skipped} skipped` : ''}
               {:else if t.state === 'cancelled'}Stopped
-              {:else}{(t.errors ?? [])[0] || 'Failed'}{/if}
+              {:else}{tr((t.errors ?? [])[0]) || 'Failed'}{/if}
             </span>
           </span>
           {#if t.state === 'running'}<button type="button" class="btn h-7" onclick={() => run(() => Go.CancelTransfer(t.id))}>Stop</button>{/if}

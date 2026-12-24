@@ -88,6 +88,9 @@
 
   onMount(() => {
     let timer
+    // After another language was chosen: back to where that was.
+    const page = sessionStorage.getItem('page')
+    if (page) { sessionStorage.removeItem('page'); go(page) }
     ;(async () => {
       startEvents()
       app.logs = (await Go.GetLogs().catch(() => [])) ?? []

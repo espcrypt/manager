@@ -4,6 +4,7 @@
   import { onMount } from 'svelte'
   import { app, Go, run } from '../lib/store.svelte.js'
   import Spinner from '../lib/ui/Spinner.svelte'
+  import { tr } from '../lib/i18n.js'
 
   let { done = () => {}, class: cls = '' } = $props()
   let browsers = $state([])
@@ -35,7 +36,7 @@
       </div>
       {#if steps.id === b.id && steps.list.length}
         <ol class="list-decimal space-y-1.5 pr-4 pb-3 pl-9 text-[13px] text-mute" role="status">
-          {#each steps.list as step}<li>{step}</li>{/each}
+          {#each steps.list as step}<li>{tr(step)}</li>{/each}
         </ol>
       {/if}
     </div>

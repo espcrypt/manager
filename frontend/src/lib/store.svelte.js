@@ -1,5 +1,6 @@
 import { Go, onProgress } from './jobs.svelte.js'
 import { EventsOn } from '../../wailsjs/runtime/runtime.js'
+import { tr } from './i18n.js'
 
 export { Go }
 
@@ -41,7 +42,7 @@ let toastId = 0
 export const dismissToast = (id) => { app.toasts = app.toasts.filter((t) => t.id !== id) }
 export function toast(msg, kind = 'ok') {
   const id = ++toastId
-  const text = String(msg).replace(/^Error: /, '')
+  const text = tr(String(msg).replace(/^Error: /, ''))
   app.toasts = [...app.toasts.filter((t) => t.msg !== text), { id, msg: text, kind }].slice(-4)
   setTimeout(() => dismissToast(id), kind === 'err' ? 8000 : 3200)
 }
@@ -195,7 +196,7 @@ function requireDeviceUnlock(dev, reason = '') {
 }
 
 export function cleanError(msg) {
-  return String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_IN_USE|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '').replace(/^SERVER_[A-Z_]+: /, '')
+  return tr(String(msg).replace(/^(VAULT_DEVICE_MISSING|VAULT_LOCKED|VAULT_DEVICE_MISMATCH|PASSWORD_REQUIRED|VAULT_IN_USE|VAULT_DEVICE_LOCKED\[[^\]]*\]): /, '').replace(/^SERVER_[A-Z_]+: /, ''))
 }
 
 export async function withVaultPIN(fn, ok, reason = 'Unlock your espvault to continue.', attempts = 3) {
@@ -213,7 +214,7 @@ export async function withVaultPIN(fn, ok, reason = 'Unlock your espvault to con
     if (locked && attempts > 0) {
       await refreshStatus()
       const dev = app.devices.find((d) => d.key === locked[1])
-      if (dev && (await requireDeviceUnlock(dev, locked[2]))) return withVaultPIN(fn, ok, reason, attempts - 1)
+      if (dev && (await requireDeviceUnlock(dev, tr(locked[2])))) return withVaultPIN(fn, ok, reason, attempts - 1)
       if (!dev) toast(cleanError(msg), 'err')
       return undefined
     }
