@@ -1,5 +1,6 @@
 import { shared as backend, getSettings, saveSettings, Direct } from './lib/backend.js'
 import { chooseSerialPort, grantedPorts } from './lib/transport.js'
+import { SAFARI, changeKeys, everySite, askEverySite } from './lib/browser.js'
 import { liveCodes } from './lib/codes.js'
 import { hostOf } from './lib/domain.js'
 import { el, button, iconButton, spinner, empty, avatar, toast, copy, confirmed } from './lib/ui.js'
@@ -211,6 +212,7 @@ const friendly = (error) => (/busy|in use|failed to open/i.test(error.message) ?
 async function settingsPage() {
   const s = await getSettings()
   const shortcuts = await chrome.commands.getAll()
+  const everywhere = await everySite()
   if (view !== 'settings') return
   const status = el('p', { class: 'err', role: 'alert' })
   const set = (patch, connection = false) => act(async () => {
@@ -246,27 +248,29 @@ async function settingsPage() {
     settingsPage()
   }) }, 'wifi')
 
-  const direct = s.mode !== 'manager'
+  const direct = s.mode !== 'manager' && !SAFARI
+  const hasUsb = !!navigator.serial
   const host = el('input', { class: 'input', value: s.host, placeholder: 'espcrypt-….local', 'aria-label': 'Wi-Fi address', spellcheck: 'false', onchange: () => set({ host: host.value.trim() }, true) })
   const minutes = el('input', { class: 'input', type: 'number', min: 1, max: 120, value: s.autoLock, 'aria-label': 'Minutes', onchange: () => { minutes.value = Math.max(1, Math.min(120, Math.round(Number(minutes.value)) || 5)); set({ autoLock: Number(minutes.value) }, true) } })
 
   put(el('div', { class: 'settings' },
     head('On websites'),
     group(
+      everywhere ? null : line('Not on every website yet', 'The browser only lets espcrypt work where you allowed it', button('Allow everywhere', { class: 'primary', onclick: () => act(async () => { await askEverySite(); await settingsPage() }) })),
       toggle('Show logins in the page', 'A menu under a login field, for the accounts of that site', s.menu, (v) => set({ menu: v })),
       toggle('Ask to save a login', 'After you typed one that espcrypt does not know yet', s.ask, (v) => set({ ask: v })),
       s.never.map((site) => line(site, 'Never asked here', iconButton('close', `Ask again on ${site}`, async () => { await set({ never: s.never.filter((n) => n !== site) }); settingsPage() })))),
     head('Keyboard'),
     group(...[['_execute_action', 'Open the panel'], ['fill-login', 'Fill the login of this page']].map(([name, text]) => line(text, '', el('kbd', {}, shortcuts.find((c) => c.name === name)?.shortcut || 'Not set'))),
-      line('Other keys', 'The browser has its own page for this', button('Change', { onclick: () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }) }))),
+      changeKeys ? line('Other keys', 'The browser has its own page for this', button('Change', { onclick: changeKeys })) : null),
     head('Connection'),
-    group(line('Reach the espvault', s.mode === 'auto' ? 'Without the app this browser connects by itself' : s.mode === 'manager' ? 'Nothing is kept in the browser' : 'The app cannot use the same USB port meanwhile',
+    SAFARI ? group(line('With the espcrypt app', 'The app has the espvault. Nothing is kept in the browser')) : group(line('Reach the espvault', s.mode === 'auto' ? 'Without the app this browser connects by itself' : s.mode === 'manager' ? 'Nothing is kept in the browser' : 'The app cannot use the same USB port meanwhile',
       choose([['auto', 'With the app when it is there'], ['manager', 'Only with the app'], ['direct', 'Never with the app']], s.mode, (v) => set({ mode: v }, true), 'Reach the espvault'))),
     direct ? [head('Without the app'),
       group(
-        line('Over', '', choose([['wifi', 'Wi-Fi'], ['usb', 'USB']], s.link, (v) => set({ link: v }, true), 'Connect over')),
-        line('USB', 'Choose the espvault once in the list of the browser', button('Choose', { onclick: () => usb(async () => { await chooseSerialPort(); await set({ link: 'usb' }, true) }) }, 'usb')),
-        line('Wi-Fi', s.pairing ? 'This browser is paired with your espvault' : 'Paired once over USB; press BOOT when the espvault asks for it', s.pairing ? button('Forget', { class: 'quiet danger', onclick: async () => { if (await confirmed('Forget the pairing?', 'To use Wi-Fi again you pair this browser over USB.', 'Forget')) set({ pairing: null, host: '' }, true) } }) : null, pair),
+        line('Over', '', choose([['wifi', 'Wi-Fi'], hasUsb || s.link === 'usb' ? ['usb', 'USB'] : null].filter(Boolean), s.link, (v) => set({ link: v }, true), 'Connect over')),
+        !hasUsb ? line('USB', 'This version of the browser cannot use it, and pairing for Wi-Fi goes over USB. With the espcrypt app you need neither') : line('USB', 'Choose the espvault once in the list of the browser', button('Choose', { onclick: () => usb(async () => { await chooseSerialPort(); await set({ link: 'usb' }, true) }) }, 'usb')),
+        line('Wi-Fi', s.pairing ? 'This browser is paired with your espvault' : 'Paired once over USB; press BOOT when the espvault asks for it', s.pairing ? button('Forget', { class: 'quiet danger', onclick: async () => { if (await confirmed('Forget the pairing?', 'To use Wi-Fi again you pair this browser over USB.', 'Forget')) set({ pairing: null, host: '' }, true) } }) : null, hasUsb ? pair : null),
         s.pairing ? line('Wi-Fi address', 'A name or an IP address', host) : null,
         line('Forget passwords after', 'Minutes. They are only in memory, and also gone when the browser closes', minutes)),
       status] : null,

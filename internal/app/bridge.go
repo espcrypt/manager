@@ -20,15 +20,16 @@ import (
 	"espcrypt/internal/front"
 	"espcrypt/internal/pwdb"
 	"espcrypt/internal/slots"
+	"espcrypt/internal/webext"
 )
 
 const bridgeApproval = 15 * time.Minute
 
 var bridgeState struct {
 	sync.Mutex
-	approvedUntil time.Time
+	approvedUntil map[string]time.Time // by the origin of the extension
 	token         string
-	asking        bool
+	asking        string // the origin it is asked for now
 }
 
 type bridgeEnvelope struct {
@@ -103,10 +104,10 @@ func (a *App) serveBridge(c net.Conn) {
 		switch {
 		case !okToken:
 			reply["ok"], reply["error"] = false, "not allowed"
-		case !slices.Contains(extensionOrigins, env.Origin):
+		case !slices.Contains(webext.Origins, env.Origin):
 			reply["ok"], reply["error"] = false, "this browser extension is not the espcrypt extension"
 		default:
-			result, err := a.bridgeHandle(req)
+			result, err := a.bridgeHandle(env.Origin, req)
 			if err != nil {
 				reply["ok"], reply["error"] = false, err.Error()
 			} else {
@@ -130,42 +131,61 @@ func (a *App) bridgeDevice() (id, label string, unlocked bool, ok bool) {
 	return a.activeVaultID, e.Info.Label, e.Device.PinVerified(), true
 }
 
-func bridgeApproved() bool {
+// bridgeApproved: what one browser may, another one asks for itself.
+func bridgeApproved(origin string) bool {
 	bridgeState.Lock()
 	defer bridgeState.Unlock()
-	return time.Now().Before(bridgeState.approvedUntil)
+	return time.Now().Before(bridgeState.approvedUntil[origin])
+}
+
+// bridgeAsking: the question whether this browser may use it is open now.
+func bridgeAsking(origin string) bool {
+	bridgeState.Lock()
+	defer bridgeState.Unlock()
+	return bridgeState.asking == origin
+}
+
+// browserName is what the question calls the browser of an extension.
+func browserName(origin string) string {
+	switch origin {
+	case webext.Origin(webext.Firefox):
+		return "Firefox"
+	case webext.Origin(webext.Safari):
+		return "Safari"
+	}
+	return "the browser" // Chrome, Edge and Brave have the same one
 }
 
 func revokeBridge() {
 	bridgeState.Lock()
-	bridgeState.approvedUntil = time.Time{}
+	bridgeState.approvedUntil = nil
 	bridgeState.Unlock()
 }
 
-func (a *App) bridgeState() map[string]any {
+func (a *App) bridgeState(origin string) map[string]any {
 	_, label, unlocked, ok := a.bridgeDevice()
 	switch {
 	case !ok:
 		return map[string]any{"state": "offline", "error": "No espvault is connected to the espcrypt app"}
 	case !unlocked:
-		return map[string]any{"state": "locked", "name": label}
-	case !bridgeApproved():
-		return map[string]any{"state": "approval", "name": label}
+		return map[string]any{"state": "locked", "name": label, "asking": bridgeAsking(origin)}
+	case !bridgeApproved(origin):
+		return map[string]any{"state": "approval", "name": label, "asking": bridgeAsking(origin)}
 	}
 	return map[string]any{"state": "unlocked", "name": label}
 }
 
-func (a *App) bridgeApprove() error {
+func (a *App) bridgeApprove(origin string) error {
 	bridgeState.Lock()
-	if bridgeState.asking {
+	if bridgeState.asking != "" {
 		bridgeState.Unlock()
 		return errors.New("the espcrypt app is already asking")
 	}
-	bridgeState.asking = true
+	bridgeState.asking = origin
 	bridgeState.Unlock()
 	defer func() {
 		bridgeState.Lock()
-		bridgeState.asking = false
+		bridgeState.asking = ""
 		bridgeState.Unlock()
 	}()
 	if _, _, _, ok := a.bridgeDevice(); !ok {
@@ -185,25 +205,28 @@ func (a *App) bridgeApprove() error {
 		time.Sleep(2 * time.Second)
 	}
 	choice, err := front.Ask("Allow the browser extension?",
-		"The espcrypt browser extension asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.", "Allow", "Deny")
+		"The espcrypt extension in "+browserName(origin)+" asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.", "Allow", "Deny")
 	if err != nil || choice != "Allow" {
 		return errors.New("denied in the espcrypt app")
 	}
 	bridgeState.Lock()
-	bridgeState.approvedUntil = time.Now().Add(bridgeApproval)
+	if bridgeState.approvedUntil == nil {
+		bridgeState.approvedUntil = map[string]time.Time{}
+	}
+	bridgeState.approvedUntil[origin] = time.Now().Add(bridgeApproval)
 	bridgeState.Unlock()
 	a.logf("info", "Browser extension approved for %d minutes", int(bridgeApproval.Minutes()))
 	return nil
 }
 
-func (a *App) bridgeHandle(req bridgeRequest) (any, error) {
+func (a *App) bridgeHandle(origin string, req bridgeRequest) (any, error) {
 	switch req.Op {
 	case "hello":
 		return map[string]any{"app": "espcrypt"}, nil
 	case "state":
-		return a.bridgeState(), nil
+		return a.bridgeState(origin), nil
 	case "approve":
-		return nil, a.bridgeApprove()
+		return nil, a.bridgeApprove(origin)
 	case "lock":
 		revokeBridge()
 		if err := a.Logout(); err != nil {
@@ -215,7 +238,7 @@ func (a *App) bridgeHandle(req bridgeRequest) (any, error) {
 	if !ok || !unlocked {
 		return nil, errors.New("the espvault is locked")
 	}
-	if !bridgeApproved() {
+	if !bridgeApproved(origin) {
 		return nil, errors.New("approve the browser extension in the espcrypt app first")
 	}
 	var p struct {

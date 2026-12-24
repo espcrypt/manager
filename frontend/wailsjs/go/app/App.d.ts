@@ -155,6 +155,8 @@ export function EnableChipKey():Promise<void>;
 
 export function EnableSecureBoot():Promise<void>;
 
+export function ExpandVault(arg1:string,arg2:string,arg3:number):Promise<void>;
+
 export function ExportCertificate(arg1:number,arg2:string):Promise<string>;
 
 export function ExportDataObject(arg1:number,arg2:string):Promise<string>;
@@ -173,15 +175,13 @@ export function FlashFirmware(arg1:app.FlashRequest):Promise<void>;
 
 export function ForceLockVault(arg1:string):Promise<void>;
 
-export function ForgetPickedRSAKey():Promise<void>;
-
-export function ForgetVault(arg1:string):Promise<void>;
-
-export function ExpandVault(arg1:string,arg2:string,arg3:number):Promise<void>;
-
 export function ForgetAllQuickUnlock():Promise<void>;
 
+export function ForgetPickedRSAKey():Promise<void>;
+
 export function ForgetQuickUnlock(arg1:string):Promise<void>;
+
+export function ForgetVault(arg1:string):Promise<void>;
 
 export function FreeSpaceGB(arg1:string):Promise<number>;
 
@@ -197,7 +197,7 @@ export function GetAccount(arg1:number):Promise<pwdb.Account>;
 
 export function GetAutoBackup():Promise<app.AutoBackupInfo>;
 
-export function GetExtensionInfo():Promise<app.ExtensionInfo>;
+export function GetExtensionBrowsers():Promise<Array<app.ExtensionBrowser>>;
 
 export function GetLEDSettings():Promise<espcrypt.LEDSettings>;
 
@@ -237,7 +237,7 @@ export function ImportRSAKeyText(arg1:string,arg2:string,arg3:string):Promise<ap
 
 export function InitializeVaultStorage():Promise<void>;
 
-export function InstallExtensionInBrowser():Promise<string>;
+export function InstallExtension(arg1:string):Promise<Array<string>>;
 
 export function InstallQEMU():Promise<void>;
 
@@ -454,8 +454,6 @@ export function SetupMachineSSH(arg1:string,arg2:string,arg3:vmachine.SSHSetup):
 export function SetupVaultPIN(arg1:string):Promise<void>;
 
 export function ShowBackupFolder():Promise<void>;
-
-export function ShowExtensionFolder():Promise<void>;
 
 export function ShowWindow(arg1:string):Promise<void>;
 

@@ -17,7 +17,10 @@ func TestBridgeOrigins(t *testing.T) {
 	for origin, want := range map[string]bool{
 		"chrome-extension://ahgbihcioafplcliaofcgbcdeaglopof/": true,
 		"chrome-extension://ocfofjmiimibbdpkgjckoemlcnflpcgd/": true,
+		"firefox:extension@espcrypt.org":                       true,
+		"safari:espcrypt":                                      true,
 		"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/": false,
+		"firefox:another@example.org":                          false,
 		"chrome-extension://ocfofjmiimibbdpkgjckoemlcnflpcgd":  false,
 		"": false,
 	} {

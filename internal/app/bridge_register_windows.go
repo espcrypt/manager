@@ -3,32 +3,33 @@
 package app
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/windows/registry"
 
 	"espcrypt/internal/vault"
+	"espcrypt/internal/webext"
 )
 
 // registerNativeHost tells the browsers of this user where the app is, so
 // that the extension can talk to it. Without it the extension finds no app.
 func (a *App) registerNativeHost() {
-	exe, err := os.Executable()
-	if err != nil {
-		return
+	a.registerFor(webext.Chrome, nativeHostName+".json", `Google\Chrome`, `Microsoft\Edge`, `BraveSoftware\Brave-Browser`, `Chromium`)
+	a.registerFor(webext.Firefox, nativeHostName+".firefox.json", `Mozilla`)
+}
+
+func (a *App) registerFor(b webext.Browser, name string, browsers ...string) {
+	file := filepath.Join(vault.ConfigDir(), name)
+	manifest, err := nativeManifest(b)
+	if err == nil {
+		err = os.WriteFile(file, manifest, 0o644)
 	}
-	manifest, _ := json.MarshalIndent(map[string]any{
-		"name": nativeHostName, "description": "espcrypt", "path": exe, "type": "stdio",
-		"allowed_origins": extensionOrigins,
-	}, "", "  ")
-	file := filepath.Join(vault.ConfigDir(), nativeHostName+".json")
-	if err := os.WriteFile(file, manifest, 0o644); err != nil {
+	if err != nil {
 		a.logf("warn", "The browser extension cannot reach this app: %v", err)
 		return
 	}
-	for _, browser := range []string{`Google\Chrome`, `Microsoft\Edge`, `BraveSoftware\Brave-Browser`, `Chromium`} {
+	for _, browser := range browsers {
 		// Only for browsers that were ever used here.
 		k, err := registry.OpenKey(registry.CURRENT_USER, `Software\`+browser, registry.QUERY_VALUE)
 		if err != nil {

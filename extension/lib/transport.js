@@ -100,9 +100,12 @@ export class SerialLink extends Link {
 
 export const NO_PORT = 'Set up the USB connection first: choose the espvault once in the list of the browser'
 
-// A browser gives no access to USB inside a web page, where the panel is, nor
-// in the background of an extension. A hidden page of the extension has it,
-// so that one owns the port for all of them.
+// Chrome gives no access to USB in the background of an extension. A hidden
+// page of the extension has it, so that one owns the port for all of them. In
+// Firefox the background is a page itself and owns the port: see ownsPort.
+let here = null
+export function ownsPort(run) { here = run }
+
 export class UsbLink extends Link {
   constructor() { super('USB') }
 
@@ -112,6 +115,7 @@ export class UsbLink extends Link {
   }
 
   async ask(message) {
+    if (here) return here(message)
     const reply = await chrome.runtime.sendMessage({ ...message, target: 'usb' })
     if (!reply?.ok) throw new Error(reply?.error || 'The USB connection did not answer')
     return reply.result
@@ -127,6 +131,7 @@ export class UsbLink extends Link {
 
 let making = null
 async function hiddenPage() {
+  if (!chrome.offscreen) return
   const url = chrome.runtime.getURL('usb.html')
   if ((await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [url] })).length) return
   making ??= chrome.offscreen.createDocument({ url: 'usb.html', reasons: ['WORKERS'], justification: 'Talks to the espvault over USB' }).finally(() => { making = null })

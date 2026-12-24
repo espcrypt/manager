@@ -79,8 +79,9 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 - **Codes and passwords:** up to eight TOTP codes and passwords; on an ESP32-S3
   a BOOT press pattern types them. Imports otpauth links from authenticator
   exports.
-- **Browser extension:** fills in passwords and codes in Chrome, Edge and Brave,
-  and makes new passwords with the random generator of the chip.
+- **Browser extension:** fills in passwords and codes in Chrome, Edge, Brave,
+  Firefox and Safari, and makes new passwords with the random generator of the
+  chip.
 - **Static keys:** API keys and tokens, encrypted on the board.
 - **Backup and sync:** keep a second board with the same vault keys, static keys
   and SSH keys, over USB or Wi-Fi, or make an encrypted backup file.

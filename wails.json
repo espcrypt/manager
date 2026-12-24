@@ -7,7 +7,7 @@
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
   "postBuildHooks": {
-    "darwin/*": "sh ../../scripts/touchid.sh"
+    "darwin/*": "sh ../../scripts/macos-parts.sh"
   },
   "author": {
     "name": "Jeffrey Reij",

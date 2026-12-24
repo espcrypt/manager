@@ -298,20 +298,20 @@ export namespace app {
 	        this.baud = source["baud"];
 	    }
 	}
-	export class ExtensionInfo {
-	    folder: string;
+	export class ExtensionBrowser {
 	    id: string;
-	    enabled: boolean;
+	    name: string;
+	    found: boolean;
 	
 	    static createFrom(source: any = {}) {
-	        return new ExtensionInfo(source);
+	        return new ExtensionBrowser(source);
 	    }
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.folder = source["folder"];
 	        this.id = source["id"];
-	        this.enabled = source["enabled"];
+	        this.name = source["name"];
+	        this.found = source["found"];
 	    }
 	}
 	export class FirmwareRelease {
@@ -601,6 +601,7 @@ export namespace app {
 	    name: string;
 	    enabled: boolean;
 	    saved: boolean;
+	    kept: number;
 	    held: boolean;
 	
 	    static createFrom(source: any = {}) {
@@ -613,6 +614,7 @@ export namespace app {
 	        this.name = source["name"];
 	        this.enabled = source["enabled"];
 	        this.saved = source["saved"];
+	        this.kept = source["kept"];
 	        this.held = source["held"];
 	    }
 	}
@@ -2858,6 +2860,7 @@ export namespace vault {
 	    deviceSerial: string;
 	    hash?: string;
 	    pim?: number;
+	    encryption?: string;
 	    nextKeyfileId?: number;
 	    nextKeyfileFid?: string;
 	    letter?: string;
@@ -2889,6 +2892,7 @@ export namespace vault {
 	        this.deviceSerial = source["deviceSerial"];
 	        this.hash = source["hash"];
 	        this.pim = source["pim"];
+	        this.encryption = source["encryption"];
 	        this.nextKeyfileId = source["nextKeyfileId"];
 	        this.nextKeyfileFid = source["nextKeyfileFid"];
 	        this.letter = source["letter"];
@@ -2948,6 +2952,7 @@ export namespace vault {
 	    deviceSerial: string;
 	    hash?: string;
 	    pim?: number;
+	    encryption?: string;
 	    nextKeyfileId?: number;
 	    nextKeyfileFid?: string;
 	    letter?: string;
@@ -2972,6 +2977,7 @@ export namespace vault {
 	        this.deviceSerial = source["deviceSerial"];
 	        this.hash = source["hash"];
 	        this.pim = source["pim"];
+	        this.encryption = source["encryption"];
 	        this.nextKeyfileId = source["nextKeyfileId"];
 	        this.nextKeyfileFid = source["nextKeyfileFid"];
 	        this.letter = source["letter"];
@@ -3096,6 +3102,7 @@ export namespace vmachine {
 	    user: string;
 	    password?: string;
 	    desktop: boolean;
+	    desktopSet: boolean;
 	    sshPort: number;
 	    ssh: string;
 	    sshKey: string;
@@ -3142,6 +3149,7 @@ export namespace vmachine {
 	        this.user = source["user"];
 	        this.password = source["password"];
 	        this.desktop = source["desktop"];
+	        this.desktopSet = source["desktopSet"];
 	        this.sshPort = source["sshPort"];
 	        this.ssh = source["ssh"];
 	        this.sshKey = source["sshKey"];
@@ -3310,6 +3318,7 @@ export namespace vmachine {
 	    user: string;
 	    password?: string;
 	    desktop: boolean;
+	    desktopSet: boolean;
 	    sshPort: number;
 	    ssh: string;
 	    sshKey: string;
@@ -3337,6 +3346,8 @@ export namespace vmachine {
 	    vaultName: string;
 	    setup: boolean;
 	    setupText: string;
+	    stalled: string;
+	    stopping: number;
 	    screen: boolean;
 	    sshCommand: string;
 	    file: string;
@@ -3379,6 +3390,7 @@ export namespace vmachine {
 	        this.user = source["user"];
 	        this.password = source["password"];
 	        this.desktop = source["desktop"];
+	        this.desktopSet = source["desktopSet"];
 	        this.sshPort = source["sshPort"];
 	        this.ssh = source["ssh"];
 	        this.sshKey = source["sshKey"];
@@ -3406,6 +3418,8 @@ export namespace vmachine {
 	        this.vaultName = source["vaultName"];
 	        this.setup = source["setup"];
 	        this.setupText = source["setupText"];
+	        this.stalled = source["stalled"];
+	        this.stopping = source["stopping"];
 	        this.screen = source["screen"];
 	        this.sshCommand = source["sshCommand"];
 	        this.file = source["file"];
@@ -3462,6 +3476,7 @@ export namespace vmachine {
 	    user: string;
 	    password?: string;
 	    desktop: boolean;
+	    desktopSet: boolean;
 	    sshPort: number;
 	    ssh: string;
 	    sshKey: string;
@@ -3489,6 +3504,8 @@ export namespace vmachine {
 	    vaultName: string;
 	    setup: boolean;
 	    setupText: string;
+	    stalled: string;
+	    stopping: number;
 	    screen: boolean;
 	    sshCommand: string;
 	    file: string;
@@ -3523,6 +3540,7 @@ export namespace vmachine {
 	        this.user = source["user"];
 	        this.password = source["password"];
 	        this.desktop = source["desktop"];
+	        this.desktopSet = source["desktopSet"];
 	        this.sshPort = source["sshPort"];
 	        this.ssh = source["ssh"];
 	        this.sshKey = source["sshKey"];
@@ -3550,6 +3568,8 @@ export namespace vmachine {
 	        this.vaultName = source["vaultName"];
 	        this.setup = source["setup"];
 	        this.setupText = source["setupText"];
+	        this.stalled = source["stalled"];
+	        this.stopping = source["stopping"];
 	        this.screen = source["screen"];
 	        this.sshCommand = source["sshCommand"];
 	        this.file = source["file"];

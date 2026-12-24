@@ -11,6 +11,8 @@ header b { margin:0 auto 0 9px; color:var(--ink); font-weight:600; }
 #state::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--faint); }
 #state.unlocked::before { background:var(--accent); }
 #state.locked::before { background:var(--warn); }
+.sites { display:flex; align-items:center; justify-content:space-between; gap:10px; flex:none; margin:0 12px 10px; padding:7px 7px 7px 12px; border-radius:9px; background:var(--raised); font-size:12px; }
+.sites .btn { height:26px; padding:0 11px; font-size:12px; }
 #top { display:grid; gap:9px; flex:none; padding:0 12px 10px; border-bottom:1px solid var(--line); }
 #top .line .search { flex:1; }
 main { display:flex; flex-direction:column; flex:1; min-height:0; overflow-y:auto; padding:12px; }

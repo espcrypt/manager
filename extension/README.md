@@ -1,17 +1,38 @@
 # espcrypt browser extension
 
-Passwords, one-time codes and passkeys from your espvault, in Chrome, Edge or Brave.
+Passwords, one-time codes and passkeys from your espvault, in Chrome, Edge, Brave, Firefox and Safari.
 
 ## Install
-Open `chrome://extensions`, turn on developer mode, choose "Load unpacked" and pick this folder
-(the espcrypt app writes it for you: Settings, Browser extension, Install the extension). After an
-update of the app the extension sees the new files and starts again by itself.
+In the espcrypt app: Settings, Browser extension, and "Add" next to your browser. The app does what it
+can and says what is left to do there.
+
+- **Chrome, Edge, Brave:** `chrome://extensions`, developer mode, "Load unpacked", and the folder the
+  app opens. After an update of the app the extension sees the new files and starts again by itself.
+- **Firefox** (140 or newer): only keeps extensions that Mozilla signed. When the release has a signed
+  copy (`espcrypt-firefox.xpi`) the app opens it in Firefox. Otherwise load it at `about:debugging`; it
+  is gone when Firefox closes.
+- **Safari** (18.4 or newer): the extension is inside the app for macOS, so there is nothing to load.
+  Turn it on in the settings of Safari, under Extensions. Without a certificate of Apple you first turn
+  on "Allow unsigned extensions" under Developer, each time Safari was closed.
+
+## One code, three browsers
+This folder is the one for Chrome and works as it is. `internal/webext` makes the manifest for the
+others, and `lib/browser.js` has what a browser does in another way:
+
+    go run ./scripts/extension firefox build/extension-firefox
+
+| | Chrome, Edge, Brave | Firefox | Safari |
+|---|---|---|---|
+| With the app | native messaging | native messaging | `native/safari`, in the app |
+| Without the app, Wi-Fi | yes | yes | no |
+| Without the app, USB (also to pair Wi-Fi) | yes | where it has Web Serial | no |
+| Open the panel | `Ctrl+Shift+E` | `Alt+Shift+E` | `Command+Shift+E` |
 
 ## Use
 - Click a login field: the accounts of that site are under it, also with the arrow keys and Enter.
   On a new account it offers a strong password and the email addresses you use most.
-- `Ctrl+Shift+E` opens the panel, `Ctrl+Shift+F` (`Command+Shift+L` on a Mac) fills the login or the
-  one-time code of the page. The settings show the keys and change them.
+- The keys in the table open the panel; `Ctrl+Shift+F` (on a Mac `Command+Shift+L`, in Safari
+  `Command+Shift+F`) fills the login or the one-time code of the page. The settings show the keys.
 - After you typed a login it asks to save it, or to change the password it has. "Never here" leaves
   that site alone; the settings have the list.
 - What you copy is taken off the clipboard after 30 seconds, by the app. Without the app it stays there.
