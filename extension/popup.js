@@ -1,319 +1,239 @@
-import { shared as backend, getSettings, saveSettings } from './lib/backend.js'
-import { readTotp } from './lib/totp.js'
+import { shared as backend } from './lib/backend.js'
 import { liveCodes } from './lib/codes.js'
-import { matches, sameSite, passkeyMatches } from './lib/domain.js'
-import { icon, brandIcon, withEye } from './lib/icons.js'
-import { brandFor } from './lib/brands.js'
+import { matches, passkeyMatches, registrable, hostOf } from './lib/domain.js'
+import { el, button, iconButton, spinner, empty, avatar, toast, copy } from './lib/ui.js'
+import { icon } from './lib/icons.js'
+import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, gate, closed } from './lib/views.js'
 
 const view = document.getElementById('view')
-const chip = document.getElementById('chip')
-const lockButton = document.getElementById('lock')
-const codes = liveCodes((id) => backend.code(id))
-let stopCodes = null
-let tabUrl = ''
+const top = document.getElementById('top')
+const chip = document.getElementById('state')
+const codes = liveCodes(() => backend.codes())
+const asked = new URLSearchParams(location.search).get('tab') // a window of its own knows its page only from this
+
+let page = null // the tab this is for
+let state = null
 let accounts = []
-let keys = []
-let used = { accounts: {}, emails: {} }
-let tab = 'site'
-let query = ''
-const embedded = location.search.includes('embed')
-const closeUi = () => (embedded ? parent.postMessage({ espcrypt: 'close' }, '*') : window.close())
-const openFull = () => { chrome.tabs.create({ url: chrome.runtime.getURL('app.html') }); closeUi() }
-if (embedded) {
-  document.documentElement.classList.add('embed')
-  new ResizeObserver(() => parent.postMessage({ espcrypt: 'height', value: document.body.scrollHeight }, '*')).observe(document.body)
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeUi() })
-}
+let keys = null
+let used = { accounts: {} }
+let tab = 'logins'
+let sub = '' // what is over the list: an account, a form
+let stopCodes = () => {}
 
-const el = (tag, attrs = {}, ...kids) => {
-  const e = document.createElement(tag)
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') e.className = v
-    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v)
-    else if (v !== false && v !== undefined) e.setAttribute(k, v === true ? '' : v)
-  }
-  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) e.append(kid.nodeType ? kid : document.createTextNode(kid))
-  return e
-}
+const lock = iconButton('lock', 'Lock', () => act(async () => { await backend.lock(); await look() }))
+const full = iconButton('expand', 'Open the full page', () => openFull())
+const gear = iconButton('cog', 'Settings', () => openFull('#settings'))
+document.querySelector('header').append(lock, full, gear)
 
-const render = (...nodes) => {
-  stopCodes?.()
-  view.replaceChildren(...nodes)
-}
-
-const note = (title, text, ...actions) => el('div', { class: 'center' }, el('h2', {}, title), el('p', { class: 'mute small' }, text), el('div', { class: 'stack' }, actions))
-
-let sayingUntil = null
-function say(text, ms = 1200) {
-  chipOverride = text
-  refreshChip()
-  clearTimeout(sayingUntil)
-  sayingUntil = setTimeout(() => { chipOverride = ''; refreshChip() }, ms)
-}
-
-async function copy(text) {
-  await navigator.clipboard.writeText(text)
-  say('Copied')
+function openFull(hash = '') {
+  chrome.tabs.create({ url: chrome.runtime.getURL('app.html') + hash })
+  window.close()
 }
 
 // act does what a button asks. When it fails the espvault was often locked, or
 // the 15 minutes of the app are over; then that is on the screen.
 async function act(run) {
   try { await run() } catch (error) {
-    const s = await backend.state()
-    if (s.state !== 'unlocked') return show(s)
-    say(error.message, 4000)
+    const now = await backend.state().catch(() => null)
+    if (now && now.state !== 'unlocked') return show(now)
+    toast(error.message, true)
   }
 }
 
-let lastState = null
-let chipOverride = ''
-function refreshChip() {
-  const s = lastState
-  chip.className = 'pill' + (s?.state === 'unlocked' ? ' ok' : '')
-  const text = chipOverride || (!s ? 'Connecting…' : s.state === 'unlocked' ? `Unlocked · ${s.mode === 'manager' ? 'app' : s.via ?? ''}`.replace(/ · $/, '') : (s.state === 'locked' || s.state === 'approval') ? `Locked${s.mode === 'manager' ? ' · app' : ''}` : s.state === 'offline' ? 'Not connected' : s.state === 'setup' ? 'Not set up' : 'Waiting')
-  document.getElementById('chiptext').textContent = text
-  lockButton.hidden = s?.state !== 'unlocked'
+function render(...nodes) {
+  stopCodes()
+  view.replaceChildren(...nodes)
+  view.scrollTop = 0
+  stopCodes = codes.show(view, paintCode)
 }
 
-async function start() {
-  const [active] = await chrome.tabs.query({ active: true, currentWindow: true })
-  tabUrl = active?.url ?? ''
-  const wait = setTimeout(() => render(note('Connecting…', 'Looking for your espvault.')), 150)
-  try { lastState = await backend.state() } finally { clearTimeout(wait) }
-  await show(lastState)
+// ---- the state
+
+let timer = 0
+async function look() { await show(await backend.state()) }
+
+const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking'].every((k) => a[k] === b[k])
+function watch() {
+  clearTimeout(timer)
+  // What is waited for can happen in the app or by plugging it in.
+  timer = setTimeout(async () => {
+    const now = await backend.state().catch(() => null)
+    if (now && !same(now, state)) await show(now)
+    else watch()
+  }, state?.state === 'unlocked' ? 5000 : 1500)
 }
 
-async function show(state) {
-  lastState = state ?? await backend.state()
-  refreshChip()
-  const s = lastState
-  if (s.state === 'offline') return offline(s)
-  if (s.state === 'setup') return render(note('Set up your espvault', 'This espvault has no passphrase yet. Open the espcrypt app to set it up.'))
-  if (s.state === 'locked' || s.state === 'approval') return locked(s)
-  return unlocked()
-}
-
-function offline(s) {
-  const direct = s.mode === 'direct'
-  const nodes = [note(direct ? 'Connect your espvault' : 'espcrypt app', s.error || 'No espvault found.')]
-  if (!direct) nodes.push(el('button', { class: 'primary', onclick: () => location.reload() }, 'Try again'))
-  else nodes.push(connectPanel())
-  render(...nodes)
-}
-
-function connectPanel() {
-  return el('div', { class: 'stack' }, el('button', { class: 'primary', onclick: openFull }, 'Set up the connection'),
-    el('p', { class: 'hint' }, 'Chrome closes this small window when it shows its device list, so connecting by USB or pairing for Wi-Fi happens in a full tab.'))
-}
-
-const label = (text, input) => el('label', {}, text, input)
-
-function locked(s) {
-  if (s.mode === 'manager') {
-    const status = el('p', { class: 'err' })
-    const button = el('button', { class: 'primary', onclick: async () => {
-      button.disabled = true
-      button.textContent = 'Waiting for the espcrypt app…'
-      try { await backend.approve(); await show() } catch (error) { status.textContent = error.message; button.disabled = false; button.textContent = 'Allow in the espcrypt app' }
-    } }, 'Allow in the espcrypt app')
-    return render(note('Locked', 'The espcrypt app asks for your fingerprint or passphrase. Nothing is kept in the browser.'), el('div', { class: 'stack' }, button, status))
-  }
-  const input = el('input', { type: 'password', placeholder: 'Passphrase', autocomplete: 'off' })
-  const status = el('p', { class: 'err' })
-  const button = el('button', { class: 'primary', type: 'submit' }, 'Unlock')
-  const form = el('form', { class: 'stack', onsubmit: async (e) => {
-    e.preventDefault()
-    if (!input.value) return
-    button.disabled = true
-    button.textContent = 'Unlocking…'
-    try { await backend.unlock(input.value); input.value = ''; await show() } catch (error) { status.textContent = error.message.replace(/^VAULT_LOCKED:?\s*/, ''); button.disabled = false; button.textContent = 'Unlock' }
-  } }, withEye(input), button, status)
-  render(note('Locked', 'Enter the passphrase of your espvault.'), form)
-  input.focus()
+async function show(now) {
+  state = now
+  const open = now.state === 'unlocked'
+  chip.textContent = open ? (now.mode === 'manager' ? 'Unlocked' : `Unlocked · ${now.via}`) : now.state === 'locked' ? 'Locked' : now.state === 'approval' ? 'Not allowed yet' : now.state === 'setup' ? 'Not set up' : 'Not connected'
+  chip.className = open ? 'unlocked' : now.state === 'locked' || now.state === 'approval' ? 'locked' : ''
+  lock.hidden = !open
+  watch()
+  if (open) return unlocked()
+  top.hidden = true
+  sub = ''
+  search.value = ''
+  codes.clear()
+  accounts = []
+  render(closed(now, { done: look, connect: () => openFull('#settings'), windowId: page?.windowId }))
 }
 
 async function unlocked() {
-  try {
-    const [list, stored] = await Promise.all([backend.list(), chrome.storage.local.get('used')])
-    accounts = list
-    used = stored.used ?? used
-  } catch (error) {
-    return render(note('Cannot read passwords', error.message, el('button', { onclick: () => show() }, 'Try again')))
-  }
+  if (!accounts.length) render(gate('key', 'Reading…', 'Your passwords are read from the espvault.'))
+  await read()
+  if (!top.childElementCount) drawTop()
   drawList()
-  readKeys()
+  search.focus()
+  // The passkeys take longer; the list does not wait for them.
+  backend.passkeys().then((list) => { keys = list }, () => { keys ??= [] }).then(() => { if (!sub && tab !== 'generator' && tab !== 'codes') drawList(true) })
 }
 
-// The passkeys take longer to read; the list does not wait for them.
-let redraw = () => {}
-async function readKeys() {
-  keys = await backend.passkeys().catch(() => keys)
-  redraw()
+async function read() {
+  const [list, last] = await Promise.all([backend.list(), backend.used()])
+  accounts = list
+  used = last
 }
 
-function visible() {
-  const q = query.trim().toLowerCase()
-  let list = accounts
-  if (tab === 'site') list = matches(accounts, tabUrl).sort((x, y) => (used.accounts[y.id] ?? 0) - (used.accounts[x.id] ?? 0))
-  else if (tab === 'codes') list = accounts.filter((a) => a.hasTotp)
-  if (q) list = (tab === 'codes' ? list : accounts).filter((a) => `${a.title} ${a.username} ${a.email} ${a.urls.join(' ')}`.toLowerCase().includes(q))
-  return list
+// ---- the list
+
+const search = el('input', { class: 'input', placeholder: 'Search', 'aria-label': 'Search', autocomplete: 'off', spellcheck: 'false', oninput: () => {
+  if (tab === 'generator') pick('logins')
+  else drawList()
+} })
+const tabs = Object.fromEntries([['logins', 'Logins'], ['codes', 'Codes'], ['passkeys', 'Passkeys'], ['generator', 'Generator']].map(([id, text]) => [id, el('button', { type: 'button', onclick: () => { search.value = ''; pick(id) } }, text)]))
+
+function drawTop() {
+  top.append(el('div', { class: 'line' }, el('div', { class: 'search' }, icon('search'), search), iconButton('plus', 'New account', () => edit(null), { class: 'boxed' })), el('div', { class: 'seg' }, Object.values(tabs)))
 }
 
-function drawList() {
-  const search = el('input', { placeholder: tab === 'site' ? 'Search all accounts' : 'Search', value: query, oninput: (e) => { query = e.target.value; fillRows() } })
-  const box = el('div', { class: 'searchbox' }, icon('search', 14), search)
-  const tabs = el('div', { class: 'seg' }, ...[['site', 'This site'], ['all', 'All'], ['codes', '2FA'], ['passkeys', 'Passkeys']].map(([id, text]) =>
-    el('button', { class: tab === id ? 'on' : '', onclick: () => { tab = id; drawList() } }, text)))
-  const rows = el('div', { class: 'group' })
-  const footer = el('div', { style: 'display:flex;gap:8px;margin-top:10px' }, el('button', { class: 'primary', onclick: () => edit(null) }, icon('plus', 14), 'New account'), el('button', { class: 'quiet', onclick: () => refresh() }, icon('refresh', 14), 'Refresh'))
-  render(box, tabs, rows, footer)
-  redraw = () => { if (rows.isConnected) fillRows() }
-  fillRows()
-  if (tab !== 'passkeys') search.focus()
+function pick(id) { tab = id; drawList() }
 
-  function fillRows() {
-    if (tab === 'passkeys') return passkeys(rows)
-    const list = visible()
-    const q = query.trim().toLowerCase()
-    const found = tab === 'site' && !q ? passkeyMatches(keys, tabUrl) : tab === 'all' || (q && tab !== 'codes') ? keys.filter((c) => !q || `${c.rpId} ${c.userName} ${c.displayName}`.toLowerCase().includes(q)) : []
-    const nodes = [...list.map(row), ...found.map(passkeyRow)]
-    rows.replaceChildren(...(nodes.length ? nodes : [el('div', { class: 'empty' }, q ? 'Nothing matches.' : tab === 'site' ? 'No account or passkey for this site.' : 'Nothing here yet.')]))
-    stopCodes?.()
-    stopCodes = codes.show(rows, (node, text, c) => {
-      node.textContent = text
-      node.style.opacity = c.remaining <= 5 ? '.6' : '1'
-    })
+const lately = (list) => [...list].sort((x, y) => (used.accounts[y.id] ?? 0) - (used.accounts[x.id] ?? 0))
+const group = (rows) => el('div', { class: 'group' }, rows)
+const head = (text, count) => el('div', { class: 'head' }, text, count ? el('span', {}, String(count)) : null)
+
+function drawList(keep = false) {
+  sub = ''
+  top.hidden = false
+  const at = view.scrollTop
+  for (const [id, b] of Object.entries(tabs)) b.setAttribute('aria-pressed', id === tab)
+  render(...rowsOf(search.value.trim().toLowerCase()))
+  if (keep) view.scrollTop = at
+}
+
+function rowsOf(query) {
+  if (tab === 'generator') return [generatorPanel({ act })]
+  const nothing = () => [empty('search', 'Nothing found', `There is nothing with “${search.value.trim()}”.`)]
+  if (tab === 'codes') {
+    const list = accounts.filter((a) => a.hasTotp && found(a, query))
+    if (list.length) return [group(list.map(codeRow))]
+    return query ? nothing() : [empty('clock', 'No codes yet', 'Add the one-time code secret of a site to its account.')]
   }
-}
-
-async function refresh() {
-  codes.clear()
-  await backend.refresh()
-  await unlocked()
-}
-
-function closeMenus() { for (const m of document.querySelectorAll('.menu')) m.remove() }
-document.addEventListener('click', (e) => { if (!e.target.closest('.menu') && !e.target.closest('[data-more]')) closeMenus() })
-
-function row(a) {
-  const who = a.username || a.email
-  const onSite = sameSite(a, tabUrl)
-  const brand = brandFor(a.urls, a.title)
-  const primary = async () => {
-    if (onSite && a.hasPassword) return fillPage(a)
-    if (a.hasPassword) return copy((await backend.reveal(a.id)).password)
-    if (a.hasTotp) return copy((await codes.get(a.id)).code)
-    if (who) return copy(who)
+  if (tab === 'passkeys') {
+    if (!keys) return [el('p', { class: 'hint wait' }, spinner(), 'Reading the passkeys')]
+    const list = keys.filter((c) => foundKey(c, query))
+    if (list.length) return [group(list.map(keyRow))]
+    return query ? nothing() : [empty('shield', 'No passkeys yet', 'Create one on a website and choose security key.')]
   }
-  const item = el('div', { class: 'item' })
-  const entries = [
-    onSite && a.hasPassword ? ['unlock', 'Fill this page', () => fillPage(a)] : null,
-    a.hasPassword ? ['copy', 'Copy password', async () => copy((await backend.reveal(a.id)).password)] : null,
-    a.username ? ['copy', 'Copy username', () => copy(a.username)] : null,
-    a.email ? ['copy', 'Copy email', () => copy(a.email)] : null,
-    a.hasTotp ? ['copy', 'Copy code', async () => copy((await codes.get(a.id)).code)] : null,
-    ['edit', 'Edit', () => edit(a)],
-  ].filter(Boolean)
-  const more = el('button', { class: 'icon', title: 'More', 'data-more': true, onclick: () => {
-    const open = item.querySelector('.menu')
-    closeMenus()
-    if (open) return
-    item.append(el('div', { class: 'menu' }, ...entries.map(([ico, text, run]) => el('button', { onclick: () => { closeMenus(); act(run) } }, icon(ico, 14), text))))
-  } }, icon('more'))
-  item.append(...[
-    el('span', { class: 'mark' + (onSite && !brand ? ' fill' : '') }, brandIcon(brand, 15) ?? icon(a.hasPassword ? 'key' : 'clock', 15)),
-    el('button', { class: 'main', onclick: () => act(primary), title: onSite && a.hasPassword ? 'Fill this page' : 'Copy' }, el('div', { class: 'title' }, a.title), el('div', { class: 'sub' }, who || (a.hasTotp ? 'One-time code' : ''))),
-    a.hasTotp ? el('span', { class: 'code', 'data-code': a.id }, '······') : null,
-    more].filter(Boolean))
-  return item
+  if (query) {
+    const list = accounts.filter((a) => found(a, query))
+    const own = (keys ?? []).filter((c) => foundKey(c, query))
+    if (!list.length && !own.length) return nothing()
+    // What is of this page goes first, then a name that starts with it.
+    const here = new Set(matches(accounts, page?.url).map((a) => a.id))
+    const rank = (a) => (here.has(a.id) ? 0 : a.title.toLowerCase().startsWith(query) ? 1 : 2)
+    return [group([...list.sort((x, y) => rank(x) - rank(y)).map((a) => row(a, here.has(a.id))), ...own.map(keyRow)])]
+  }
+  const here = lately(matches(accounts, page?.url))
+  const mine = passkeyMatches(keys ?? [], page?.url)
+  const site = /^https?:/.test(page?.url ?? '') ? registrable(hostOf(page.url)) : ''
+  const out = []
+  if (here.length || mine.length) out.push(head(site), group([...here.map((a) => row(a, true)), ...mine.map(keyRow)]))
+  const rest = accounts.filter((a) => !here.includes(a))
+  if (rest.length) out.push(head(here.length || mine.length ? 'Other accounts' : 'All accounts', rest.length), group(rest.map((a) => row(a, false))))
+  else if (!here.length) out.push(empty('key', 'No accounts yet', 'Add one here, or import your passwords in the espcrypt app.', button('New account', { class: 'primary', onclick: () => edit(null) }, 'plus')))
+  return out
 }
 
-async function fillPage(a) {
-  const secret = await backend.reveal(a.id)
-  const [active] = await chrome.tabs.query({ active: true, currentWindow: true })
-  // The tab can be on another site by now.
-  if (!active?.url || !sameSite(a, active.url)) throw new Error('This page is of another site now')
-  const reply = await chrome.tabs.sendMessage(active.id, { type: 'fill', host: new URL(active.url).host, secret: { username: secret.username || secret.email, email: secret.email, password: secret.password } }, { frameId: 0 }).catch(() => null)
-  used.accounts[a.id] = Date.now()
-  await chrome.storage.local.set({ used })
-  // The login can be in a frame of the page.
-  if (!reply?.ok) await chrome.tabs.sendMessage(active.id, { type: 'fillFrame', id: a.id }).catch(() => {})
-  closeUi()
+function row(a, here) {
+  const canFill = here && (a.hasPassword || who(a))
+  const password = async () => (await backend.reveal(a.id)).password
+  return el('div', { class: 'item' },
+    el('button', { type: 'button', class: 'open', title: canFill ? 'Fill this page' : '', onclick: () => (canFill ? act(() => fill(a)) : detail(a)) }, avatar(a.urls, a.title), el('span', { class: 'grow' }, el('span', { class: 'title' }, a.title), el('span', { class: 'sub' }, who(a) || (a.hasTotp ? 'One-time code' : hostOf(a.urls[0]))))),
+    here && a.hasTotp ? el('button', { type: 'button', class: 'code', title: 'Copy code', onclick: () => act(() => copy('Code', async () => (await codes.get(a.id)).code, a.id, 'code')) }, el('span', { 'data-code': a.id }, '••• •••')) : null,
+    !here && who(a) ? iconButton('user', 'Copy username', () => act(() => copy(a.username ? 'Username' : 'Email', who(a), a.id, 'username')), { class: 'on-hover' }) : null,
+    a.hasPassword && !here ? iconButton('copy', 'Copy password', () => act(() => copy('Password', password, a.id, 'password')), { class: 'on-hover' }) : null,
+    canFill ? button('Fill', { class: 'primary', tabindex: -1, onclick: () => act(() => fill(a)) }) : null,
+    iconButton('chevron', `Open ${a.title}`, () => detail(a), { class: 'chev' }))
 }
 
-const passkeyRow = (c) => el('div', { class: 'item static' }, el('span', { class: 'mark' }, brandIcon(brandFor([c.rpId], c.rpId), 15) ?? icon('shield', 15)), el('div', { class: 'main', style: 'flex:1;min-width:0' }, el('div', { class: 'title' }, c.rpId), el('div', { class: 'sub' }, ['Passkey', c.displayName || c.userName].filter(Boolean).join(' · '))))
+const codeRow = (a) => el('div', { class: 'item' }, el('button', { type: 'button', class: 'open', title: 'Copy code', onclick: () => act(() => copy('Code', async () => (await codes.get(a.id)).code, a.id, 'code')) }, avatar(a.urls, a.title), el('span', { class: 'grow' }, el('span', { class: 'title' }, a.title), el('span', { class: 'sub' }, who(a))), codeBox(a.id)))
+const keyRow = (c) => el('div', { class: 'item' }, el('div', { class: 'open' }, avatar([c.rpId], c.rpId, { fallback: 'shield' }), el('span', { class: 'grow' }, el('span', { class: 'title' }, c.rpId), el('span', { class: 'sub' }, ['Passkey', c.displayName || c.userName].filter(Boolean).join(' · ')))))
 
-async function passkeys(rows) {
-  rows.replaceChildren(...(keys.length ? keys.map(passkeyRow) : [el('div', { class: 'empty' }, 'Reading…')]))
-  try {
-    const list = await backend.passkeys()
-    keys = list
-    if (tab !== 'passkeys') return
-    rows.replaceChildren(...(list.length ? list.map(passkeyRow) : [el('div', { class: 'empty' }, 'No passkeys yet. Create one on a website and choose security key.')]))
-  } catch (error) { if (tab === 'passkeys') rows.replaceChildren(el('div', { class: 'empty' }, error.message)) }
+async function fill(a) {
+  if (!page?.id) throw new Error('There is no page to fill')
+  await backend.fill(page.id, a.id)
+  window.close()
+}
+
+// ---- over the list
+
+function sheet(title, ...content) {
+  sub = title
+  top.hidden = true
+  render(el('div', { class: 'sheet' }, iconButton('back', 'Back', () => home()), title), ...content)
+}
+
+function home() {
+  drawList()
+  search.focus()
+}
+
+function detail(a) {
+  const here = matches([a], page?.url).length > 0
+  sheet('Account', accountDetail(a, { act, codes, onfill: here && (a.hasPassword || who(a)) ? () => fill(a) : null, onedit: () => edit(a), onchange: async () => { await read(); home() } }))
 }
 
 async function edit(a) {
-  const full = a ? await backend.reveal(a.id) : { id: 0, title: '', username: '', email: '', password: '', notes: '', urls: [], totp: null, fields: [], folder: '' }
-  const f = {
-    title: el('input', { value: full.title }), url: el('input', { value: full.urls[0] ?? (a ? '' : (() => { try { return new URL(tabUrl).hostname } catch { return '' } })()) }),
-    username: el('input', { value: full.username }), email: el('input', { value: full.email }),
-    password: el('input', { type: 'password', value: full.password, autocomplete: 'off' }), secret: el('input', { type: 'password', autocomplete: 'off', value: full.totp?.secret ?? '', placeholder: 'Optional' }), notes: el('textarea', {}, full.notes),
+  const url = /^https?:/.test(page?.url ?? '') ? hostOf(page.url) : ''
+  const site = url && !matches(accounts, page.url).length
+  const account = a ? await backend.reveal(a.id) : { ...NEW, urls: site ? [url] : [], title: site ? registrable(url) : '' }
+  const form = accountForm(account, { tags: tagsOf(accounts), oncancel: () => (a ? detail(a) : home()), onsave: async (id) => {
+    codes.clear()
+    await read()
+    const now = accounts.find((x) => x.id === id)
+    if (now) detail(now)
+    else home()
+  } })
+  sheet(a ? 'Edit account' : 'New account', form)
+  form.focusFirst()
+}
+
+// ---- the keyboard
+
+document.addEventListener('keydown', (event) => {
+  if (document.querySelector('dialog[open]')) return
+  if (event.key === 'Escape' && sub) { event.preventDefault(); home() }
+  else if (event.key === 'Escape' && search.value) { event.preventDefault(); search.value = ''; drawList() }
+  else if (event.key === 'Enter' && event.target === search) view.querySelector('.open')?.click()
+  else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !sub && (event.target === search || event.target.closest?.('.item'))) {
+    const all = [...view.querySelectorAll('button.open')]
+    const next = event.target === search ? (event.key === 'ArrowDown' ? 0 : -1) : all.indexOf(event.target.closest('.item').querySelector('.open')) + (event.key === 'ArrowDown' ? 1 : -1)
+    event.preventDefault()
+    ;(all[next] ?? search).focus()
   }
-  const status = el('p', { class: 'err' })
-  const generate = el('button', { type: 'button', title: 'Strong password from the random generator of the espvault chip', onclick: async () => {
-    generate.disabled = true
-    try {
-      const { password, source } = await backend.generate()
-      f.password.value = password
-      f.password.type = 'text'
-      generate.textContent = source === 'chip' ? 'Generated by the chip' : 'Generated by the browser'
-    } catch (error) { status.textContent = error.message }
-    generate.disabled = false
-  } }, 'Generate')
-  const save = el('button', { class: 'primary', type: 'submit' }, a ? 'Save' : 'Add')
-  // A question of the browser itself does not open in a panel on a website.
-  const gone = el('button', { type: 'button', class: 'quiet', onclick: async () => {
-    if (!gone.classList.contains('danger')) {
-      gone.className = 'danger'
-      gone.textContent = `Click again to delete ${a.title}`
-      return
-    }
-    gone.disabled = true
-    try { await backend.remove(a.id); await refresh() } catch (error) { status.textContent = error.message; gone.disabled = false }
-  } }, 'Delete account')
-  const form = el('form', { class: 'stack', onsubmit: async (e) => {
-    e.preventDefault()
-    if (!f.title.value.trim()) { status.textContent = 'Give the account a name'; return }
-    save.disabled = true
-    try {
-      await backend.save({ ...full, title: f.title.value.trim(), urls: [f.url.value.trim(), ...full.urls.slice(1)].filter(Boolean), username: f.username.value.trim(), email: f.email.value.trim(), password: f.password.value, notes: f.notes.value,
-        totp: readTotp(f.secret.value, full.totp) })
-      await refresh()
-    } catch (error) { status.textContent = error.message; save.disabled = false }
-  } },
-  label('Name', f.title), label('Website', f.url), el('div', { class: 'row2' }, label('Username', f.username), label('Email', f.email)),
-  label('Password', withEye(f.password)), generate, label('One-time code secret', withEye(f.secret)), label('Notes', f.notes), status,
-  el('div', { class: 'row2' }, el('button', { type: 'button', onclick: () => drawList() }, 'Cancel'), save),
-  a ? gone : null)
-  render(form)
-  f.title.focus()
-}
+})
 
-async function settingsView() {
-  const s = await getSettings()
-  const mode = el('select', {}, ...[['auto', 'Through the espcrypt app; directly only without it'], ['direct', 'Always connect directly'], ['manager', 'Only through the espcrypt app']].map(([v, t]) => el('option', { value: v, selected: s.mode === v }, t)))
-  const link = el('select', {}, ...[['wifi', 'Wi-Fi'], ['usb', 'USB']].map(([v, t]) => el('option', { value: v, selected: s.link === v }, t)))
-  const minutes = el('input', { type: 'number', min: 1, max: 120, value: s.autoLock })
-  const forget = el('button', { class: 'quiet', onclick: async () => { await saveSettings({ pairing: null, host: '' }); await backend.reset(); location.reload() } }, 'Forget the Wi-Fi pairing of this browser')
-  const saveBtn = el('button', { class: 'primary', onclick: async () => { await saveSettings({ mode: mode.value, link: link.value, autoLock: Math.max(1, Math.min(120, +minutes.value || 5)) }); await backend.reset(); location.reload() } }, 'Save')
-  render(el('div', { class: 'stack' }, label('Connection', mode), label('Direct connection over', link), label('Forget passwords in the browser after (minutes)', minutes), el('p', { class: 'hint' }, 'Through the espcrypt app nothing is kept in the browser. Directly, unlocked data stays in memory only and is erased after this time or when the browser closes.'), saveBtn, forget))
+async function start() {
+  if (asked) document.body.classList.add('window')
+  // On a small screen the browser gives less room than 560 pixels, and a
+  // scrollbar for the rest. The list scrolls by itself.
+  else setTimeout(() => { if (innerHeight > 200 && innerHeight < 560) document.documentElement.style.height = `${innerHeight}px` }, 300)
+  page = asked ? await chrome.tabs.get(Number(asked)).catch(() => null) : (await chrome.tabs.query({ active: true, currentWindow: true }))[0] ?? null
+  chip.textContent = 'Connecting…'
+  lock.hidden = true
+  const wait = setTimeout(() => render(gate('usb', 'Connecting…', 'The espcrypt app is started when it does not run yet.', el('p', { class: 'hint wait' }, spinner()))), 250)
+  try { await look() } finally { clearTimeout(wait) }
 }
-
-for (const [id, name] of [['lock', 'lock'], ['full', 'expand'], ['gear', 'cog']]) document.getElementById(id).append(icon(name))
-document.getElementById('gear').addEventListener('click', settingsView)
-document.getElementById('full').addEventListener('click', openFull)
-lockButton.addEventListener('click', () => act(async () => { await backend.lock(); codes.clear(); await show() }))
-start().catch((error) => render(note('Something went wrong', error.message)))
+start().catch((error) => { render(gate('alert', 'Something went wrong', error.message, button('Try again', { class: 'primary', onclick: () => location.reload() }))) })

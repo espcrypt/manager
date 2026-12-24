@@ -219,6 +219,7 @@ func (a *App) bridgeHandle(req bridgeRequest) (any, error) {
 	}
 	var p struct {
 		ID      int          `json:"id"`
+		Field   string       `json:"field"`
 		Account pwdb.Account `json:"account"`
 	}
 	if len(req.Params) > 0 {
@@ -254,6 +255,9 @@ func (a *App) bridgeHandle(req bridgeRequest) (any, error) {
 			return nil, errors.New("this secret is not valid")
 		}
 		return map[string]any{"code": code, "remaining": remaining, "period": acc.TOTP.Period}, nil
+	case "copy":
+		// The browser cannot take it off the clipboard again, the app does.
+		return nil, a.CopyAccountField(p.ID, p.Field)
 	case "save":
 		id, err := a.SaveAccount(p.Account)
 		return id, err

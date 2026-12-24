@@ -45,8 +45,28 @@ func (w window) SaveFile(o front.Files) (string, error) {
 
 func (w window) Ask(title, message string, buttons ...string) (string, error) {
 	safe := buttons[len(buttons)-1]
-	return runtime.MessageDialog(w.ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: title, Message: message,
-		Buttons: buttons, DefaultButton: safe, CancelButton: safe})
+	o := runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: title, Message: message,
+		Buttons: buttons, DefaultButton: safe, CancelButton: safe}
+	if goruntime.GOOS != "darwin" {
+		// Only this name makes the safe button the default one on Windows.
+		o.DefaultButton = "No"
+	}
+	answer, err := runtime.MessageDialog(w.ctx, o)
+	return chosen(answer, buttons), err
+}
+
+// chosen is the button that belongs to an answer. Windows and Linux only have
+// Yes and No, whatever the buttons are called: Yes is the first one.
+func chosen(answer string, buttons []string) string {
+	for _, b := range buttons {
+		if answer == b {
+			return b
+		}
+	}
+	if answer == "Yes" {
+		return buttons[0]
+	}
+	return buttons[len(buttons)-1]
 }
 
 func (w window) Clipboard() (string, error)  { return runtime.ClipboardGetText(w.ctx) }

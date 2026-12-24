@@ -383,3 +383,50 @@ func TestNetworkDriverMatchesItsSignature(t *testing.T) {
 		t.Error("the license of the driver is missing")
 	}
 }
+
+func TestProcessorTypeStays(t *testing.T) {
+	m, f := newComputer(t)
+	for i, seeded := range []bool{false, true} {
+		id := fmt.Sprintf("aabbcc006%d", i)
+		vm := add(t, m, f, "/a/"+id+".vm32", machineFile(t), VM{ID: id, Name: id, VaultID: id, OS: "linux", Arch: "aarch64", Auto: true, Seeded: seeded, Network: "nat", GPU: "std"})
+		vm.Arch = "x86_64"
+		if err := m.Update(vm); err == nil {
+			t.Fatalf("seeded %v: its drive has a system for ARM", seeded)
+		}
+		vm.Arch, vm.CPUs = "aarch64", 3
+		if err := m.Update(vm); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := m.Store.Get(id); got.Arch != "aarch64" || got.CPUs != 3 {
+			t.Fatalf("%+v", got)
+		}
+	}
+	// With a disc of your own nothing is on the drive that must fit.
+	vm := add(t, m, f, "/a/Disc.vm32", machineFile(t), VM{ID: "aabbcc0070", Name: "Disc", VaultID: "v9", OS: "linux", Arch: "aarch64", Network: "nat", GPU: "std"})
+	vm.Arch = "x86_64"
+	if err := m.Update(vm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNothingToStart(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "serial.log")
+	write := func(text string) {
+		if err := os.WriteFile(log, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("BdsDxe: starting Boot0002 \"UEFI Misc Device\" from PciRoot(0x0)/Pci(0x2,0x0)\r\n")
+	p := &proc{done: make(chan struct{}), since: time.Now(), setup: true, serial: log}
+	defer close(p.done)
+	go watchSetup(p, func() { t.Error("it is not ready") })
+	time.Sleep(2500 * time.Millisecond)
+	if s := p.stall(); s != "" {
+		t.Fatalf("still starting, but: %q", s)
+	}
+	write("BdsDxe: failed to load Boot0002 \"UEFI Misc Device\" from PciRoot(0x0)/Pci(0x2,0x0): Not Found\r\nBdsDxe: No bootable option or device was found.\r\nBdsDxe: Press any key to enter the Boot Manager Menu.\r\n")
+	time.Sleep(2500 * time.Millisecond)
+	if s := p.stall(); s != noSystem {
+		t.Fatalf("%q", s)
+	}
+}

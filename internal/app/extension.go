@@ -2,12 +2,16 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 
 	"espcrypt/internal/vault"
 )
@@ -18,42 +22,101 @@ type ExtensionInfo struct {
 	Enabled bool   `json:"enabled"`
 }
 
-func (a *App) writeExtension() (string, error) {
-	dir := filepath.Join(vault.ConfigDir(), "extension")
-	_ = os.RemoveAll(dir)
+const extensionManifest = "manifest.json"
+
+// extensionFiles is every file of the extension by its name. The manifest
+// carries a mark of all of them: with it the extension that runs in the
+// browser sees that the app wrote a newer one.
+func extensionFiles() (map[string][]byte, error) {
+	out := map[string][]byte{}
+	sum := sha256.New()
 	err := fs.WalkDir(files.Extension, "extension", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
+		if err != nil || d.IsDir() {
 			return err
-		}
-		target := filepath.Join(dir, path[len("extension"):])
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
 		}
 		data, err := files.Extension.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(target, data, 0o644)
+		name := strings.TrimPrefix(path, "extension/")
+		out[name] = data
+		fmt.Fprintf(sum, "%s %d\n", name, len(data))
+		sum.Write(data)
+		return nil
 	})
-	return dir, err
+	if err != nil {
+		return nil, err
+	}
+	var version struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(out[extensionManifest], &version); err != nil {
+		return nil, err
+	}
+	line := fmt.Sprintf(`"version": %q,`, version.Version)
+	named := fmt.Sprintf(`"version": %q, "version_name": "%s (%x)",`, version.Version, version.Version, sum.Sum(nil)[:4])
+	out[extensionManifest] = bytes.Replace(out[extensionManifest], []byte(line), []byte(named), 1)
+	return out, nil
+}
+
+// writeExtension writes the folder the browser loads the extension from. A
+// browser can have it open, so it is never without files, and the manifest
+// goes last: with that one the rest is there.
+func (a *App) writeExtension() (string, error) {
+	dir := filepath.Join(vault.ConfigDir(), "extension")
+	want, err := extensionFiles()
+	if err != nil {
+		return dir, err
+	}
+	write := func(name string) error {
+		target := filepath.Join(dir, filepath.FromSlash(name))
+		if have, err := os.ReadFile(target); err == nil && bytes.Equal(have, want[name]) {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, want[name], 0o644)
+	}
+	for name := range want {
+		if name != extensionManifest {
+			if err := write(name); err != nil {
+				return dir, err
+			}
+		}
+	}
+	if err := write(extensionManifest); err != nil {
+		return dir, err
+	}
+	// What an earlier version had and this one does not.
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if rel, err := filepath.Rel(dir, path); err == nil && want[filepath.ToSlash(rel)] == nil {
+			_ = os.Remove(path)
+		}
+		return nil
+	})
+	return dir, nil
 }
 
 // refreshExtension brings the folder the browser loads the extension from to
-// this version of the app. The browser uses it from its next start on.
+// this version of the app. The extension sees that by itself and starts again.
 func (a *App) refreshExtension() {
 	dir := filepath.Join(vault.ConfigDir(), "extension")
-	have, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	have, err := os.ReadFile(filepath.Join(dir, extensionManifest))
 	if err != nil {
 		return
 	}
-	if want, err := files.Extension.ReadFile("extension/manifest.json"); err != nil || bytes.Equal(have, want) {
+	if want, err := extensionFiles(); err != nil || bytes.Equal(have, want[extensionManifest]) {
 		return
 	}
 	if _, err := a.writeExtension(); err != nil {
 		a.logf("warn", "Could not update the browser extension: %v", err)
 		return
 	}
-	a.logf("info", "Browser extension updated; it is used after a restart of the browser")
+	a.logf("info", "Browser extension updated; the browser takes it over within 15 minutes, or at its next start")
 }
 
 func (a *App) GetExtensionInfo() ExtensionInfo {

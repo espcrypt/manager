@@ -915,8 +915,8 @@ func (r *Remote) Update(ctx context.Context, serverID string, vm VM) error {
 	}
 	cur := f.here(vm.ID)
 	if vm.Arch != "" && vm.Arch != cur.Arch {
-		if cur.Seeded && cur.Auto {
-			return errors.New("the processor type of an installed machine cannot change")
+		if err := otherArch(cur); err != nil {
+			return err
 		}
 		cur.Arch = vm.Arch
 	}

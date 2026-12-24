@@ -2,11 +2,12 @@
   "manifest_version": 3,
   "name": "espcrypt",
   "description": "Passwords, one-time codes and passkeys from your espvault, over USB, Wi-Fi or the espcrypt app.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "minimum_chrome_version": "133",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxD5eFprm0t6Jmhj4VPK8rTAcFq0gQwH/6SC0hmO78ADzDuVdSkhxOonP92HciOaPYWLh4dzdsiFCmPTCIV/Y/GOAijNrUnyfMAKaV8Kr0/J9rAg4xmzwvh9yiKdTLppEENyrDkSkSvykGWfQYnOvqHmwBebIMsJBeqz0LqGVVRxW4bUUjdszWEZ+ErmC9kdJa5OvkHTzaVFi5wJRCdRa5uzM22gyKyMIKVRMKSiSCGwzF/66JW0wUOXFGZO4JfapOUoxky/Mfz0dfCT1y8LXTX6mnIqc/Yh7mpBxnlNRRT4+lPLBW4HZg05K+k4HsF6Gs72YK9BUtjZTKc6iP7xZmQIDAQAB",
   "action": {
     "default_title": "espcrypt",
+    "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/16.png",
       "32": "icons/32.png",
@@ -40,7 +41,6 @@
   "permissions": [
     "storage",
     "alarms",
-    "activeTab",
     "scripting",
     "nativeMessaging",
     "offscreen"
@@ -58,22 +58,10 @@
     },
     "fill-login": {
       "suggested_key": {
-        "default": "Ctrl+Shift+L",
+        "default": "Ctrl+Shift+F",
         "mac": "Command+Shift+L"
       },
       "description": "Fill the login of this page"
     }
-  },
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "popup.html"
-      ],
-      "matches": [
-        "http://*/*",
-        "https://*/*"
-      ],
-      "use_dynamic_url": true
-    }
-  ]
+  }
 }

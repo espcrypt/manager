@@ -848,6 +848,16 @@ func (m *Manager) Resetup(id string) error {
 	return nil
 }
 
+// otherArch reports why a machine cannot get another processor type. One that
+// installs itself has a system for its own type on the drive from the start,
+// also when its setup is not ready yet.
+func otherArch(vm VM) error {
+	if vm.Auto {
+		return fmt.Errorf("the processor type cannot change: the system on its drive is made for %s. Make a new machine for another type", archLabel(vm.Arch))
+	}
+	return nil
+}
+
 func (m *Manager) Update(vm VM) error {
 	cur, err := m.Store.Get(vm.ID)
 	if err != nil {
@@ -861,8 +871,8 @@ func (m *Manager) Update(vm VM) error {
 	cur.Bypass = vm.Bypass
 	cur.Desktop, cur.DesktopSet = cur.Auto && vm.Desktop, true
 	if vm.Arch != "" && vm.Arch != cur.Arch {
-		if cur.Seeded && cur.Auto {
-			return errors.New("the processor type of an installed machine cannot change")
+		if err := otherArch(cur); err != nil {
+			return err
 		}
 		cur.Arch = vm.Arch
 	}

@@ -1,4 +1,4 @@
-import { pick, getSettings, dropCache, Manager, WIPE_CACHE } from './lib/backend.js'
+import { pick, getSettings, saveSettings, dropCache, Manager, WIPE_CACHE } from './lib/backend.js'
 import { matches, sameSite, hostOf, registrable } from './lib/domain.js'
 import { generatePassword } from './lib/generate.js'
 
@@ -8,9 +8,13 @@ let backend = null
 let made = '' // the settings it was made with
 let picking = null
 let seen = null // the last state, and when
+let approving = null // the question that is open in the app
+let working = 0
 
 async function ready() {
-  const settings = JSON.stringify(await getSettings())
+  // What a website may show does not change the connection.
+  const { mode, link, host, pairing, autoLock } = await getSettings()
+  const settings = JSON.stringify([mode, link, host, pairing, autoLock])
   if (settings !== made) { made = settings; await drop() }
   if (backend) return backend
   picking ??= pick().finally(() => { picking = null })
@@ -21,6 +25,7 @@ async function drop() {
   const last = backend
   backend = null
   seen = null
+  keys = null
   await last?.close()
 }
 
@@ -38,35 +43,60 @@ async function current(recent = false) {
       const next = await ready()
       if (next.constructor !== before?.constructor) state = await next.state()
     }
+    if (state.state !== 'unlocked') keys = null
     seen = { state, at: Date.now() }
     return state
   })().finally(() => { asking = null })
   return asking
 }
 
+// The app asks its question once, however often the button is clicked.
+function approve() {
+  return (approving ??= (async () => {
+    const b = await ready()
+    if (!b.approve) throw new Error('Unlock it with the passphrase')
+    await b.approve()
+  })().finally(() => { approving = null; seen = null }))
+}
+
+// The passkeys take a while to read and seldom change.
+let keys = null
+function passkeys() {
+  if (!keys || Date.now() - keys.at > 300000) {
+    const mine = keys = { at: Date.now(), list: ready().then((b) => b.passkeys()).then((list) => list ?? []) }
+    mine.list.catch(() => { if (keys === mine) keys = null })
+  }
+  return keys.list
+}
+
 const OPS = {
-  state: () => current(),
-  approve: async (b) => { if (!b.approve) throw new Error('Unlock it with the passphrase'); await b.approve() },
-  unlock: (b, passphrase) => b.unlock(passphrase),
-  lock: (b) => b.lock(),
-  list: (b) => b.list(),
-  reveal: (b, id) => b.reveal(id),
-  code: (b, id) => b.code(id),
-  save: (b, account) => b.save(account),
-  remove: (b, id) => b.remove(id),
-  passkeys: (b) => b.passkeys(),
-  generate: (b, length, options) => generatePassword(b, length ?? 24, options ?? {}),
-  refresh: () => dropCache(),
+  state: async () => ({ ...(await current()), asking: !!approving }),
+  approve: async (windowId) => { await approve(); checkTyped(); comeBack(windowId) },
+  unlock: async (passphrase) => { await (await ready()).unlock(passphrase); checkTyped() },
+  lock: async () => { await (await ready()).lock() },
+  list: async () => (await ready()).list(),
+  reveal: async (id) => (await ready()).reveal(id),
+  code: async (id) => (await ready()).code(id),
+  codes: async () => (await ready()).codes(),
+  copy: async (id, field) => { const b = await ready(); return b.copy ? b.copy(id, field) : false },
+  fill: (tabId, id) => fillTab(tabId, id),
+  used: () => usage(),
+  save: async (account) => (await ready()).save(account),
+  remove: async (id) => (await ready()).remove(id),
+  passkeys: () => passkeys(),
+  generate: async (length, options) => generatePassword(await ready(), length, options),
+  refresh: async () => { keys = null; await dropCache() },
   reset: async () => { await dropCache(); await drop() },
 }
 
 async function forPages({ op, args = [] }) {
   if (!Object.hasOwn(OPS, op)) throw new Error('Unknown request')
-  const alone = op === 'state' || op === 'refresh' || op === 'reset'
+  working++
   try {
-    return await OPS[op](alone ? null : await ready(), ...args)
+    return await OPS[op](...args)
   } finally {
-    if (['approve', 'unlock', 'lock'].includes(op)) seen = null
+    working--
+    if (['approve', 'unlock', 'lock'].includes(op)) { seen = null; keys = null }
   }
 }
 
@@ -74,7 +104,7 @@ async function forPages({ op, args = [] }) {
 
 async function usage() {
   const { used } = await chrome.storage.local.get('used')
-  return used ?? { accounts: {}, emails: {} }
+  return { accounts: {}, emails: {}, ...used }
 }
 
 async function touch(kind, key) {
@@ -84,7 +114,7 @@ async function touch(kind, key) {
   await chrome.storage.local.set({ used })
 }
 
-function topEmails(list, recent = {}) {
+function topEmails(list, recent) {
   const found = new Map()
   for (const a of list) {
     for (const value of [a.email, /@/.test(a.username) ? a.username : '']) {
@@ -97,7 +127,7 @@ function topEmails(list, recent = {}) {
     }
   }
   const at = (e) => recent[e.value.toLowerCase()] ?? 0
-  return [...found.values()].sort((x, y) => at(y) - at(x) || y.count - x.count || y.last - x.last).slice(0, 5).map((e) => e.value)
+  return [...found.values()].sort((x, y) => at(y) - at(x) || y.count - x.count || y.last - x.last).slice(0, 3).map((e) => e.value)
 }
 
 // ---- websites
@@ -113,6 +143,47 @@ async function lookup(url) {
   const items = matches(all, url).sort((x, y) => (used.accounts[y.id] ?? 0) - (used.accounts[x.id] ?? 0))
     .map(({ id, title, username, email, hasPassword, hasTotp }) => ({ id, title, username, email, hasPassword, hasTotp }))
   return { state, mode, items, emails: topEmails(all, used.emails) }
+}
+
+async function secretFor(id, url) {
+  const b = await ready()
+  const account = (await b.list()).find((a) => a.id === id)
+  if (!account || !sameSite(account, url)) throw new Error('This account does not belong to this site')
+  const full = await b.reveal(id)
+  await touch('accounts', id)
+  return { username: full.username || full.email, email: full.email, password: full.password }
+}
+
+// The frames of a tab, with the fields the script in them sees. A tab that was
+// open before the extension was there gets the script first.
+async function framesOf(tabId) {
+  const target = { tabId, allFrames: true }
+  try {
+    await chrome.scripting.executeScript({ target, files: ['content.js'] })
+    const found = await chrome.scripting.executeScript({ target, func: () => ({ url: location.href, ...globalThis.__espcrypt?.fields?.() }) })
+    return found.filter((f) => f.result).map((f) => ({ frameId: f.frameId, documentId: f.documentId, ...f.result }))
+  } catch {
+    throw new Error('The browser does not let an extension fill this page')
+  }
+}
+
+// fillTab fills an account in the page, or in the frame of the page that has
+// the login. Each frame has to be of the site of the account itself.
+async function fillTab(tabId, id, frames = null) {
+  const b = await ready()
+  const account = (await b.list()).find((a) => a.id === id)
+  if (!account) throw new Error('Account not found')
+  frames ??= await framesOf(tabId)
+  const own = frames.filter((f) => sameSite(account, f.url))
+  if (!own.length) throw new Error('This page is of another site')
+  const best = (has) => own.filter(has).sort((x, y) => x.frameId - y.frameId)[0]
+  const send = (frame, message) => chrome.tabs.sendMessage(tabId, message, { documentId: frame.documentId }).catch(() => null)
+  const login = account.hasPassword || account.username || account.email ? best((f) => f.password) ?? best((f) => f.user) : null
+  const code = account.hasTotp ? best((f) => f.otp) : null
+  let done = null
+  if (login) done = await send(login, { type: 'fill', secret: await secretFor(id, login.url) })
+  if (code) done = (await send(code, { type: 'fill', code: (await b.code(id)).code })) ?? done
+  if (!done?.ok) throw new Error('There is no login on this page')
 }
 
 // ---- a login that was just typed: kept in memory until it is saved, for two minutes
@@ -132,40 +203,56 @@ async function keepTyped(name, value) {
 
 const forgetTyped = () => chrome.storage.session.remove(['pendingSave', 'typedUser'])
 
-chrome.alarms.onAlarm.addListener(async ({ name }) => {
-  if (name === WIPE_CACHE) await dropCache()
-  if (name === WIPE_TYPED) await forgetTyped()
-})
+// Many sites log in at one address and go on at another, so it is of the tab.
+const ofPage = (p, url, tabId) => !!p && (p.tab === tabId || site(p.url) === site(url))
 
-async function pendingDecision(url) {
+// The page asks what to do with it, after it was unlocked too.
+async function checkTyped() {
   const p = await typed('pendingSave')
-  if (!p || site(p.url) !== site(url)) return { action: 'none' }
+  if (p?.tab) chrome.tabs.sendMessage(p.tab, { type: 'check' }, { frameId: 0 }).catch(() => {})
+}
+
+async function decide(p) {
   const title = site(p.url)
-  const { state } = await current(true)
-  if (state !== 'unlocked') return { action: 'locked', title, username: p.username }
+  const { state, mode } = await current(true)
+  if (state === 'locked' || state === 'approval') return { action: 'locked', mode, title, username: p.username }
+  if (state !== 'unlocked') return { action: 'none' }
   const b = await ready()
   const here = (await b.list()).filter((a) => sameSite(a, p.url))
   const name = p.username.toLowerCase()
   const mine = name ? here.filter((a) => [a.username, a.email].some((v) => v && v.toLowerCase() === name)) : here
   let change = null
   for (const a of mine.slice(0, 5)) {
-    if (a.hasPassword && (await b.reveal(a.id)).password === p.password) { await forgetTyped(); return { action: 'none' } }
+    if (a.hasPassword && (await b.reveal(a.id)).password === p.password) return { action: 'same', title: a.title }
     change ??= a
   }
   // Without a name it is only clear which login it is when there is one.
-  if (change && (name || mine.length === 1)) return { action: 'update', title: change.title, username: p.username, id: change.id }
+  if (change && (name || mine.length === 1)) return { action: 'update', title: change.title, username: p.username || change.username || change.email, id: change.id }
   return { action: 'new', title, username: p.username }
 }
 
-async function saveLogin(url) {
-  const decision = await pendingDecision(url)
+async function pendingDecision(url, tabId) {
   const p = await typed('pendingSave')
-  if (!p || decision.action === 'none') throw new Error('Nothing to save')
-  if (decision.action === 'locked') throw new Error('Unlock espcrypt first')
+  if (!ofPage(p, url, tabId)) return { action: 'none' }
+  const decision = await decide(p)
+  if (decision.action === 'same') await forgetTyped()
+  return decision
+}
+
+async function saveLogin(url, tabId) {
+  const p = await typed('pendingSave')
+  if (!ofPage(p, url, tabId)) throw new Error('This login was kept for two minutes and is gone')
+  let decision = await decide(p)
+  if (decision.action === 'locked') {
+    if (decision.mode !== 'manager') throw new Error('Unlock espcrypt first')
+    await approve()
+    decision = await decide(p)
+  }
+  if (decision.action === 'locked' || decision.action === 'none') throw new Error('Your espvault is not connected or locked')
   const b = await ready()
   if (decision.action === 'update') {
     await b.save({ ...(await b.reveal(decision.id)), password: p.password })
-  } else {
+  } else if (decision.action === 'new') {
     const mail = /@/.test(p.username)
     await b.save({ id: 0, title: decision.title, urls: [p.origin], username: mail ? '' : p.username, email: mail ? p.username : '', password: p.password, notes: '', folder: '', totp: null, fields: [] })
   }
@@ -175,44 +262,58 @@ async function saveLogin(url) {
 
 async function forWebsite(message, sender) {
   const url = sender.url || ''
+  const tabId = sender.tab?.id
   switch (message.type) {
     case 'lookup':
-      // The shortcut fills the page, not the frame of another site in it.
-      if (message.page && site(url) !== site(sender.tab?.url)) return { state: 'none', items: [] }
-      return lookup(url)
-    case 'secret':
+      return (await getSettings()).menu ? lookup(url) : { state: 'off', items: [] }
+    case 'secret': return secretFor(message.id, url)
     case 'code': {
       const b = await ready()
       const account = (await b.list()).find((a) => a.id === message.id)
       if (!account || !sameSite(account, url)) throw new Error('This account does not belong to this site')
-      if (message.type === 'code') return { code: (await b.code(message.id)).code }
-      const full = await b.reveal(message.id)
-      await touch('accounts', message.id)
-      return { username: full.username || full.email, email: full.email, password: full.password }
+      return { code: (await b.code(message.id)).code }
     }
     case 'pending-user':
-      if (message.username) await keepTyped('typedUser', { username: String(message.username).slice(0, 256), url })
+      if (message.username) await keepTyped('typedUser', { username: String(message.username).slice(0, 256), url, tab: tabId })
       return {}
     case 'pending-save': {
       const password = String(message.password ?? '')
-      if (password.length < 4) return {}
+      const { ask, never } = await getSettings()
+      if (password.length < 4 || !ask || never.includes(site(url))) return {}
       let username = String(message.username ?? '')
       if (!username) {
         // Many sites ask for the name on the page before.
         const before = await typed('typedUser')
-        if (before && site(before.url) === site(url)) username = before.username
+        if (ofPage(before, url, tabId)) username = before.username
       }
-      await keepTyped('pendingSave', { username, password, url, origin: new URL(url).origin })
+      await keepTyped('pendingSave', { username, password, url, tab: tabId, origin: new URL(url).origin })
+      // The question is in the page itself, not in a small frame of it.
+      if (sender.frameId) setTimeout(checkTyped, 1500)
       return {}
     }
-    case 'get-pending': return pendingDecision(url)
-    case 'save-login': return saveLogin(url)
-    case 'dismiss-pending': await forgetTyped(); return {}
+    case 'get-pending': return pendingDecision(url, tabId)
+    case 'save-login': return saveLogin(url, tabId)
+    case 'dismiss-pending': {
+      const p = await typed('pendingSave')
+      if (message.never && ofPage(p, url, tabId)) {
+        const { never } = await getSettings()
+        await saveSettings({ never: [...new Set([...never, site(p.url)])].sort() })
+      }
+      await forgetTyped()
+      return {}
+    }
     case 'used-email': await touch('emails', String(message.email).toLowerCase()); return {}
     case 'generate': return generatePassword(await ready(), 24)
-    case 'popup':
-      if (sender.tab?.id) await chrome.tabs.sendMessage(sender.tab.id, { type: 'toggle', show: true }, { frameId: 0 }).catch(() => {})
+    case 'unlock': {
+      // The app asks for it in its own window; without the app the panel does.
+      const { state, mode } = await current()
+      if (state !== 'unlocked' && mode !== 'manager') { await openPanel(sender.tab); return { waiting: true } }
+      if (state !== 'unlocked') await approve()
       return {}
+    }
+    case 'popup': await openPanel(sender.tab); return {}
+    // Something to tell from a frame of the page.
+    case 'notice': chrome.tabs.sendMessage(tabId, { type: 'notice', text: String(message.text) }, { frameId: 0 }).catch(() => {}); return {}
   }
   throw new Error('Unknown request')
 }
@@ -224,39 +325,77 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     // Only the pages of the extension itself, never the script in a website.
     if (sender.origin !== location.origin) return false
     work = forPages(message)
-  } else if (message.type && !message.target) work = forWebsite(message, sender)
+  } else if (message.type && !message.target && sender.tab) work = forWebsite(message, sender)
   else return false
   work.then((result) => respond({ ok: true, result }), (error) => respond({ ok: false, error: error.message }))
   return true
 })
 
-// ---- the button and the shortcut
+// ---- the panel and the shortcut
 
-chrome.commands.onCommand.addListener((command, tab) => {
-  if (command === 'fill-login' && tab?.id) chrome.tabs.sendMessage(tab.id, { type: 'fillBest' }).catch(() => {})
-})
-
-async function showPanel(tab) {
-  const send = () => chrome.tabs.sendMessage(tab.id, { type: 'toggle' }, { frameId: 0 })
-  if (/^https?:/.test(tab.url ?? '')) {
-    try { if ((await send())?.ok) return } catch {}
-    try {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] })
-      if ((await send())?.ok) return
-    } catch {}
-  }
-  // No panel in a page of the browser itself.
+async function openPanel(tab) {
   try {
-    await chrome.action.setPopup({ tabId: tab.id, popup: 'popup.html' })
-    await chrome.action.openPopup()
+    await chrome.action.openPopup({ windowId: tab.windowId })
   } catch {
-    await chrome.windows.create({ url: chrome.runtime.getURL('popup.html'), type: 'popup', width: 470, height: 640 })
-  } finally {
-    await chrome.action.setPopup({ tabId: tab.id, popup: '' }).catch(() => {})
+    await chrome.windows.create({ url: chrome.runtime.getURL(`popup.html?tab=${tab.id}`), type: 'popup', width: 396, height: 600 })
   }
 }
 
-chrome.action.onClicked.addListener(showPanel)
+// The panel closes when the app comes to the front with its question. It opens
+// again when somebody comes back to the browser.
+let back = null
+async function comeBack(windowId) {
+  if (!windowId || (await chrome.runtime.getContexts({ contextTypes: ['POPUP'] })).length) return
+  const win = await chrome.windows.get(windowId).catch(() => null)
+  if (win?.focused) chrome.action.openPopup({ windowId }).catch(() => {})
+  else if (win) back = { windowId, until: Date.now() + 60000 }
+}
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE || !back) return
+  const { until, windowId: wanted } = back
+  back = null
+  if (windowId === wanted && Date.now() < until) chrome.action.openPopup({ windowId }).catch(() => {})
+})
+
+chrome.commands.onCommand.addListener(async (command, tab) => {
+  if (command !== 'fill-login' || !tab?.id) return
+  try {
+    const { state, mode } = await current()
+    if ((state === 'locked' || state === 'approval') && mode === 'manager') await approve()
+    const { items } = await lookup(tab.url)
+    if (!items.length) return await openPanel(tab)
+    const frames = await framesOf(tab.id)
+    const onlyCode = frames.some((f) => f.otp) && !frames.some((f) => f.password)
+    await fillTab(tab.id, (items.find((i) => (onlyCode ? i.hasTotp : i.hasPassword)) ?? items[0]).id, frames)
+  } catch (error) {
+    chrome.tabs.sendMessage(tab.id, { type: 'notice', text: error.message }, { frameId: 0 }).catch(() => {})
+  }
+})
+
+// ---- a new version
+
+// The app writes a new version in the folder the browser loaded this from.
+// Pages would then be new and this background old, so all of it starts again.
+const CHECK_VERSION = 'check-version'
+async function newVersion() {
+  const have = chrome.runtime.getManifest()
+  const disk = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
+  if (!disk?.version || (disk.version === have.version && disk.version_name === have.version_name)) return
+  const name = `${disk.version} ${disk.version_name ?? ''}`
+  const { reloadedFor } = await chrome.storage.local.get('reloadedFor')
+  if (reloadedFor === name) return // it was tried
+  // Not while somebody is busy with it.
+  if (working || approving || (await typed('pendingSave')) || (await chrome.runtime.getContexts({ contextTypes: ['POPUP', 'TAB'] })).length) return
+  await chrome.storage.local.set({ reloadedFor: name })
+  chrome.runtime.reload()
+}
+chrome.alarms.get(CHECK_VERSION).then((set) => set ?? chrome.alarms.create(CHECK_VERSION, { delayInMinutes: 5, periodInMinutes: 15 }))
+
+chrome.alarms.onAlarm.addListener(async ({ name }) => {
+  if (name === WIPE_CACHE) await dropCache()
+  if (name === WIPE_TYPED) await forgetTyped()
+  if (name === CHECK_VERSION) await newVersion()
+})
 
 chrome.runtime.onInstalled.addListener(async () => {
   for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'], discarded: false })) {

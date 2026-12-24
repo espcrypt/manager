@@ -1,73 +1,25 @@
-:root { color-scheme: dark; --bg:#121216; --rail:#0e0e11; --surface:#1a1a20; --raised:#23232b; --hover:#2b2b35; --line:#2a2a33; --ink:#eceaf4; --text:#c9c6d6; --mute:#9a97ad; --faint:#6c6a7c; --accent:#b4a0ff; --accent-soft:#b4a0ff22; --on:#16121f; --bad:#f06c6c; --warn:#e8b25a; --xs:4px; --sm:7px; --lg:10px; }
-* { box-sizing:border-box; }
-html { background:transparent; }
-body { margin:0; width:440px; min-height:220px; max-height:600px; background:var(--bg); color:var(--ink); font:13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; display:flex; flex-direction:column; }
-html.embed body { width:100%; min-height:0; max-height:none; border-radius:14px; overflow:hidden; border:1px solid var(--line); }
-header { display:flex; align-items:center; gap:6px; height:48px; padding:0 10px 0 14px; flex:none; }
-.brand { font:600 13px ui-monospace, SFMono-Regular, Menlo, monospace; margin-right:auto; display:flex; align-items:center; gap:8px; }
-.brand img { width:18px; height:18px; border-radius:5px; }
-.pill { display:inline-flex; align-items:center; gap:7px; height:26px; padding:0 10px; background:var(--surface); border-radius:var(--lg); font-size:12px; color:var(--mute); }
-#chiptext { max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.pill .dot { width:7px; height:7px; border-radius:50%; background:var(--faint); }
-.pill.ok .dot { background:var(--accent); }
-.pill.ok { color:var(--ink); }
-button { font:inherit; font-size:12.5px; font-weight:500; color:var(--ink); background:var(--raised); border:0; border-radius:var(--sm); height:28px; padding:0 10px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; }
-button:hover { background:var(--hover); }
-button.primary { background:var(--accent); color:var(--on); }
-button.primary:hover { filter:brightness(1.08); }
-button.quiet { background:none; color:var(--mute); }
-button.quiet:hover { background:var(--raised); color:var(--ink); }
-button.icon { width:28px; padding:0; background:none; color:var(--mute); }
-button.icon:hover { background:var(--raised); color:var(--ink); }
-button.danger { color:var(--bad); }
-button:disabled { opacity:.4; cursor:default; }
-input, select, textarea { font:inherit; font-size:13px; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:var(--sm); height:32px; padding:0 10px; width:100%; outline:none; }
-textarea { height:64px; padding:6px 10px; resize:vertical; }
-input:focus, select:focus, textarea:focus { border-color:var(--accent); }
-input::placeholder { color:var(--faint); }
-main { padding:2px 12px 12px; overflow-y:auto; flex:1; max-height:540px; }
-.searchbox { position:relative; margin-bottom:8px; }
-.searchbox svg { position:absolute; left:10px; top:9px; color:var(--faint); pointer-events:none; }
-.searchbox input { padding-left:32px; }
-.seg { display:flex; background:var(--bg); border:1px solid var(--line); border-radius:var(--sm); padding:2px; margin-bottom:8px; }
-.seg button { flex:1; height:24px; background:none; color:var(--mute); border-radius:var(--xs); font-weight:400; }
-.seg button:hover { color:var(--ink); background:none; }
-.seg button.on { background:var(--raised); color:var(--ink); }
-.head { font-size:11.5px; font-weight:600; color:var(--mute); margin:10px 2px 6px; }
-.group { background:var(--surface); border-radius:var(--lg); overflow:visible; }
-.item { display:flex; align-items:center; gap:10px; min-height:44px; padding:4px 6px 4px 10px; border-top:1px solid var(--line); position:relative; }
-.item:first-child { border-top:0; border-radius:var(--lg) var(--lg) 0 0; }
-.item:last-child { border-radius:0 0 var(--lg) var(--lg); }
-.item:only-child { border-radius:var(--lg); }
-.item:hover { background:var(--raised); }
-.item.static:hover { background:none; }
-.mark { width:26px; height:26px; border-radius:var(--sm); background:var(--raised); display:grid; place-items:center; color:var(--text); flex:none; }
-.item .mark.fill { background:var(--accent-soft); color:var(--accent); }
-.item .main { flex:1; min-width:0; height:auto; background:none; padding:0; justify-content:flex-start; text-align:left; display:block; font-weight:400; }
-.item .main:hover { background:none; }
-.title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:13px; color:var(--ink); }
-.sub { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; color:var(--mute); }
-.code { font:500 15px ui-monospace, Menlo, monospace; color:var(--accent); letter-spacing:.05em; }
-.menu { position:absolute; right:6px; top:38px; z-index:5; min-width:190px; background:var(--raised); border:1px solid var(--line); border-radius:var(--lg); padding:4px; box-shadow:0 10px 30px #000a; }
-.menu button { display:flex; width:100%; justify-content:flex-start; background:none; height:30px; font-weight:400; }
-.menu button:hover { background:var(--hover); }
-.center { text-align:center; padding:22px 8px; }
-.center h2 { margin:10px 0 4px; font-size:15px; }
-.mute { color:var(--mute); }
-.small { font-size:12px; }
-.err { color:var(--bad); font-size:12px; margin-top:8px; }
-.stack > * + * { margin-top:8px; }
-.row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-label { display:block; font-size:12px; color:var(--mute); }
-label > input, label > select, label > textarea { margin-top:4px; }
-.hint { font-size:12px; color:var(--mute); }
-.empty { padding:16px 10px; text-align:center; color:var(--mute); font-size:12.5px; }
-
-.pw { position:relative; display:block; width:100%; }
-label > .pw { margin-top:5px; }
-.pw input { padding-right:36px; color:var(--ink); }
-.pw input[style*=center] { padding-left:36px; }
-.pw button { position:absolute; inset:0 0 0 auto; width:34px; height:auto; min-width:0; padding:0; margin:0; border:0; background:none; color:var(--faint); display:grid; place-items:center; box-shadow:none; }
-.pw button:hover { color:var(--ink); background:none; }
-.pw button svg { width:16px; height:16px; }
-input::-ms-reveal { display:none; }
+/* The browser makes the panel as large as this, and 600 pixels is the most. */
+html { width:380px; height:560px; overflow:hidden; background:var(--bg); }
+/* On a small screen there is less room than was asked for. */
+body { display:flex; flex-direction:column; height:min(560px, 100vh); overflow:hidden; }
+html:has(body.window) { width:100%; height:100%; }
+body.window { height:100vh; }
+header { display:flex; align-items:center; gap:2px; flex:none; height:48px; padding:0 9px 0 14px; }
+header img { width:20px; height:20px; border-radius:5px; }
+header b { margin:0 auto 0 9px; color:var(--ink); font-weight:600; }
+#state { display:inline-flex; align-items:center; gap:7px; margin-right:6px; color:var(--mute); font-size:12px; }
+#state::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--faint); }
+#state.unlocked::before { background:var(--accent); }
+#state.locked::before { background:var(--warn); }
+#top { display:grid; gap:9px; flex:none; padding:0 12px 10px; border-bottom:1px solid var(--line); }
+#top .line .search { flex:1; }
+main { display:flex; flex-direction:column; flex:1; min-height:0; overflow-y:auto; padding:12px; }
+main > * { flex-shrink:0; }
+.sheet { display:flex; align-items:center; gap:4px; margin:-4px 0 10px -6px; color:var(--ink); font-weight:600; }
+.item .on-hover { display:none; }
+.item:hover .on-hover, .item:focus-within .on-hover { display:grid; }
+.item .btn { height:26px; padding:0 11px; font-size:12px; }
+.item .code { padding:4px 6px; border-radius:7px; font-size:14px; }
+button.code:hover { background:var(--raised); }
+.item > .chev { color:var(--faint); }
+main .foot { position:sticky; bottom:-12px; margin:0 -12px -12px; padding:10px 12px 12px; background:var(--bg); border-top:1px solid var(--line); }

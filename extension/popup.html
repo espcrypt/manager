@@ -3,17 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="ui.css">
 <link rel="stylesheet" href="popup.css">
 <title>espcrypt</title>
 </head>
 <body>
-<header>
-  <span class="brand"><img src="icons/32.png" alt="">espcrypt</span>
-  <span id="chip" class="pill"><span class="dot"></span><span id="chiptext">Connecting…</span></span>
-  <button id="lock" class="icon" title="Lock" hidden></button>
-  <button id="full" class="icon" title="Open the full view"></button>
-  <button id="gear" class="icon" title="Settings"></button>
-</header>
+<header><img src="icons/48.png" alt=""><b>espcrypt</b><span id="state"></span></header>
+<div id="top" hidden></div>
 <main id="view"></main>
 <script type="module" src="popup.js"></script>
 </body>

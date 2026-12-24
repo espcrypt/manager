@@ -4,7 +4,9 @@ import { code as totpCode } from './totp.js'
 import { WifiLink, UsbLink, NO_PORT } from './transport.js'
 
 export const HOST_NAME = 'com.espcrypt.manager'
-const DEFAULTS = { mode: 'auto', link: 'wifi', host: '', pairing: null, autoLock: 5 }
+// menu: show the logins under a field. ask: offer to save a login that was
+// typed, but not on the sites in never.
+const DEFAULTS = { mode: 'auto', link: 'wifi', host: '', pairing: null, autoLock: 5, menu: true, ask: true, never: [] }
 
 export async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings')
@@ -73,7 +75,7 @@ export class Direct {
           this.settings = { ...this.settings, link: 'wifi' }
           return this.open()
         }
-        throw new Error('The USB port is in use by the espcrypt app or another program. Open the espcrypt app version that supports the extension, or quit it.')
+        throw new Error('The USB port is in use by another program. Close that one, or start the espcrypt app: then the extension uses the app.')
       }
       this.kept = link
       return link
@@ -107,7 +109,7 @@ export class Direct {
   async state() {
     try {
       const st = await this.call('status', {}, 6000)
-      return { mode: 'direct', state: !st.initialized && !st.storageReady ? 'setup' : st.unlocked ? 'unlocked' : 'locked', name: st.chip, version: st.version, via: this.settings.link === 'usb' ? 'USB' : 'Wi-Fi' }
+      return { mode: 'direct', state: !st.initialized || !st.storageReady ? 'setup' : st.unlocked ? 'unlocked' : 'locked', name: st.chip, version: st.version, via: this.settings.link === 'usb' ? 'USB' : 'Wi-Fi' }
     } catch (error) {
       return { mode: 'direct', state: 'offline', error: error.message }
     }
@@ -123,15 +125,28 @@ export class Direct {
     try { await this.call('lock') } catch {}
   }
 
+  // A save of another computer in the middle would mix two versions: then it
+  // starts again.
   async read() {
+    for (let i = 0; i < 4; i++) {
+      const data = await this.readOnce()
+      if (data) return decode(data)
+    }
+    throw new Error('Another computer is saving passwords; try again in a moment')
+  }
+
+  async readOnce() {
     const chunks = []
     let total = 0
+    let rev = null
     for (let offset = 0; ; ) {
       let part
       try { part = await this.call('pw_read', { offset }, 20000) } catch (error) {
         if (/unknown command/i.test(error.message)) throw new Error('Update the firmware of this espvault to keep passwords on it')
         throw error
       }
+      if (rev !== null && part.rev !== rev) return null
+      rev = part.rev
       const bytes = unb64(part.data)
       chunks.push(bytes)
       total = part.total
@@ -142,7 +157,7 @@ export class Direct {
     const data = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
     let at = 0
     for (const c of chunks) { data.set(c, at); at += c.length }
-    return decode(data)
+    return data
   }
 
   async write(db) {
@@ -190,6 +205,15 @@ export class Direct {
     return totpCode(a.totp)
   }
 
+  // Every code at once; one that cannot be made is left out.
+  async codes() {
+    const out = []
+    for (const a of (await this.db()).accounts) {
+      if (a.totp) out.push({ id: a.id, ...(await totpCode(a.totp).catch(() => ({ code: '' }))) })
+    }
+    return out
+  }
+
   save(account) { return this.change((db) => addAccount(db, account)) }
   remove(id) { return this.change((db) => removeAccount(db, id)) }
 
@@ -211,8 +235,16 @@ export class Direct {
   }
 }
 
+// What the browser says about the program of the app, in words that help.
+function plain(text) {
+  if (/host not found/i.test(text)) return 'The espcrypt app is not on this computer, or was never started here. Start it once and try again.'
+  if (/forbidden/i.test(text)) return 'The espcrypt app does not know this extension. Install it again from the settings of the app.'
+  if (/host has exited|failed to start|error when communicating/i.test(text)) return 'The espcrypt app stopped. Start it and try again.'
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 export class Manager {
-  constructor() { this.port = null; this.pending = new Map(); this.next = 0 }
+  constructor() { this.port = null; this.pending = new Map(); this.next = 0; this.last = null; this.saving = 0 }
 
   get alive() { return !!this.port }
 
@@ -225,12 +257,18 @@ export class Manager {
     })
     port.onDisconnect.addListener(() => {
       const reason = chrome.runtime.lastError?.message || 'The espcrypt app is not running'
-      if (this.port === port) this.port = null
-      for (const waiter of this.pending.values()) waiter({ ok: false, error: reason })
-      this.pending.clear()
+      if (this.port !== port) return // closed here, and maybe opened again
+      this.port = null
+      this.drop(reason)
     })
     this.port = port
     return port
+  }
+
+  drop(reason) {
+    const waiting = [...this.pending.values()]
+    this.pending.clear()
+    for (const waiter of waiting) waiter({ ok: false, error: reason })
   }
 
   async call(op, params = {}, timeout = 15000) {
@@ -241,7 +279,7 @@ export class Manager {
       port.postMessage({ rid: id, op, params })
     })
     const msg = await withTimeout(reply, timeout, 'The espcrypt app did not answer').finally(() => this.pending.delete(id))
-    if (!msg.ok) throw new Error(msg.error || 'The espcrypt app refused')
+    if (!msg.ok) throw Object.assign(new Error(plain(msg.error || 'The espcrypt app refused')), { reason: msg.error })
     return msg.result
   }
 
@@ -253,47 +291,70 @@ export class Manager {
       await this.call('hello', {}, 25000)
       return true
     } catch (error) {
-      if (!/host not found|failed to start|forbidden/i.test(error.message)) return true
-      this.port?.disconnect()
-      this.port = null
+      if (!/host not found|failed to start|forbidden/i.test(error.reason ?? '')) return true
+      await this.close()
       return false
     }
   }
 
+  // One connection does one thing at a time. While an account is written to
+  // the board the state has to wait, and is still what it was.
   async state() {
+    if (this.saving && this.last) return this.last
     try {
-      const s = await this.call('state', {}, 8000)
-      return { mode: 'manager', ...s }
+      this.last = { mode: 'manager', ...(await this.call('state', {}, 8000)) }
     } catch (error) {
-      return { mode: 'manager', state: 'offline', error: error.message }
+      this.last = { mode: 'manager', state: 'offline', error: error.message }
     }
+    return this.last
   }
 
-  // Somebody has to answer, and one connection does one thing at a time: this
-  // question gets its own.
-  async approve() {
-    const own = new Manager()
-    try { await own.call('approve', {}, 180000) } finally { await own.close() }
+  async write(op, params) {
+    this.saving++
+    try { return await this.call(op, params, 60000) } finally { this.saving-- }
   }
+
+  // What takes long, or waits for somebody, does not hold up the rest: it gets
+  // a connection of its own.
+  async aside(op, timeout) {
+    const own = new Manager()
+    try { return await own.call(op, {}, timeout) } finally { await own.close() }
+  }
+
+  async approve() { await this.aside('approve', 180000) }
   async lock() { await this.call('lock') }
   list() { return this.call('list') }
   reveal(id) { return this.call('reveal', { id }, 30000) }
-  code(id) { return this.call('code', { id }, 30000) }
-  save(account) { return this.call('save', { account: normalize(account) }, 60000) }
-  remove(id) { return this.call('remove', { id }, 60000) }
-  passkeys() { return this.call('passkeys', {}, 15000) }
+  save(account) { return this.write('save', { account: normalize(account) }) }
+  remove(id) { return this.write('remove', { id }) }
+  passkeys() { return this.aside('passkeys', 30000) }
   async random(size) { return unb64(await this.call('random', { size }, 15000)) }
+  async code(id) { return this.call('code', { id }, 30000) }
+
+  async codes() {
+    return (await this.list()).filter((a) => a.hasTotp).map(({ id, code, remaining, period }) => ({ id, code, remaining, period }))
+  }
+
+  // The app copies it and takes it off the clipboard again after 30 seconds;
+  // a browser cannot. An older app does not know this yet.
+  async copy(id, field) {
+    try { await this.call('copy', { id, field }); return true } catch (error) {
+      if (/unknown request/i.test(error.message)) return false
+      throw error
+    }
+  }
+
   async close() {
-    this.port?.disconnect()
+    const port = this.port
     this.port = null
-    for (const waiter of this.pending.values()) waiter({ ok: false, error: 'The connection was closed' })
-    this.pending.clear()
+    port?.disconnect()
+    this.drop('The connection was closed')
   }
 }
 
 // The background of the extension keeps the one connection; its pages use that.
-export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'list', 'reveal', 'code', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
-  const reply = await chrome.runtime.sendMessage({ target: 'backend', op, args })
+export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
+  const reply = await chrome.runtime.sendMessage({ target: 'backend', op, args }).catch(() => null)
   if (!reply?.ok) throw new Error(reply?.error || 'The extension did not answer')
   return reply.result
 }]))

@@ -19,6 +19,13 @@ export const ICONS = {
   chip: 'M7 7h10v10H7zM9 3v4m6-4v4M9 17v4m6-4v4M3 9h4m-4 6h4m10-6h4m-4 6h4',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
+  chevron: 'M9 6l6 6-6 6',
+  back: 'M15 6l-6 6 6 6',
+  close: 'M6 6l12 12M18 6L6 18',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c.8-3.600 4-5.500 8-5.500s7.200 1.900 8 5.500',
+  dice: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01',
+  globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.500 2.600 3.800 5.600 3.800 9s-1.300 6.400-3.800 9c-2.500-2.600-3.800-5.600-3.800-9S9.500 5.600 12 3z',
+  alert: 'M12 8v5m0 3h.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm5-2l4 4',
   expand: 'M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7',
   check: 'M5 12l5 5L20 7',
@@ -53,24 +60,4 @@ export function brandIcon(slug, size = 16) {
   path.setAttribute('d', brand.p)
   svg.append(path)
   return svg
-}
-
-// A password field with an eye to show or hide what is typed.
-export function withEye(input) {
-  const box = document.createElement('span')
-  const button = document.createElement('button')
-  box.className = 'pw'
-  button.type = 'button'
-  button.tabIndex = -1
-  const draw = () => {
-    const hidden = input.type === 'password'
-    button.title = hidden ? 'Show' : 'Hide'
-    button.setAttribute('aria-label', button.title)
-    button.replaceChildren(icon(hidden ? 'eye' : 'eyeoff'))
-  }
-  button.addEventListener('click', (event) => { event.preventDefault(); input.type = input.type === 'password' ? 'text' : 'password'; input.focus() })
-  new MutationObserver(draw).observe(input, { attributes: true, attributeFilter: ['type'] })
-  draw()
-  box.append(input, button)
-  return box
 }

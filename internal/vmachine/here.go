@@ -264,9 +264,13 @@ var (
 const (
 	noSettings  = "The system started, but it did not pick up its settings, so there is no user in it yet. Turn it off and start it again."
 	noProgress  = "Nothing happened for a long time. Turn it off and start it again: the setup then begins anew."
+	noSystem    = "Nothing on its drive can start, so there is nothing to wait for. This happens when the processor type was changed after the machine was made. Delete it and make a new one."
 	settingsMax = 10 * time.Minute
 	quietMax    = 45 * time.Minute
 )
+
+// noBoot is what the UEFI firmware says when it has tried everything.
+const noBoot = "No bootable option or device was found"
 
 func serialTail(name string, most int64) (string, int64) {
 	f, err := os.Open(name)
@@ -310,7 +314,9 @@ func watchSetup(p *proc, done func()) {
 			source = m[1]
 		}
 		// It can have asked for its settings and still go on without them.
-		if p.fetched.Load() && source != "DataSourceNone" {
+		if strings.Contains(text, noBoot) {
+			why = noSystem
+		} else if p.fetched.Load() && source != "DataSourceNone" {
 			if strings.HasPrefix(source, "DataSourceNoCloud") {
 				if ready.IsZero() {
 					ready = time.Now()

@@ -115,6 +115,7 @@
     if (form.os === 'linux' && form.distro && list.length && !list.some((d) => d.id === form.distro)) form.distro = list[0].id
   })
 
+  const emulated = (m) => (m.notes ?? []).some((n) => n.includes('emulated'))
   const isoArch = (p) => { const n = p.split(/[\\/]/).pop().toLowerCase(); return /arm64|aarch64/.test(n) ? 'aarch64' : /x64|amd64|x86[_-]64|64-?bit/.test(n) ? 'x86_64' : '' }
   async function pickISO() {
     const f = await run(() => Go.ChooseISO())
@@ -334,6 +335,7 @@
         {#if form.iso && isoArch(form.iso) && isoArch(form.iso) !== form.arch}<p class="note note-warn">This ISO is for {isoArch(form.iso) === 'aarch64' ? 'ARM' : 'Intel/AMD'}, the machine is not. Change the processor type.</p>{/if}
         {#if archs.length > 1}
           <label class="field"><span>Processor type</span><select class="input" bind:value={form.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>
+          {#if form.arch && form.arch !== ov.qemu.hostArch}<p class="note note-warn">This computer has to imitate that processor, so everything is many times slower. Choose {ov.qemu.hostArch} unless you really need {form.arch}.</p>{/if}
         {/if}
 
         {#if servers.length}
@@ -411,7 +413,7 @@
         {#each m.notes ?? [] as note}<p class="hint">On this computer: {note.charAt(0).toLowerCase() + note.slice(1)}.</p>{/each}
         {#if m.running && !m.setup && m.stopping >= 15}<p class="note note-warn">{m.name} does not shut down yet. Its system may be asking something on its screen, or be stuck. Force stop cuts the power; what is not saved is lost.</p>{/if}
         {#if m.setup && m.stalled && !m.stopping}<p class="note note-warn">{m.stalled}</p>
-        {:else if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">{m.stopping ? 'Turning off' : `Setting up ${m.distro || 'the system'}${m.desktop ? ' with its desktop' : ''}`}…</p>{#if !m.stopping}<p class="hint truncate">{m.setupText}</p><p class="hint">Connect shows its screen when everything is ready. This takes about {m.desktop ? '10 to 20' : '2 to 5'} minutes.</p>{/if}</div>{/if}
+        {:else if m.setup}<div class="well px-3 py-2 text-sm"><p class="font-medium">{m.stopping ? 'Turning off' : `Setting up ${m.distro || 'the system'}${m.desktop ? ' with its desktop' : ''}`}…</p>{#if !m.stopping}<p class="hint truncate">{m.setupText}</p><p class="hint">Connect shows its screen when everything is ready. {emulated(m) ? `It imitates another processor here, so this takes many times longer than the usual ${m.desktop ? '10 to 20' : '2 to 5'} minutes.` : `This takes about ${m.desktop ? '10 to 20' : '2 to 5'} minutes.`}</p>{/if}</div>{/if}
         {#if m.running && !m.setup && m.distro === 'alpine' && m.iso}<p class="hint">Alpine asks “localhost login:” when it is ready. Sign in as root, without a password, and type setup-alpine to install it.</p>{/if}
         {#if m.running && !m.setup && m.sshCommand}<div class="flex items-center gap-2"><p class="hint min-w-0 flex-1 truncate" title={m.sshCommand}>SSH: <span class="font-mono select-text">{m.sshCommand}</span></p><button type="button" class="btn btn-icon" title="Copy the SSH command" aria-label="Copy the SSH command" onclick={() => run(() => Go.CopyText(m.sshCommand), 'Copied')}><Icon name="copy" /></button></div>{/if}
         {#if m.auto && !m.running && !m.seeded}<p class="hint">First start sets the system up by itself{m.desktop ? ", then installs the desktop (about 10 to 15 minutes; its screen shows a text login until it restarts into the desktop)" : ""}; it takes a few minutes before you can log in.</p>{/if}
@@ -485,7 +487,8 @@
                 <p class="hint">Added at the end of the QEMU command, so you can add devices or override settings. A wrong argument can stop the machine from starting.</p>
               </div>
             </details>
-            {#if archs.length > 1 && !(m.auto && m.seeded)}<label class="field"><span>Processor type</span><select class="input" bind:value={editing.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>{#if editing.iso && isoArch(editing.iso) && isoArch(editing.iso) !== editing.arch}<p class="note note-warn">This disc is for {isoArch(editing.iso) === 'aarch64' ? 'ARM' : 'Intel/AMD'}: choose {isoArch(editing.iso)}.</p>{/if}{/if}
+            {#if m.auto && archs.length > 1}<p class="hint">Processor type: {m.arch}. It cannot change, because the system on the drive is made for it. For another type, make a new machine.</p>
+            {:else if archs.length > 1}<label class="field"><span>Processor type</span><select class="input" bind:value={editing.arch}>{#each archs as a}<option value={a}>{a === ov.qemu.hostArch ? `${a} (this computer, fast)` : `${a} (emulated, slow)`}</option>{/each}</select></label>{#if editing.iso && isoArch(editing.iso) && isoArch(editing.iso) !== editing.arch}<p class="note note-warn">This disc is for {isoArch(editing.iso) === 'aarch64' ? 'ARM' : 'Intel/AMD'}: choose {isoArch(editing.iso)}.</p>{/if}{/if}
             {#if m.os === 'windows'}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.bypass} /> Skip the TPM and Secure Boot checks of Windows 11</label>{/if}
             {#if !m.server}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.lockAfter} /> Lock the drive again when the machine stops</label>{/if}
             {#if m.auto}<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="accent-accent" bind:checked={editing.desktop} /> Install a desktop when the system is set up</label>{/if}
