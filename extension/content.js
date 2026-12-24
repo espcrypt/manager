@@ -228,7 +228,11 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
     const own = { all: 'initial', display: 'block', position: 'fixed', inset: 'auto', margin: '0', padding: '0', border: '0', background: 'transparent', overflow: 'visible', opacity: '1', 'z-index': '2147483647', ...style }
     for (const [k, v] of Object.entries(own)) host.style.setProperty(k, v, 'important')
     const root = host.attachShadow({ mode: 'closed' })
-    root.append(make('style', '', STYLE), ...kids)
+    // As the text of it: in Firefox the rules of a strict website hold for a
+    // style that is put together in another way.
+    const rules = make('style')
+    rules.textContent = STYLE
+    root.append(rules, ...kids)
     host.popover = 'manual'
     parent.append(host)
     try { host.showPopover() } catch {}
@@ -514,6 +518,8 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
     else if (message.type === 'notice') notice(message.text)
     else if (message.type === 'fill') {
       closeMenu()
+      // The page can have gone on to another website in the meantime.
+      if (message.origin !== location.origin) return respond({ ok: false })
       respond({ ok: message.code ? putCode(message.code) : fill(message.secret, active()) })
     }
     return false

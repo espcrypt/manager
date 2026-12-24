@@ -1,6 +1,11 @@
 import { pick, getSettings, saveSettings, dropCache, Manager, WIPE_CACHE } from './lib/backend.js'
 import { matches, sameSite, hostOf, registrable } from './lib/domain.js'
 import { generatePassword } from './lib/generate.js'
+import { ownPage, openPages, inFrame } from './lib/browser.js'
+import { ownsPort } from './lib/transport.js'
+import { usbPort } from './lib/usbport.js'
+
+if (!chrome.offscreen) ownsPort(usbPort)
 
 // ---- the connection: one for the pages of the extension and all websites
 
@@ -177,7 +182,7 @@ async function fillTab(tabId, id, frames = null) {
   const own = frames.filter((f) => sameSite(account, f.url))
   if (!own.length) throw new Error('This page is of another site')
   const best = (has) => own.filter(has).sort((x, y) => x.frameId - y.frameId)[0]
-  const send = (frame, message) => chrome.tabs.sendMessage(tabId, message, { documentId: frame.documentId }).catch(() => null)
+  const send = (frame, message) => chrome.tabs.sendMessage(tabId, { ...message, origin: new URL(frame.url).origin }, inFrame(frame)).catch(() => null)
   const login = account.hasPassword || account.username || account.email ? best((f) => f.password) ?? best((f) => f.user) : null
   const code = account.hasTotp ? best((f) => f.otp) : null
   let done = null
@@ -322,9 +327,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !message) return false
   let work
   if (message.target === 'backend') {
-    // Only the pages of the extension itself, never the script in a website.
-    if (sender.origin !== location.origin) return false
+    if (!ownPage(sender)) return false
     work = forPages(message)
+  } else if (message.target === 'usb' && !chrome.offscreen) {
+    if (!ownPage(sender)) return false
+    work = usbPort(message)
   } else if (message.type && !message.target && sender.tab) work = forWebsite(message, sender)
   else return false
   work.then((result) => respond({ ok: true, result }), (error) => respond({ ok: false, error: error.message }))
@@ -345,7 +352,7 @@ async function openPanel(tab) {
 // again when somebody comes back to the browser.
 let back = null
 async function comeBack(windowId) {
-  if (!windowId || (await chrome.runtime.getContexts({ contextTypes: ['POPUP'] })).length) return
+  if (!windowId || await openPages('POPUP')) return
   const win = await chrome.windows.get(windowId).catch(() => null)
   if (win?.focused) chrome.action.openPopup({ windowId }).catch(() => {})
   else if (win) back = { windowId, until: Date.now() + 60000 }
@@ -358,7 +365,9 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
 })
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
-  if (command !== 'fill-login' || !tab?.id) return
+  if (command !== 'fill-login') return
+  tab ??= (await chrome.tabs.query({ active: true, currentWindow: true }))[0]
+  if (!tab?.id) return
   try {
     const { state, mode } = await current()
     if ((state === 'locked' || state === 'approval') && mode === 'manager') await approve()
@@ -385,7 +394,7 @@ async function newVersion() {
   const { reloadedFor } = await chrome.storage.local.get('reloadedFor')
   if (reloadedFor === name) return // it was tried
   // Not while somebody is busy with it.
-  if (working || approving || (await typed('pendingSave')) || (await chrome.runtime.getContexts({ contextTypes: ['POPUP', 'TAB'] })).length) return
+  if (working || approving || (await typed('pendingSave')) || (await openPages('POPUP', 'TAB'))) return
   await chrome.storage.local.set({ reloadedFor: name })
   chrome.runtime.reload()
 }

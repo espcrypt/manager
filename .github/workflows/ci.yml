@@ -25,6 +25,20 @@ jobs:
           go vet -unsafeptr=false ./internal/...
           go test ./internal/...
 
+  firefox:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: go run ./scripts/extension firefox build/extension-firefox 0.0.1
+      - name: What Mozilla looks at before it signs
+        run: npx --yes web-ext@8 lint --self-hosted --source-dir build/extension-firefox
+      - name: Use the extension in Firefox
+        run: node scripts/firefox-test.mjs build/extension-firefox
+
   macos-app:
     runs-on: macos-latest
     steps:
@@ -42,6 +56,8 @@ jobs:
         run: |
           test -d "build/bin/espcrypt.app"
           lipo -info "build/bin/espcrypt.app/Contents/MacOS/"*
+      - name: Check the extension for Safari
+        run: sh scripts/safari-test.sh build/bin/espcrypt.app
 
   windows-app:
     runs-on: windows-latest

@@ -14,29 +14,40 @@ import (
 	"time"
 
 	"espcrypt/internal/vault"
+	"espcrypt/internal/webext"
 )
 
-const (
-	extensionID    = "ahgbihcioafplcliaofcgbcdeaglopof"
-	nativeHostName = "com.espcrypt.manager"
-)
+const nativeHostName = "com.espcrypt.manager"
 
-func isNativeHostLaunch(args []string) bool {
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "chrome-extension://") || strings.HasPrefix(arg, "moz-extension://") {
-			return true
-		}
-	}
-	return false
-}
+func isNativeHostLaunch(args []string) bool { return nativeOrigin(args) != "" }
 
+// nativeOrigin tells which extension a browser started this program for.
+// Chrome gives the address of it, Firefox its own manifest and the ID.
 func nativeOrigin(args []string) string {
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "chrome-extension://") || strings.HasPrefix(arg, "moz-extension://") {
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "chrome-extension://") {
 			return arg
+		}
+		if i > 0 && arg == webext.FirefoxID && strings.HasSuffix(args[i-1], ".json") {
+			return webext.Origin(webext.Firefox)
 		}
 	}
 	return ""
+}
+
+// nativeManifest is what a browser reads to find this program.
+func nativeManifest(b webext.Browser) ([]byte, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]any{"name": nativeHostName, "description": "espcrypt", "path": exe, "type": "stdio"}
+	if b == webext.Firefox {
+		m["allowed_extensions"] = []string{webext.FirefoxID}
+	} else {
+		m["allowed_origins"] = []string{webext.Origin(b)}
+	}
+	return json.MarshalIndent(m, "", "  ")
 }
 
 type bridgeFile struct {
@@ -89,7 +100,12 @@ func startAppForBridge() {
 	if cmd == nil {
 		cmd = exec.Command(exe, BackgroundArg)
 	}
-	_ = cmd.Start()
+	outlive(cmd)
+	if cmd.Start() != nil {
+		// Not every browser lets go of what this program starts.
+		cmd = exec.Command(cmd.Path, cmd.Args[1:]...)
+		_ = cmd.Start()
+	}
 }
 
 func bridgeFilePath() string {

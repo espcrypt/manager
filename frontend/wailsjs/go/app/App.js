@@ -278,6 +278,10 @@ export function EnableSecureBoot() {
   return window['go']['app']['App']['EnableSecureBoot']();
 }
 
+export function ExpandVault(arg1, arg2, arg3) {
+  return window['go']['app']['App']['ExpandVault'](arg1, arg2, arg3);
+}
+
 export function ExportCertificate(arg1, arg2) {
   return window['go']['app']['App']['ExportCertificate'](arg1, arg2);
 }
@@ -314,24 +318,20 @@ export function ForceLockVault(arg1) {
   return window['go']['app']['App']['ForceLockVault'](arg1);
 }
 
-export function ForgetPickedRSAKey() {
-  return window['go']['app']['App']['ForgetPickedRSAKey']();
-}
-
-export function ForgetVault(arg1) {
-  return window['go']['app']['App']['ForgetVault'](arg1);
-}
-
-export function ExpandVault(arg1, arg2, arg3) {
-  return window['go']['app']['App']['ExpandVault'](arg1, arg2, arg3);
-}
-
 export function ForgetAllQuickUnlock() {
   return window['go']['app']['App']['ForgetAllQuickUnlock']();
 }
 
+export function ForgetPickedRSAKey() {
+  return window['go']['app']['App']['ForgetPickedRSAKey']();
+}
+
 export function ForgetQuickUnlock(arg1) {
   return window['go']['app']['App']['ForgetQuickUnlock'](arg1);
+}
+
+export function ForgetVault(arg1) {
+  return window['go']['app']['App']['ForgetVault'](arg1);
 }
 
 export function FreeSpaceGB(arg1) {
@@ -362,8 +362,8 @@ export function GetAutoBackup() {
   return window['go']['app']['App']['GetAutoBackup']();
 }
 
-export function GetExtensionInfo() {
-  return window['go']['app']['App']['GetExtensionInfo']();
+export function GetExtensionBrowsers() {
+  return window['go']['app']['App']['GetExtensionBrowsers']();
 }
 
 export function GetLEDSettings() {
@@ -442,8 +442,8 @@ export function InitializeVaultStorage() {
   return window['go']['app']['App']['InitializeVaultStorage']();
 }
 
-export function InstallExtensionInBrowser() {
-  return window['go']['app']['App']['InstallExtensionInBrowser']();
+export function InstallExtension(arg1) {
+  return window['go']['app']['App']['InstallExtension'](arg1);
 }
 
 export function InstallQEMU() {
@@ -876,10 +876,6 @@ export function SetupVaultPIN(arg1) {
 
 export function ShowBackupFolder() {
   return window['go']['app']['App']['ShowBackupFolder']();
-}
-
-export function ShowExtensionFolder() {
-  return window['go']['app']['App']['ShowExtensionFolder']();
 }
 
 export function ShowWindow(arg1) {

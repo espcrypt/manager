@@ -5,6 +5,7 @@
   import Spinner from '../lib/ui/Spinner.svelte'
   import Toggle from '../lib/ui/Toggle.svelte'
   import Password from '../lib/ui/Password.svelte'
+  import Extension from './Extension.svelte'
 
   let { finish } = $props()
   let step = $state(0)
@@ -58,12 +59,6 @@
     imported = true
   }
 
-  async function installExtension() {
-    busy = 'ext'
-    const ok = await run(() => Go.InstallExtensionInBrowser())
-    busy = ''
-    if (ok) extension = true
-  }
 </script>
 
 <div class="under-bar z-20 flex flex-col bg-bg">
@@ -118,13 +113,7 @@
       <div class="space-y-4 text-center">
         <span class="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15 text-accent"><Icon name="wifi" class="h-7 w-7" /></span>
         <div><h1 class="text-2xl font-semibold">Use it in your browser</h1><p class="mt-1 text-mute">Passwords fill in on websites, with one click.</p></div>
-        <button type="button" class="btn btn-primary btn-wide btn-lg" disabled={!!busy} onclick={installExtension}>{#if busy === 'ext'}<Spinner class="h-4 w-4" />{/if}Add to my browser</button>
-        {#if extension}
-          <ol class="mx-auto max-w-xs space-y-1.5 text-left text-[13px] text-mute">
-            <li><b class="text-ink">1.</b> On the extensions page (chrome://extensions), turn on <b class="text-ink">Developer mode</b> (top right).</li>
-            <li><b class="text-ink">2.</b> Click <b class="text-ink">Load unpacked</b> and pick the <b class="text-ink">extension</b> folder that just opened.</li>
-          </ol>
-        {/if}
+        <Extension class="!mx-0" done={() => (extension = true)} />
         <button type="button" class="btn btn-wide {extension ? 'btn-primary' : 'btn-quiet'}" onclick={() => (step = 5)}>{extension ? 'Done, next' : 'Not now'}</button>
       </div>
     {:else}
