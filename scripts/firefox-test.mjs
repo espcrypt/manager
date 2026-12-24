@@ -63,7 +63,7 @@ const PORT = site.address().port
 
 const driver = spawn(process.env.GECKOWEBDRIVER ? path.join(process.env.GECKOWEBDRIVER, 'geckodriver') : 'geckodriver', ['--port', '4455'], { stdio: 'inherit' })
 async function wd(method, url, body) {
-  const answer = await fetch(`http://127.0.0.1:4455${url}`, { method, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json())
+  const answer = await fetch(`http://127.0.0.1:4455${url}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json())
   if (answer.value?.error) throw new Error(`${url}: ${answer.value.message}`)
   return answer.value
 }

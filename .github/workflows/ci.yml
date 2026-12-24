@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -37,10 +37,15 @@ jobs:
       - name: What Mozilla looks at before it signs
         run: npx --yes web-ext@8 lint --self-hosted --source-dir build/extension-firefox
       - name: Use the extension in Firefox
-        run: node scripts/firefox-test.mjs build/extension-firefox
+        shell: bash
+        run: node scripts/firefox-test.mjs build/extension-firefox 2>&1 | tee test.txt
+      - name: Tell what went wrong
+        if: failure()
+        run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
 
   macos-app:
-    runs-on: macos-latest
+    # As in release.yml: the Apple silicon runners are often all taken.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -57,7 +62,11 @@ jobs:
           test -d "build/bin/espcrypt.app"
           lipo -info "build/bin/espcrypt.app/Contents/MacOS/"*
       - name: Check the extension for Safari
-        run: sh scripts/safari-test.sh build/bin/espcrypt.app
+        shell: bash
+        run: sh scripts/safari-test.sh build/bin/espcrypt.app 2>&1 | tee test.txt
+      - name: Tell what went wrong
+        if: failure()
+        run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
 
   windows-app:
     runs-on: windows-latest

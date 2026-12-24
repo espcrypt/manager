@@ -1,7 +1,7 @@
 #!/bin/sh
 # safari-test.sh <app>: looks whether Safari can take the extension in the app,
 # and whether it can ask the app something.
-set -e
+set -ex
 app=$(cd "$1" && pwd)
 root=$(cd "$(dirname "$0")/.." && pwd)
 part="$app/Contents/PlugIns/espcrypt-safari.appex"
