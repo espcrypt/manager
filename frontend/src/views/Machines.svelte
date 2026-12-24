@@ -57,6 +57,11 @@
   }
   const reload = () => { remoteTimer = 0; return load() }
   let all = $derived([...(ov?.machines ?? []), ...remote])
+  // Machines of another espvault do not start with this one, so they are not in
+  // the way; one that is still open or runs always shows.
+  let showOthers = $state(false)
+  let others = $derived(all.filter((m) => m.otherBoard && !m.running && !m.unlocked))
+  let shown = $derived(showOthers ? all : all.filter((m) => !others.includes(m)))
   onMount(() => {
     load()
     const off = EventsOn('vms:changed', reload)
@@ -369,16 +374,16 @@
 
     {#each ready ? servers.filter((x) => remoteErr[x.id]) : [] as x (x.id)}<p class="note note-warn">Machines on {x.name} cannot be shown: {remoteErr[x.id]}</p>{/each}
     {#if ready && !all.length && !creating && !remoteLoaded}<Busy text="Looking on your servers…" rows={2} />
-    {:else if ready && !all.length && !creating}
+    {:else if ready && !shown.length && !creating}
       <Empty icon="vm" title="No machines yet" text="Run Linux, Windows or anything else, safely locked away on an encrypted drive."><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> Make your first machine</button><button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}><Icon name="folder" /> Open a .vm32 file</button></Empty>
     {/if}
 
-    {#each all as m ((m.server || '') + m.id)}
+    {#each shown as m ((m.server || '') + m.id)}
       {@const elsewhere = !!m.server && !!m.owner && !m.owner.mine && !m.here}
       <section class="space-y-3 card p-4">
         <div class="flex items-center gap-3">
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {m.running ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}">{#if osSlug(m)}<Brand slug={osSlug(m)} class="h-5 w-5" />{:else}<Icon name="chip" class="h-5 w-5" />{/if}</span>
-          <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os)} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : 'locked'}</p></div>
+          <div class="min-w-0 flex-1"><p class="truncate text-[15px] font-semibold text-ink">{m.name}</p><p class="hint truncate">{((n) => n.charAt(0).toUpperCase() + n.slice(1))(m.distro || m.os)} · {m.cpus} CPU · {gb(m.memoryMb)} · {m.diskGb} GB · {m.server ? `on ${m.serverName}${m.running ? ' · running here' : elsewhere ? ` · in use on ${m.owner.pc || 'another computer'}` : ''}` : m.running ? 'running' : !m.exists ? 'file not found' : m.unlocked ? 'drive open' : m.otherBoard ? `of ${m.board}` : 'locked'}</p></div>
           <span class="flex shrink-0 items-center gap-2">
           {#if m.setup}
             {#if !m.stalled}<Spinner class="h-4 w-4" />{/if}
@@ -500,5 +505,9 @@
         {/if}
       </section>
     {/each}
+
+    {#if others.length}
+      <p class="hint text-center">{others.length === 1 ? '1 machine belongs' : `${others.length} machines belong`} to another espvault ({[...new Set(others.map((m) => m.board))].join(', ')}). <button type="button" class="underline hover:text-ink" onclick={() => (showOthers = !showOthers)}>{showOthers ? 'Hide' : 'Show'}</button></p>
+    {/if}
   {/if}
 </div>
