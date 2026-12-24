@@ -13,7 +13,8 @@ final class Box: @unchecked Sendable { var heard: [String: Any] = [:] }
     static func main() async {
         bridge()
         guard #available(macOS 15.4, *) else { print("This macOS cannot run the extension by itself"); return }
-        await Browser().run(URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+        let browser = Browser()
+        await browser.run(URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
     }
 
     static func bridge() {
@@ -59,11 +60,86 @@ final class Box: @unchecked Sendable { var heard: [String: Any] = [:] }
     }
 }
 
+// A website with a login, on this computer.
+func website() -> Int {
+    let server = socket(AF_INET, SOCK_STREAM, 0)
+    var at = sockaddr_in()
+    at.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    at.sin_family = sa_family_t(AF_INET)
+    at.sin_addr.s_addr = UInt32(0x7f00_0001).bigEndian
+    var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let bound = withUnsafeMutablePointer(to: &at) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(server, $0, size) == 0 && listen(server, 8) == 0 && getsockname(server, $0, &size) == 0 }
+    }
+    if !bound { fail("no port for the website") }
+    Thread.detachNewThread {
+        let html = "<!doctype html><title>Shop</title><form><input id=u name=username autocomplete=username><input id=p type=password autocomplete=current-password><button>Log in</button></form>"
+        let answer = Array("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)".utf8)
+        var part = [UInt8](repeating: 0, count: 8192)
+        while true {
+            let s = accept(server, nil, nil)
+            if s < 0 { return }
+            if recv(s, &part, part.count, 0) > 0 { _ = Darwin.send(s, answer, answer.count, 0) }
+            close(s)
+        }
+    }
+    return Int(UInt16(bigEndian: at.sin_port))
+}
+
+@available(macOS 15.4, *)
+@MainActor final class Tab: NSObject, WKWebExtensionTab {
+    let view: WKWebView
+    weak var home: Window?
+    init(_ view: WKWebView) { self.view = view }
+    func webView(for context: WKWebExtensionContext) -> WKWebView? { view }
+    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { home }
+}
+
+@available(macOS 15.4, *)
+@MainActor final class Window: NSObject, WKWebExtensionWindow {
+    let tab: Tab
+    init(_ tab: Tab) { self.tab = tab; super.init(); tab.home = self }
+    func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] { [tab] }
+    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { tab }
+}
+
 @available(macOS 15.4, *)
 @MainActor final class Browser: NSObject, WKWebExtensionControllerDelegate {
     var asked: [String] = []
+    var front: Window?
+    let screen = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+
+    func show(_ how: WKWebViewConfiguration, _ url: URL) -> WKWebView {
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), configuration: how)
+        screen.contentView = view
+        screen.makeKeyAndOrderFront(nil)
+        screen.makeFirstResponder(view)
+        view.load(URLRequest(url: url))
+        return view
+    }
+
+    // until asks the page again and again, for ten seconds.
+    func until(_ view: WKWebView, _ script: String, _ ok: (String) -> Bool) async -> String {
+        var last = ""
+        for _ in 0..<40 {
+            last = (try? await view.evaluateJavaScript(script)).map { "\($0)" } ?? last
+            if ok(last) { break }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        return last
+    }
+
+    func click(_ x: Double, _ y: Double) {
+        let at = NSPoint(x: x, y: 700 - y)
+        for type in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            screen.sendEvent(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: screen.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 1)!)
+        }
+    }
 
     func run(_ folder: URL) async {
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.finishLaunching()
+        NSApplication.shared.activate(ignoringOtherApps: true)
         WKWebExtension.MatchPattern.registerCustomURLScheme("safari-web-extension")
         let controller = WKWebExtensionController(configuration: .nonPersistent())
         controller.delegate = self
@@ -79,28 +155,61 @@ final class Box: @unchecked Sendable { var heard: [String: Any] = [:] }
             try await context.loadBackgroundContent()
             print("ok   the background runs")
 
-            for (page, want) in [("app.html", "GitHub"), ("app.html#settings", "With the espcrypt app")] {
+            for (page, want) in [("app.html", "GitHub"), ("app.html#settings", "With the espcrypt app"), ("popup.html", "Unlocked")] {
                 guard let how = context.webViewConfiguration else { fail("no pages") }
-                let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700), configuration: how)
-                view.load(URLRequest(url: URL(string: page, relativeTo: context.baseURL)!))
-                var text = ""
-                for _ in 0..<40 where !text.contains(want) {
-                    try await Task.sleep(nanoseconds: 250_000_000)
-                    text = (try? await view.evaluateJavaScript("document.body.innerText")) as? String ?? text
-                }
-                if !text.contains(want) { fail("\(page) shows: \(text)\nasked: \(asked)\nerrors: \(context.errors)") }
+                let view = show(how, URL(string: page, relativeTo: context.baseURL)!)
+                let text = await until(view, "document.body.textContent") { $0.contains(want) }
+                if !text.contains(want) || text.contains("Something went wrong") { fail("\(page) shows: \(text)\nasked: \(asked)\nerrors: \(context.errors)") }
                 print("ok   \(page)")
             }
+
+            let how = WKWebViewConfiguration()
+            how.webExtensionController = controller
+            let view = show(how, URL(string: "http://127.0.0.1:\(website())/login")!)
+            let here = Window(Tab(view))
+            front = here
+            controller.didOpenWindow(here)
+            controller.didFocusWindow(here)
+            _ = await until(view, "document.readyState + !!document.querySelector('#u')") { $0 == "completetrue" }
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+            let field = await until(view, "(() => { const r = document.querySelector('#u').getBoundingClientRect(); return [r.x + 40, r.y + r.height / 2].join() })()") { $0.contains(",") }
+            let spot = field.split(separator: ",").compactMap { Double($0) }
+            click(spot[0], spot[1])
+            let box = await until(view, "(() => { const d = [...document.documentElement.children].find((e) => e.popover === 'manual'); if (!d) return ''; const r = d.getBoundingClientRect(); return r.width < 200 ? '' : [r.x + 80, r.y + 28].join() })()") { $0.contains(",") }
+            let row = box.split(separator: ",").compactMap { Double($0) }
+            if row.count != 2 { fail("no menu under the field\nasked: \(asked)\nfocus: \(await until(view, "document.hasFocus() + ' ' + document.activeElement?.id") { _ in true })\nerrors: \(context.errors)") }
+            print("ok   a menu under the field")
+            try await Task.sleep(nanoseconds: 400_000_000)
+            click(row[0], row[1])
+            let filled = await until(view, "u.value + ' ' + p.value") { $0 == "worker shop-Secret-1" }
+            if filled != "worker shop-Secret-1" { fail("filled: \(filled)\nasked: \(asked)") }
+            print("ok   filled")
             if !context.errors.isEmpty { fail("\(context.errors)") }
         } catch { fail("\(error)") }
     }
+
+    func webExtensionController(_ controller: WKWebExtensionController, openWindowsFor context: WKWebExtensionContext) -> [any WKWebExtensionWindow] { front.map { [$0] } ?? [] }
+    func webExtensionController(_ controller: WKWebExtensionController, focusedWindowFor context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { front }
 
     func webExtensionController(_ controller: WKWebExtensionController, sendMessage message: Any, toApplicationWithIdentifier id: String?, for context: WKWebExtensionContext, replyHandler: @escaping (Any?, (any Error)?) -> Void) {
         let request = message as? [String: Any] ?? [:]
         let op = request["op"] as? String ?? ""
         asked.append(op)
-        let account: [String: Any] = ["id": 1, "title": "GitHub", "username": "jeff", "email": "", "folder": "", "urls": ["github.com"], "hasPassword": true, "hasNotes": false, "hasTotp": false, "fields": 0, "updated": 1]
-        let result: Any = op == "state" ? ["state": "unlocked", "name": "espvault"] : op == "list" ? [account] : op == "passkeys" ? [Any]() : ["app": "espcrypt"]
+        func account(_ id: Int, _ title: String, _ name: String, _ url: String) -> [String: Any] {
+            ["id": id, "title": title, "username": name, "email": "", "folder": "", "urls": [url], "hasPassword": true, "hasNotes": false, "hasTotp": false, "updated": 1]
+        }
+        var shop = account(2, "Shop", "worker", "http://127.0.0.1")
+        let result: Any
+        switch op {
+        case "state": result = ["state": "unlocked", "name": "espvault"]
+        case "list": result = [account(1, "GitHub", "jeff", "github.com"), shop]
+        case "passkeys": result = [Any]()
+        case "reveal":
+            shop["password"] = "shop-Secret-1"
+            shop["fields"] = [Any]()
+            result = shop
+        default: result = ["app": "espcrypt"]
+        }
         replyHandler(["rid": request["rid"] ?? 0, "ok": true, "result": result] as [String: Any], nil)
     }
 }

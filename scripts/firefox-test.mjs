@@ -61,7 +61,7 @@ const PORT = site.address().port
 
 // ---- Firefox
 
-const driver = spawn(process.env.GECKOWEBDRIVER ? path.join(process.env.GECKOWEBDRIVER, 'geckodriver') : 'geckodriver', ['--port', '4455'], { stdio: 'inherit' })
+const driver = spawn(process.env.GECKOWEBDRIVER ? path.join(process.env.GECKOWEBDRIVER, 'geckodriver') : 'geckodriver', ['--port', '4455', '--allow-system-access'], { stdio: 'inherit' })
 async function wd(method, url, body) {
   const answer = await fetch(`http://127.0.0.1:4455${url}`, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }).then((r) => r.json())
   if (answer.value?.error) throw new Error(`${url}: ${answer.value.message}`)
@@ -81,6 +81,15 @@ const click = (x, y) => to('actions', { actions: [{ type: 'pointer', id: 'mouse'
 async function clickOn(selector) {
   const [x, y] = await run('const r = document.querySelector(arguments[0]).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]', selector)
   await click(x, y)
+}
+// A page of the extension opens in a tab of its own: only the browser itself may
+// go to that address.
+async function openPage(name) {
+  await to('moz/context', { context: 'chrome' })
+  await run("const w = Services.wm.getMostRecentWindow('navigator:browser'); w.gBrowser.selectedTab = w.gBrowser.addTrustedTab(arguments[0])", `moz-extension://${UUID}/${name}`)
+  await to('moz/context', { context: 'content' })
+  await sleep(300)
+  await to('window', { handle: (await wd('GET', `${session}/window/handles`)).at(-1) })
 }
 // The box of the extension is closed for the page, but how large it is shows.
 const box = () => run("const d = [...document.documentElement.children].find((e) => e.popover === 'manual'); if (!d) return null; const r = d.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]")
@@ -124,20 +133,18 @@ try {
   const saved = await until(async () => asked().find((q) => q.op === 'save'), Boolean)
   is('saved', saved?.params?.account?.password === 'Typed-pass-1' && saved.params.account.username === 'someone', JSON.stringify(asked().map((q) => q.op)))
 
-  const page = `moz-extension://${UUID}/`
   const text = () => run('return document.body.innerText')
-  await to('url', { url: `${page}app.html` })
+  await openPage('app.html')
   is('the full page', /Shop/.test(await until(text, (t) => /worker/.test(t))), await text())
-  await to('url', { url: `${page}app.html#settings` })
-  await to('refresh')
+  await openPage('app.html#settings')
   const settings = await until(text, (t) => /Reach the espvault/.test(t))
   is('the settings', /Alt\+Shift\+E/.test(settings), settings)
   is('allowed on every website', !/Not on every website/.test(settings), settings)
   console.log('USB in this Firefox:', await run('return !!navigator.serial'))
   // The espvault has no certificate, so its address has to stay ws://.
-  await run(`new WebSocket('ws://shop.test:${PORT}/')`)
+  await run(`new window.WebSocket('ws://shop.test:${PORT}/')`)
   is('reaches the espvault over Wi-Fi', (await until(async () => upgrades, (n) => n > 0)) > 0)
-  await to('url', { url: `${page}popup.html` })
+  await openPage('popup.html')
   is('the panel', /Unlocked/.test(await until(text, (t) => /Unlocked/.test(t))), await text())
 } catch (error) {
   bad++
