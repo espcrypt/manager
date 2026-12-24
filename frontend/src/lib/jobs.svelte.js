@@ -8,7 +8,7 @@ import * as raw from '../../wailsjs/go/app/App.js'
 const names = {
   UnlockVault: 'Opening the vault…', LockVault: 'Locking the vault…', ForceLockVault: 'Locking the vault…', LockAllVaults: 'Locking your vaults…',
   CreateVault: 'Making the vault…', DeleteVault: 'Deleting the vault…', OpenVaultFile: 'Opening the vault…', RenameVault: 'Renaming the vault…',
-  ChangeVaultPassword: 'Changing the vault password…', NewVaultKeyfile: 'Making a new keyfile…',
+  ChangeVaultPassword: 'Changing the vault password…', NewVaultKeyfile: 'Making a new keyfile…', ExpandVault: 'Making the vault larger…',
   OpenServerContainer: 'Opening the vault…', CreateServerContainer: 'Making the vault on the server…', DeleteServerContainer: 'Deleting the vault from the server…',
   RenameServerContainer: 'Renaming the vault…', ChangeServerContainerPassword: 'Changing the vault password…', NewServerContainerKeyfile: 'Making a new keyfile…',
   MoveVaultToServer: 'Copying the vault to the server…', MoveVaultToComputer: 'Copying the vault to this computer…',

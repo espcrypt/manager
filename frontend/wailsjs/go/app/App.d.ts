@@ -177,6 +177,8 @@ export function ForgetPickedRSAKey():Promise<void>;
 
 export function ForgetVault(arg1:string):Promise<void>;
 
+export function ExpandVault(arg1:string,arg2:string,arg3:number):Promise<void>;
+
 export function FreeSpaceGB(arg1:string):Promise<number>;
 
 export function GenerateKey(arg1:string,arg2:string,arg3:number):Promise<app.RSAKeyView>;

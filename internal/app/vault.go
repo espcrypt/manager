@@ -148,6 +148,12 @@ func (a *App) NewVaultKeyfile(id, password string, size int) (string, error) {
 	return left, inUse(err)
 }
 
+// ExpandVault makes a vault file of this computer larger. An open vault is
+// closed meanwhile and opened again afterwards.
+func (a *App) ExpandVault(id, password string, sizeMB int) error {
+	return inUse(a.vm.Expand(a.ctxOrBg(), id, password, sizeMB))
+}
+
 func (a *App) OpenVaultFile(path, password string, keyfileID int, hasPassword bool) (vault.OpenResult, error) {
 	r, err := a.vm.OpenFile(a.ctxOrBg(), path, password, keyfileID, hasPassword)
 	if err == nil && r.Vault != nil {

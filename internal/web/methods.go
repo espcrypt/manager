@@ -90,6 +90,7 @@ func methods(a *app.App) map[string]reflect.Value {
 		"ForceLockVault":                a.ForceLockVault,
 		"ForgetPickedRSAKey":            a.ForgetPickedRSAKey,
 		"ForgetVault":                   a.ForgetVault,
+		"ExpandVault":                   a.ExpandVault,
 		"FreeSpaceGB":                   a.FreeSpaceGB,
 		"GenerateKey":                   a.GenerateKey,
 		"GeneratePassword":              a.GeneratePassword,

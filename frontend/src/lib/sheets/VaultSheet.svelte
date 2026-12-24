@@ -1,26 +1,38 @@
 <script>
   import { onMount } from 'svelte'
-  import { app, Go, run, withVaultPIN, changed, go, toast } from '../store.svelte.js'
+  import { app, Go, run, withVaultPIN, changed, go, toast, folderOf, fmtBytes } from '../store.svelte.js'
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Busy from '../ui/Busy.svelte'
+  import SizeSlider from '../ui/SizeSlider.svelte'
   import KeyLength from '../ui/KeyLength.svelte'
   import Disclosure from '../ui/Disclosure.svelte'
   import Password from '../ui/Password.svelte'
 
-  const sizes = [[100, '100 MB'], [1024, '1 GB'], [5120, '5 GB'], [20480, '20 GB'], [0, 'Other']]
+  const sizes = [[100, '100 MB'], [1024, '1 GB'], [5120, '5 GB'], [20480, '20 GB'], [0, 'Custom']]
   let info = $state(null)
   let installing = $state(false)
   let creating = $state('')
   let advanced = $state(false)
   let usePassword = $state(false)
-  let form = $state({ name: '', size: 1024, customSize: 2048, password: '', password2: '', path: '', encryption: 'AES', hash: 'sha512', filesystem: 'exFAT', pim: 0, fullFormat: false, keyfileSize: 64 })
-  let sizeMB = $derived(form.size === 0 ? +form.customSize : form.size)
+  let form = $state({ name: '', size: 1024, customGB: 50, password: '', password2: '', path: '', encryption: 'AES', hash: 'sha512', filesystem: 'exFAT', pim: 0, fullFormat: false, keyfileSize: 64 })
+  let sizeMB = $derived(form.size === 0 ? form.customGB * 1024 : form.size)
   const today = new Date().toISOString().slice(0, 10)
   let name = $derived(form.name.trim() || `Vault ${today}`)
   let valid = $derived(!!info?.installed && sizeMB >= 5 && (!usePassword || !!form.password))
 
   let servers = $state([])
+  // The slider ends where the disk is full; -1 when nobody knows how much is free.
+  let free = $state(-1)
+  let most = $derived(free < 0 ? 4096 : Math.max(1, free - 1))
+  $effect(() => {
+    const id = where
+    const folder = folderOf(form.path)
+    let current = true
+    const ask = id ? Go.CheckServer(id).then((s) => (s?.total ? Math.floor(s.free / 1024 ** 3) : -1)) : Go.FreeSpaceGB(folder)
+    ask.catch(() => -1).then((n) => { if (current) free = n })
+    return () => { current = false }
+  })
   let where = $state(app.sheet?.server ?? '')
   const load = async () => { info = await Go.VCInfo().catch((e) => ({ installed: false, broken: true, brokenReason: `VeraCrypt could not be checked: ${String(e?.message ?? e)}` })) }
   onMount(() => {
@@ -68,7 +80,10 @@
     <div class="field"><span>Size</span>
       <div class="seg">{#each sizes as [mb, label]}<button type="button" aria-pressed={form.size === mb} onclick={() => (form.size = mb)}>{label}</button>{/each}</div>
     </div>
-    {#if form.size === 0}<label class="field"><span>Size in MB</span><input class="input" type="number" min="5" bind:value={form.customSize} /></label>{/if}
+    {#if form.size === 0}
+      <SizeSlider bind:value={form.customGB} max={most} disabled={!!creating} label="Custom size" />
+      {#if free >= 0}<p class="hint">{fmtBytes(free * 1024 ** 3)} is free {where ? 'on this server' : 'here'}.</p>{/if}
+    {/if}
     <label class="check"><input type="checkbox" bind:checked={usePassword} /> Also require a password</label>
     {#if usePassword}
       <Password class="input" placeholder="Password" autocomplete="new-password" bind:value={form.password} />

@@ -3,7 +3,7 @@
   import { EventsOn, BrowserOpenURL } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, boardState, fmtBytes, fmtUsage, fmtAgo, shortPort, refreshStatus, askUnlock, go, changed, copyVia, isUnlocking, contentStamp, overWifi } from '../lib/store.svelte.js'
   import { resource } from '../lib/resource.svelte.js'
-  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, newKeyfile, openVaultPath, openVaultFile, moveVaultToServer, deleteVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
+  import { unlockVault, lockVault, lockAllVaults, renameVault, forgetVault, changeVaultPassword, newKeyfile, expandVault, openVaultPath, openVaultFile, moveVaultToServer, deleteVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
   import { remote, loadServerVaults } from '../lib/serverVaults.svelte.js'
   import * as actions from '../lib/actions.js'
   import Icon from '../lib/ui/Icon.svelte'
@@ -125,7 +125,7 @@
     return {
       live: v.server && v.mounted && !app.busy[v.id] ? { server: v.server, id: v.serverItem } : null,
       id, icon: v.mounted ? 'unlock' : 'disk', title: v.name, busy: app.busy[v.id],
-      sub: v.server && !app.busy[v.id] ? (v.mounted ? `Live on ${at?.name ?? 'the server'}` : 'On a server') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
+      sub: v.server && !app.busy[v.id] ? (v.mounted ? `Live on ${at?.name ?? 'the server'}` : 'On a server') + (there ? ` · ${fmtBytes(there.size)}` : '') : app.busy[v.id] ? (v.mounted ? 'Locking…' : overWifi() ? 'Fetching the keyfile over Wi-Fi and opening…' : 'Fetching the keyfile and opening…') : !v.exists ? 'File missing' : v.mounted ? `Open · ${fmtBytes(v.size)}` : `${fmtBytes(v.size)}${v.hasPassword ? ' · password' : ''}${opened}`,
       tone: !v.exists ? 'text-warn' : v.mounted ? 'text-ok' : '',
       button: v.mounted ? { label: 'Lock', run: () => lockVault(v) } : { label: 'Unlock', run: () => unlockVault(v), primary: true, disabled: !v.exists || !app.status.connected || isUnlocking() },
       press: v.mounted ? () => Go.OpenPath(v.mountPoint) : v.exists && app.status.connected ? () => unlockVault(v) : null,
@@ -136,7 +136,7 @@
         ...(v.mounted ? [{ icon: 'folder', label: 'Open folder', run: () => Go.OpenPath(v.mountPoint) }] : []),
         ...(v.exists ? [{ icon: 'file', label: 'Show file', run: () => run(() => Go.RevealVault(v.id)) }] : []),
         { icon: 'edit', label: 'Rename', run: () => renameVault(v) },
-        ...(v.exists ? [{ icon: 'password', label: v.hasPassword ? 'Change password' : 'Add password', run: () => changeVaultPassword(v) }, { icon: 'key', label: 'New keyfile', run: () => newKeyfile(v) }] : []),
+        ...(v.exists ? [{ icon: 'password', label: v.hasPassword ? 'Change password' : 'Add password', run: () => changeVaultPassword(v) }, { icon: 'key', label: 'New keyfile', run: () => newKeyfile(v) }, { icon: 'disk', label: 'Expand vault', run: () => expandVault(v) }] : []),
         ...(v.exists && unlocked ? [{ icon: 'upload', label: 'Put on a server', run: () => moveVaultToServer(v) }] : []),
         ...(!v.mounted ? [{ icon: 'x', label: 'Remove from list', run: () => forgetVault(v) }] : []),
         ...(v.exists ? [{ icon: 'trash', label: 'Delete', danger: true, run: () => deleteVault(v) }] : []),

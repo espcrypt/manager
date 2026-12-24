@@ -133,11 +133,14 @@ export function fmtAgo(unix) {
 export function fmtBytes(n) {
   if (!n && n !== 0) return ''
   if (n < 1024) return n + ' B'
-  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB'
-  if (n < 1024 ** 3) return (n / 1024 ** 2).toFixed(1) + ' MB'
-  if (n < 1024 ** 4) return (n / 1024 ** 3).toFixed(1) + ' GB'
-  return (n / 1024 ** 4).toFixed(1) + ' TB'
+  const units = ['KB', 'MB', 'GB', 'TB', 'PB', 'EB']
+  let i = 0
+  // What would round to 1024.00 is written in the next unit.
+  for (n /= 1024; n >= 1023.995 && i < units.length - 1; i++) n /= 1024
+  return `${n.toFixed(2)} ${units[i]}`
 }
+
+export const folderOf = (path) => (path ?? '').replace(/[^\\/]*$/, '')
 
 export const isMachineFile = (path) => /\.vm32$/i.test(path ?? '')
 function openFromComputer(path) {

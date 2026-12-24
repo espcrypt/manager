@@ -38,9 +38,9 @@
     failed = ''
     if (!port) return
     const known = remembered('led:' + port)
-    if (known) return show(known)
-    loading = true
-    const settings = await Go.GetLEDSettings().catch((e) => { if (port === board) failed = cleanError(e?.message ?? e); return null })
+    if (known) show(known)
+    loading = !known
+    const settings = await Go.GetLEDSettings().catch((e) => { if (port === board && !known) failed = cleanError(e?.message ?? e); return null })
     if (port !== board) return
     loading = false
     if (settings && port === board) show(remember('led:' + port, settings))
@@ -82,7 +82,7 @@
         </label>
       {/each}
     </div>
-    <p class="hint px-6 pt-3">0% turns a light off; the BOOT prompt stays faintly visible.</p>
+    <p class="hint px-6 pt-3">0% turns a light off; the BOOT prompt stays faintly visible.{#if !led.colors} The firmware of this board is older and has fewer colours; update it to give every state its own.{/if}</p>
   {:else if led?.switchable}
     <div class="group">
       <Toggle label="Status LED" hint={anyOn ? 'Blinks in the states below' : 'Off; only blinks when the board waits for BOOT'} checked={anyOn} disabled={saving} onchange={all} />

@@ -47,6 +47,8 @@ type Vault struct {
 	DeviceSerial string `json:"deviceSerial"`
 	Hash         string `json:"hash,omitempty"`
 	PIM          int    `json:"pim,omitempty"`
+	// Encryption is empty for a vault that was not made here, or by an older espcrypt.
+	Encryption string `json:"encryption,omitempty"`
 
 	// The keyfile that a change that was cut off was giving this vault.
 	NextKeyfileID  int    `json:"nextKeyfileId,omitempty"`
@@ -132,6 +134,20 @@ func SafeName(s string) string {
 
 func DefaultPath(name string) string {
 	return filepath.Join(DefaultDir(), SafeName(name)+Ext)
+}
+
+// SizeText writes a number of bytes in the unit that fits it best.
+func SizeText(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	v, unit := float64(n), ""
+	for _, unit = range []string{"KB", "MB", "GB", "TB", "PB", "EB"} {
+		if v /= 1024; v < 1023.995 {
+			break
+		}
+	}
+	return fmt.Sprintf("%.2f %s", v, unit)
 }
 
 func idFor(path string) string {
@@ -681,7 +697,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		removeKeyfiles()
 		return View{}, err
 	}
-	text := fmt.Sprintf("Creating the %d MB vault…", r.SizeMB)
+	text := "Creating the vault of " + SizeText(int64(r.SizeMB)<<20) + "…"
 	m.progress(text)
 	stopWatch := m.watchFileGrowth(r.Path, r.SizeMB, text)
 	_, err = veracrypt.Create(ctx, info, veracrypt.CreateOptions{
@@ -696,7 +712,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		m.log("error", "[Vault] Create failed: %v", err)
 		return View{}, err
 	}
-	v := Vault{ID: m.freshID(r.Path), Name: r.Name, Path: r.Path, KeyfileID: key.id, KeyfileFID: key.fid, KeyLabel: key.label, Hash: r.Hash, PIM: r.PIM,
+	v := Vault{ID: m.freshID(r.Path), Name: r.Name, Path: r.Path, KeyfileID: key.id, KeyfileFID: key.fid, KeyLabel: key.label, Hash: r.Hash, PIM: r.PIM, Encryption: r.Encryption,
 		HasPassword: r.Password != "", Created: time.Now().Format("2006-01-02 15:04"), DeviceSerial: key.serial}
 	if err := m.save(append(without(m.Registry(), v), v)); err != nil {
 		return View{}, err
@@ -786,6 +802,10 @@ func (m *Manager) freshID(path string) string {
 }
 
 func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error) {
+	return m.unlock(ctx, id, password, false)
+}
+
+func (m *Manager) unlock(ctx context.Context, id, password string, readOnly bool) (View, error) {
 	v, err := m.Find(id)
 	if err != nil {
 		return View{}, err
@@ -845,7 +865,7 @@ func (m *Manager) Unlock(ctx context.Context, id, password string) (View, error)
 			m.log("info", "[Vault] Cleaned up %d leftover mount(s) of %q", n, v.Name)
 		}
 	}
-	options := veracrypt.MountOptions{Path: v.Path, Target: target, Password: password, Keyfiles: paths, Hash: v.Hash, PIM: v.PIM}
+	options := veracrypt.MountOptions{Path: v.Path, Target: target, Password: password, Keyfiles: paths, Hash: v.Hash, PIM: v.PIM, ReadOnly: readOnly}
 	_, err = veracrypt.Mount(ctx, info, options)
 	if err != nil && runtime.GOOS != "windows" && strings.Contains(strings.ToLower(err.Error()), "already") {
 		if n, _ := veracrypt.ReapGhosts(ctx, info, v.Path); n > 0 {

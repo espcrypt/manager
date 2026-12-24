@@ -383,20 +383,6 @@ func printSpeed(s server.Speed) {
 	fmt.Printf("Files  %4.0f MB/s up, %4.0f MB/s down\nDisk   %4.0f MB/s write, %4.0f MB/s read, %.1f ms\n", s.Upload, s.Download, s.DiskWrite, s.DiskRead, s.Latency)
 }
 
-func sizeText(n int64) string {
-	switch {
-	case n >= 1<<40:
-		return fmt.Sprintf("%.1f TB", float64(n)/(1<<40))
-	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
-	}
-	return fmt.Sprintf("%d B", n)
-}
-
 func ownerText(o *server.Owner) string {
 	switch {
 	case o == nil:
@@ -478,7 +464,7 @@ func serverCmd(a []string, bs []*board) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("%s answers. %s of %s free.\n%d machine(s), %d shared vault(s), %d VeraCrypt vault(s)\n", s.Name, sizeText(v.Free), sizeText(v.Total), c.Machines, c.Vaults, c.Containers)
+		fmt.Printf("%s answers. %s of %s free.\n%d machine(s), %d shared vault(s), %d VeraCrypt vault(s)\n", s.Name, vault.SizeText(v.Free), vault.SizeText(v.Total), c.Machines, c.Vaults, c.Containers)
 		speed, err := l.Measure(ctx, s.ID, func(text string) { report(text, 0, 0) })
 		endReport()
 		if err != nil {
@@ -534,7 +520,7 @@ func (l *link) filesCmd(ctx context.Context, cmd string, s server.View, args []s
 			return err
 		}
 		for _, e := range list {
-			size, slash := sizeText(e.Size), ""
+			size, slash := vault.SizeText(e.Size), ""
 			if e.Dir {
 				size, slash = "", "/"
 			}
@@ -596,7 +582,7 @@ func (l *link) listVaults(ctx context.Context, s server.View) error {
 		if v.Mounted {
 			state = "open at " + v.MountPoint
 		}
-		rows = append(rows, fmt.Sprintf("%s\tVeraCrypt\t%s\t%s%s", v.Name, sizeText(v.Size), state, v.Error))
+		rows = append(rows, fmt.Sprintf("%s\tVeraCrypt\t%s\t%s%s", v.Name, vault.SizeText(v.Size), state, v.Error))
 	}
 	if len(rows) == 0 {
 		fmt.Printf("No vaults on %s yet (espcrypt server vault new %q <name>)\n", s.Name, s.Name)

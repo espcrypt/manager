@@ -108,6 +108,7 @@ export async function serverVaultHome(s, c) {
   loadServer(s.id)
 }
 
+export const expandVault = (v) => { app.sheet = { type: 'expand', id: v.id, name: v.name, path: v.path, size: v.size, hasPassword: v.hasPassword, mounted: v.mounted } }
 export const newKeyfile = (v) => { app.sheet = { type: 'rekey', id: v.id, name: v.name, hasPassword: v.hasPassword, mounted: v.mounted } }
 
 // The menu of a server vault, the same on every page.

@@ -322,6 +322,10 @@ export function ForgetVault(arg1) {
   return window['go']['app']['App']['ForgetVault'](arg1);
 }
 
+export function ExpandVault(arg1, arg2, arg3) {
+  return window['go']['app']['App']['ExpandVault'](arg1, arg2, arg3);
+}
+
 export function FreeSpaceGB(arg1) {
   return window['go']['app']['App']['FreeSpaceGB'](arg1);
 }

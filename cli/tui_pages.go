@@ -125,7 +125,7 @@ func (m *model) dashRows() []row {
 	for _, v := range s.Vaults {
 		v := v
 		if v.Exists && !v.Mounted {
-			add("Open "+v.Name, humanSize(v.Size), func(m *model) tea.Cmd { return m.openVault(v, "") })
+			add("Open "+v.Name, vault.SizeText(v.Size), func(m *model) tea.Cmd { return m.openVault(v, "") })
 		}
 	}
 	open := 0
@@ -410,7 +410,7 @@ func (m *model) vaultRows() []row {
 		if v.DeviceSerial != "" {
 			board = " · " + short(v.DeviceSerial)
 		}
-		detail := fmt.Sprintf("%s · %s · %s%s", state, prot, humanSize(v.Size), board)
+		detail := fmt.Sprintf("%s · %s · %s%s", state, prot, vault.SizeText(v.Size), board)
 		if !v.Exists {
 			detail = sWarn.Render("file missing") + " · " + v.Path
 		}
@@ -430,6 +430,7 @@ func (m *model) vaultRows() []row {
 				},
 				"p": func(m *model) tea.Cmd { return m.changeVaultPassword(v) },
 				"k": func(m *model) tea.Cmd { return m.rekeyVault(v) },
+				"e": func(m *model) tea.Cmd { return m.expandVault(v) },
 				"s": func(m *model) tea.Cmd { revealPath(v.Path); return nil },
 				"d": func(m *model) tea.Cmd {
 					return m.ask(&confirm{title: "Remove " + v.Name + " from the list?",
@@ -441,7 +442,7 @@ func (m *model) vaultRows() []row {
 						}})
 				},
 				"i": func(m *model) tea.Cmd {
-					body := fmt.Sprintf("File      %s\nSize      %s\nCreated   %s\nBoard     %s\nKeyfile   %d", v.Path, humanSize(v.Size), v.Created, v.DeviceSerial, v.KeyfileID)
+					body := fmt.Sprintf("File      %s\nSize      %s\nCreated   %s\nBoard     %s\nKeyfile   %d", v.Path, vault.SizeText(v.Size), v.Created, v.DeviceSerial, v.KeyfileID)
 					if v.Mounted {
 						body += "\nOpen at   " + v.MountPoint
 					}
@@ -683,6 +684,42 @@ var keyfileLengths = []string{"64 bytes, recommended", "32 bytes, short", "256 b
 func lengthOf(choice string) int {
 	n, _, _ := strings.Cut(choice, " ")
 	return atoi(n)
+}
+
+func (m *model) expandVault(v vault.View) tea.Cmd {
+	if v.Server != "" {
+		m.notify("A vault on a server cannot be made larger", false)
+		return nil
+	}
+	fields := []field{{label: "New size", input: newInput("e.g. 20 GB", false)}}
+	if v.HasPassword {
+		fields = append(fields, field{label: "Password of the vault", input: newInput("", true)})
+	}
+	return m.needUnlocked(func(m *model) tea.Cmd {
+		return m.openForm(&form{title: "Expand " + v.Name, fields: fields,
+			note: "It is " + vault.SizeText(v.Size) + " now. A larger copy is made, compared and put in its place. The recycle bin in it is not copied, and a hidden volume made with VeraCrypt itself is lost.",
+			submit: func(m *model, val []string) tea.Cmd {
+				mb, err := parseSize(val[0])
+				if err != nil {
+					m.notify(err.Error(), false)
+					return nil
+				}
+				password := ""
+				if v.HasPassword {
+					password = val[1]
+				}
+				return m.start("Making the vault larger…", func() tea.Msg {
+					m.s.vm.Progress = func(s string) { report(s, 0, 0) }
+					m.s.vm.Step = func(done, total int, s string) { report(s, done, total) }
+					err := m.s.vm.Expand(context.Background(), v.ID, password, mb)
+					m.s.vm.Progress, m.s.vm.Step = nil, nil
+					if err != nil {
+						return doneMsg{Err: err, Refresh: true}
+					}
+					return doneMsg{OK: v.Name + " is " + vault.SizeText(int64(mb)<<20) + " now", Refresh: true}
+				})
+			}})
+	})
 }
 
 func (m *model) rekeyVault(v vault.View) tea.Cmd {

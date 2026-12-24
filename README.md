@@ -57,7 +57,8 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 ## What it does
 
 - **Vaults:** VeraCrypt containers that only open while your board is plugged
-  in and unlocked. Unplug the board and they lock.
+  in and unlocked. Unplug the board and they lock. A vault on this computer can
+  be made larger later; the files in it stay.
 - **Virtual machines:** run in QEMU from an encrypted drive. One `.vm32` file
   holds the disk and the settings; copy it to another Windows, Mac or Linux
   computer, open it with your board and it runs there too.

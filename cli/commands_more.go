@@ -33,7 +33,7 @@ import (
 // ---- vaults ----
 
 func vaultCmd(a []string, bs []*board) error {
-	cmd, rest := sub(a, "new rename remove delete password show rekey")
+	cmd, rest := sub(a, "new rename remove delete password show rekey expand")
 	f, err := parseFlags(rest, "size path encryption hash filesystem pim keyfile", "password full force")
 	if err != nil {
 		return err
@@ -41,7 +41,7 @@ func vaultCmd(a []string, bs []*board) error {
 	ctx := context.Background()
 	switch cmd {
 	case "":
-		return errors.New("usage: espcrypt vault new|show|rename|remove|delete|password|rekey <vault>")
+		return errors.New("usage: espcrypt vault new|show|rename|remove|delete|password|rekey|expand <vault>")
 	case "new":
 		return newVaultCmd(ctx, f, bs)
 	}
@@ -110,6 +110,32 @@ func vaultCmd(a []string, bs []*board) error {
 			return err
 		}
 		fmt.Println("Password changed")
+	case "expand":
+		if !f.has("size") {
+			return errors.New("usage: espcrypt vault expand <vault> --size 20GB")
+		}
+		mb, err := parseSize(f.val["size"])
+		if err != nil {
+			return err
+		}
+		if bs, err = unlockFor(v, bs); err != nil {
+			return err
+		}
+		pw := ""
+		if v.HasPassword {
+			if pw, err = vaultPassword("Password of " + v.Name + ": "); err != nil {
+				return err
+			}
+		}
+		if err := yes(f, "Replace "+v.Name+" by a larger copy? The recycle bin in it is not copied, and a hidden volume made with VeraCrypt itself is lost."); err != nil {
+			return err
+		}
+		err = manager(bs).Expand(ctx, v.ID, pw, mb)
+		endReport()
+		if err != nil {
+			return err
+		}
+		fmt.Println(v.Name, "is", vault.SizeText(int64(mb)<<20), "now")
 	case "rekey":
 		size, err := keyfileLength(f)
 		if err != nil {

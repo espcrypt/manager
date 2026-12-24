@@ -116,6 +116,7 @@ Vaults
   vault rename|remove|password|show <vault>   remove only takes it off the list
   vault delete <vault> [--force]  delete the file and its keyfile, for good
   vault rekey <vault>             a new keyfile, the old one is deleted; --keyfile 32|64|256
+  vault expand <vault> --size 20GB   make it larger; the files in it stay
   veracrypt [install]             the VeraCrypt on this computer
   filetypes [on|off]              Linux: open .hc32 and .vm32 files from the file manager
 
@@ -495,9 +496,13 @@ func listVaults() error {
 		} else if !v.Exists {
 			state = "file missing"
 		}
-		rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%s", v.Name, state, v.DeviceSerial, v.Path))
+		size := "-"
+		if v.Size > 0 {
+			size = vault.SizeText(v.Size)
+		}
+		rows = append(rows, fmt.Sprintf("%s\t%s\t%s\t%s\t%s", v.Name, state, size, v.DeviceSerial, v.Path))
 	}
-	return table("NAME\tSTATE\tBOARD\tPATH", rows)
+	return table("NAME\tSTATE\tSIZE\tBOARD\tPATH", rows)
 }
 
 func findVault(m *vault.Manager, name string) (vault.View, error) {

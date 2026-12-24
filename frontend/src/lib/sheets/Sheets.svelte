@@ -12,6 +12,7 @@
   import PgpSheet from './PgpSheet.svelte'
   import CertSheet from './CertSheet.svelte'
   import PamSheet from './PamSheet.svelte'
+  import ExpandSheet from './ExpandSheet.svelte'
   import SshSheet from './SshSheet.svelte'
   import AccountSheet from './AccountSheet.svelte'
   import PasswordImportSheet from './PasswordImportSheet.svelte'
@@ -25,6 +26,7 @@
 {:else if app.sheet?.type === 'vault'}<VaultSheet />
 {:else if app.sheet?.type === 'machine-ssh'}<MachineSshSheet />
 {:else if app.sheet?.type === 'rekey'}<RekeySheet />
+{:else if app.sheet?.type === 'expand'}<ExpandSheet />
 {:else if ['key', 'keyfile'].includes(app.sheet?.type)}<NameSheet />
 {:else if ['ssh', 'ssh-import', 'ssh-server', 'git-sign', 'ssh-cert'].includes(app.sheet?.type)}<SshSheet />
 {:else if app.sheet?.type === 'chooser'}<ChooserSheet />

@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"espcrypt/internal/vault"
+
 	"github.com/pkg/sftp"
 )
 
@@ -309,7 +311,7 @@ func (m *Manager) CheckOut(ctx context.Context, server, id string, take bool, pr
 		}
 		return "", c, err
 	}
-	if free, ok := freeSpace(m.WorkDir); ok && free < c.Size+(64<<20) {
+	if free, ok := vault.FreeSpace(m.WorkDir); ok && free < c.Size+(64<<20) {
 		return "", c, fmt.Errorf("this computer has %s free, and a working copy of this vault needs %s", human(free), human(c.Size))
 	}
 	session := NewSession()
