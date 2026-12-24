@@ -35,13 +35,16 @@ func TestNativeOrigin(t *testing.T) {
 }
 
 func TestNativeManifest(t *testing.T) {
-	for b, key := range map[webext.Browser]string{webext.Chrome: "allowed_origins", webext.Firefox: "allowed_extensions"} {
+	for b, want := range map[webext.Browser]struct {
+		key string
+		n   int
+	}{webext.Chrome: {"allowed_origins", 2}, webext.Firefox: {"allowed_extensions", 1}} {
 		raw, err := nativeManifest(b)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil || len(m[key].([]any)) != 1 || m["path"] == "" || len(m) != 5 {
+		if err := json.Unmarshal(raw, &m); err != nil || len(m[want.key].([]any)) != want.n || m["path"] == "" || len(m) != 5 {
 			t.Errorf("%s: %v %s", b, err, raw)
 		}
 	}

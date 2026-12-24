@@ -45,7 +45,7 @@ func nativeManifest(b webext.Browser) ([]byte, error) {
 	if b == webext.Firefox {
 		m["allowed_extensions"] = []string{webext.FirefoxID}
 	} else {
-		m["allowed_origins"] = []string{webext.Origin(b)}
+		m["allowed_origins"] = []string{webext.Origin(b), webext.StoreOrigin}
 	}
 	return json.MarshalIndent(m, "", "  ")
 }

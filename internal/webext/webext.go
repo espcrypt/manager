@@ -21,9 +21,16 @@ const (
 )
 
 const (
-	ChromeID  = "ahgbihcioafplcliaofcgbcdeaglopof"
+	ChromeID  = "ahgbihcioafplcliaofcgbcdeaglopof" // the one the app puts in a folder
+	StoreID   = "ocfofjmiimibbdpkgjckoemlcnflpcgd" // the one of the Chrome Web Store, which gives its own
 	FirefoxID = "extension@espcrypt.org"
 )
+
+// StoreOrigin is what the app gets to hear from the one of the Chrome Web Store.
+const StoreOrigin = "chrome-extension://" + StoreID + "/"
+
+// Origins are the extensions that may talk to the app; nothing else may.
+var Origins = []string{Origin(Chrome), StoreOrigin, Origin(Firefox), Origin(Safari)}
 
 // Origin is what the app gets to hear from the extension of a browser.
 func Origin(b Browser) string {

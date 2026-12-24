@@ -136,10 +136,24 @@ final class Screen: NSWindow {
         return last
     }
 
-    func click(_ x: Double, _ y: Double) {
-        let at = NSPoint(x: x, y: 700 - y)
-        for type in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-            screen.sendEvent(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: screen.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 1)!)
+    // Straight to the view: the window only passes a click on when the program is
+    // in front, and on a test computer nothing is.
+    func click(_ view: WKWebView, _ x: Double, _ y: Double) async {
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 700 - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: screen.windowNumber, context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: 1)!
+        }
+        view.mouseMoved(with: event(.mouseMoved))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        view.mouseDown(with: event(.leftMouseDown))
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        view.mouseUp(with: event(.leftMouseUp))
+    }
+
+    func press(_ view: WKWebView, _ characters: String, _ code: UInt16) async {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: screen.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+            if type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }
 
@@ -181,7 +195,7 @@ final class Screen: NSWindow {
             try await Task.sleep(nanoseconds: 1_000_000_000)
             let field = await until(view, "(() => { const r = document.querySelector('#u').getBoundingClientRect(); return [r.x + 40, r.y + r.height / 2].join() })()") { $0.contains(",") }
             let spot = field.split(separator: ",").compactMap { Double($0) }
-            click(spot[0], spot[1])
+            await click(view, spot[0], spot[1])
             if await until(view, "document.activeElement.id", { $0 == "u" }) != "u" {
                 print("     the click did not reach the page, so the script of it sets the cursor")
                 _ = try? await view.evaluateJavaScript("u.focus()")
@@ -191,8 +205,14 @@ final class Screen: NSWindow {
             if row.count != 2 { fail("no menu under the field\nasked: \(asked)\nfocus: \(await until(view, "document.hasFocus() + ' ' + document.activeElement?.id") { _ in true })\nerrors: \(context.errors)") }
             print("ok   a menu under the field")
             try await Task.sleep(nanoseconds: 400_000_000)
-            click(row[0], row[1])
-            let filled = await until(view, "u.value + ' ' + p.value") { $0 == "worker shop-Secret-1" }
+            await click(view, row[0], row[1])
+            var filled = await until(view, "u.value + ' ' + p.value") { $0 == "worker shop-Secret-1" }
+            if filled != "worker shop-Secret-1" {
+                print("     the click did not reach the menu, so the keyboard chooses")
+                await press(view, "\u{F701}", 125)
+                await press(view, "\r", 36)
+                filled = await until(view, "u.value + ' ' + p.value") { $0 == "worker shop-Secret-1" }
+            }
             if filled != "worker shop-Secret-1" { fail("filled: \(filled)\nasked: \(asked)") }
             print("ok   filled")
             if !context.errors.isEmpty { fail("\(context.errors)") }
