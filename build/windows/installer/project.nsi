@@ -51,7 +51,15 @@ OutFile "..\..\bin\${INFO_PROJECTNAME}-${ARCH}-installer.exe" # Name of the inst
 !endif # Default installing folder ($PROGRAMFILES is Program Files folder).
 ShowInstDetails show # This will always show the installation details.
 
+!define OLD_COPY "$INSTDIR\${PRODUCT_EXECUTABLE}.old"
+
 !macro closeRunningApp
+    # A browser starts the app again for the extension as soon as it is closed,
+    # and a program that runs cannot be replaced. It can be renamed: without its
+    # name there is nothing to start until the new one is in place.
+    Delete "${OLD_COPY}"
+    Rename "$INSTDIR\${PRODUCT_EXECUTABLE}" "${OLD_COPY}"
+
     nsExec::Exec 'taskkill /IM "${PRODUCT_EXECUTABLE}"'
     Pop $0
     nsExec::Exec 'taskkill /IM "${OLD_NAME}.exe"'
@@ -102,7 +110,15 @@ Section
 
     SetOutPath $INSTDIR
 
+    ClearErrors
     !insertmacro wails.files
+    ${If} ${Errors}
+        # Otherwise it would say that all is well with the old version in place.
+        Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+        Rename "${OLD_COPY}" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+        Abort "espcrypt could not be replaced, because it is still in use. Close your browser and try again."
+    ${EndIf}
+    Delete "${OLD_COPY}"
 
     !insertmacro removeOldName
 

@@ -172,7 +172,7 @@ func (a *App) InstallUpdate() error {
 	case "darwin":
 		return a.installMac(dir, file)
 	case "windows":
-		return a.installWindows(file)
+		return a.installWindows(file, info.Latest)
 	}
 	return errors.New("automatic updates are available on macOS and Windows; download the new version from the releases page")
 }
@@ -262,7 +262,11 @@ rm -rf %q %q && mv %q %q && xattr -dr com.apple.quarantine %q 2>/dev/null; open 
 	return nil
 }
 
-func (a *App) installWindows(setup string) error {
+func (a *App) installWindows(setup, version string) error {
+	// It becomes part of a script.
+	if strings.Trim(version, "0123456789.") != "" {
+		return fmt.Errorf("%q is not a version", version)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -272,12 +276,12 @@ func (a *App) installWindows(setup string) error {
 Wait-Process -Id %d -Timeout 60 -ErrorAction SilentlyContinue
 try {
   $p = Start-Process -FilePath %s -ArgumentList '/S' -Wait -PassThru
-  Set-Content -Path %s -Value ("exit " + $p.ExitCode)
+  Set-Content -Path %s -Value ("exit " + $p.ExitCode + " %s")
 } catch {
   Set-Content -Path %s -Value ("error " + $_.Exception.Message)
 }
 Start-Process -FilePath %s
-`, os.Getpid(), q(setup), q(updateResultFile()), q(updateResultFile()), q(exe))
+`, os.Getpid(), q(setup), q(updateResultFile()), version, q(updateResultFile()), q(exe))
 	script := filepath.Join(filepath.Dir(setup), "install.ps1")
 	if err := os.WriteFile(script, []byte(ps), 0o600); err != nil {
 		return err
@@ -302,13 +306,23 @@ func (a *App) reportUpdateResult() {
 		return
 	}
 	_ = os.Remove(updateResultFile())
-	r := strings.TrimSpace(string(b))
-	switch {
-	case r == "exit 0":
-		a.logf("info", "[Update] espcrypt %s was installed", appVersion)
-	case strings.HasPrefix(r, "error "):
-		a.logf("error", "[Update] The installer did not run: %s", strings.TrimPrefix(r, "error "))
-	default:
-		a.logf("error", "[Update] The installer failed (%s)", r)
+	level, text := updateResult(string(b), appVersion)
+	a.logf(level, "[Update] %s", text)
+}
+
+// updateResult puts in words what the script of installWindows left behind:
+// "exit <code> <version>", without the version when an app of before wrote it.
+func updateResult(left, current string) (level, text string) {
+	left = strings.TrimSpace(left)
+	if why, failed := strings.CutPrefix(left, "error "); failed {
+		return "error", "The installer did not run: " + why
 	}
+	f := strings.Fields(left)
+	if len(f) < 2 || f[0] != "exit" || f[1] != "0" {
+		return "error", "The installer failed (" + left + "). Close your browser and try again"
+	}
+	if len(f) > 2 && newer(f[2], current) {
+		return "error", "espcrypt " + f[2] + " was not put in place, because the app was still in use. Close your browser and try again"
+	}
+	return "info", "espcrypt " + current + " was installed"
 }
