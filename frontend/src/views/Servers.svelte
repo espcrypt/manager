@@ -48,6 +48,17 @@
     if (!current && servers.length === 1) current = servers[0].id
   }
 
+  // What the one line under the name leaves out, for the mouse.
+  function about(s, failure) {
+    const [inside, outside] = serverAddresses(s)
+    return [
+      failure,
+      `${s.user}@${serverAddress(s)}`,
+      outside && `Internal ${inside} · External ${outside}`,
+      `Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`,
+    ].filter(Boolean).join('\n')
+  }
+
   async function check(id) {
     const mine = shownFor
     checking[id] = true
@@ -184,13 +195,17 @@
     {#if server}
       {@const s = server}
       {@const v = remote.servers.find((x) => x.id === s.id)}
+      {@const failure = s.connected || checking[s.id] ? '' : tr(s.error || unreachable[s.id] || '')}
       <section class="space-y-3 card p-4">
         <div class="flex items-center gap-3">
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {s.connected ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}"><Icon name="server" class="h-5 w-5" /></span>
-          <div class="min-w-0 flex-1">
+          <div class="min-w-0 flex-1" title={about(s, failure)}>
             <p class="truncate text-[15px] font-semibold text-ink">{s.name}</p>
-            <p class="hint truncate" title={`Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`}>{s.user}@{serverAddress(s)} · {checking[s.id] ? 'connecting…' : s.connected ? (s.via === 'inside' ? 'connected over the internal address' : s.via === 'outside' ? 'connected over the external address' : tr('connected')) : s.error || unreachable[s.id] ? tr(s.error || unreachable[s.id]) : 'not connected'}</p>
-            {#if s.outside}{@const [inside, outside] = serverAddresses(s)}<p class="hint truncate">Internal {inside} · External {outside}</p>{/if}
+            <p class="flex items-center gap-1.5 text-[12.5px]">
+              {#if checking[s.id] && s.connected}<Spinner class="h-3 w-3" />{:else}<span class="h-1.5 w-1.5 shrink-0 rounded-full {s.connected ? 'bg-ok' : failure ? 'bg-warn' : 'bg-faint'}"></span>{/if}
+              {#if failure}<span class="min-w-0 truncate text-text first-letter:uppercase">{failure}</span>
+              {:else}<span class="shrink-0 text-text">{checking[s.id] ? 'Connecting…' : s.connected ? 'Connected' : 'Not connected'}</span><span class="min-w-0 truncate text-mute">{serverAddress(s)}</span>{/if}
+            </p>
           </div>
           <span class="flex shrink-0 items-center gap-2">
           {#if !s.connected}<button type="button" class="btn" disabled={!!checking[s.id] || phase !== 'unlocked'} onclick={() => check(s.id)}>{#if checking[s.id]}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if} Connect</button>{/if}
