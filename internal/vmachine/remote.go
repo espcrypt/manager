@@ -791,7 +791,7 @@ func (r *Remote) Start(ctx context.Context, serverID, id string, take bool) erro
 	if b := rec.Board(); b != nil {
 		board = b.Serial()
 	}
-	err = spawn(job{VM: vm, ServerID: rec.ID, ServerName: rec.Name, Session: rec.Session(server.Machines, id, token, seed), ConfigKey: rec.Derive("config", id),
+	err = spawn(job{VM: vm, ServerID: rec.ID, ServerName: rec.Name, Session: conn.Tuned(rec.Session(server.Machines, id, token, seed)), ConfigKey: rec.Derive("config", id),
 		DiskKey: disk, VarsKey: vars, Blank: used < blankBelow, Shares: r.Local.shares(vm), Board: board, InApp: r.Local.InApp})
 	if err != nil {
 		if _, up := findRun(id); !up {

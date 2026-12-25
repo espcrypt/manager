@@ -1871,6 +1871,7 @@ export namespace espcrypt {
 	    rssi: number;
 	    txPower: number;
 	    safeMode: boolean;
+	    tooWarm: boolean;
 	    clients?: RadioClient[];
 	
 	    static createFrom(source: any = {}) {
@@ -1891,6 +1892,7 @@ export namespace espcrypt {
 	        this.rssi = source["rssi"];
 	        this.txPower = source["txPower"];
 	        this.safeMode = source["safeMode"];
+	        this.tooWarm = source["tooWarm"];
 	        this.clients = this.convertValues(source["clients"], RadioClient);
 	    }
 	

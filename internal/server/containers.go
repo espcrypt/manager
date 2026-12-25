@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -173,6 +174,26 @@ func emptyHashes(size int64) []byte {
 	return out
 }
 
+// inOrder is for a copy with several blocks at once: one report at a time, and
+// never back.
+func (p Progress) inOrder() Progress {
+	if p == nil {
+		return func(int64, int64) {}
+	}
+	var mu sync.Mutex
+	var most int64
+	return func(done, total int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		if done > most {
+			most = done
+			p(done, total)
+		}
+	}
+}
+
+// sendChunks sends every block of f that is not in target yet. Without after,
+// the hashes of f, it finds out while it reads.
 func sendChunks(ctx context.Context, files *sftp.Client, target string, f io.ReaderAt, size int64, before, after []byte, progress Progress) error {
 	remote, err := files.OpenFile(target, os.O_RDWR)
 	if err != nil {
@@ -181,14 +202,15 @@ func sendChunks(ctx context.Context, files *sftp.Client, target string, f io.Rea
 	defer remote.Close()
 	var changed []int
 	for i := range chunks(size) {
-		if !bytes.Equal(before[i*sha256.Size:(i+1)*sha256.Size], after[i*sha256.Size:(i+1)*sha256.Size]) {
+		if after == nil || !bytes.Equal(before[i*sha256.Size:(i+1)*sha256.Size], after[i*sha256.Size:(i+1)*sha256.Size]) {
 			changed = append(changed, i)
 		}
 	}
 	var done atomic.Int64
 	var failed atomic.Pointer[error]
 	total := int64(len(changed)) * chunkSize
-	each(changed, 4, func(i int) {
+	progress = progress.inOrder()
+	each(changed, 8, func(i int) {
 		if ctx.Err() != nil || failed.Load() != nil {
 			return
 		}
@@ -196,15 +218,21 @@ func sendChunks(ctx context.Context, files *sftp.Client, target string, f io.Rea
 		buf := make([]byte, min(chunkSize, size-at))
 		_, err := f.ReadAt(buf, at)
 		if err == nil || errors.Is(err, io.EOF) {
-			_, err = remote.WriteAt(buf, at)
+			err = nil
+			there := false
+			if after == nil {
+				sum := sha256.Sum256(buf)
+				there = bytes.Equal(before[i*sha256.Size:(i+1)*sha256.Size], sum[:])
+			}
+			if !there {
+				_, err = remote.WriteAt(buf, at)
+			}
 		}
 		if err != nil {
 			failed.Store(&err)
 			return
 		}
-		if n := done.Add(chunkSize); progress != nil {
-			progress(n, total)
-		}
+		progress(done.Add(chunkSize), total)
 	})
 	if p := failed.Load(); p != nil {
 		return *p
@@ -249,15 +277,11 @@ func (m *Manager) AddContainer(ctx context.Context, server, file string, c Conta
 	if err != nil {
 		return "", err
 	}
-	after, err := hashChunks(ctx, f, c.Size)
-	if err != nil {
-		return "", err
-	}
 	id := newID()
 	if err := m.MakeImage(ctx, conn, Containers, id, "disk", c.Size); err != nil {
 		return "", err
 	}
-	err = sendChunks(ctx, files, r.Path(Containers, id, "disk.img"), f, c.Size, emptyHashes(c.Size), after, progress)
+	err = sendChunks(ctx, files, r.Path(Containers, id, "disk.img"), f, c.Size, emptyHashes(c.Size), nil, progress)
 	if err == nil {
 		err = m.WriteConfig(ctx, r, conn, Containers, id, "0", c)
 	}
@@ -327,16 +351,19 @@ func (m *Manager) CheckOut(ctx context.Context, server, id string, take bool, pr
 			return err
 		}
 		m.keepLease(r, lease)
-		if err := fetch(ctx, conn, r.Path(Containers, id, "disk.img"), target, progress); err != nil {
-			return err
-		}
-		f, err := os.Open(target)
+		size, hashes, err := fetch(ctx, conn, r.Path(Containers, id, "disk.img"), target, progress)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		if state.Hashes, err = hashChunks(ctx, f, c.Size); err != nil {
-			return err
+		if state.Hashes = hashes; size != c.Size {
+			f, err := os.Open(target)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			if state.Hashes, err = hashChunks(ctx, f, c.Size); err != nil {
+				return err
+			}
 		}
 		state.Ready = true
 		return m.saveCheckout(r, id, state)
@@ -351,53 +378,67 @@ func (m *Manager) CheckOut(ctx context.Context, server, id string, take bool, pr
 	return target, c, nil
 }
 
-func fetch(ctx context.Context, conn *Conn, from, to string, progress Progress) error {
+// fetch copies a file of the server to this computer, eight blocks at a time,
+// and gives its size and the hash of every block.
+func fetch(ctx context.Context, conn *Conn, from, to string, progress Progress) (int64, []byte, error) {
 	files, err := conn.SFTP(ctx)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	src, err := files.Open(from)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	defer src.Close()
 	info, err := src.Stat()
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	dst, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-	stop := context.AfterFunc(ctx, func() { _ = src.Close() })
-	defer stop()
-	var got int64
-	n, err := src.WriteTo(writerFunc(func(p []byte) (int, error) {
-		if ctx.Err() != nil {
-			return 0, ctx.Err()
+	size := info.Size()
+	progress = progress.inOrder()
+	hashes := make([]byte, chunks(size)*sha256.Size)
+	index := make([]int, chunks(size))
+	for i := range index {
+		index[i] = i
+	}
+	var done atomic.Int64
+	var failed atomic.Pointer[error]
+	spare := sync.Pool{New: func() any { return new([chunkSize]byte) }}
+	each(index, 8, func(i int) {
+		if ctx.Err() != nil || failed.Load() != nil {
+			return
 		}
-		n, err := dst.Write(p)
-		got += int64(n)
-		if progress != nil {
-			progress(got, info.Size())
+		block := spare.Get().(*[chunkSize]byte)
+		defer spare.Put(block)
+		at := int64(i) * chunkSize
+		buf := block[:min(chunkSize, size-at)]
+		n, err := src.ReadAt(buf, at)
+		if n == len(buf) {
+			sum := sha256.Sum256(buf)
+			copy(hashes[i*sha256.Size:], sum[:])
+			_, err = dst.WriteAt(buf, at)
+		} else if err == nil || errors.Is(err, io.EOF) {
+			err = fmt.Errorf("the file on the server ended after %d of %d bytes", at+int64(n), size)
 		}
-		return n, err
-	}))
-	if cerr := dst.Close(); err == nil {
-		err = cerr
+		if err != nil {
+			failed.Store(&err)
+			return
+		}
+		progress(done.Add(int64(n)), size)
+	})
+	err = dst.Close()
+	if p := failed.Load(); p != nil {
+		err = *p
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		err = ctx.Err()
 	}
-	if err == nil && n != info.Size() {
-		err = fmt.Errorf("received %d of %d bytes", n, info.Size())
-	}
-	return err
+	return size, hashes, err
 }
-
-type writerFunc func([]byte) (int, error)
-
-func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func (m *Manager) keepLease(r Record, l *Lease) {
 	ctx, cancel := context.WithCancel(context.Background())

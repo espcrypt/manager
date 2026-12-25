@@ -174,6 +174,9 @@ type App struct {
 	joins    map[string]*wifiJoin
 
 	logMu sync.Mutex
+
+	toldMu sync.Mutex
+	told   map[string]time.Time // when the page last heard of a job
 	logs  []LogEntry
 
 	vm          *vault.Manager
@@ -315,7 +318,27 @@ func (a *App) logf(level, format string, args ...any) {
 	}
 }
 
+// progress tells the page how far a job is, five times a second at most. A copy
+// reports every block; the page cannot keep up with that, so it would show how
+// far the copy was a while ago, and hold it up.
 func (a *App) progress(task string, done, total int, text string) {
+	if total > 0 {
+		key := task + "|" + text
+		a.toldMu.Lock()
+		soon := done < total && time.Since(a.told[key]) < 200*time.Millisecond
+		if done >= total {
+			delete(a.told, key)
+		} else if !soon {
+			if a.told == nil {
+				a.told = map[string]time.Time{}
+			}
+			a.told[key] = time.Now()
+		}
+		a.toldMu.Unlock()
+		if soon {
+			return
+		}
+	}
 	front.Emit("progress", map[string]any{"task": task, "done": done, "total": total, "text": text})
 }
 

@@ -1554,6 +1554,7 @@
  "Wi-Fi and paired computers": "Wifi en gekoppelde computers",
  "Wi-Fi is not working well": "De wifi werkt niet goed",
  "Wi-Fi is off after three crashes.": "Wifi staat uit na drie crashes.",
+ "Wi-Fi is off for a while because the espvault got too warm. It comes back by itself; over USB it keeps working.": "Wifi staat even uit omdat de espvault te warm werd. Het komt vanzelf terug; via USB blijft hij gewoon werken.",
  "Wi-Fi off": "Wifi uit",
  "Wi-Fi password": "Wifi-wachtwoord",
  "Wi-Fi {0}": "Wifi {0}",

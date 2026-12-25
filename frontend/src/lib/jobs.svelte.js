@@ -56,6 +56,10 @@ const stage = (text) => text.split(' ')[0].replace('…', '')
 const SHOW_AFTER = 400
 const DONE_FOR = 700
 const QUIET = 15000
+// The time left follows the speed of the last while, not of the whole job.
+const RECENT = 8000
+// These count in KB, so their speed means something.
+const SIZED = ['server', 'vm']
 
 export const jobs = $state({ list: [], sheets: [] })
 export const shownJobs = (sheet = null) =>
@@ -69,7 +73,7 @@ function begin(name, text, task = '') {
   const id = ++last
   const now = Date.now()
   jobs.list.push({
-    id, name, task, text, done: 0, total: 0, left: 0, ended: false, shown: false, sheet: jobs.sheets.at(-1) ?? 0, from: null, timer: 0,
+    id, name, task, text, done: 0, total: 0, left: 0, speed: 0, ended: false, shown: false, sheet: jobs.sheets.at(-1) ?? 0, marks: [], timer: 0,
     said: [text], steps: [{ stage: stage(text), at: now }], plan: timed.has(name) ? times[name] ?? null : null,
   })
   if (text) setTimeout(() => { const j = find(id); if (j) j.shown = true }, SHOW_AFTER)
@@ -83,7 +87,7 @@ function end(id, ok) {
   if (ok && timed.has(j.name)) remember(j)
   // What failed says so itself; a full bar would tell the opposite.
   if (!ok || !j.shown) return drop(id)
-  Object.assign(j, { ended: true, done: 1, total: 1, left: 0 })
+  Object.assign(j, { ended: true, done: 1, total: 1, left: 0, speed: 0 })
   setTimeout(() => drop(id), DONE_FOR)
 }
 
@@ -128,20 +132,25 @@ export function onProgress(p) {
     j.alone = true
   }
   if (p.text && p.text !== j.text) {
-    Object.assign(j, { text: p.text, done: 0, total: 0, left: 0, from: null })
+    Object.assign(j, { text: p.text, done: 0, total: 0, left: 0, speed: 0, marks: [] })
     j.said.push(p.text)
     const next = stage(p.text)
     if (j.steps.at(-1).stage !== next) j.steps.push({ stage: next, at: Date.now() })
   }
   if (p.total > 0) {
     const now = Date.now()
-    if (p.total !== j.total) j.from = { at: now, done: p.done }
+    if (p.total !== j.total) Object.assign(j, { marks: [], left: 0, speed: 0 })
     j.done = p.total === j.total ? Math.max(j.done, p.done) : p.done
     j.total = p.total
-    const time = (now - j.from.at) / 1000
-    const moved = j.done - j.from.done
-    if (time > 3 && moved > 0) j.left = (time * (j.total - j.done)) / moved
-  } else Object.assign(j, { done: 0, total: 0, left: 0, from: null })
+    if (!j.marks.length || now - j.marks.at(-1).at >= 500) j.marks.push({ at: now, done: j.done })
+    while (j.marks.length > 2 && now - j.marks[1].at >= RECENT) j.marks.shift()
+    const time = (now - j.marks[0].at) / 1000
+    const moved = j.done - j.marks[0].done
+    if (time > 2 && moved > 0) {
+      j.left = (time * (j.total - j.done)) / moved
+      j.speed = SIZED.includes(p.task) ? (moved * 1024) / time : 0
+    }
+  } else Object.assign(j, { done: 0, total: 0, left: 0, speed: 0, marks: [] })
   if (j.alone) {
     j.shown = !!j.text
     clearTimeout(j.timer)

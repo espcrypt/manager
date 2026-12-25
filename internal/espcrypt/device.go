@@ -282,6 +282,7 @@ type RadioStatus struct {
 	TxPower          int             `json:"txPower"`
 
 	SafeMode bool          `json:"safeMode"`
+	TooWarm  bool          `json:"tooWarm"` // off until the chip has cooled down
 	Clients  []RadioClient `json:"clients,omitempty"`
 }
 

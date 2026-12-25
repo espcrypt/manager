@@ -1554,6 +1554,7 @@
  "Wi-Fi and paired computers": "Wi-Fi et ordinateurs appairés",
  "Wi-Fi is not working well": "Le Wi-Fi fonctionne mal",
  "Wi-Fi is off after three crashes.": "Le Wi-Fi est désactivé après trois plantages.",
+ "Wi-Fi is off for a while because the espvault got too warm. It comes back by itself; over USB it keeps working.": "Le Wi-Fi est coupé pour un moment, car l’espvault est devenu trop chaud. Il revient tout seul ; par USB, tout continue de fonctionner.",
  "Wi-Fi off": "Wi-Fi désactivé",
  "Wi-Fi password": "Mot de passe Wi-Fi",
  "Wi-Fi {0}": "Wi-Fi {0}",

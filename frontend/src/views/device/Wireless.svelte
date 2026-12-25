@@ -136,6 +136,7 @@
     {#if radio.safeMode}
       <div class="note note-warn">Wi-Fi is off after three crashes. <button type="button" class="btn ml-2 h-8" disabled={!!busy || wireless} onclick={retryRadio}>Turn it back on</button></div>
     {/if}
+    {#if radio.tooWarm}<p class="note note-warn">Wi-Fi is off for a while because the espvault got too warm. It comes back by itself; over USB it keeps working.</p>{/if}
     {#if info.lastCrash}<p class="note note-warn break-all">Last crash: {info.lastCrash}</p>{/if}
 
     <div class="card mx-6 mt-1 space-y-3 p-4">

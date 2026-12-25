@@ -387,6 +387,9 @@ func wifiStatus(sel string, bs []*board) error {
 	if r.SafeMode {
 		fmt.Println("Wireless is off after repeated crashes: `espcrypt wifi retry` turns it on again.")
 	}
+	if r.TooWarm {
+		fmt.Println("Wi-Fi is off for a while because the espvault got too warm. It comes back by itself.")
+	}
 	if len(r.Clients) == 0 {
 		return nil
 	}

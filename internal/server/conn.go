@@ -52,6 +52,8 @@ type Target struct {
 	// Outside is a second address of the same server, or empty.
 	Outside     string
 	OutsidePort int
+	// NoAES: the processor of the server has no instructions for AES.
+	NoAES bool
 	// chosen hears which of the two was used.
 	chosen func(outside bool)
 	dial   func(ctx context.Context, address string) (net.Conn, error)
@@ -196,6 +198,9 @@ func signIn(ctx context.Context, t Target, auth []ssh.AuthMethod, mine func() bo
 			return nil
 		}}
 	config.Ciphers = []string{ssh.CipherAES128GCM, ssh.CipherAES256GCM, ssh.CipherChaCha20Poly1305, ssh.CipherAES128CTR, ssh.CipherAES192CTR, ssh.CipherAES256CTR}
+	if t.NoAES {
+		config.Ciphers = append([]string{ssh.CipherChaCha20Poly1305}, config.Ciphers...)
+	}
 	c, chans, reqs, err := ssh.NewClientConn(conn, t.address(), config)
 	if err != nil {
 		_ = conn.Close()
@@ -209,6 +214,16 @@ func signIn(ctx context.Context, t Target, auth []ssh.AuthMethod, mine func() bo
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(c, chans, reqs), nil
+}
+
+// slowAES tells whether the server works out AES without help of its processor,
+// as a small one does, or a virtual machine that does not get to see all of it.
+// ChaCha20 is several times faster there.
+func slowAES(ctx context.Context, client *ssh.Client) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := runOn(ctx, client, "sh -c "+Quote("[ -r /proc/cpuinfo ] && { grep -qw aes /proc/cpuinfo || echo slow; }"), nil)
+	return err == nil && strings.TrimSpace(out) == "slow"
 }
 
 func watch(client *ssh.Client, lost func()) {
@@ -252,6 +267,7 @@ type Conn struct {
 	client *ssh.Client
 	files  *sftp.Client
 	closed bool
+	asked  bool // whether the server is fast with AES
 	// up mirrors client != nil, readable while a sign-in holds mu.
 	up atomic.Bool
 	// outside: the last sign-in used the outside address.
@@ -297,6 +313,15 @@ func (c *Conn) clientLocked(ctx context.Context) (*ssh.Client, error) {
 	client, err := dial(ctx, c.target, methods)
 	if err != nil {
 		return nil, err
+	}
+	if !c.asked {
+		c.asked = true
+		if c.target.NoAES = slowAES(ctx, client); c.target.NoAES {
+			if again, err := dial(ctx, c.target, methods); err == nil {
+				_ = client.Close()
+				client = again
+			}
+		}
 	}
 	c.client = client
 	c.up.Store(true)
@@ -345,6 +370,15 @@ func (c *Conn) SFTP(ctx context.Context) (*sftp.Client, error) {
 }
 
 func (c *Conn) Connected() bool { return c.up.Load() }
+
+// Tuned gives a session of its own to this server the encryption that is fast
+// there.
+func (c *Conn) Tuned(s Session) Session {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s.NoAES = c.target.NoAES
+	return s
+}
 
 func (c *Conn) Drop() {
 	c.mu.Lock()

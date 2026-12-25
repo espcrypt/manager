@@ -176,7 +176,11 @@ func attachDisk(ctx context.Context, id, name string, disk *LiveDisk, log func(s
 		return "", nil, err
 	}
 	// nobrowse keeps this inner share out of Finder; only the vault itself shows.
-	opts := fmt.Sprintf("vers=3,tcp,port=%d,mountport=%d,nolocks,noresvport,soft,intr,actimeo=0,nobrowse", port, port)
+	// Blocks of 256 KB, which is what VeraCrypt asks for: macOS takes 32 KB by
+	// itself, and has everything saved on the server after every 256 blocks.
+	// Nobody else changes the file, so its size and time need no new look before
+	// every read. A slow server gets 30 seconds to answer.
+	opts := fmt.Sprintf("vers=3,tcp,port=%d,mountport=%d,rsize=262144,wsize=262144,nolocks,noresvport,soft,intr,dumbtimer,timeo=300,actimeo=3600,nobrowse", port, port)
 	mount := exec.CommandContext(ctx, "/sbin/mount_nfs", "-o", opts, "127.0.0.1:/", dir)
 	out, err := mount.CombinedOutput()
 	if err != nil {

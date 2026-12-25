@@ -25,6 +25,11 @@ type writeBack struct {
 	stuck   error // sending fails at the moment
 	dead    error // sending will never work again
 	ending  bool
+
+	// How fast it goes: sent bytes since then, and the bytes per second before.
+	since time.Time
+	sent  int
+	speed float64
 }
 
 type pendingWrite struct {
@@ -38,12 +43,35 @@ const (
 	writeDepth  = 16
 	writeMerge  = 1 << 20
 	writeMemory = 16 << 20
+	// No more waits than goes out in this time: macOS gives up on a disk that
+	// is silent for long.
+	writeWait = 3 * time.Second
 )
 
 func newWriteBack(send func([]byte, int64) error) *writeBack {
 	w := &writeBack{send: send}
 	w.change = sync.NewCond(&w.mu)
 	return w
+}
+
+// room is how much may wait. With w.mu.
+func (w *writeBack) room() int {
+	if w.speed == 0 {
+		return writeMemory / 2
+	}
+	return int(min(max(w.speed*writeWait.Seconds(), writeMemory/4), writeMemory))
+}
+
+// measure keeps the speed up to date. With w.mu.
+func (w *writeBack) measure(n int) {
+	w.sent += n
+	if took := time.Since(w.since); took > 300*time.Millisecond {
+		now := float64(w.sent) / took.Seconds()
+		if w.speed > 0 {
+			now = (now + w.speed) / 2
+		}
+		w.speed, w.sent, w.since = now, 0, time.Now()
+	}
 }
 
 func (w *writeBack) failed() error {
@@ -81,13 +109,16 @@ func (w *writeBack) write(data []byte, off int64) error {
 		}
 		// The server may do two writes in any order, so writes to the same
 		// place go one after the other.
-		if p == nil && (w.bytes == 0 || w.bytes+len(data) <= writeMemory) {
+		if p == nil && (w.bytes == 0 || w.bytes+len(data) <= w.room()) {
 			break
 		}
 		if w.stuck != nil {
 			return w.stuck
 		}
 		w.change.Wait()
+	}
+	if w.bytes == 0 {
+		w.since, w.sent = time.Now(), 0
 	}
 	w.bytes += len(data)
 	if n := len(w.waiting); n > 0 {
@@ -150,6 +181,7 @@ func (w *writeBack) work() {
 			}
 		}
 		w.bytes -= len(p.data)
+		w.measure(len(p.data))
 		w.change.Broadcast()
 	}
 }

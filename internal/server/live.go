@@ -34,6 +34,9 @@ type LiveDisk struct {
 	order  sync.Mutex // writes reach the server's list and the cache in one order
 	saves  atomic.Int64
 	saving atomic.Int64 // time spent on saves, in nanoseconds
+	loose  atomic.Int64 // bytes the server has, but maybe not on its disk yet
+	ahead  sync.Mutex   // held while a save ahead runs
+	lost   error        // what a save ahead said, for the next Flush; with ahead
 	// closing is when closing began, in Unix seconds; 0 before that. patience is
 	// how long closing keeps trying to reach the server.
 	closing  atomic.Int64
@@ -41,6 +44,10 @@ type LiveDisk struct {
 }
 
 const (
+	// So much may be waiting for the disk of the server before it is told to
+	// save. It would do nothing until the next Flush, which then takes long,
+	// with the connection doing nothing meanwhile.
+	saveAhead = 8 << 20
 	// A laptop that slept or changed networks needs a while to get back.
 	liveRetry = 5 * time.Minute
 	// Closing waits less long: the user is waiting for it.
@@ -255,7 +262,22 @@ func (d *LiveDisk) do(fn func(*nbdClient) error) error {
 }
 
 func (d *LiveDisk) send(p []byte, off int64) error {
-	return d.do(func(c *nbdClient) error { _, err := c.WriteAt(p, off); return err })
+	err := d.do(func(c *nbdClient) error { _, err := c.WriteAt(p, off); return err })
+	if err == nil && d.loose.Add(int64(len(p))) >= saveAhead && d.ahead.TryLock() {
+		go d.saveEarly()
+	}
+	return err
+}
+
+// saveEarly makes the server save while the next writes are on their way.
+func (d *LiveDisk) saveEarly() {
+	defer d.ahead.Unlock()
+	d.loose.Store(0)
+	// The server tells only once that saving failed.
+	var refused nbdError
+	if err := d.do((*nbdClient).Flush); errors.As(err, &refused) {
+		d.lost = err
+	}
 }
 
 func (d *LiveDisk) receive(p []byte, off int64) error {
@@ -293,7 +315,15 @@ func (d *LiveDisk) Flush() error {
 	if err := d.writes.flush(); err != nil {
 		return err
 	}
-	return d.do(func(c *nbdClient) error { return c.Flush() })
+	d.loose.Store(0)
+	if err := d.do((*nbdClient).Flush); err != nil {
+		return err
+	}
+	d.ahead.Lock()
+	defer d.ahead.Unlock()
+	err := d.lost
+	d.lost = nil
+	return err
 }
 
 // Close makes every write durable on the server and disconnects.

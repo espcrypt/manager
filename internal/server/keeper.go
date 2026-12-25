@@ -524,7 +524,7 @@ func (w *watcher) moved() news {
 // opened without one.
 func (g *grip) keep(ctx context.Context, taken func()) (w *watcher, device string, early bool, err error) {
 	token := g.lease.Session
-	w, err = startKeeper(keeperJob{Session: g.r.Session(Containers, g.id, token, g.seed), Name: g.config.Name, Size: g.config.Size,
+	w, err = startKeeper(keeperJob{Session: g.conn.Tuned(g.r.Session(Containers, g.id, token, g.seed)), Name: g.config.Name, Size: g.config.Size,
 		Held: g.m.heldFile(token), Note: g.m.noteFile(token), Parent: os.Getpid()}, g.m.logf, taken)
 	if err != nil {
 		return nil, "", true, err

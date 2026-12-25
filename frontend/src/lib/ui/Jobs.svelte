@@ -1,5 +1,6 @@
 <script>
   import { shownJobs, reach } from '../jobs.svelte.js'
+  import { fmtSpeed } from '../live.svelte.js'
   import { tr } from '../i18n.js'
 
   // sheet: the window whose jobs these are; without it, all others.
@@ -25,7 +26,7 @@
   }
   function note(j, r) {
     if (j.ended) return 'Done'
-    if (r.counted) return [left(j.left), `${Math.floor(r.part * 100)}%`].filter(Boolean).join(' · ')
+    if (r.counted) return [j.speed >= 1024 && fmtSpeed(j.speed).join(' '), left(j.left), `${Math.floor(r.part * 100)}%`].filter(Boolean).join(' · ')
     return r.steps ? `Step ${r.step} of ${r.steps}` : ''
   }
 </script>

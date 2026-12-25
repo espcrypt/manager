@@ -32,6 +32,7 @@ type Session struct {
 
 	Outside     string `json:"outside,omitempty"`
 	OutsidePort int    `json:"outsidePort,omitempty"`
+	NoAES       bool   `json:"noAES,omitempty"`
 }
 
 func NewSessionKey() ([]byte, string, error) {
@@ -79,7 +80,7 @@ func (l *Link) sign(ctx context.Context) (*ssh.Client, error) {
 		return nil, err
 	}
 	s := l.Session
-	return dial(ctx, Target{Host: s.Host, Port: s.Port, Outside: s.Outside, OutsidePort: s.OutsidePort, User: s.User, HostKey: s.HostKey}, []ssh.AuthMethod{ssh.PublicKeys(signer)})
+	return dial(ctx, Target{Host: s.Host, Port: s.Port, Outside: s.Outside, OutsidePort: s.OutsidePort, NoAES: s.NoAES, User: s.User, HostKey: s.HostKey}, []ssh.AuthMethod{ssh.PublicKeys(signer)})
 }
 
 func (l *Link) command(ctx context.Context, client *ssh.Client, input []byte, line string) (string, error) {
