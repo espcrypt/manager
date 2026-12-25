@@ -355,8 +355,6 @@ export function OpenPath(arg1:string):Promise<void>;
 
 export function OpenReceiveCode():Promise<string>;
 
-export function OpenReceivedText(arg1:string):Promise<app.Received>;
-
 export function OpenSealedFile(arg1:string):Promise<app.OpenedFile>;
 
 export function OpenServerBackup(arg1:string,arg2:string):Promise<app.BackupOutline>;
@@ -462,8 +460,6 @@ export function SelectPasswordImportFile():Promise<accounts.ImportPreview>;
 export function SelectTOTPImportFile():Promise<Array<app.TOTPImportItem>>;
 
 export function SendFiles(arg1:string,arg2:Array<string>):Promise<Array<app.FileDone>>;
-
-export function SendText(arg1:string,arg2:string):Promise<string>;
 
 export function ServerBackups(arg1:string):Promise<Array<server.BackupFile>>;
 

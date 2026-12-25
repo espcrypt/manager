@@ -13,13 +13,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"strings"
-	"time"
 	"unicode"
-	"unicode/utf8"
 )
 
 // A file for somebody else starts with "espsend2", the id of the receive code
@@ -42,15 +39,12 @@ const (
 	codeSize    = 1 + sendIDSize + publicSize + 4
 
 	codeMark = "ESPCODE-"
-	textMark = "ESPTEXT-"
-	maxText  = 256 << 10
 )
 
 var (
 	// ErrSent: a file that was shared with somebody else.
 	ErrSent = errors.New("this file was shared with another espvault; only that one can open it")
 	ErrCode = errors.New("this is not a whole receive code; ask for it again and copy all of it")
-	ErrText = errors.New("this is not a whole message; copy all of it, from ESPTEXT to the last dot")
 )
 
 // Code is what somebody who wants to receive something gives away. It cannot
@@ -98,16 +92,12 @@ func joined(text string) string {
 
 var (
 	codeForm = regexp.MustCompile(codeMark + `([A-Za-z0-9_-]+)`)
-	textForm = regexp.MustCompile(textMark + `([A-Za-z0-9_-]+)\.`)
 )
 
 func ReadCode(text string) (Code, error) {
 	text = joined(text)
 	m := codeForm.FindStringSubmatch(text)
 	if m == nil {
-		if strings.Contains(text, textMark) {
-			return Code{}, errors.New("this is a message for you, not a receive code; open it under Receive")
-		}
 		return Code{}, ErrCode
 	}
 	whole := base64.RawURLEncoding.EncodedLen(codeSize)
@@ -227,80 +217,4 @@ func (h header) receive(r Receiver) (Key, error) {
 	}
 	k.prefix = h.prefix
 	return k, nil
-}
-
-// SealText encrypts a message as text that fits in a chat or mail.
-func (c Code) SealText(text string) (string, error) {
-	if strings.TrimSpace(text) == "" {
-		return "", errors.New("type a message first")
-	}
-	if len(text) > maxText {
-		return "", errors.New("this message is too long; send it as a file")
-	}
-	k, err := c.Key()
-	if err != nil {
-		return "", err
-	}
-	var out bytes.Buffer
-	w, err := k.seal(&out, About{Name: "message.txt", Size: int64(len(text)), Modified: time.Now().Unix()})
-	if err != nil {
-		return "", err
-	}
-	if _, err := io.WriteString(w, text); err != nil {
-		return "", err
-	}
-	if err := w.Close(); err != nil {
-		return "", err
-	}
-	return textMark + base64.RawURLEncoding.EncodeToString(out.Bytes()) + ".", nil
-}
-
-// Message is a text that was sent, not opened yet.
-type Message struct{ raw []byte }
-
-func ReadMessage(text string) (Message, error) {
-	text = joined(text)
-	m := textForm.FindStringSubmatch(text)
-	if m == nil {
-		if strings.Contains(text, codeMark) {
-			return Message{}, errors.New("this is a receive code, not a message; use it under Send")
-		}
-		return Message{}, ErrText
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(m[1])
-	if err != nil {
-		return Message{}, ErrText
-	}
-	if _, err := readHeader(bytes.NewReader(raw)); err != nil {
-		return Message{}, ErrText
-	}
-	return Message{raw}, nil
-}
-
-func (m Message) SentTo() string {
-	h, _ := readHeader(bytes.NewReader(m.raw))
-	return h.sentTo()
-}
-
-func (m Message) Key(r Receiver) (Key, error) {
-	h, err := readHeader(bytes.NewReader(m.raw))
-	if err != nil {
-		return Key{}, err
-	}
-	return h.receive(r)
-}
-
-func (m Message) Open(k Key) (string, error) {
-	_, body, err := k.open(bytes.NewReader(m.raw))
-	if err != nil {
-		return "", err
-	}
-	text, err := io.ReadAll(io.LimitReader(body, maxText+1))
-	if err != nil {
-		return "", err
-	}
-	if len(text) > maxText || !utf8.Valid(text) {
-		return "", ErrDamaged
-	}
-	return string(text), nil
 }

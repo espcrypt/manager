@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { EventsOn, OnFileDrop, OnFileDropOff } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, toast, fmtBytes, fmtAgo, folderOf, go } from '../lib/store.svelte.js'
-  import { send, loadCodes, checkCode, encrypt, addPaths, another, openText, makeCode } from '../lib/send.svelte.js'
+  import { send, loadCodes, checkCode, encrypt, addPaths, another, makeCode } from '../lib/send.svelte.js'
   import { isSealed, nameOf, openSealed, openSealedFile, web } from '../lib/files.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Menu from '../lib/ui/Menu.svelte'
@@ -16,15 +16,15 @@
   let saving = $state(false)
   let how = $state(false)
   let old = $derived(app.status.connected && app.status.firmwareVersion && !app.status.send)
-  let ready = $derived(!!send.to && !send.to.own && (send.kind === 'text' ? !!send.text.trim() : send.paths.length > 0))
+  let ready = $derived(!!send.to && !send.to.own && send.paths.length > 0)
 
   onMount(() => { loadCodes(); return EventsOn('receive:changed', loadCodes) })
   onMount(() => {
     if (web) return
     OnFileDrop((x, y, paths) => {
       const plain = paths.filter((p) => !isSealed(p))
-      if (send.way === 'send') { send.kind = 'files'; addPaths(paths) }
-      else if (plain.length) { send.way = 'send'; send.kind = 'files'; addPaths(plain) }
+      if (send.way === 'send') addPaths(paths)
+      else if (plain.length) { send.way = 'send'; addPaths(plain) }
       else if (paths.length) openSealed(paths[0])
     }, true)
     return OnFileDropOff
@@ -78,7 +78,7 @@
   <p class="flex flex-wrap items-baseline gap-x-2.5"><span class="text-[12.5px] text-mute">Check number</span><span class="secret select-text">{check}</span></p>
 {/snippet}
 
-<PageHead title={send.way === 'send' ? 'Encrypt for someone' : send.way === 'receive' ? 'Receive' : 'Send'} sub="End-to-end encrypted files and messages between espvaults">
+<PageHead title={send.way === 'send' ? 'Encrypt for someone' : send.way === 'receive' ? 'Receive' : 'Send'} sub="End-to-end encrypted files and folders between espvaults">
   {#if send.way}<button type="button" class="btn" onclick={() => { send.way = ''; send.got = null }}><Icon name="back" /> Back</button>{/if}
 </PageHead>
 
@@ -88,7 +88,7 @@
       <button type="button" class="card card-press p-5 text-left" onclick={() => (send.way = 'send')}>
         <span class="mark mark-lg"><Icon name="upload" class="h-5 w-5" /></span>
         <span class="mt-3.5 block text-[15px] font-semibold text-ink">Encrypt for someone</span>
-        <span class="mt-1 block text-[13px] leading-relaxed text-mute">Encrypt files or text with the public key of the recipient.</span>
+        <span class="mt-1 block text-[13px] leading-relaxed text-mute">Encrypt files or folders with the public key of the recipient.</span>
       </button>
       <button type="button" class="card card-press p-5 text-left" onclick={() => (send.way = 'receive')}>
         <span class="mark mark-lg"><Icon name="download" class="h-5 w-5" /></span>
@@ -129,57 +129,42 @@
     </section>
 
     <section class="card space-y-3 p-4 {send.to && !send.to.own ? '' : 'opacity-50'}">
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="min-w-0 flex-1">{@render step(2, 'Content', !!(send.message || send.done?.length))}</div>
-        <div class="seg" role="group" aria-label="What to send">
-          {#each [['files', 'Files'], ['text', 'Message']] as [id, label]}<button type="button" aria-pressed={send.kind === id} disabled={send.busy} onclick={() => (send.kind = id)}>{label}</button>{/each}
-        </div>
-      </div>
-      {#if send.kind === 'text'}
-        <textarea class="input h-32" aria-label="Message" bind:value={send.text} disabled={send.busy}></textarea>
-      {:else}
-        {#if send.paths.length}
-          <div class="-mx-4 max-h-64 divide-y divide-line overflow-y-auto border-y border-line">
-            {#each send.paths as p (p)}
-              <div class="item !px-4">
-                <span class="mark mark-dim"><Icon name="file" class="h-4 w-4" /></span>
-                <span class="min-w-0 flex-1"><span class="title block">{nameOf(p)}</span><span class="sub block" title={p}>{folderOf(p)}</span></span>
-                {#if !send.busy}<button type="button" class="btn btn-icon" title="Leave out" onclick={() => (send.paths = send.paths.filter((x) => x !== p))}><Icon name="x" /></button>{/if}
-              </div>
-            {/each}
-          </div>
-        {/if}
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" class="btn" disabled={send.busy} onclick={() => add(false)}><Icon name="file" /> {send.paths.length ? 'More files' : 'Choose files'}</button>
-          <button type="button" class="btn" disabled={send.busy} onclick={() => add(true)}><Icon name="folder" /> {send.paths.length ? 'Another folder' : 'Choose a folder'}</button>
-          {#if !send.paths.length && !web}<span class="hint ml-1">or drop them here</span>{/if}
+      {@render step(2, 'Files', !!send.done?.length)}
+      {#if send.paths.length}
+        <div class="-mx-4 max-h-64 divide-y divide-line overflow-y-auto border-y border-line">
+          {#each send.paths as p (p)}
+            <div class="item !px-4">
+              <span class="mark mark-dim"><Icon name="file" class="h-4 w-4" /></span>
+              <span class="min-w-0 flex-1"><span class="title block">{nameOf(p)}</span><span class="sub block" title={p}>{folderOf(p)}</span></span>
+              {#if !send.busy}<button type="button" class="btn btn-icon" title="Leave out" onclick={() => (send.paths = send.paths.filter((x) => x !== p))}><Icon name="x" /></button>{/if}
+            </div>
+          {/each}
         </div>
       {/if}
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" class="btn" disabled={send.busy} onclick={() => add(false)}><Icon name="file" /> {send.paths.length ? 'More files' : 'Choose files'}</button>
+        <button type="button" class="btn" disabled={send.busy} onclick={() => add(true)}><Icon name="folder" /> {send.paths.length ? 'Another folder' : 'Choose a folder'}</button>
+        {#if !send.paths.length && !web}<span class="hint ml-1">or drop them here</span>{/if}
+      </div>
       <div class="flex items-center gap-2.5">
         <button type="button" class="btn btn-primary" disabled={!ready || send.busy} onclick={encrypt}>{#if send.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="lock" />{/if} {send.busy ? 'Encrypting…' : 'Encrypt'}</button>
-        {#if send.busy && send.kind === 'files'}<button type="button" class="btn" onclick={() => Go.StopFiles()}>Stop</button>
+        {#if send.busy}<button type="button" class="btn" onclick={() => Go.StopFiles()}>Stop</button>
         {:else if !send.to}<span class="hint">Receive code required</span>{/if}
       </div>
     </section>
 
-    {#if send.message || send.done?.length}
+    {#if send.done?.length}
       <section class="card space-y-3 p-4">
         {@render step(3, 'Encrypted result', false)}
-        {#if send.message}
-          <textarea class="input h-24 resize-none font-mono text-[12px]" readonly aria-label="Encrypted message" value={send.message}></textarea>
-          <button type="button" class="btn btn-primary" onclick={() => copy(send.message, 'Copied')}><Icon name="copy" /> Copy the encrypted message</button>
-        {/if}
-        {#if send.done?.length}
-          <div class="-mx-4 divide-y divide-line border-y border-line">
-            {#each send.done as d (d.out)}
-              <div class="item !px-4">
-                <span class="mark"><Icon name="lock" class="h-4 w-4" /></span>
-                <span class="min-w-0 flex-1"><span class="title block">{nameOf(d.out)}</span><span class="sub block" title={d.out}>{folderOf(d.out)}</span></span>
-                {#if !web}<button type="button" class="btn" onclick={() => run(() => Go.RevealPath(d.out))}><Icon name="folder" /> Show in folder</button>{/if}
-              </div>
-            {/each}
-          </div>
-        {/if}
+        <div class="-mx-4 divide-y divide-line border-y border-line">
+          {#each send.done as d (d.out)}
+            <div class="item !px-4">
+              <span class="mark"><Icon name="lock" class="h-4 w-4" /></span>
+              <span class="min-w-0 flex-1"><span class="title block">{nameOf(d.out)}</span><span class="sub block" title={d.out}>{folderOf(d.out)}</span></span>
+              {#if !web}<button type="button" class="btn" onclick={() => run(() => Go.RevealPath(d.out))}><Icon name="folder" /> Show in folder</button>{/if}
+            </div>
+          {/each}
+        </div>
         <p class="hint">Safe to share over any channel; only the espvault of the recipient can decrypt it. The originals are unchanged.</p>
       </section>
     {/if}
@@ -188,17 +173,14 @@
       {@const got = send.got}
       <section class="card space-y-3 p-4">
         <div class="flex items-center gap-3">
-          <span class="mark"><Icon name={got.text ? 'edit' : got.folder ? 'folder' : 'file'} class="h-4 w-4" /></span>
+          <span class="mark"><Icon name={got.folder ? 'folder' : 'file'} class="h-4 w-4" /></span>
           <span class="min-w-0 flex-1">
-            <span class="title block">{got.text ? 'Message' : got.name}</span>
-            <span class="sub block">{got.known ? `Sent with the receive code of ${got.from}` : 'Sent with a receive code that is not on your list'}{got.text ? '' : ` · ${fmtBytes(got.size)}`}</span>
+            <span class="title block">{got.name}</span>
+            <span class="sub block">{got.known ? `Sent with the receive code of ${got.from}` : 'Sent with a receive code that is not on your list'} · {fmtBytes(got.size)}</span>
           </span>
           <button type="button" class="btn btn-icon" title="Close" onclick={() => (send.got = null)}><Icon name="x" /></button>
         </div>
-        {#if got.text}
-          <p class="well max-h-80 overflow-y-auto p-3 text-[13.5px] break-words whitespace-pre-wrap text-ink select-text">{got.text}</p>
-          <button type="button" class="btn" onclick={() => copy(got.text, 'Copied')}><Icon name="copy" /> Copy</button>
-        {:else if send.saved}
+        {#if send.saved}
           <div class="flex flex-wrap items-center gap-2.5">
             {#if !web}<button type="button" class="btn btn-primary" onclick={() => run(() => Go.RevealPath(send.saved))}><Icon name="folder" /> Show in folder</button>{/if}
             <span class="hint min-w-0 flex-1 truncate" title={send.saved}>Saved as {send.saved}</span>
@@ -244,8 +226,6 @@
         <button type="button" class="btn" disabled={!app.status.connected} onclick={openSealedFile}><Icon name="folder" /> Open file</button>
         {#if !web}<span class="hint ml-1">.ef32, or drop it here</span>{/if}
       </div>
-      <textarea class="input h-20 resize-none font-mono text-[12px]" placeholder="ESPTEXT-…" aria-label="Encrypted message" spellcheck="false" bind:value={send.pasted}></textarea>
-      {#if send.pasted.trim()}<button type="button" class="btn btn-primary" disabled={send.busy || !app.status.connected} onclick={() => openText(send.pasted)}>{#if send.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="unlock" />{/if} Decrypt message</button>{/if}
     </section>
 
     {#if send.codes?.length}

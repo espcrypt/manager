@@ -17,7 +17,7 @@ import (
 	"espcrypt/internal/vault"
 )
 
-// Files and messages to somebody else with an espvault, see sealfile/send.go.
+// Files and folders to somebody else with an espvault, see sealfile/send.go.
 
 // ReceiveCode was made here and given to somebody. Only the name is private,
 // and that stays on this computer.
@@ -44,7 +44,6 @@ type Received struct {
 	Name     string `json:"name"`
 	Size     int64  `json:"size"`
 	Folder   bool   `json:"folder"`
-	Text     string `json:"text"`
 	SaveIn   string `json:"saveIn"`
 	Modified int64  `json:"modified"`
 }
@@ -229,14 +228,6 @@ func (a *App) SendFiles(code string, paths []string) ([]FileDone, error) {
 	return out, nil
 }
 
-func (a *App) SendText(code, text string) (string, error) {
-	c, err := sealfile.ReadCode(code)
-	if err != nil {
-		return "", err
-	}
-	return c.SealText(text)
-}
-
 // receivedKey asks the espvaults that are here for the key of something that
 // was sent with a receive code.
 func (a *App) receivedKey(id string, ask func(sealfile.Receiver) (sealfile.Key, error)) (sealfile.Key, error) {
@@ -321,24 +312,6 @@ func (a *App) LookAtReceived(path string) (Received, error) {
 	}
 	r := a.received(id)
 	r.Path, r.Name, r.Size, r.Folder, r.Modified, r.SaveIn = path, about.Name, about.Size, about.Folder, about.Modified, saveFolder(path)
-	return r, nil
-}
-
-func (a *App) OpenReceivedText(text string) (Received, error) {
-	m, err := sealfile.ReadMessage(text)
-	if err != nil {
-		return Received{}, err
-	}
-	k, err := a.receivedKey(m.SentTo(), m.Key)
-	if err != nil {
-		return Received{}, err
-	}
-	body, err := m.Open(k)
-	if err != nil {
-		return Received{}, err
-	}
-	r := a.received(m.SentTo())
-	r.Text = body
 	return r, nil
 }
 

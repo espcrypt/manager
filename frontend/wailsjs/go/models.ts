@@ -611,7 +611,6 @@ export namespace app {
 	    name: string;
 	    size: number;
 	    folder: boolean;
-	    text: string;
 	    saveIn: string;
 	    modified: number;
 	
@@ -627,7 +626,6 @@ export namespace app {
 	        this.name = source["name"];
 	        this.size = source["size"];
 	        this.folder = source["folder"];
-	        this.text = source["text"];
 	        this.saveIn = source["saveIn"];
 	        this.modified = source["modified"];
 	    }

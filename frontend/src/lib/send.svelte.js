@@ -2,8 +2,8 @@
 import { app, Go, run, withVaultPIN, go } from './store.svelte.js'
 
 export const send = $state({
-  way: '', code: '', to: null, wrong: '', kind: 'files', paths: [], text: '', busy: false, done: null, message: '',
-  codes: null, made: null, pasted: '', got: null, saved: '',
+  way: '', code: '', to: null, wrong: '', paths: [], busy: false, done: null,
+  codes: null, made: null, got: null, saved: '',
 })
 
 export async function loadCodes() {
@@ -12,7 +12,7 @@ export async function loadCodes() {
 
 // What came from somebody else is shown on the page Send, wherever it was opened.
 export function showReceived(got) {
-  Object.assign(send, { way: 'receive', got, saved: '', pasted: '', made: null })
+  Object.assign(send, { way: 'receive', got, saved: '', made: null })
   go('send')
 }
 
@@ -31,11 +31,6 @@ export async function encrypt() {
   if (send.busy || !send.to) return
   send.busy = true
   try {
-    if (send.kind === 'text') {
-      const message = await run(() => Go.SendText(send.code, send.text))
-      if (typeof message === 'string') Object.assign(send, { message, text: '' })
-      return
-    }
     const list = await run(() => Go.SendFiles(send.code, [...send.paths]))
     if (!Array.isArray(list)) return
     send.done = [...(send.done ?? []), ...list.filter((d) => !d.error)]
@@ -46,16 +41,7 @@ export async function encrypt() {
 
 export const addPaths = (paths) => { send.paths = [...new Set([...send.paths, ...paths])] }
 
-export function another() { Object.assign(send, { code: '', to: null, wrong: '', paths: [], text: '', done: null, message: '' }) }
-
-export async function openText(text) {
-  if (!text.trim() || send.busy) return
-  send.busy = true
-  try {
-    const got = await withVaultPIN(() => Go.OpenReceivedText(text), null, 'Unlock your espvault to open this message.')
-    if (got?.text) Object.assign(send, { got, pasted: '', saved: '' })
-  } finally { send.busy = false }
-}
+export function another() { Object.assign(send, { code: '', to: null, wrong: '', paths: [], done: null }) }
 
 export async function makeCode(name) {
   const made = await withVaultPIN(() => Go.MakeReceiveCode(name), null, 'Unlock your espvault to make a receive code.')

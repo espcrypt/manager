@@ -62,8 +62,6 @@ func methods(a *app.App) map[string]reflect.Value {
 		"ForgetReceiveCode":             a.ForgetReceiveCode,
 		"CheckReceiveCode":              a.CheckReceiveCode,
 		"SendFiles":                     a.SendFiles,
-		"SendText":                      a.SendText,
-		"OpenReceivedText":              a.OpenReceivedText,
 		"PickSaveFolder":                a.PickSaveFolder,
 		"SaveReceived":                  a.SaveReceived,
 		"FirmwareSigningKeys":           a.FirmwareSigningKeys,

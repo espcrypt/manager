@@ -64,7 +64,7 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
   espcrypt" (`espcrypt encrypt` on the command line). The `.ef32` file opens
   with a double click while your board is there, and what you change in it is
   encrypted again when you save.
-- **Send:** encrypt files or a message for somebody else with an espvault. The
+- **Send:** encrypt files or folders for somebody else with an espvault. The
   receiver makes a receive code (a new public key for that one request) and
   gives it away; only the board that made it can open what is sent with it.
   The keys are X25519 and ML-KEM-1024 together, so a quantum computer does

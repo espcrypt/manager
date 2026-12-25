@@ -678,10 +678,6 @@ export function OpenReceiveCode() {
   return window['go']['app']['App']['OpenReceiveCode']();
 }
 
-export function OpenReceivedText(arg1) {
-  return window['go']['app']['App']['OpenReceivedText'](arg1);
-}
-
 export function OpenSealedFile(arg1) {
   return window['go']['app']['App']['OpenSealedFile'](arg1);
 }
@@ -892,10 +888,6 @@ export function SelectTOTPImportFile() {
 
 export function SendFiles(arg1, arg2) {
   return window['go']['app']['App']['SendFiles'](arg1, arg2);
-}
-
-export function SendText(arg1, arg2) {
-  return window['go']['app']['App']['SendText'](arg1, arg2);
 }
 
 export function ServerBackups(arg1) {
