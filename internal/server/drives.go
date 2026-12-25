@@ -753,18 +753,13 @@ func (d *Drives) Create(ctx context.Context, server string, r vault.CreateReques
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-	r.Path = filepath.Join(dir, vault.SafeName(r.Name)+vault.Ext)
+	r.Path, r.Passing = filepath.Join(dir, vault.SafeName(r.Name)+vault.Ext), true
 	view, err := d.Vaults.Create(ctx, r)
 	if err != nil {
 		return "", err
 	}
-	err = d.Vaults.Lock(ctx, view.ID)
-	item := ""
-	if err == nil {
-		item, err = d.put(ctx, view.Vault, server)
-	}
+	item, err := d.put(ctx, view.Vault, server)
 	if err != nil {
-		_ = d.Vaults.ForceLock(ctx, view.ID)
 		if left, derr := d.Vaults.Destroy(ctx, view.ID); derr != nil || left != "" {
 			d.Servers.logf("warn", "[Server] The unfinished vault could not be removed completely: %v %s", derr, left)
 		}

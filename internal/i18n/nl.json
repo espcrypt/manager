@@ -150,6 +150,7 @@
  "Make the storage folder": "De opslagmap maken",
  "Making room on the server": "Er wordt ruimte gemaakt op de server",
  "Making the disk safer": "De schijf wordt veiliger gemaakt",
+ "Making the file system of the vault…": "Het bestandssysteem van de kluis wordt gemaakt…",
  "Making the folder with sudo": "De map wordt met sudo gemaakt",
  "Modern and short; works with GitHub, GitLab and OpenSSH 6.5+": "Modern en kort; werkt met GitHub, GitLab en OpenSSH 6.5 en nieuwer",
  "NOT valid: this signature was not made with {0} for this file": "NIET geldig: deze handtekening is niet met {0} voor dit bestand gemaakt",

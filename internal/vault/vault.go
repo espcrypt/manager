@@ -105,6 +105,9 @@ type CreateRequest struct {
 	KeyfileOf  string `json:"-"`
 	// KeyfileSize is one of KeyfileSizes; 0 for the usual one.
 	KeyfileSize int `json:"keyfileSize"`
+	// Passing is for a file that only stays here until it is on a server: its
+	// empty part takes no room on this disk, and it is not opened.
+	Passing bool `json:"-"`
 }
 
 type KeyfileChoice struct {
@@ -247,9 +250,9 @@ func (m *Manager) progress(s string) {
 	}
 }
 
-// watchFileGrowth reports how far VeraCrypt has written the new container,
-// read from its file size, until the returned stop function is called. It
-// stays below 100% because VeraCrypt still formats after the last write.
+// watchFileGrowth reports how far VeraCrypt has written the new container
+// until the returned stop function is called. After the last write VeraCrypt
+// still makes the file system, which nobody can count.
 func (m *Manager) watchFileGrowth(path string, sizeMB int, text string) (stop func()) {
 	if m.Step == nil || sizeMB <= 0 {
 		return func() {}
@@ -266,18 +269,20 @@ func (m *Manager) watchFileGrowth(path string, sizeMB int, text string) (stop fu
 			case <-done:
 				return
 			case <-t.C:
-				fi, err := os.Stat(path)
+				size, err := written(path)
 				if err != nil {
 					continue
 				}
-				mb := int(fi.Size() >> 20)
-				if mb >= sizeMB {
-					mb = sizeMB * 99 / 100
+				mb := int(size >> 20)
+				if mb == last {
+					continue
 				}
-				if mb != last {
-					last = mb
-					m.Step(mb, sizeMB, text)
+				last = mb
+				if mb >= sizeMB-1 {
+					m.progress("Making the file system of the vault…")
+					return
 				}
+				m.Step(mb, sizeMB, text)
 			}
 		}
 	}()
@@ -720,6 +725,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 	_, err = veracrypt.Create(ctx, info, veracrypt.CreateOptions{
 		Path: r.Path, Size: fmt.Sprintf("%dM", r.SizeMB), Password: r.Password, PIM: r.PIM,
 		Encryption: r.Encryption, Hash: r.Hash, Filesystem: r.Filesystem, Quick: !r.FullFormat, Keyfiles: paths,
+		Dynamic: r.Passing && !r.FullFormat && canSparse(filepath.Dir(r.Path)),
 	})
 	stopWatch()
 	cleanup()
@@ -735,6 +741,9 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (View, error) {
 		return View{}, err
 	}
 	m.log("info", "[Vault] %q created at %s (keyfile %s on the espvault)", r.Name, r.Path, v.KeyfileFID)
+	if r.Passing {
+		return m.Get(v.ID)
+	}
 	return m.Unlock(ctx, v.ID, r.Password)
 }
 

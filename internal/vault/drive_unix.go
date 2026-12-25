@@ -24,6 +24,17 @@ func FreeSpace(dir string) (int64, bool) {
 
 func driveRoot(mount string) string { return mount }
 
+// written is how much of a file that is being made has been written.
+func written(path string) (int64, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return 0, err
+	}
+	return fi.Size(), nil
+}
+
+func canSparse(string) bool { return false }
+
 func copyTree(ctx context.Context, from, to string) error {
 	entries, err := os.ReadDir(from)
 	if err != nil {

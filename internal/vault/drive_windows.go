@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -23,6 +24,58 @@ func FreeSpace(dir string) (int64, bool) {
 		return 0, false
 	}
 	return int64(free), true
+}
+
+// written is how much of a file that is being made has been written. VeraCrypt
+// gives the file its full size at once and Windows then fills it with zeros, so
+// the size says nothing; this asks up to where there is data.
+func written(path string) (int64, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, err
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseHandle(h)
+	const queryFileRegions, validCached = 0x90284, 1
+	type region struct {
+		offset, length  int64
+		usage, reserved uint32
+	}
+	in := region{length: 1 << 62, usage: validCached}
+	var out struct {
+		flags, total, count, reserved uint32
+		first                         region
+	}
+	var n uint32
+	err = windows.DeviceIoControl(h, queryFileRegions, (*byte)(unsafe.Pointer(&in)), uint32(unsafe.Sizeof(in)),
+		(*byte)(unsafe.Pointer(&out)), uint32(unsafe.Sizeof(out)), &n, nil)
+	if err != nil && !errors.Is(err, windows.ERROR_MORE_DATA) {
+		// Not every file system can tell.
+		return 0, err
+	}
+	if out.count == 0 || out.first.offset != 0 || out.first.usage&validCached == 0 {
+		return 0, nil
+	}
+	return out.first.length, nil
+}
+
+// canSparse tells whether files in dir can leave out what is empty.
+func canSparse(dir string) bool {
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return false
+	}
+	root := make([]uint16, windows.MAX_PATH)
+	if err := windows.GetVolumePathName(p, &root[0], uint32(len(root))); err != nil {
+		return false
+	}
+	var flags uint32
+	const supportsSparse = 0x40
+	return windows.GetVolumeInformation(&root[0], nil, 0, nil, nil, &flags, nil, 0) == nil && flags&supportsSparse != 0
 }
 
 // driveRoot: "E:" alone is the folder a program was last in on that drive.

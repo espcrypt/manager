@@ -150,6 +150,7 @@
  "Make the storage folder": "Créer le dossier de stockage",
  "Making room on the server": "Préparation de l’espace sur le serveur",
  "Making the disk safer": "Renforcement de la sécurité du disque",
+ "Making the file system of the vault…": "Création du système de fichiers du coffre…",
  "Making the folder with sudo": "Création du dossier avec sudo",
  "Modern and short; works with GitHub, GitLab and OpenSSH 6.5+": "Moderne et courte ; fonctionne avec GitHub, GitLab et OpenSSH 6.5 ou plus",
  "NOT valid: this signature was not made with {0} for this file": "NON valable : cette signature n’a pas été faite avec {0} pour ce fichier",
