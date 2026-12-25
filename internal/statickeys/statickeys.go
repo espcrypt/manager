@@ -29,7 +29,7 @@ type Key struct {
 
 // IsKeyfile tells keyfiles apart from the other data objects in the vault.
 func IsKeyfile(app string) bool {
-	return app != App && app != slots.App && app != vault.ServerApp && app != vault.FilesApp
+	return app != App && app != slots.App && app != vault.ServerApp && app != vault.FilesApp && app != vault.SendApp
 }
 
 func List(d vault.KeyStore) ([]Key, error) {

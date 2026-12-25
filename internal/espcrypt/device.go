@@ -205,6 +205,10 @@ type DeviceStatus struct {
 	BoardOptions bool `json:"boardOptions"`
 	// FactoryReset: the board can erase everything on itself.
 	FactoryReset bool `json:"factoryReset"`
+	// Send: the board can receive files from others (0.1.77+).
+	Send bool `json:"send"`
+	// PSS: the board can sign ESP32 firmware (0.1.77+).
+	PSS          bool `json:"pss"`
 	NoPassphrase bool `json:"noPassphrase"`
 	// ItemStore: the board keeps every item on its own (firmware 0.1.69 on)
 	// and makes a backup itself, which it can only do unlocked.
@@ -214,7 +218,7 @@ type DeviceStatus struct {
 	// answers now, and there is no firmware or an update was asked for.
 	RecoveryUpdates bool `json:"recoveryUpdates"`
 	Recovery        bool `json:"recovery"`
-	SkipConfirm  bool `json:"skipConfirm"`
+	SkipConfirm     bool `json:"skipConfirm"`
 	// SSHKeyTypes: the key types that can be SSH keys (0.1.59+); without it
 	// only the original ECDSA P-256 SSH keys.
 	SSHKeyTypes []string `json:"sshKeyTypes"`

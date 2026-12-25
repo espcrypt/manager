@@ -17,6 +17,9 @@
   let busy = $state(false)
   let results = $state([])
   let check = $state(null)
+  let kind = $state('programs')
+  let chips = $state([])
+  let chipKey = $state(0)
   let error = $state('')
 
   let usable = $derived((keys ?? []).filter((k) => !k.problem))
@@ -25,7 +28,10 @@
   async function load() {
     error = ''
     try {
+      const firmware = (await Go.FirmwareSigningKeys()) ?? []
       keys = await Go.CodeSigningKeys()
+      chips = firmware
+      if (!chips.some((k) => k.id === chipKey)) chipKey = chips[0]?.id ?? 0
       if (!usable.some((k) => k.id === keyId)) keyId = usable[0]?.id ?? 0
     } catch (e) { keys = []; error = tr(String(e?.message ?? e)) }
   }
@@ -40,14 +46,22 @@
     if (r) results = r
     busy = false
   }
+  async function signFirmware() {
+    if (!chipKey || busy) return
+    busy = true
+    check = null
+    const r = await run(() => Go.SignFirmware(chipKey))
+    if (r) results = r
+    busy = false
+  }
   async function checkOne() {
     const r = await run(() => Go.CheckProgram())
     if (r?.name) check = r
   }
 </script>
 
-<PageHead title="Code signing" sub="Sign Windows programs with a certificate on your espvault">
-  <button type="button" class="btn" onclick={checkOne}><Icon name="check" /> Check a program</button>
+<PageHead title="Code signing" sub="Sign programs and ESP32 firmware with a key on your espvault">
+  <button type="button" class="btn" onclick={checkOne}><Icon name="check" /> Check a file</button>
 </PageHead>
 
 <div class="page min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-8">
@@ -58,6 +72,32 @@
   {:else if keys === null}
     <Busy text="Reading your keys…" rows={2} />
   {:else}
+    <div class="seg w-fit" role="group" aria-label="What to sign">
+      {#each [['programs', 'Windows programs'], ['firmware', 'ESP32 firmware']] as [id, label]}<button type="button" aria-pressed={kind === id} disabled={busy} onclick={() => { kind = id; results = []; check = null }}>{label}</button>{/each}
+    </div>
+    {#if kind === 'firmware'}
+    <section class="space-y-2.5 card p-4">
+      {#if !app.status.pss}
+        <div class="note note-warn flex items-center gap-2"><span class="min-w-0 flex-1">This espvault's firmware cannot sign ESP32 firmware yet. Update it first.</span><button type="button" class="btn h-7" onclick={() => go('esp32')}>Firmware</button></div>
+      {/if}
+      {#if chips.length}
+        <label class="field"><span>Sign with</span>
+          <select class="input" bind:value={chipKey} disabled={busy}>
+            {#each chips as k (k.id)}<option value={k.id}>{k.label} · RSA 3072</option>{/each}
+          </select>
+        </label>
+        <p class="hint">Key digest in the chip: <span class="font-mono break-all select-text">{chips.find((k) => k.id === chipKey)?.digest}</span></p>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="btn btn-primary" disabled={busy || !chipKey || !app.status.pss} onclick={signFirmware}>{#if busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="edit" />{/if} Choose firmware and sign</button>
+          <span class="hint">.bin · signed in place, an older signature is replaced</span>
+        </div>
+      {:else}
+        <p>No key can sign ESP32 firmware yet. It needs an RSA key of 3072 bits with its private part.</p>
+        <button type="button" class="btn" onclick={() => go('rsa')}>Keys & certificates</button>
+      {/if}
+      {#if error}<p class="note note-warn">{error}</p>{/if}
+    </section>
+    {:else}
     <section class="space-y-2.5 card p-4">
       {#if usable.length}
         <label class="field"><span>Sign with</span>
@@ -87,6 +127,7 @@
       {/if}
       {#if error}<p class="note note-warn">{error}</p>{/if}
     </section>
+    {/if}
 
     {#if results.length}
       <section>
@@ -106,6 +147,6 @@
       <p class="note {check.ok ? '' : 'note-warn'}"><b>{check.name}</b>: {tr(check.message)}</p>
     {/if}
 
-    <p class="hint">Windows trusts the signature when it trusts the certificate: a code-signing certificate from a public CA, or your own CA certificate added to “Trusted Root Certification Authorities” (and the certificate to “Trusted Publishers”) on your computers. The private key never leaves the espvault.</p>
+    <p class="hint">{#if kind === 'firmware'}For secure boot on the ESP32-S3, C3 and C6, the same as espsecure.py makes. A chip with secure boot only starts firmware that is signed with a key it knows. The private key never leaves the espvault.{:else}Windows trusts the signature when it trusts the certificate: a code-signing certificate from a public CA, or your own CA certificate added to “Trusted Root Certification Authorities” (and the certificate to “Trusted Publishers”) on your computers. The private key never leaves the espvault.{/if}</p>
   {/if}
 </div>

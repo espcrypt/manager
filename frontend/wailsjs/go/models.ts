@@ -376,6 +376,22 @@ export namespace app {
 	        this.error = source["error"];
 	    }
 	}
+	export class FirmwareKey {
+	    id: number;
+	    label: string;
+	    digest: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FirmwareKey(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.digest = source["digest"];
+	    }
+	}
 	export class FirmwareRelease {
 	    firmware: string;
 	    chip: string;
@@ -588,7 +604,74 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class Received {
+	    path: string;
+	    from: string;
+	    known: boolean;
+	    name: string;
+	    size: number;
+	    folder: boolean;
+	    text: string;
+	    saveIn: string;
+	    modified: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Received(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.from = source["from"];
+	        this.known = source["known"];
+	        this.name = source["name"];
+	        this.size = source["size"];
+	        this.folder = source["folder"];
+	        this.text = source["text"];
+	        this.saveIn = source["saveIn"];
+	        this.modified = source["modified"];
+	    }
+	}
+	export class ReceiveCode {
+	    id: string;
+	    name: string;
+	    code: string;
+	    check: string;
+	    board: string;
+	    made: number;
+	    used: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReceiveCode(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.code = source["code"];
+	        this.check = source["check"];
+	        this.board = source["board"];
+	        this.made = source["made"];
+	        this.used = source["used"];
+	    }
+	}
+	export class SendTo {
+	    check: string;
+	    own: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SendTo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.check = source["check"];
+	        this.own = source["own"];
+	    }
+	}
 	export class OpenedFile {
+	    received?: Received;
 	    folder: boolean;
 	    file: sealfile.Opened;
 	
@@ -598,6 +681,7 @@ export namespace app {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.received = this.convertValues(source["received"], Received);
 	        this.folder = source["folder"];
 	        this.file = this.convertValues(source["file"], sealfile.Opened);
 	    }
@@ -1281,6 +1365,8 @@ export namespace app {
 	    passkeyRename: boolean;
 	    boardOptions: boolean;
 	    factoryReset: boolean;
+	    send: boolean;
+	    pss: boolean;
 	    noPassphrase: boolean;
 	    skipConfirm: boolean;
 	    sshKeyTypes: string[];
@@ -1326,6 +1412,8 @@ export namespace app {
 	        this.passkeyRename = source["passkeyRename"];
 	        this.boardOptions = source["boardOptions"];
 	        this.factoryReset = source["factoryReset"];
+	        this.send = source["send"];
+	        this.pss = source["pss"];
 	        this.noPassphrase = source["noPassphrase"];
 	        this.skipConfirm = source["skipConfirm"];
 	        this.sshKeyTypes = source["sshKeyTypes"];

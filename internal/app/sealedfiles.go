@@ -76,6 +76,8 @@ type FileDone struct {
 }
 
 type OpenedFile struct {
+	// Received: somebody sent it, so nothing is opened yet.
+	Received *Received `json:"received"`
 	Folder bool            `json:"folder"`
 	File   sealfile.Opened `json:"file"`
 }
@@ -213,6 +215,13 @@ func (a *App) needUnlocked(e *vaultDeviceConnection, why string) error {
 
 // keyOfFile finds the key of an encrypted file on the espvaults that are here.
 func (a *App) keyOfFile(path string) (sealfile.Key, error) {
+	sent, err := sealfile.SentTo(path)
+	if err != nil {
+		return sealfile.Key{}, err
+	}
+	if sent != "" {
+		return a.receivedKey(sent, func(r sealfile.Receiver) (sealfile.Key, error) { return sealfile.ReceivedKey(r, path) })
+	}
 	id, err := sealfile.KeyID(path)
 	if err != nil {
 		return sealfile.Key{}, err
@@ -450,6 +459,9 @@ func (a *App) DecryptFiles(paths []string, remove bool) ([]FileDone, error) {
 		}
 		if err == nil {
 			d.Out, err = sealfile.Decrypt(ctx, keys[i], p, filepath.Dir(p), a.filesProgress(many("Decrypting", filepath.Base(p), i, len(paths))))
+			if sent, _ := sealfile.SentTo(p); err == nil && sent != "" {
+				fromElsewhere(d.Out)
+			}
 		}
 		switch {
 		case ctx.Err() != nil && err != nil:
@@ -475,6 +487,12 @@ func (a *App) DecryptFiles(paths []string, remove bool) ([]FileDone, error) {
 // OpenSealedFile opens an encrypted file in its own program. Changes are
 // saved encrypted by themselves, until it is closed or the espvault locks.
 func (a *App) OpenSealedFile(path string) (OpenedFile, error) {
+	if sent, err := sealfile.SentTo(path); err != nil {
+		return OpenedFile{}, err
+	} else if sent != "" {
+		r, err := a.LookAtReceived(path)
+		return OpenedFile{Received: &r}, err
+	}
 	k, err := a.keyOfFile(path)
 	if err != nil {
 		return OpenedFile{}, err
@@ -570,7 +588,7 @@ func (a *App) openSealedFromOS(paths []string) {
 	go func() {
 		info, err := os.Stat(paths[0])
 		if err == nil && info.Size() < 64<<20 {
-			if o, err := a.OpenSealedFile(paths[0]); err == nil && !o.Folder {
+			if o, err := a.OpenSealedFile(paths[0]); err == nil && !o.Folder && o.Received == nil {
 				return
 			}
 		}

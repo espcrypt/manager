@@ -30,6 +30,7 @@
     trash: 'M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3',
     edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
     download: 'M12 4v11m0 0l-4-4m4 4l4-4M4 20h16',
+    send: 'M21 3L10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z',
     upload: 'M12 15V4m0 0L8 8m4-4l4 4M4 20h16',
     up: 'M12 19V5m0 0l-6 6m6-6l6 6',
     refresh: 'M4 4v6h6M20 20v-6h-6M5 14a8 8 0 0 0 14 3M19 10A8 8 0 0 0 5 7',

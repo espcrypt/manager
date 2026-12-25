@@ -261,7 +261,7 @@ func (d *Device) SignRSA(key RSAKey, hash crypto.Hash, digest []byte) ([]byte, e
 	if len(digest) != hash.Size() {
 		return nil, errors.New("the digest does not match the hash")
 	}
-	sig, err := d.signRaw(key, digest)
+	sig, err := d.signRaw(key, digest, "")
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +284,7 @@ func (d *Device) SignMessage(key RSAKey, message []byte) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("only Ed25519 keys sign whole messages")
 	}
-	sig, err := d.signRaw(key, message)
+	sig, err := d.signRaw(key, message, "")
 	if err != nil {
 		return nil, err
 	}
@@ -294,11 +294,28 @@ func (d *Device) SignMessage(key RSAKey, message []byte) ([]byte, error) {
 	return sig, nil
 }
 
-func (d *Device) signRaw(key RSAKey, data []byte) ([]byte, error) {
+// SignPSS signs a SHA-256 digest with RSA-PSS and a salt of 32 bytes, for the
+// secure boot of ESP32 firmware (firmware 0.1.77+).
+func (d *Device) SignPSS(key RSAKey, digest []byte) ([]byte, error) {
+	pub, ok := key.Public.(*rsa.PublicKey)
+	if !ok {
+		return nil, errors.New("only an RSA key can sign this")
+	}
+	sig, err := d.signRaw(key, digest, "pss")
+	if err != nil {
+		return nil, err
+	}
+	if rsa.VerifyPSS(pub, crypto.SHA256, digest, sig, &rsa.PSSOptions{SaltLength: 32}) != nil {
+		return nil, errors.New("the board's signature does not verify")
+	}
+	return sig, nil
+}
+
+func (d *Device) signRaw(key RSAKey, data []byte, way string) ([]byte, error) {
 	var out struct {
 		Signature string `json:"signature"`
 	}
-	if err := d.call(request{Command: "rsa_sign", IDValue: key.ID, Data: base64.StdEncoding.EncodeToString(data)}, &out); err != nil {
+	if err := d.call(request{Command: "rsa_sign", IDValue: key.ID, App: way, Data: base64.StdEncoding.EncodeToString(data)}, &out); err != nil {
 		return nil, err
 	}
 	return base64.StdEncoding.DecodeString(out.Signature)

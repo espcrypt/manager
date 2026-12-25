@@ -109,6 +109,8 @@ type Status struct {
 	PasskeyRename bool             `json:"passkeyRename"`
 	BoardOptions  bool             `json:"boardOptions"`
 	FactoryReset  bool             `json:"factoryReset"`
+	Send          bool             `json:"send"`
+	PSS           bool             `json:"pss"`
 	NoPassphrase  bool             `json:"noPassphrase"`
 	SkipConfirm   bool             `json:"skipConfirm"`
 	SSHKeyTypes   []string         `json:"sshKeyTypes"`
@@ -177,7 +179,7 @@ type App struct {
 
 	toldMu sync.Mutex
 	told   map[string]time.Time // when the page last heard of a job
-	logs  []LogEntry
+	logs   []LogEntry
 
 	vm          *vault.Manager
 	vmm         *vmachine.Manager
@@ -540,6 +542,7 @@ func (a *App) GetStatus() Status {
 		st.Usage, st.PasskeyRename, st.SSHKeyTypes = cs.Usage, cs.PasskeyRename, cs.SSHKeyTypes
 		st.BoardOptions, st.NoPassphrase, st.SkipConfirm = cs.BoardOptions, cs.NoPassphrase, cs.SkipConfirm
 		st.FactoryReset = cs.FactoryReset
+		st.Send, st.PSS = cs.Send, cs.PSS
 		st.Storage = cs.Storage
 		st.Revision, st.ContainerHash = cs.Rev, cs.ContainerHash
 		st.FirmwareVersion, st.FirmwareBuilt = cs.Version, cs.Built

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"crypto/rsa"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"espcrypt/internal/authenticode"
 	"espcrypt/internal/certs"
 	"espcrypt/internal/espcrypt"
+	"espcrypt/internal/espsign"
 )
 
 // certCmd: certificates for keys on the board (espcrypt cert ...).
@@ -316,6 +319,78 @@ func certCmd(a []string, bs []*board) error {
 	return nil
 }
 
+// signsFirmware tells whether these are ESP32 firmware files and not programs.
+func signsFirmware(files []string) (bool, error) {
+	n := 0
+	for _, p := range files {
+		f, err := os.Open(cleanPath(p))
+		if err != nil {
+			return false, err
+		}
+		head, err := io.ReadAll(io.LimitReader(f, 0x9000))
+		f.Close()
+		if err != nil {
+			return false, err
+		}
+		if espsign.Is(head) {
+			n++
+		}
+	}
+	if n > 0 && n < len(files) {
+		return false, errors.New("sign ESP32 firmware and programs apart from each other")
+	}
+	return n > 0, nil
+}
+
+func signFirmware(b *board, k espcrypt.RSAKey, files []string) error {
+	pub, ok := k.Public.(*rsa.PublicKey)
+	if !ok || !espsign.Suitable(pub) {
+		return espsign.ErrKey
+	}
+	if !b.st.PSS {
+		return fmt.Errorf("the board runs firmware %s, which cannot sign ESP32 firmware yet; update it first (espcrypt update)", b.st.Version)
+	}
+	failed := 0
+	for _, p := range files {
+		p = cleanPath(p)
+		note, err := func() (string, error) {
+			info, err := os.Stat(p)
+			if err != nil {
+				return "", err
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return "", err
+			}
+			signed, res, err := espsign.Sign(data, pub, func(digest []byte) ([]byte, error) { return b.dev.SignPSS(k, digest) })
+			if err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(p+".signing", signed, info.Mode().Perm()); err != nil {
+				return "", err
+			}
+			if err := os.Rename(p+".signing", p); err != nil {
+				os.Remove(p + ".signing")
+				return "", err
+			}
+			if res.Replaced {
+				return ", old signature replaced", nil
+			}
+			return "", nil
+		}()
+		if err != nil {
+			failed++
+			fmt.Fprintf(os.Stderr, "%s: %v\n", p, err)
+			continue
+		}
+		fmt.Printf("%s: signed with %s%s\n", p, k.Label, note)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d files not signed", failed, len(files))
+	}
+	return nil
+}
+
 // codesignCmd signs Windows programs with Authenticode (espcrypt codesign).
 func codesignCmd(a []string, bs []*board) error {
 	f, err := parseFlags(a, "tsa desc", "no-timestamp check")
@@ -334,6 +409,17 @@ func codesignCmd(a []string, bs []*board) error {
 			data, err := os.ReadFile(cleanPath(p))
 			if err != nil {
 				return err
+			}
+			if espsign.Is(data) {
+				pub, err := espsign.Check(data)
+				if errors.Is(err, espsign.ErrNotSigned) {
+					fmt.Printf("%s: not signed\n", p)
+				} else if err != nil {
+					fmt.Printf("%s: NOT valid: %v\n", p, err)
+				} else {
+					fmt.Printf("%s: signed, unchanged since; key digest %s\n", p, espsign.KeyDigest(pub))
+				}
+				continue
 			}
 			signed, err := authenticode.Signed(data)
 			switch {
@@ -364,6 +450,11 @@ func codesignCmd(a []string, bs []*board) error {
 	}
 	if !k.Private {
 		return errors.New("only the public part of " + k.Label + " is stored")
+	}
+	if firmware, err := signsFirmware(f.args[1:]); err != nil {
+		return err
+	} else if firmware {
+		return signFirmware(b, k, f.args[1:])
 	}
 	c := k.Certificate()
 	if err := authenticode.CheckCertificate(c); err != nil {

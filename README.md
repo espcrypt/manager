@@ -64,6 +64,12 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
   espcrypt" (`espcrypt encrypt` on the command line). The `.ef32` file opens
   with a double click while your board is there, and what you change in it is
   encrypted again when you save.
+- **Send:** encrypt files or a message for somebody else with an espvault. The
+  receiver makes a receive code (a new public key for that one request) and
+  gives it away; only the board that made it can open what is sent with it.
+  The app tells by itself whether an `.ef32` file is your own or shared.
+- **ESP32 firmware:** sign `.bin` files for secure boot v2 with an RSA key of
+  3072 bits on the board, under Code signing or with `espcrypt codesign`.
 - **Virtual machines:** run in QEMU from an encrypted drive. One `.vm32` file
   holds the disk and the settings; copy it to another Windows, Mac or Linux
   computer, open it with your board and it runs there too.

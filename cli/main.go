@@ -100,7 +100,8 @@ On the board
                                   verify <file>
   codesign <key> <program>...     sign Windows programs (.exe, .dll, .sys) with Authenticode;
                                   [--no-timestamp] [--tsa <url>] [--desc <text>];
-                                  check <program>
+                                  check <program>; also ESP32 firmware (.bin) for secure boot,
+                                  with an RSA key of 3072 bits
   agent [status|env]              run the SSH agent in this terminal until Ctrl+C;
                                   env points SSH_AUTH_SOCK of new programs at it (Windows)
   ssh-config [on|off]             let ssh use the espcrypt agent (~/.ssh/config)

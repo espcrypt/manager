@@ -31,6 +31,9 @@ const ServerApp = "SERVER"
 // FilesApp has the key for loose files, see the package sealfile.
 const FilesApp = "FILE"
 
+// SendApp has the secret to receive files with, which the board never gives out.
+const SendApp = "SEND"
+
 const (
 	ErrDeviceMissing  = "VAULT_DEVICE_MISSING"
 	ErrVaultLocked    = "VAULT_LOCKED"
@@ -1370,7 +1373,7 @@ func keyfilesFor(boards []KeyStore, path string) ([]boardKeyfile, []KeyfileChoic
 }
 
 func maybeKeyfile(o *espcrypt.DataObject) bool {
-	return o != nil && o.Private && o.App != "TOTP" && o.App != "APIKEY" && o.App != ServerApp && o.App != FilesApp
+	return o != nil && o.Private && o.App != "TOTP" && o.App != "APIKEY" && o.App != ServerApp && o.App != FilesApp && o.App != SendApp
 }
 
 func labelFits(label, name, file string, machine bool) bool {

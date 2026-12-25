@@ -24,10 +24,11 @@
   import Setup from './views/Setup.svelte'
   import Machines from './views/Machines.svelte'
   import Servers from './views/Servers.svelte'
+  import Send from './views/Send.svelte'
 
   // In a browser (espcrypt --web) the window is not ours.
   const web = !!window.espcryptWeb
-  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults', 'Storage'], ['servers', 'server', 'Servers'], ['machines', 'vm', 'Virtual machines'], ['codes', 'password', 'Passwords & 2FA', 'Secrets'], ['passkeys', 'key', 'Passkeys'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing']]
+  const top = [['home', 'home', 'Home'], ['vaults', 'disk', 'Vaults', 'Storage'], ['servers', 'server', 'Servers'], ['machines', 'vm', 'Virtual machines'], ['send', 'send', 'Send'], ['codes', 'password', 'Passwords & 2FA', 'Secrets'], ['passkeys', 'key', 'Passkeys'], ['keys', 'code', 'Static keys'], ['ssh', 'terminal', 'SSH keys'], ['rsa', 'shield', 'Keys & certs'], ['codesign', 'file', 'Code signing']]
   const bottom = [['device', 'chip', 'Device'], ['settings', 'sliders', 'Settings']]
 
   let update = $state(null)
@@ -166,7 +167,7 @@
         </div>
       {/if}
 
-      {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else if app.tab === 'machines'}<Machines />{:else if app.tab === 'servers'}<Servers />{:else}<Secrets />{/if}
+      {#if app.tab === 'device'}<Device />{:else if app.tab === 'settings'}<Settings />{:else if app.tab === 'codesign'}<CodeSigning />{:else if app.tab === 'machines'}<Machines />{:else if app.tab === 'servers'}<Servers />{:else if app.tab === 'send'}<Send />{:else}<Secrets />{/if}
 
       <Jobs class="px-6" />
     </main>

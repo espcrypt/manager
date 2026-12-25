@@ -369,7 +369,7 @@
       { id: 'rsa', label: 'Keys & certificates', source: rsa, open: unlocked && !!app.status.rsaKeys, make: () => (rsa.data ?? []).map(rsaRow) },
       { id: 'passkeys', label: 'Passkeys', source: passkeys, open: reachable, make: () => (passkeys.data ?? []).map(passkeyRow) },
       { id: 'files', label: 'Encrypted files', source: sealed, open: true, make: () => (sealed.data ?? []).map(sealedRow) },
-      { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => !['TOTP', 'APIKEY', 'SERVER', 'FILE'].includes(o.app)).map(fileRow) },
+      { id: 'keyfiles', label: 'Keyfiles', source: files, open: unlocked, make: () => (files.data ?? []).filter((o) => !['TOTP', 'APIKEY', 'SERVER', 'FILE', 'SEND'].includes(o.app)).map(fileRow) },
     ]
     return all
       .filter((s) => s.open && wants(s.id))

@@ -74,6 +74,10 @@ export function CheckProgram() {
   return window['go']['app']['App']['CheckProgram']();
 }
 
+export function CheckReceiveCode(arg1) {
+  return window['go']['app']['App']['CheckReceiveCode'](arg1);
+}
+
 export function CheckServer(arg1) {
   return window['go']['app']['App']['CheckServer'](arg1);
 }
@@ -330,6 +334,10 @@ export function ExportSSHPublicKey(arg1, arg2) {
   return window['go']['app']['App']['ExportSSHPublicKey'](arg1, arg2);
 }
 
+export function FirmwareSigningKeys() {
+  return window['go']['app']['App']['FirmwareSigningKeys']();
+}
+
 export function FlashFirmware(arg1) {
   return window['go']['app']['App']['FlashFirmware'](arg1);
 }
@@ -348,6 +356,10 @@ export function ForgetPickedRSAKey() {
 
 export function ForgetQuickUnlock(arg1) {
   return window['go']['app']['App']['ForgetQuickUnlock'](arg1);
+}
+
+export function ForgetReceiveCode(arg1) {
+  return window['go']['app']['App']['ForgetReceiveCode'](arg1);
 }
 
 export function ForgetSealedFile(arg1) {
@@ -514,6 +526,10 @@ export function ListRSAKeys() {
   return window['go']['app']['App']['ListRSAKeys']();
 }
 
+export function ListReceiveCodes() {
+  return window['go']['app']['App']['ListReceiveCodes']();
+}
+
 export function ListSSHKeys() {
   return window['go']['app']['App']['ListSSHKeys']();
 }
@@ -586,8 +602,16 @@ export function LookAtFiles(arg1) {
   return window['go']['app']['App']['LookAtFiles'](arg1);
 }
 
+export function LookAtReceived(arg1) {
+  return window['go']['app']['App']['LookAtReceived'](arg1);
+}
+
 export function MakeMachinePortable(arg1) {
   return window['go']['app']['App']['MakeMachinePortable'](arg1);
+}
+
+export function MakeReceiveCode(arg1) {
+  return window['go']['app']['App']['MakeReceiveCode'](arg1);
 }
 
 export function MakeServerFolder(arg1, arg2, arg3) {
@@ -650,6 +674,10 @@ export function OpenPath(arg1) {
   return window['go']['app']['App']['OpenPath'](arg1);
 }
 
+export function OpenReceivedText(arg1) {
+  return window['go']['app']['App']['OpenReceivedText'](arg1);
+}
+
 export function OpenSealedFile(arg1) {
   return window['go']['app']['App']['OpenSealedFile'](arg1);
 }
@@ -704,6 +732,10 @@ export function PickMachineFile() {
 
 export function PickRSAKeyFile() {
   return window['go']['app']['App']['PickRSAKeyFile']();
+}
+
+export function PickSaveFolder(arg1) {
+  return window['go']['app']['App']['PickSaveFolder'](arg1);
 }
 
 export function PickSealedFile() {
@@ -826,6 +858,10 @@ export function SaveAccount(arg1) {
   return window['go']['app']['App']['SaveAccount'](arg1);
 }
 
+export function SaveReceived(arg1, arg2) {
+  return window['go']['app']['App']['SaveReceived'](arg1, arg2);
+}
+
 export function SaveSSHCertificate(arg1) {
   return window['go']['app']['App']['SaveSSHCertificate'](arg1);
 }
@@ -844,6 +880,14 @@ export function SelectPasswordImportFile() {
 
 export function SelectTOTPImportFile() {
   return window['go']['app']['App']['SelectTOTPImportFile']();
+}
+
+export function SendFiles(arg1, arg2) {
+  return window['go']['app']['App']['SendFiles'](arg1, arg2);
+}
+
+export function SendText(arg1, arg2) {
+  return window['go']['app']['App']['SendText'](arg1, arg2);
 }
 
 export function ServerBackups(arg1) {
@@ -952,6 +996,10 @@ export function SignCSRFile(arg1, arg2) {
 
 export function SignFileWithRSAKey(arg1) {
   return window['go']['app']['App']['SignFileWithRSAKey'](arg1);
+}
+
+export function SignFirmware(arg1) {
+  return window['go']['app']['App']['SignFirmware'](arg1);
 }
 
 export function SignPGPMessage(arg1, arg2) {

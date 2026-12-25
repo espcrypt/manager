@@ -53,6 +53,8 @@ export function CheckPasswords():Promise<pwcheck.Report>;
 
 export function CheckProgram():Promise<app.SignedFile>;
 
+export function CheckReceiveCode(arg1:string):Promise<app.SendTo>;
+
 export function CheckServer(arg1:string):Promise<server.View>;
 
 export function ChooseBackupFolder():Promise<string>;
@@ -181,6 +183,8 @@ export function ExportRSAPublicKey(arg1:number,arg2:string):Promise<string>;
 
 export function ExportSSHPublicKey(arg1:string,arg2:number):Promise<string>;
 
+export function FirmwareSigningKeys():Promise<Array<app.FirmwareKey>>;
+
 export function FlashFirmware(arg1:app.FlashRequest):Promise<void>;
 
 export function ForceLockVault(arg1:string):Promise<void>;
@@ -190,6 +194,8 @@ export function ForgetAllQuickUnlock():Promise<void>;
 export function ForgetPickedRSAKey():Promise<void>;
 
 export function ForgetQuickUnlock(arg1:string):Promise<void>;
+
+export function ForgetReceiveCode(arg1:string):Promise<void>;
 
 export function ForgetSealedFile(arg1:string):Promise<void>;
 
@@ -273,6 +279,8 @@ export function ListPasskeys(arg1:string):Promise<Array<passkey.Credential>>;
 
 export function ListRSAKeys():Promise<Array<app.RSAKeyView>>;
 
+export function ListReceiveCodes():Promise<Array<app.ReceiveCode>>;
+
 export function ListSSHKeys():Promise<Array<app.SSHKeyView>>;
 
 export function ListSealedFiles():Promise<Array<app.SealedFile>>;
@@ -309,7 +317,11 @@ export function Logout():Promise<void>;
 
 export function LookAtFiles(arg1:Array<string>):Promise<Array<app.FileToSeal>>;
 
+export function LookAtReceived(arg1:string):Promise<app.Received>;
+
 export function MakeMachinePortable(arg1:string):Promise<vmachine.VM>;
+
+export function MakeReceiveCode(arg1:string):Promise<app.ReceiveCode>;
 
 export function MakeServerFolder(arg1:string,arg2:string,arg3:string):Promise<string>;
 
@@ -341,6 +353,8 @@ export function OpenMachineScreen(arg1:string):Promise<void>;
 
 export function OpenPath(arg1:string):Promise<void>;
 
+export function OpenReceivedText(arg1:string):Promise<app.Received>;
+
 export function OpenSealedFile(arg1:string):Promise<app.OpenedFile>;
 
 export function OpenServerBackup(arg1:string,arg2:string):Promise<app.BackupOutline>;
@@ -368,6 +382,8 @@ export function PickFirmwareFile():Promise<string>;
 export function PickMachineFile():Promise<string>;
 
 export function PickRSAKeyFile():Promise<app.RSAKeyFile>;
+
+export function PickSaveFolder(arg1:string):Promise<string>;
 
 export function PickSealedFile():Promise<string>;
 
@@ -429,6 +445,8 @@ export function SSHKeyTypes():Promise<Array<app.SSHTypeView>>;
 
 export function SaveAccount(arg1:pwdb.Account):Promise<number>;
 
+export function SaveReceived(arg1:string,arg2:string):Promise<string>;
+
 export function SaveSSHCertificate(arg1:string):Promise<string>;
 
 export function SaveServerFile(arg1:string):Promise<void>;
@@ -438,6 +456,10 @@ export function SaveSettings(arg1:app.Settings):Promise<void>;
 export function SelectPasswordImportFile():Promise<accounts.ImportPreview>;
 
 export function SelectTOTPImportFile():Promise<Array<app.TOTPImportItem>>;
+
+export function SendFiles(arg1:string,arg2:Array<string>):Promise<Array<app.FileDone>>;
+
+export function SendText(arg1:string,arg2:string):Promise<string>;
 
 export function ServerBackups(arg1:string):Promise<Array<server.BackupFile>>;
 
@@ -492,6 +514,8 @@ export function ShowWindow(arg1:string):Promise<void>;
 export function SignCSRFile(arg1:number,arg2:certs.Request):Promise<string>;
 
 export function SignFileWithRSAKey(arg1:number):Promise<string>;
+
+export function SignFirmware(arg1:number):Promise<Array<app.SignedFile>>;
 
 export function SignPGPMessage(arg1:number,arg2:string):Promise<string>;
 

@@ -261,7 +261,7 @@ export async function copyVia(fn, message) {
 }
 
 const places = {
-  machines: ['machines'], servers: ['servers'],
+  machines: ['machines'], servers: ['servers'], send: ['send'],
   home: ['home'], dashboard: ['home'], accounts: ['codes'], codes: ['codes'], vaults: ['vaults'], keyfiles: ['vaults'], files: ['vaults'], slots: ['codes'], totp: ['codes'], keys: ['keys'], ssh: ['ssh'], rsa: ['rsa'], codesign: ['codesign'], passkeys: ['passkeys'],
   esp32: ['device', 'firmware'], security: ['device', 'passphrase'], mirror: ['device', 'backup'], wireless: ['device', 'wireless'], agent: ['device', 'agent'],
   settings: ['settings'], log: ['settings', 'activity'],

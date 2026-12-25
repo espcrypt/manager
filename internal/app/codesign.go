@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"espcrypt/internal/authenticode"
+	"espcrypt/internal/espsign"
 	"espcrypt/internal/front"
 )
 
@@ -151,6 +152,9 @@ func (a *App) CheckProgram() (SignedFile, error) {
 		return SignedFile{}, err
 	}
 	r := SignedFile{Name: filepath.Base(p), Path: p}
+	if espsign.Is(b) {
+		return a.checkFirmware(r, b), nil
+	}
 	signed, err := authenticode.Signed(b)
 	switch {
 	case err != nil && !signed:

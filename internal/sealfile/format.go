@@ -51,6 +51,8 @@ var (
 type Key struct {
 	raw []byte
 	ID  string
+	// prefix is what goes before a file for somebody else, see send.go.
+	prefix []byte
 }
 
 // About is what a file says about itself, encrypted.
@@ -191,6 +193,9 @@ func (k Key) seal(to io.Writer, about About) (io.WriteCloser, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := to.Write(k.prefix); err != nil {
+		return nil, err
+	}
 	if _, err := to.Write(head.Seal(bytes.Clone(header), nonce(0, true), text, header)); err != nil {
 		return nil, err
 	}
@@ -233,18 +238,32 @@ type opener struct {
 }
 
 type header struct {
-	ID    string
-	salt  []byte
-	raw   []byte
-	about int
+	prefix []byte
+	ID     string
+	salt   []byte
+	raw    []byte
+	about  int
 }
 
 func readHeader(r io.Reader) (header, error) {
 	raw := make([]byte, headerSize)
-	if _, err := io.ReadFull(r, raw); err != nil || string(raw[:len(magic)]) != magic {
+	if _, err := io.ReadFull(r, raw[:len(magic)]); err != nil {
 		return header{}, ErrNotOurs
 	}
-	h := header{raw: raw, ID: hex.EncodeToString(raw[len(magic) : len(magic)+idSize]), salt: raw[len(magic)+idSize : headerSize-4],
+	var prefix []byte
+	if string(raw[:len(magic)]) == sendMagic {
+		prefix = append([]byte(sendMagic), make([]byte, prefixSize-len(sendMagic))...)
+		if _, err := io.ReadFull(r, prefix[len(sendMagic):]); err != nil {
+			return header{}, ErrNotOurs
+		}
+		if _, err := io.ReadFull(r, raw[:len(magic)]); err != nil {
+			return header{}, ErrNotOurs
+		}
+	}
+	if _, err := io.ReadFull(r, raw[len(magic):]); err != nil || string(raw[:len(magic)]) != magic {
+		return header{}, ErrNotOurs
+	}
+	h := header{prefix: prefix, raw: raw, ID: hex.EncodeToString(raw[len(magic) : len(magic)+idSize]), salt: raw[len(magic)+idSize : headerSize-4],
 		about: int(binary.BigEndian.Uint32(raw[headerSize-4:]))}
 	if h.about < 16 || h.about > maxAbout+16 {
 		return header{}, ErrNotOurs

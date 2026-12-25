@@ -1,5 +1,6 @@
 import { app, Go, run, ask, withVaultPIN, toast, go, boardState, fmtBytes, folderOf, deviceLabel } from './store.svelte.js'
 import { tr } from './i18n.js'
+import { showReceived } from './send.svelte.js'
 
 export const web = !!window.espcryptWeb
 const EXT = /\.ef32$/i
@@ -44,7 +45,8 @@ export async function openSealed(path) {
     const name = plain(path)
     const done = await withVaultPIN(() => Go.OpenSealedFile(path), null, `Unlock your espvault to open ${name}.`)
     if (!done) return
-    if (done.folder) filesSheet('decrypt', [path])
+    if (done.received) showReceived(done.received)
+    else if (done.folder) filesSheet('decrypt', [path])
     else toast(`${name} is open. Changes are saved encrypted`)
   } finally { delete app.busy[path] }
 }

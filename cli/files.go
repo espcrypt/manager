@@ -75,7 +75,8 @@ func encryptCmd(a []string, bs []*board) error {
 
 // keyForFile finds the board that a file needs, and unlocks it when needed.
 func keyForFile(path string, bs []*board) (sealfile.Key, error) {
-	if _, err := sealfile.KeyID(path); err != nil {
+	sent, err := sealfile.SentTo(path)
+	if err != nil {
 		return sealfile.Key{}, err
 	}
 	if ws, _ := wirelessBoards(bs, ""); len(ws) > 0 {
@@ -92,6 +93,14 @@ func keyForFile(path string, bs []*board) (sealfile.Key, error) {
 				continue
 			}
 			if err := ensureUnlocked(b); err != nil {
+				last = err
+				continue
+			}
+			if sent != "" {
+				k, err := sealfile.ReceivedKey(b.dev, path)
+				if err == nil {
+					return k, nil
+				}
 				last = err
 				continue
 			}
