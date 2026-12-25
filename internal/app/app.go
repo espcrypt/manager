@@ -108,6 +108,7 @@ type Status struct {
 	Usage         bool             `json:"usage"`
 	PasskeyRename bool             `json:"passkeyRename"`
 	BoardOptions  bool             `json:"boardOptions"`
+	FactoryReset  bool             `json:"factoryReset"`
 	NoPassphrase  bool             `json:"noPassphrase"`
 	SkipConfirm   bool             `json:"skipConfirm"`
 	SSHKeyTypes   []string         `json:"sshKeyTypes"`
@@ -512,6 +513,7 @@ func (a *App) GetStatus() Status {
 		st.KeyTypes, st.Certificates, st.DangerConfirm = cs.KeyTypes, cs.Certificates, cs.DangerConfirm
 		st.Usage, st.PasskeyRename, st.SSHKeyTypes = cs.Usage, cs.PasskeyRename, cs.SSHKeyTypes
 		st.BoardOptions, st.NoPassphrase, st.SkipConfirm = cs.BoardOptions, cs.NoPassphrase, cs.SkipConfirm
+		st.FactoryReset = cs.FactoryReset
 		st.Storage = cs.Storage
 		st.Revision, st.ContainerHash = cs.Rev, cs.ContainerHash
 		st.FirmwareVersion, st.FirmwareBuilt = cs.Version, cs.Built

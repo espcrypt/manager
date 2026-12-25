@@ -228,6 +228,7 @@ export namespace app {
 	    flashEncrypted: boolean;
 	    secureDownload: boolean;
 	    chipKey: boolean;
+	    blocked: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ChipInfo(source);
@@ -244,6 +245,7 @@ export namespace app {
 	        this.flashEncrypted = source["flashEncrypted"];
 	        this.secureDownload = source["secureDownload"];
 	        this.chipKey = source["chipKey"];
+	        this.blocked = source["blocked"];
 	    }
 	}
 	export class CodeSigningKey {
@@ -1276,6 +1278,7 @@ export namespace app {
 	    usage: boolean;
 	    passkeyRename: boolean;
 	    boardOptions: boolean;
+	    factoryReset: boolean;
 	    noPassphrase: boolean;
 	    skipConfirm: boolean;
 	    sshKeyTypes: string[];
@@ -1320,6 +1323,7 @@ export namespace app {
 	        this.usage = source["usage"];
 	        this.passkeyRename = source["passkeyRename"];
 	        this.boardOptions = source["boardOptions"];
+	        this.factoryReset = source["factoryReset"];
 	        this.noPassphrase = source["noPassphrase"];
 	        this.skipConfirm = source["skipConfirm"];
 	        this.sshKeyTypes = source["sshKeyTypes"];

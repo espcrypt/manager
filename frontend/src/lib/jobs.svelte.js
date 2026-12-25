@@ -33,7 +33,7 @@ const names = {
   SyncMirrorNow: 'Comparing your espvaults…', SwapMirror: 'Swapping…', StartMirror: 'Starting the sync…', ResolveMirrorConflict: 'Syncing your espvaults…', BackupNow: 'Making a backup…', ServerBackups: 'Looking for backups on the server…', OpenServerBackup: 'Getting the backup from the server…', DecryptBackup: '', RestoreBackup: 'Restoring the backup…',
   EncryptFiles: 'Encrypting…', DecryptFiles: 'Decrypting…', OpenSealedFile: 'Opening the file…', CloseSealedFile: 'Saving and closing…', CloseAllSealedFiles: 'Saving and closing…',
   SetWireless: 'Saving the Wi-Fi settings…', PairWireless: 'Pairing this computer…', UnpairWireless: 'Removing the computer…', SetLEDBrightness: '',
-  FlashFirmware: 'Installing the firmware…', UpdateVaultFirmware: 'Updating the firmware…', UpdatePasskeyFirmware: 'Updating the firmware…', ESPChipInfo: 'Reading the chip…', InstallUpdate: 'Downloading the update…',
+  FlashFirmware: 'Installing the firmware…', UpdateVaultFirmware: 'Updating the firmware…', UpdatePasskeyFirmware: 'Updating the firmware…', ESPChipInfo: 'Reading the chip…', ResetEspvault: '', InstallUpdate: 'Downloading the update…',
   BackupToFile: '', RestoreFromFile: '', SignPrograms: '', SignFileWithRSAKey: '', VerifyFileWithRSAKey: '',
 }
 

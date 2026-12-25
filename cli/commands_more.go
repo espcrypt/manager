@@ -24,6 +24,7 @@ import (
 	"espcrypt/internal/espcrypt"
 	"espcrypt/internal/firmware"
 	"espcrypt/internal/pgpkey"
+	"espcrypt/internal/quickunlock"
 	"espcrypt/internal/vault"
 	"espcrypt/internal/veracrypt"
 
@@ -1310,7 +1311,7 @@ func secureBootCmd(a []string, bs []*board) error {
 	}
 	what := "A random secret is burned into the chip's eFuses; its data is then sealed with it and opens on this chip only."
 	if !chipKey {
-		what = "The chip will only ever start firmware signed by espcrypt, and can no longer be erased with a factory install."
+		what = "The chip will only ever start firmware signed by espcrypt."
 	}
 	if err := sureOn(nil, what+" This is permanent. Have a recent backup."); err != nil {
 		return err
@@ -1324,26 +1325,89 @@ func secureBootCmd(a []string, bs []*board) error {
 	if err != nil {
 		return err
 	}
-	id := st.DeviceID
-	b.dev.Close()
 	fmt.Println("Done; the board restarts. Leave it plugged in…")
-	time.Sleep(2 * time.Second)
-	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
-		found, _ := boards()
-		for _, nb := range found {
-			if nb.st.DeviceID != id {
-				continue
-			}
-			fmt.Printf("%s is back: chip key %s, secure boot %s\n", nb.label(), chipKeyState(nb.st), onOffText(nb.st.SecureBoot))
-			closeAll(found)
-			if chipKey && chipKeyState(nb.st) != "on" || !chipKey && !nb.st.SecureBoot {
-				return errors.New("the step did not take; see espcrypt info")
-			}
-			return nil
-		}
-		closeAll(found)
+	nb, ok := waitRestarted(b, 90*time.Second)
+	if !ok {
+		return errors.New("the board did not come back; unplug it, plug it in again and run espcrypt secure-boot")
 	}
-	return errors.New("the board did not come back; unplug it, plug it in again and run espcrypt secure-boot")
+	fmt.Printf("%s is back: chip key %s, secure boot %s\n", nb.label(), chipKeyState(nb.st), onOffText(nb.st.SecureBoot))
+	if chipKey && chipKeyState(nb.st) != "on" || !chipKey && !nb.st.SecureBoot {
+		return errors.New("the step did not take; see espcrypt info")
+	}
+	return nil
+}
+
+// waitRestarted lets go of a board that restarts and waits until it answers on
+// USB again. The board it returns is closed: only its status counts.
+func waitRestarted(b *board, wait time.Duration) (*board, bool) {
+	b.dev.Close()
+	time.Sleep(2 * time.Second)
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(time.Second) {
+		found, _ := boards()
+		closeAll(found)
+		for _, nb := range found {
+			if nb.st.DeviceID == b.st.DeviceID {
+				return nb, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// resetCmd erases everything on a board, for its next owner. The board does it
+// itself, so it needs no passphrase and also works with secure boot on.
+func resetCmd(a []string, bs []*board) error {
+	b, err := pickUSB(bs, arg(a, 0))
+	if err != nil {
+		return err
+	}
+	if remote(b) {
+		return errors.New("a reset only goes over USB: plug the espvault in with a cable")
+	}
+	if !b.st.FactoryReset {
+		return fmt.Errorf("firmware %s cannot do this yet (espcrypt update)", b.st.Version)
+	}
+	if err := sureOn(nil, "Everything on "+b.label()+" is erased for good: keyfiles, SSH keys, passwords, codes, passkeys, Wi-Fi and the passphrase. A vault whose keyfile is only on it can never be opened again."); err != nil {
+		return err
+	}
+	if err := closeVaultsOf(context.Background(), manager(bs), b); err != nil {
+		return err
+	}
+	fmt.Println("Press BOOT on the board, then hold BOOT for 5 seconds (within 30 seconds)…")
+	if err := b.dev.FactoryReset(); err != nil {
+		return err
+	}
+	if err := forgetBoard(b); err != nil {
+		fmt.Fprintln(os.Stderr, "What this computer kept for the board could not be removed:", err)
+	}
+	fmt.Println("The board restarts and erases itself, which can take two minutes. Leave it plugged in…")
+	nb, ok := waitRestarted(b, 3*time.Minute)
+	if !ok {
+		return errors.New("the board did not come back; unplug it, plug it in again and run espcrypt info")
+	}
+	if nb.st.Initialized {
+		return errors.New("the board came back, but it is not empty; run espcrypt reset again")
+	}
+	fmt.Println(nb.label(), "is empty and ready for its next owner")
+	return nil
+}
+
+// forgetBoard drops what this computer kept to use a board: the passphrase, the
+// Wi-Fi pairing, and the mirror, which would fill it again.
+func forgetBoard(b *board) error {
+	quickunlock.Forget(b.st.DeviceID)
+	id := strings.ToUpper(b.st.DeviceID)
+	if s := loadCLIStore(); s.Pairings[id].KeyID != "" {
+		delete(s.Pairings, id)
+		delete(s.Hosts, id)
+		if err := s.save(); err != nil {
+			return err
+		}
+	}
+	if c := currentMirror(); strings.HasSuffix(strings.ToUpper(c.Main), ":"+id) || strings.HasSuffix(strings.ToUpper(c.Backup), ":"+id) {
+		return saveMirror(mirrorCfg{})
+	}
+	return nil
 }
 
 func chipKeyState(st espcrypt.DeviceStatus) string {

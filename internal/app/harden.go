@@ -169,9 +169,19 @@ func hardenError(err error) error {
 	return err
 }
 
-// waitHardened lets go of the board while it restarts (USB disconnects),
-// waits for it to come back and checks the result.
 func (a *App) waitHardened(entry *vaultDeviceConnection, check func(espcrypt.DeviceStatus) error) error {
+	return a.waitRestarted(entry, 90*time.Second, func(st espcrypt.DeviceStatus) error {
+		if err := check(st); err != nil {
+			return err
+		}
+		a.logf("info", "[ESP32] %s is back: chip key %v, secure boot %v", entry.Info.Label, st.ChipKey != nil && st.ChipKey.State == "on", st.SecureBoot)
+		return nil
+	})
+}
+
+// waitRestarted lets go of the board while it restarts (USB disconnects),
+// waits for it to come back and checks the result.
+func (a *App) waitRestarted(entry *vaultDeviceConnection, wait time.Duration, check func(espcrypt.DeviceStatus) error) error {
 	id := entry.Info.ID
 	a.mu.Lock()
 	if a.vaultdevs[id] == entry {
@@ -185,10 +195,12 @@ func (a *App) waitHardened(entry *vaultDeviceConnection, check func(espcrypt.Dev
 	front.Emit("devices:changed", nil)
 	front.Emit("device:changed", false)
 	time.Sleep(2 * time.Second)
-	var last error = errors.New("the board did not come back; unplug it and plug it in again, then look at Firmware")
-	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(time.Second) {
 		e := a.vaultEntry(id)
 		if e == nil {
+			if !a.GetSettings().AutoConnect {
+				_ = a.ConnectVaultDevice(entry.Info.Port)
+			}
 			continue
 		}
 		st, err := e.Device.Status()
@@ -201,10 +213,7 @@ func (a *App) waitHardened(entry *vaultDeviceConnection, check func(espcrypt.Dev
 		}
 		a.mu.Unlock()
 		front.Emit("devices:changed", nil)
-		if last = check(st); last == nil {
-			a.logf("info", "[ESP32] %s is back: chip key %v, secure boot %v", e.Info.Label, st.ChipKey != nil && st.ChipKey.State == "on", st.SecureBoot)
-		}
-		return last
+		return check(st)
 	}
-	return last
+	return errors.New("the board did not come back; unplug it and plug it in again, then look at Firmware")
 }

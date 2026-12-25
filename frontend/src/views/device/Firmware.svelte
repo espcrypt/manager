@@ -27,7 +27,6 @@
   let st = $derived(app.status)
   let selected = $derived(ports.find((p) => p.name === opt.port))
   let noPort = $derived(!opt.port || !!busy)
-  let factoryBlocked = $derived(!!chip && (!chip.securityInfoAvailable || chip.secureBoot || chip.flashEncrypted || chip.chipKey))
   // How the board keeps its secrets (firmware 0.1.52 on).
   let sealed = $derived(!!st.chipKey && st.chipKey !== 'absent')
   const chipKeyText = {
@@ -160,7 +159,7 @@
       ? 'Afterwards the board is an espvault running espcrypt: vaults, SSH keys, slots and passkeys.'
       : 'Afterwards the board is an espvault running espcrypt lite: vaults, SSH keys and slots.'
     const confirmed = await ask({ title: `Install ${firmware} on ${shortPort(opt.port)}`, danger: true, confirmText: 'Erase and install',
-      message: `${what} is installed on the ESP32 on ${shortPort(opt.port)}. ${erases} ${role} No eFuses are programmed, so the board stays reflashable.` })
+      message: `${what} is installed on the ESP32 on ${shortPort(opt.port)}. ${erases} ${role} No eFuses are programmed.` })
     if (!confirmed) return
     const ok = await withBusy('factory', () => Go.FlashFirmware({ ...$state.snapshot(opt), firmware, file: customFactory }),
       `${firmware} installed; the espvault restarts and connects`)
@@ -219,13 +218,24 @@
       confirmText: 'Turn on',
       message: (chipKey
         ? 'This is permanent: the eFuses of this chip can never be changed back. Its data stays, but is sealed with the chip: a backup restores on any espvault, the raw flash only on this one. '
-        : 'This is permanent: this chip will only ever start firmware signed by espcrypt, and the factory install can no longer erase it. Updates from this app keep working. ')
+        : 'This is permanent: this chip will only ever start firmware signed by espcrypt. Updates and a reset from this app keep working. ')
         + 'Make sure you have a recent backup. After you confirm, press BOOT on the board, then hold BOOT for 2 seconds (within 30 seconds; older firmware wants one press). It restarts; leave it plugged in until the app sees it again.',
     }))) return
     await withBusy('harden', () => (chipKey ? Go.EnableChipKey() : Go.EnableSecureBoot()),
       chipKey ? 'Chip key on; the data is sealed with the chip' : 'Secure boot is on')
     await refreshStatus()
     await loadHarden()
+  }
+
+  // A reset for the next owner: the board erases itself, so it also works with
+  // secure boot on and without the passphrase.
+  async function resetBoard() {
+    const { id, label } = activeDevice
+    if (!(await ask({ title: `Reset ${label}?`, danger: true, confirmText: 'Erase everything',
+      message: 'Everything on this espvault is erased for good: keyfiles, SSH keys, passwords, codes, passkeys, Wi-Fi and the passphrase. A vault whose keyfile is only on this espvault can never be opened again. Backups on this computer stay.\n\nAfter you confirm, press BOOT on the board, then hold BOOT for 5 seconds.',
+    }))) return
+    if (await withBusy('reset', () => Go.ResetEspvault(id), 'Everything is erased: this espvault is as good as new')) chip = null
+    await refreshStatus()
   }
 
   const portLabel = (p) => {
@@ -282,6 +292,21 @@
     </div>
   {/if}
 
+  {#if activeDevice || busy === 'reset'}
+    <h2 class="head">Factory reset</h2>
+    <div class="group">
+      <div class="space-y-2 px-4 py-3.5">
+        <p class="text-[12.5px] text-mute">Erases everything on this espvault, for its next owner or when the passphrase is lost. The firmware stays.{st.secureBoot ? ' Secure boot stays on too: it is burned into the chip for good. The next owner does not notice it.' : ''}</p>
+        <button type="button" class="btn btn-wide btn-danger" disabled={!st.connected || !!busy || overAir || !st.factoryReset} onclick={resetBoard}>
+          {#if busy === 'reset'}<Spinner class="h-3.5 w-3.5" /> Erasing…{:else}Reset this espvault{/if}
+        </button>
+        {#if busy === 'reset'}<p class="text-[12.5px] text-mute">Press BOOT on the board, then hold BOOT for 5 seconds. It restarts and erases itself, which can take two minutes. Do not unplug it.</p>
+        {:else if overAir}<p class="text-[12.5px] text-warn">Plug it in by USB to reset it.</p>
+        {:else if st.connected && !st.factoryReset}<p class="text-[12.5px] text-mute">Update the firmware above first.</p>{/if}
+      </div>
+    </div>
+  {/if}
+
   <h2 class="head">Set up a board (erases it)</h2>
   <div class="card mx-6 mt-1 space-y-3 p-4">
     <div class="flex gap-1.5">
@@ -302,10 +327,11 @@
     {#if passkeyBlocked}<p class="text-[12px] text-warn">This board is an {boardChip}: choose Lite.</p>
     {:else if boardChip && !chipBundle && !customFactory && releasesLoaded}<p class="text-[12px] text-warn">There is no build for {boardChip}.</p>
     {:else if !installable && releasesLoaded}<p class="text-[12px] text-warn">No firmware downloaded yet. Connect to the internet or choose a file below.</p>{/if}
-    {#if factoryBlocked}<p class="text-[12px] text-bad">{chip?.chipKey && !chip?.secureBoot ? 'This board keeps its data sealed with its chip: update it above instead.' : 'Secure Boot or flash encryption is on: this chip cannot be reflashed.'}</p>{/if}
+    {#if chip?.blocked}<p class="text-[12px] text-bad">{tr(chip.blocked)}</p>
+    {:else if chip?.secureBoot}<p class="text-[12px] text-mute">Secure boot is on and stays on. Everything else is erased. Afterwards, unplug the board and plug it in again.</p>{/if}
     {#if registered}<p class="text-[12px] text-warn">This board is an espvault. Everything on it is erased.</p>{/if}
 
-    <button type="button" class="btn btn-wide {registered ? 'btn-danger' : 'btn-primary'}" disabled={noPort || factoryBlocked || passkeyBlocked || !installable} onclick={flashFactory}>
+    <button type="button" class="btn btn-wide {registered ? 'btn-danger' : 'btn-primary'}" disabled={noPort || !!chip?.blocked || passkeyBlocked || !installable} onclick={flashFactory}>
       {#if busy === 'factory'}<Spinner class="h-3.5 w-3.5" /> Installing…{:else}{registered ? 'Erase and install' : 'Install'}{/if}
     </button>
     <Disclosure label="Advanced options" bind:open={showAdvanced} />

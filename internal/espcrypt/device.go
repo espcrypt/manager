@@ -203,6 +203,8 @@ type DeviceStatus struct {
 	// BoardOptions (0.1.62+): the passphrase and the BOOT confirmation can be
 	// turned off; NoPassphrase and SkipConfirm say whether they are.
 	BoardOptions bool `json:"boardOptions"`
+	// FactoryReset: the board can erase everything on itself.
+	FactoryReset bool `json:"factoryReset"`
 	NoPassphrase bool `json:"noPassphrase"`
 	// ItemStore: the board keeps every item on its own (firmware 0.1.69 on)
 	// and makes a backup itself, which it can only do unlocked.
@@ -496,7 +498,7 @@ func replyTimeout(command string) time.Duration {
 	case "passphrase_mode":
 		// A BOOT press, then re-encrypting with the new passphrase.
 		return 3 * time.Minute
-	case "chip_key_burn", "secure_boot_end", "danger_confirm", "rsa_export", "confirm_mode":
+	case "chip_key_burn", "secure_boot_end", "danger_confirm", "rsa_export", "confirm_mode", "factory_reset":
 		// Waits up to 30 s for a BOOT press, then burns or writes.
 		return 90 * time.Second
 	case "unlock", "change_pin", "setup_pin":

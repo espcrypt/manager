@@ -43,6 +43,8 @@ Board
   passphrase [on|off] [board]     change the passphrase, or work without one (USB, BOOT press)
   confirm [on|off] [board]        ask for BOOT before dangerous steps, or not
   health [board]                  storage, flash wear, connection and last backup
+  reset [board]                   erase everything on a board for its next owner; over USB,
+                                  also with secure boot on or a lost passphrase
   led [state=percent ...|reset]   show or change how bright the LED is
 
 Virtual machines
@@ -412,7 +414,7 @@ func runAlone(cmd string, a []string) (done bool, err error) {
 func boardCommand(cmd string) func(a []string, bs []*board) error {
 	return map[string]func(a []string, bs []*board) error{
 		"status": statusCmd, "info": infoCmd, "unlock": unlockCmd, "lock": lockCmd, "setup": setupCmd,
-		"passphrase": passphraseCmd, "confirm": confirmCmd, "health": healthCmd, "passwords": passwordsCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
+		"passphrase": passphraseCmd, "confirm": confirmCmd, "reset": resetCmd, "health": healthCmd, "passwords": passwordsCmd, "led": ledCmd, "codes": codesCmd, "keys": keysCmd, "keyfiles": keyfilesCmd,
 		"ssh": sshCmd, "rsa": rsaCmd, "cert": certCmd, "codesign": codesignCmd, "secure-boot": secureBootCmd, "passkeys": passkeysCmd, "usage": usageCmd, "vault": vaultCmd, "open": openCmd, "close": closeCmd, "encrypt": encryptCmd, "decrypt": decryptCmd,
 		"wifi": wifiCmd, "vm": vmCmd, "server": serverCmd, "mirror": mirrorCmds, "backup": backupCmd, "restore": restoreCmd, "update": updateCmd,
 		"ssh-new": func(a []string, bs []*board) error { return sshNew(bs, arg(a, 0), arg(a, 1), "") },

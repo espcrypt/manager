@@ -99,6 +99,9 @@ type Loader struct {
 	// ChipKey: an eFuse key block has the HMAC_UP purpose, so the firmware
 	// keeps its data sealed with the chip.
 	ChipKey bool
+	// OwnKeys: the eFuse keys are laid out the way espcrypt burns them, the
+	// secure boot digest in KEY0 and the chip key in KEY1.
+	OwnKeys bool
 	log     func(string)
 
 	dead bool
@@ -372,6 +375,7 @@ func (l *Loader) detect() error {
 		for _, purpose := range info[5:11] {
 			l.ChipKey = l.ChipKey || purpose&0x0f == 8
 		}
+		l.OwnKeys = info[5]&0x0f == 9 && info[6]&0x0f == 8
 		switch binary.LittleEndian.Uint32(info[12:16]) {
 		case 9:
 			l.Chip = "ESP32-S3"
@@ -396,6 +400,9 @@ func (l *Loader) detect() error {
 	l.log("Chip: " + l.Chip)
 	if l.Chip != "ESP32-S3" && l.Chip != "ESP32-C3" && l.Chip != "ESP32-C6" {
 		return fmt.Errorf("this tool supports ESP32-S3, ESP32-C3 and ESP32-C6 (found: %s)", l.Chip)
+	}
+	if l.SecureDownload {
+		return l.attachSecure()
 	}
 	macReg := uint32(s3MACEfuse)
 	switch l.Chip {
@@ -437,6 +444,22 @@ func (l *Loader) detect() error {
 	if _, _, err := l.command(cmdSPISetParams, params, 0, 3*time.Second); err != nil {
 		return fmt.Errorf("setting SPI flash parameters failed: %w", err)
 	}
+	return nil
+}
+
+// attachSecure gets the flash ready in secure download mode, which a chip with
+// secure boot has. Its ROM only takes the commands that write the flash: no
+// registers, so no MAC, no flash size and no watchdogs.
+func (l *Loader) attachSecure() error {
+	if _, _, err := l.command(cmdSPIAttach, make([]byte, 8), 0, 3*time.Second); err != nil {
+		return fmt.Errorf("attaching SPI flash failed: %w", err)
+	}
+	l.FlashLen = 4 << 20
+	params := le32(0, uint32(l.FlashLen), 64*1024, flashSector, 256, 0xFFFF)
+	if _, _, err := l.command(cmdSPISetParams, params, 0, 3*time.Second); err != nil {
+		l.log("Flash parameters not set: " + err.Error())
+	}
+	l.log("Secure download mode: the flash can only be written")
 	return nil
 }
 
@@ -545,6 +568,9 @@ func (l *Loader) WriteFlash(data []byte, offset uint32, progress Progress) error
 	if offset%flashSector != 0 {
 		return errors.New("offset must be a multiple of 0x1000")
 	}
+	if l.SecureDownload {
+		return l.writePlain(data, offset, progress)
+	}
 	var comp bytes.Buffer
 	zw, _ := zlib.NewWriterLevel(&comp, zlib.BestCompression)
 	zw.Write(data)
@@ -589,6 +615,42 @@ func (l *Loader) WriteFlash(data []byte, offset uint32, progress Progress) error
 	return nil
 }
 
+// writePlain is WriteFlash in secure download mode: the ROM there takes no
+// compressed data and gives no MD5 back. Every block has a checksum, and the
+// chip checks the signature of the firmware as it starts.
+func (l *Loader) writePlain(data []byte, offset uint32, progress Progress) error {
+	const piece = 256 << 10
+	l.log(fmt.Sprintf("Erasing and writing: %d bytes at 0x%X", len(data), offset))
+	for at := 0; at < len(data); at += piece {
+		part := data[at:min(at+piece, len(data))]
+		blocks := (len(part) + flashWriteSize - 1) / flashWriteSize
+		eraseSize := (len(part) + flashSector - 1) / flashSector * flashSector
+		begin := le32(uint32(eraseSize), uint32(blocks), flashWriteSize, offset+uint32(at), 0)
+		if _, _, err := l.command(cmdFlashBegin, begin, 0, eraseTimeout(eraseSize)); err != nil {
+			return fmt.Errorf("flash begin at 0x%X: %w", offset+uint32(at), err)
+		}
+		for seq := 0; seq < blocks; seq++ {
+			blk := bytes.Repeat([]byte{0xFF}, flashWriteSize)
+			copy(blk, part[seq*flashWriteSize:])
+			payload := append(le32(uint32(len(blk)), uint32(seq), 0, 0), blk...)
+			var err error
+			for try := 0; try < 3; try++ {
+				if _, _, err = l.command(cmdFlashData, payload, checksum(blk), 10*time.Second); err == nil {
+					break
+				}
+			}
+			if err != nil {
+				return fmt.Errorf("writing at 0x%X: %w", int(offset)+at+seq*flashWriteSize, err)
+			}
+			if progress != nil {
+				progress(min(at+(seq+1)*flashWriteSize, len(data)), len(data))
+			}
+		}
+	}
+	l.log("Written")
+	return nil
+}
+
 func (l *Loader) FlashMD5(offset, size uint32) (string, error) {
 	_, body, err := l.command(cmdSPIFlashMD5, le32(offset, size, 0, 0), 0, eraseTimeout(int(size))+10*time.Second)
 	if err != nil {
@@ -604,6 +666,10 @@ func (l *Loader) FlashMD5(offset, size uint32) (string, error) {
 }
 
 func (l *Loader) HardReset() {
+	if l.SecureDownload {
+		l.resetIntoApp()
+		return
+	}
 	if err := l.WatchdogReset(); err == nil {
 
 		time.Sleep(500 * time.Millisecond)

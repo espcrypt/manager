@@ -411,6 +411,8 @@ export function RenameServerVault(arg1:string,arg2:string,arg3:string):Promise<v
 
 export function RenameVault(arg1:string,arg2:string):Promise<void>;
 
+export function ResetEspvault(arg1:string):Promise<void>;
+
 export function ResetPasskeyDevice(arg1:string):Promise<void>;
 
 export function ResolveMirrorConflict(arg1:string):Promise<void>;

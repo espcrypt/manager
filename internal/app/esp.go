@@ -30,6 +30,8 @@ type ChipInfo struct {
 	FlashEncrypted        bool   `json:"flashEncrypted"`
 	SecureDownload        bool   `json:"secureDownload"`
 	ChipKey               bool   `json:"chipKey"`
+	// Blocked says why this chip cannot be erased and installed, or is empty.
+	Blocked string `json:"blocked"`
 }
 
 func (a *App) ListSerialPorts() ([]esp.PortInfo, error) {
@@ -116,6 +118,9 @@ func (a *App) ESPChipInfo(o ESPOptions) (ChipInfo, error) {
 		SecurityInfoAvailable: l.SecurityInfoAvailable, SecureBoot: l.SecureBoot,
 		FlashEncrypted: l.FlashEncrypted, SecureDownload: l.SecureDownload, ChipKey: l.ChipKey,
 	}
+	if err := firmware.CheckLoader(l, false, false); err != nil {
+		ci.Blocked = err.Error()
+	}
 	return ci, nil
 }
 
@@ -137,8 +142,6 @@ type FlashRequest struct {
 
 	KeepData bool `json:"keepData"`
 }
-
-const nvsStart, nvsEnd = firmware.NVSStart, firmware.NVSEnd
 
 func (a *App) leavePasskeyFirmware(o *ESPOptions) error {
 	ports, err := esp.ListPorts()
@@ -218,6 +221,14 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 	defer func() {
 		l.HardReset()
 		l.Close()
+		if flashed && l.SecureDownload {
+			a.logf("info", "[ESP32] Firmware installed; unplug the board and plug it in again, without BOOT")
+			a.progress("flash", 0, 0, "Installed. Unplug the board and plug it in again, without BOOT…")
+			if result = firmware.WaitForAnswer(3 * time.Minute); result == nil {
+				a.logf("info", "[ESP32] The board started its new firmware")
+			}
+			return
+		}
 		if !flashed || l.Chip != "ESP32-S3" || (r.Firmware != FirmwarePasskey && r.Firmware != FirmwareVaultKey) {
 			return
 		}
@@ -228,14 +239,8 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 		}
 		a.logf("info", "[ESP32] Firmware restarted and enumerated over USB")
 	}()
-	if !l.SecurityInfoAvailable {
-		return errors.New("could not read ROM security state; refusing to erase or flash this device")
-	}
-	if l.SecureBoot || l.FlashEncrypted {
-		return errors.New("this device already has Secure Boot or flash encryption enabled; install updates through signed OTA")
-	}
-	if l.ChipKey {
-		return errors.New("this espvault keeps its data sealed with its chip; update it with a signed update from the app, not over USB download mode")
+	if err := firmware.CheckLoader(l, r.KeepData, data != nil); err != nil {
+		return err
 	}
 	if data == nil {
 		bundled, ok := releaseImage(l.Chip, r.Firmware, "factory")
@@ -262,15 +267,8 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 		if r.Firmware == FirmwarePasskey {
 			return errors.New("data can only be kept when installing a Vault firmware")
 		}
-		if len(data) <= nvsEnd {
-			return errors.New("factory image is too small")
-		}
 		a.progress("flash", 0, 0, "Installing firmware (Vault data is kept)…")
-		if err := l.WriteFlash(data[:nvsStart], 0, nil); err != nil {
-			a.logf("error", "[ESP32] %v", err)
-			return err
-		}
-		if err := l.WriteFlash(data[nvsEnd:], nvsEnd, a.espProgress("flash")); err != nil {
+		if err := firmware.WriteFactory(l, data, true, a.espProgress("flash")); err != nil {
 			a.logf("error", "[ESP32] %v", err)
 			return err
 		}
@@ -279,8 +277,8 @@ func (a *App) FlashFirmware(r FlashRequest) (result error) {
 		front.Emit("device:changed", false)
 		return nil
 	}
-	a.progress("flash", 0, 0, "Writing the signed factory image…")
-	if err := l.WriteFlash(data, 0, a.espProgress("flash")); err != nil {
+	a.progress("flash", 0, 0, "Erasing the board…")
+	if err := firmware.WriteFactory(l, data, false, a.espProgress("flash")); err != nil {
 		a.logf("error", "[ESP32] %v", err)
 		return err
 	}

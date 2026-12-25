@@ -53,6 +53,14 @@ func (d *Device) SetBoardConfirm(on bool) error {
 	return d.call(request{Command: "confirm_mode", Label: mode}, nil)
 }
 
+// FactoryReset has the board erase everything on it, after BOOT is pressed and
+// then held for five seconds. It works locked, over USB only. The board
+// restarts and erases before it answers again. Firmware 0.1.75 on.
+func (d *Device) FactoryReset() error {
+	defer d.forgetStatus()
+	return d.call(request{Command: "factory_reset"}, nil)
+}
+
 // BurnChipKey burns a random secret into the chip's eFuses (after a BOOT
 // press on the board). Permanent. The board restarts and seals its data.
 func (d *Device) BurnChipKey() error {

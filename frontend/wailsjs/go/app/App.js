@@ -790,6 +790,10 @@ export function RenameVault(arg1, arg2) {
   return window['go']['app']['App']['RenameVault'](arg1, arg2);
 }
 
+export function ResetEspvault(arg1) {
+  return window['go']['app']['App']['ResetEspvault'](arg1);
+}
+
 export function ResetPasskeyDevice(arg1) {
   return window['go']['app']['App']['ResetPasskeyDevice'](arg1);
 }

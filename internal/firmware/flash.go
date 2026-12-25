@@ -1,8 +1,10 @@
 package firmware
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,16 +101,21 @@ func LeavePasskey(port string, mode esp.ResetMode, log func(string)) (string, es
 	return port, mode, errors.New("the passkey board did not come back in download mode; hold BOOT while plugging it in and try again")
 }
 
-// CheckLoader refuses boards whose security state is unknown or locked down.
-func CheckLoader(l *esp.Loader) error {
-	if !l.SecurityInfoAvailable {
+// CheckLoader refuses boards that would not start espcrypt after an install,
+// or that would lose data the user wants to keep. ownFile: the image is not
+// the one of a release.
+func CheckLoader(l *esp.Loader, keepData, ownFile bool) error {
+	switch {
+	case !l.SecurityInfoAvailable:
 		return errors.New("could not read ROM security state; refusing to erase or flash this device")
-	}
-	if l.SecureBoot || l.FlashEncrypted {
-		return errors.New("this device already has Secure Boot or flash encryption enabled; install updates through signed OTA")
-	}
-	if l.ChipKey {
+	case l.FlashEncrypted:
+		return errors.New("flash encryption is on: this chip cannot be erased or installed again")
+	case l.SecureBoot && !l.OwnKeys:
+		return errors.New("secure boot of another maker is on: this chip does not start espcrypt")
+	case keepData && (l.SecureBoot || l.ChipKey):
 		return errors.New("this espvault keeps its data sealed with its chip; update it with a signed update from the app, not over USB download mode")
+	case l.SecureBoot && ownFile:
+		return errors.New("secure boot is on: only the firmware of a release can be installed, not a file")
 	}
 	return nil
 }
@@ -145,11 +152,26 @@ func FactoryFor(l *esp.Loader, fw string, data []byte) ([]byte, string, error) {
 	return data, fw, nil
 }
 
+// The bootloader is before the partition table. espcrypt uses the first 4 MB.
+const tableStart, flashUsed = 0x8000, 4 << 20
+
 // WriteFactory writes a factory image. With keepData the NVS partition, which
-// holds the Vault data, is left as it is.
+// holds the Vault data, is left as it is. Without it all of the flash that
+// espcrypt uses is erased: what was on the board is gone.
 func WriteFactory(l *esp.Loader, data []byte, keepData bool, progress esp.Progress) error {
 	if !keepData {
-		return l.WriteFlash(data, 0, progress)
+		if l.ChipKey && !KnowsChipKey(data) {
+			return ErrTooOldForSealed
+		}
+		whole := data
+		if n := min(l.FlashLen, flashUsed) - len(data); n > 0 {
+			whole = append(slices.Clip(data), bytes.Repeat([]byte{0xFF}, n)...)
+		}
+		if !l.SecureBoot {
+			return l.WriteFlash(whole, 0, progress)
+		}
+		// The chip only starts the signed bootloader it has: that one stays.
+		return l.WriteFlash(whole[tableStart:], tableStart, progress)
 	}
 	if len(data) <= NVSEnd {
 		return errors.New("factory image is too small")
@@ -158,6 +180,30 @@ func WriteFactory(l *esp.Loader, data []byte, keepData bool, progress esp.Progre
 		return err
 	}
 	return l.WriteFlash(data[NVSEnd:], NVSEnd, progress)
+}
+
+// WaitForAnswer waits until a board answers as an espvault. After an install in
+// secure download mode somebody first has to unplug it: the chip cannot leave
+// that mode in another way when BOOT started it.
+func WaitForAnswer(timeout time.Duration) error {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(time.Second) {
+		ports, err := esp.ListPorts()
+		if err != nil {
+			continue
+		}
+		for _, p := range ports {
+			if !p.Vault && !p.USBJTAG {
+				continue
+			}
+			d := &espcrypt.Device{Port: p.Name}
+			st, err := d.Status()
+			d.Close()
+			if err == nil && !st.Initialized {
+				return nil
+			}
+		}
+	}
+	return errors.New("the firmware is installed, but the board did not start it yet: unplug it and plug it in again, without pressing BOOT")
 }
 
 // WaitForBoard waits until an espcrypt board is back on USB after a flash.

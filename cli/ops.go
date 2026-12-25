@@ -527,7 +527,7 @@ func (j flashJob) flash(log func(string)) (string, error) {
 		return "", err
 	}
 	defer l.Close()
-	if err := firmware.CheckLoader(l); err != nil {
+	if err := firmware.CheckLoader(l, j.keep, j.image != nil); err != nil {
 		l.HardReset()
 		return "", err
 	}
@@ -542,9 +542,17 @@ func (j flashJob) flash(log func(string)) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	report("Waiting for the board to restart…", 0, 0)
-	if err := firmware.WaitForBoard(20 * time.Second); err != nil {
-		return "", fmt.Errorf("written and verified, but: %w", err)
+	if l.SecureDownload {
+		l.Close()
+		report("Installed. Unplug the board and plug it in again, without BOOT…", 0, 0)
+		if err := firmware.WaitForAnswer(3 * time.Minute); err != nil {
+			return "", err
+		}
+	} else {
+		report("Waiting for the board to restart…", 0, 0)
+		if err := firmware.WaitForBoard(20 * time.Second); err != nil {
+			return "", fmt.Errorf("written and verified, but: %w", err)
+		}
 	}
 	msg := fmt.Sprintf("%s installed on the %s", firmware.DisplayName(fw), l.Chip)
 	if j.keep {

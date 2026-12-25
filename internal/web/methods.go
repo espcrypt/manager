@@ -198,6 +198,7 @@ func methods(a *app.App) map[string]reflect.Value {
 		"RenameServerEntry":             a.RenameServerEntry,
 		"RenameServerVault":             a.RenameServerVault,
 		"RenameVault":                   a.RenameVault,
+		"ResetEspvault":                 a.ResetEspvault,
 		"ResetPasskeyDevice":            a.ResetPasskeyDevice,
 		"ResolveMirrorConflict":         a.ResolveMirrorConflict,
 		"RestoreBackup":                 a.RestoreBackup,
