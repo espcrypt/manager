@@ -41,16 +41,21 @@
   let phase = $derived(boardState())
   $effect(() => { app.filesWaiting; untrack(takeFiles) })
   // The setup belongs to one board: another one that needs it starts it anew,
-  // and one that is set up already closes it.
+  // and one that is set up already closes it. A board that was set up and now
+  // has no passphrase was reset: it starts over too.
+  let ready = ''
   $effect(() => {
     const serial = app.status.serial
     const needed = phase === 'storage' || phase === 'setup'
     if (!needed && phase !== 'locked' && phase !== 'unlocked') return
     untrack(() => {
-      if (serial !== app.setupFor) {
+      const reset = phase === 'setup' && serial === ready
+      if (needed) ready = ''
+      else ready = serial
+      if (serial !== app.setupFor || reset) {
         if (app.setupRunning && app.sheet?.type === 'password-import') app.sheet = null
         app.setupRunning = false
-        if (needed) { app.setupFor = serial; app.setupDone = false }
+        if (needed) { app.setupFor = serial; app.setupDone = false; app.setupRound++ }
       }
     })
     if (needed && !app.setupDone) app.setupRunning = true
@@ -169,7 +174,7 @@
 </div>
 
 {#if (phase === 'storage' || phase === 'setup' || app.setupRunning) && !app.setupDone}
-  {#key app.setupFor}<Setup finish={() => { app.setupDone = true; app.setupRunning = false }} />{/key}
+  {#key app.setupRound}<Setup finish={() => { app.setupDone = true; app.setupRunning = false }} />{/key}
 {/if}
 <Sheets />
 <PinSheet />

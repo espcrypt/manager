@@ -66,7 +66,7 @@
         </span>
       </span>
       {#if phase === 'unlocked'}<button type="button" class="btn" onclick={lockBoard}><Icon name="lock" /> Lock</button>
-      {:else if phase === 'setup' || phase === 'storage'}<button type="button" class="btn btn-primary" onclick={() => go('security')}>Continue</button>{/if}
+      {:else if phase === 'setup' || phase === 'storage'}<button type="button" class="btn btn-primary" onclick={() => { app.setupDone = false; go('security') }}>Continue</button>{/if}
     </div>
     {#if phase === 'locked'}
       <div class="mt-4 space-y-2"><UnlockFields /></div>

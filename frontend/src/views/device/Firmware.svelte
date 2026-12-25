@@ -234,7 +234,7 @@
     if (!(await ask({ title: `Reset ${label}?`, danger: true, confirmText: 'Erase everything',
       message: 'Everything on this espvault is erased for good: keyfiles, SSH keys, passwords, codes, passkeys, Wi-Fi and the passphrase. A vault whose keyfile is only on this espvault can never be opened again. Backups on this computer stay.\n\nAfter you confirm, press BOOT on the board, then hold BOOT for 5 seconds.',
     }))) return
-    if (await withBusy('reset', () => Go.ResetEspvault(id), 'Everything is erased: this espvault is as good as new')) chip = null
+    if (await withBusy('reset', () => Go.ResetEspvault(id), 'Everything is erased: this espvault is as good as new')) { chip = null; app.setupDone = false }
     await refreshStatus()
   }
 

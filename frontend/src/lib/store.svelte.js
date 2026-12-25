@@ -37,6 +37,7 @@ export const app = $state({
   setupRunning: false,
   setupDone: false,
   setupFor: '',
+  setupRound: 0,
 })
 
 let toastId = 0
