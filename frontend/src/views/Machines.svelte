@@ -47,6 +47,7 @@
   let showOthers = $state(false)
   let others = $derived(otherBoards((ov?.machines ?? []).filter((m) => !m.own), (m) => m.running))
   let gone = $derived(others.filter((b) => !b.device).map((b) => b.board))
+  let all = $derived([...(ov?.machines ?? []), ...remote])
   let shown = $derived([...(ov?.machines ?? []).filter((m) => m.own || (gone.includes(m.board) && (showOthers || m.running || m.unlocked))), ...remote])
   onMount(() => {
     load()
@@ -240,7 +241,7 @@
 </script>
 
 <PageHead title="Virtual machines" sub="Whole computers inside espcrypt, each on its own encrypted drive">
-  {#if ov?.qemu.installed && !creating && (ready || all.length)}<button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}>{#if app.busy.machine}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="folder" />{/if} Open file</button><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
+  {#if ov?.qemu.installed && !creating && (ready || shown.length)}<button type="button" class="btn" disabled={!ready || app.busy.machine} onclick={openFile}>{#if app.busy.machine}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="folder" />{/if} Open file</button><button type="button" class="btn btn-primary" disabled={!ready} onclick={() => (creating = true)}><Icon name="plus" /> New machine</button>{/if}
 </PageHead>
 
 <div class="page min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-8">
@@ -255,7 +256,7 @@
     </section>
   {:else}
     {#if !ready}
-      <Locked small={!!all.length} text={all.length ? 'Unlock it to start your machines.' : 'It holds the keyfiles of your machines.'} />
+      <Locked small={!!shown.length} text={shown.length ? 'Unlock it to start your machines.' : 'It holds the keyfiles of your machines.'} />
     {/if}
 
     {#if creating}
