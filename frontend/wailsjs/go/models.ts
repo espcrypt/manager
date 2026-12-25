@@ -3272,6 +3272,7 @@ export namespace veracrypt {
 	    fuse: string;
 	    broken: boolean;
 	    brokenReason: string;
+	    outdated: boolean;
 	    canHidden: boolean;
 	    canCreatePim: boolean;
 	    canList: boolean;
@@ -3293,6 +3294,7 @@ export namespace veracrypt {
 	        this.fuse = source["fuse"];
 	        this.broken = source["broken"];
 	        this.brokenReason = source["brokenReason"];
+	        this.outdated = source["outdated"];
 	        this.canHidden = source["canHidden"];
 	        this.canCreatePim = source["canCreatePim"];
 	        this.canList = source["canList"];

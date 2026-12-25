@@ -309,6 +309,9 @@ func veracryptCmd(a []string) error {
 		fmt.Println(vc.BrokenReason)
 	case vc.Installed:
 		fmt.Println(strings.Join(strings.Fields("VeraCrypt "+vc.Version+" "+vc.Fuse), " "))
+		if vc.Outdated {
+			fmt.Println("This version can leave a closed vault readable until you restart, and makes macOS say there is a problem with the server fuse-t. Update it with: espcrypt veracrypt install")
+		}
 	default:
 		fmt.Println("VeraCrypt is not installed (espcrypt veracrypt install)")
 	}

@@ -29,12 +29,15 @@ type Info struct {
 	Broken       bool   `json:"broken"`
 	BrokenReason string `json:"brokenReason"`
 
-	CanHidden         bool     `json:"canHidden"`
-	CanCreatePIM      bool     `json:"canCreatePim"`
-	CanList           bool     `json:"canList"`
-	Encryptions       []string `json:"encryptions"`
-	Hashes            []string `json:"hashes"`
-	Filesystems       []string `json:"filesystems"`
+	// Outdated: this version leaves closed vaults within reach, see leftovers.go.
+	Outdated bool `json:"outdated"`
+
+	CanHidden    bool     `json:"canHidden"`
+	CanCreatePIM bool     `json:"canCreatePim"`
+	CanList      bool     `json:"canList"`
+	Encryptions  []string `json:"encryptions"`
+	Hashes       []string `json:"hashes"`
+	Filesystems  []string `json:"filesystems"`
 }
 
 var encryptions = []string{"AES", "Serpent", "Twofish", "Camellia", "Kuznyechik",
@@ -132,6 +135,8 @@ func Detect() Info {
 				}
 			}
 		}
+		// Before FUSE-T 1.2.7 a share takes one connection, and macOS makes more.
+		info.Outdated = info.Installed && info.Fuse == "fuse-t" && (older(info.Version, "1.26.30") || older(fuseTVersion(), "1.2.7"))
 	}
 	if info.Installed && runtime.GOOS == "linux" {
 		if out, err := runRaw(context.Background(), info.Path, nil, "--text", "--version"); err == nil {
@@ -625,6 +630,7 @@ func Mount(ctx context.Context, info Info, o MountOptions) (string, error) {
 	} else {
 		args = append(args, "--password=")
 	}
+	CleanupLeftovers(ctx)
 	out, err := untilMounted(ctx, target, func(ctx context.Context) (string, error) { return vc(ctx, info, stdin, args...) })
 	if err == nil && runtime.GOOS == "linux" && !linuxsys.IsRoot() && target != "" {
 		if st, serr := os.Stat(target); serr == nil && !ownedByMe(st) {
@@ -693,7 +699,7 @@ func Dismount(ctx context.Context, info Info, target string, force bool) (string
 	if force {
 		args = append(args, "--force")
 	}
-	return vc(ctx, info, nil, args...)
+	return closeOne(ctx, target, func() (string, error) { return vc(ctx, info, nil, args...) })
 }
 
 func List(ctx context.Context, info Info) ([]MountedVolume, error) {

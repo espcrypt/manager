@@ -238,6 +238,9 @@ func (a *App) startup(ctx context.Context) {
 		if n := veracrypt.CleanupStaleMounts(); n > 0 {
 			a.logf("info", "[Vault] Cleaned up %d stale VeraCrypt helper mount(s)", n)
 		}
+		if n := veracrypt.CleanupLeftovers(a.ctxOrBg()); n > 0 {
+			a.logf("info", "[Vault] Stopped %d leftover FUSE-T server(s) of closed vaults", n)
+		}
 	}()
 	go func() {
 		// Vaults that are open already need the same care.

@@ -17,7 +17,7 @@ import (
 
 const (
 	fallbackWinVersion = "1.26.29"
-	fallbackMacVersion = "1.26.30"
+	fallbackMacVersion = "1.26.31"
 	fallbackFuseT      = "https://github.com/macos-fuse-t/fuse-t/releases/download/1.2.9/fuse-t-macos-installer-1.2.9.pkg"
 )
 
@@ -152,6 +152,9 @@ func installWindows(ctx context.Context, dir string, progress func(string, int, 
 }
 
 func installMac(ctx context.Context, dir string, progress func(string, int, int)) error {
+	if anyOpen(ctx) {
+		return errors.New("a vault is still open; lock every vault first and try again")
+	}
 	progress("Looking up the latest VeraCrypt (FUSE-T)…", 0, 0)
 	vcURL, err := latestAsset(ctx, "veracrypt/VeraCrypt", func(n string) bool {
 		return strings.HasPrefix(n, "VeraCrypt_FUSE-T_") && strings.HasSuffix(n, ".dmg")
@@ -167,7 +170,7 @@ func installMac(ctx context.Context, dir string, progress func(string, int, int)
 		fuseURL = fallbackFuseT
 	}
 	var fusePkg string
-	if !fuseTInstalled() {
+	if !fuseTInstalled() || older(fuseTVersion(), fuseTOf(fuseURL)) {
 		if fusePkg, err = download(ctx, fuseURL, dir, progress); err != nil {
 			return err
 		}
@@ -238,17 +241,34 @@ func installMac(ctx context.Context, dir string, progress func(string, int, int)
 	userApps := filepath.Join(home, "Applications")
 	_ = os.MkdirAll(userApps, 0o755)
 	dst := filepath.Join(userApps, "VeraCrypt.app")
+	old := ""
 	if _, err := os.Stat(dst); err == nil {
-		_ = os.Rename(dst, dst+".old-"+fmt.Sprint(time.Now().Unix()))
+		old = dst + ".old-" + fmt.Sprint(time.Now().Unix())
+		if err := os.Rename(dst, old); err != nil {
+			return fmt.Errorf("replacing VeraCrypt failed: %w", err)
+		}
 	}
 	if out, err := runRaw(ctx, "ditto", nil, appSrc, dst); err != nil {
+		if old != "" {
+			_ = os.RemoveAll(dst)
+			_ = os.Rename(old, dst)
+		}
 		return fmt.Errorf("copying VeraCrypt failed: %v %s", err, out)
 	}
+	if old != "" {
+		_ = os.RemoveAll(old)
+	}
+	CleanupLeftovers(ctx)
 	InvalidateDetect()
 	if !Detect().Installed {
 		return errors.New("installation finished but VeraCrypt was not found")
 	}
 	return nil
+}
+
+// fuseTOf is the version in the name of an installer.
+func fuseTOf(url string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(url), "fuse-t-macos-installer-"), ".pkg")
 }
 
 func fuseTInstalled() bool {

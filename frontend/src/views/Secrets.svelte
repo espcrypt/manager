@@ -16,6 +16,7 @@
   import Busy from '../lib/ui/Busy.svelte'
   import PageHead from '../lib/ui/PageHead.svelte'
   import Locked from '../lib/ui/Locked.svelte'
+  import VeraCryptUpdate from '../lib/ui/VeraCryptUpdate.svelte'
   import Live from '../lib/ui/Live.svelte'
   import Empty from '../lib/ui/Empty.svelte'
   import Home from './Home.svelte'
@@ -498,6 +499,7 @@
     <Locked small={!gated} class={gated ? '' : 'mb-4'} text={lockedText[tab === 'vaults' ? vsub : tab] ?? ''} />
   {/if}
 
+  {#if tab === 'vaults' && vsub === 'vaults'}<VeraCryptUpdate />{/if}
   {#if old}
     <div class="note note-warn mb-4 flex items-center gap-3"><span class="min-w-0 flex-1">{old}{app.status.firmwareVersion ? ` It runs version ${app.status.firmwareVersion} now.` : ''}{' Everything on it stays.'}</span><button type="button" class="btn btn-primary" onclick={() => go('esp32')}>Update firmware</button></div>
   {/if}
