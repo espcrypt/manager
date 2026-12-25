@@ -78,7 +78,7 @@
   <p class="flex flex-wrap items-baseline gap-x-2.5"><span class="text-[12.5px] text-mute">Check number</span><span class="secret select-text">{check}</span></p>
 {/snippet}
 
-<PageHead title={send.way === 'send' ? 'Send something' : send.way === 'receive' ? 'Receive something' : 'Send'} sub="Files and messages that only the other person can open">
+<PageHead title={send.way === 'send' ? 'Encrypt for someone' : send.way === 'receive' ? 'Receive' : 'Send'} sub="End-to-end encrypted files and messages between espvaults">
   {#if send.way}<button type="button" class="btn" onclick={() => { send.way = ''; send.got = null }}><Icon name="back" /> Back</button>{/if}
 </PageHead>
 
@@ -87,59 +87,56 @@
     <div class="grid gap-3 sm:grid-cols-2">
       <button type="button" class="card card-press p-5 text-left" onclick={() => (send.way = 'send')}>
         <span class="mark mark-lg"><Icon name="upload" class="h-5 w-5" /></span>
-        <span class="mt-3.5 block text-[15px] font-semibold text-ink">Send something</span>
-        <span class="mt-1 block text-[13px] leading-relaxed text-mute">Encrypt files or a message for somebody who has an espvault too.</span>
+        <span class="mt-3.5 block text-[15px] font-semibold text-ink">Encrypt for someone</span>
+        <span class="mt-1 block text-[13px] leading-relaxed text-mute">Encrypt files or text with the public key of the recipient.</span>
       </button>
       <button type="button" class="card card-press p-5 text-left" onclick={() => (send.way = 'receive')}>
         <span class="mark mark-lg"><Icon name="download" class="h-5 w-5" /></span>
-        <span class="mt-3.5 block text-[15px] font-semibold text-ink">Receive something</span>
-        <span class="mt-1 block text-[13px] leading-relaxed text-mute">Make a receive code for somebody, or open what you got.</span>
+        <span class="mt-3.5 block text-[15px] font-semibold text-ink">Receive</span>
+        <span class="mt-1 block text-[13px] leading-relaxed text-mute">Create a receive code, or decrypt what was sent to you.</span>
       </button>
     </div>
     <div>
-      <Disclosure label="How does it work?" bind:open={how} />
+      <Disclosure label="Technical details" bind:open={how} />
       {#if how}
         <div class="card space-y-2 p-4 text-[13px] leading-relaxed">
-          <p>Think of an open padlock. Whoever wants to receive something gives the other an open padlock: the receive code. Everybody can close it, but only the espvault that made it has the key.</p>
-          <ol class="ml-4 list-decimal space-y-1">
-            <li>The receiver makes a receive code and sends it, by chat or mail.</li>
-            <li>The sender pastes that code and chooses what to send.</li>
-            <li>The sender sends the encrypted file or message, in any way. The receiver opens it with the espvault.</li>
-          </ol>
-          <p class="hint">Every receive code is new and is only made when you ask for one. The key that opens things never leaves the espvault. After encrypting, not even the sender can open the file. Two kinds of keys are used together, one of which a quantum computer cannot break either (X25519 and ML-KEM-1024, with AES-256).</p>
+          <ul class="ml-4 list-disc space-y-1">
+            <li>A receive code holds a new public key, derived on the espvault for each request. It can encrypt, not decrypt.</li>
+            <li>Key exchange: X25519 and ML-KEM-1024 (FIPS 203) combined, resistant to quantum computers. Content: AES-256-GCM.</li>
+            <li>Every file has its own key. The sender cannot decrypt the file afterwards.</li>
+            <li>The private key never leaves the espvault, except encrypted in a backup.</li>
+          </ul>
         </div>
       {/if}
     </div>
   {:else if send.way === 'send'}
     <section class="card space-y-3 p-4">
-      {@render step(1, 'Paste the receive code of the other person', send.to && !send.to.own)}
+      {@render step(1, 'Receive code of the recipient', send.to && !send.to.own)}
       {#if send.to && !send.to.own}
         <div class="flex items-center gap-3">
           <div class="min-w-0 flex-1">{@render number(send.to.check)}
-            <p class="hint">Want to be sure that nobody swapped the code? Call the other person: they must see the same number.</p></div>
+            <p class="hint">Compare it with the recipient over another channel to rule out a swapped code.</p></div>
           <button type="button" class="btn" disabled={send.busy} onclick={another}>Other code</button>
         </div>
       {:else}
         <textarea class="input h-20 resize-none font-mono text-[12px]" placeholder="ESPCODE-…" aria-label="Receive code" spellcheck="false" bind:value={send.code} oninput={checkCode}></textarea>
-        {#if send.to?.own}<p class="note note-warn">This is a receive code you made yourself. You need the code of the person you want to send something to.</p>
+        {#if send.to?.own}<p class="note note-warn">This receive code is your own. Use the code of the recipient.</p>
         {:else if send.wrong}<p class="note note-warn">{tr(send.wrong)}</p>{/if}
         <div class="flex flex-wrap items-center gap-2.5">
-          <button type="button" class="btn" onclick={() => copy('I want to send you something with espcrypt. Open espcrypt, choose Send, then Receive, make a receive code and send it to me.', 'Copied. Paste it in a chat or mail')}><Icon name="copy" /> Copy a message that asks for it</button>
           <button type="button" class="btn" onclick={codeFile}><Icon name="folder" /> Open code from a file</button>
-          <span class="hint">No code yet? Send the message to the other person first.</span>
         </div>
       {/if}
     </section>
 
     <section class="card space-y-3 p-4 {send.to && !send.to.own ? '' : 'opacity-50'}">
       <div class="flex flex-wrap items-center gap-2">
-        <div class="min-w-0 flex-1">{@render step(2, 'What do you want to send?', !!(send.message || send.done?.length))}</div>
+        <div class="min-w-0 flex-1">{@render step(2, 'Content', !!(send.message || send.done?.length))}</div>
         <div class="seg" role="group" aria-label="What to send">
           {#each [['files', 'Files'], ['text', 'Message']] as [id, label]}<button type="button" aria-pressed={send.kind === id} disabled={send.busy} onclick={() => (send.kind = id)}>{label}</button>{/each}
         </div>
       </div>
       {#if send.kind === 'text'}
-        <textarea class="input h-32" placeholder="Type your message" aria-label="Message" bind:value={send.text} disabled={send.busy}></textarea>
+        <textarea class="input h-32" aria-label="Message" bind:value={send.text} disabled={send.busy}></textarea>
       {:else}
         {#if send.paths.length}
           <div class="-mx-4 max-h-64 divide-y divide-line overflow-y-auto border-y border-line">
@@ -161,16 +158,16 @@
       <div class="flex items-center gap-2.5">
         <button type="button" class="btn btn-primary" disabled={!ready || send.busy} onclick={encrypt}>{#if send.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="lock" />{/if} {send.busy ? 'Encrypting…' : 'Encrypt'}</button>
         {#if send.busy && send.kind === 'files'}<button type="button" class="btn" onclick={() => Go.StopFiles()}>Stop</button>
-        {:else if !send.to}<span class="hint">Paste the receive code first.</span>{/if}
+        {:else if !send.to}<span class="hint">Receive code required</span>{/if}
       </div>
     </section>
 
     {#if send.message || send.done?.length}
       <section class="card space-y-3 p-4">
-        {@render step(3, 'Now send it to the other person', false)}
+        {@render step(3, 'Encrypted result', false)}
         {#if send.message}
           <textarea class="input h-24 resize-none font-mono text-[12px]" readonly aria-label="Encrypted message" value={send.message}></textarea>
-          <button type="button" class="btn btn-primary" onclick={() => copy(send.message, 'Copied. Paste it in a chat or mail')}><Icon name="copy" /> Copy the encrypted message</button>
+          <button type="button" class="btn btn-primary" onclick={() => copy(send.message, 'Copied')}><Icon name="copy" /> Copy the encrypted message</button>
         {/if}
         {#if send.done?.length}
           <div class="-mx-4 divide-y divide-line border-y border-line">
@@ -183,7 +180,7 @@
             {/each}
           </div>
         {/if}
-        <p class="hint">Use mail, chat, a USB stick, anything. Nobody else can open it, and you cannot either. Your originals stay as they are.</p>
+        <p class="hint">Safe to share over any channel; only the espvault of the recipient can decrypt it. The originals are unchanged.</p>
       </section>
     {/if}
   {:else}
@@ -194,7 +191,7 @@
           <span class="mark"><Icon name={got.text ? 'edit' : got.folder ? 'folder' : 'file'} class="h-4 w-4" /></span>
           <span class="min-w-0 flex-1">
             <span class="title block">{got.text ? 'Message' : got.name}</span>
-            <span class="sub block">{got.known ? `Sent with the code you gave to ${got.from}` : 'Sent to your espvault, with a code that is not on your list'}{got.text ? '' : ` · ${fmtBytes(got.size)}`}</span>
+            <span class="sub block">{got.known ? `Sent with the receive code of ${got.from}` : 'Sent with a receive code that is not on your list'}{got.text ? '' : ` · ${fmtBytes(got.size)}`}</span>
           </span>
           <button type="button" class="btn btn-icon" title="Close" onclick={() => (send.got = null)}><Icon name="x" /></button>
         </div>
@@ -213,7 +210,7 @@
             {:else}<button type="button" class="btn" onclick={() => save(true)}><Icon name="folder" /> Another folder</button>{/if}
           </div>
         {/if}
-        <p class="hint">Anybody who has the code can send you something with it. Do not open what you did not expect.</p>
+        <p class="hint">The sender is not verified: anyone with the receive code can encrypt for you.</p>
       </section>
     {/if}
 
@@ -222,33 +219,33 @@
     {/if}
 
     <section class="card space-y-3 p-4">
-      {@render step(1, 'Give the other person a receive code', !!send.made)}
+      {@render step(1, 'Receive code', !!send.made)}
       {#if send.made}
         <textarea class="input h-20 resize-none font-mono text-[12px]" readonly aria-label="Receive code" value={send.made.code}></textarea>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" class="btn btn-primary" onclick={() => copy(`Send me files and messages safely with espcrypt: choose Send, then “Send something”, and paste this code: ${send.made.code}`, 'Copied. Paste it in a chat or mail')}><Icon name="copy" /> Copy for {send.made.name}</button>
-          <button type="button" class="btn" title="For a chat that does not take such a long text" onclick={() => run(() => Go.SaveReceiveCode(send.made.id), 'Saved')}><Icon name="file" /> Save as file</button>
-          <button type="button" class="btn" onclick={() => (send.made = null)}>Code for somebody else</button>
+          <button type="button" class="btn btn-primary" onclick={() => copy(send.made.code, 'Copied')}><Icon name="copy" /> Copy code</button>
+          <button type="button" class="btn" onclick={() => run(() => Go.SaveReceiveCode(send.made.id), 'Saved')}><Icon name="file" /> Save as file</button>
+          <button type="button" class="btn" onclick={() => (send.made = null)}>New code</button>
         </div>
         {@render number(send.made.check)}
-        <p class="hint">This code can only lock things, not open them, so mail or chat is fine. The other person sees the same check number; compare it by phone when it matters.</p>
+        <p class="hint">For {send.made.name}. Contains only the public key, so any channel will do. Compare the check number to rule out a swapped code.</p>
       {:else}
         <form class="flex flex-wrap items-end gap-2" onsubmit={(e) => { e.preventDefault(); make() }}>
-          <label class="field min-w-48 flex-1"><span>Who will send you something?</span><input class="input" bind:value={name} maxlength="60" placeholder="e.g. Anna" disabled={making} /></label>
-          <button type="submit" class="btn btn-primary" disabled={making || !name.trim() || !app.status.connected || old}>{#if making}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="plus" />{/if} Make receive code</button>
+          <label class="field min-w-48 flex-1"><span>Sender</span><input class="input" bind:value={name} maxlength="60" placeholder="e.g. Anna" disabled={making} /></label>
+          <button type="submit" class="btn btn-primary" disabled={making || !name.trim() || !app.status.connected || old}>{#if making}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="plus" />{/if} Create receive code</button>
         </form>
-        <p class="hint">{app.status.connected ? 'The name stays on this computer.' : 'Connect your espvault first.'}</p>
+        <p class="hint">{app.status.connected ? 'A label for your own list, stored on this computer only.' : 'Connect your espvault first.'}</p>
       {/if}
     </section>
 
     <section class="card space-y-3 p-4">
-      {@render step(2, 'Open what you got', false)}
+      {@render step(2, 'Decrypt', false)}
       <div class="flex flex-wrap items-center gap-2">
         <button type="button" class="btn" disabled={!app.status.connected} onclick={openSealedFile}><Icon name="folder" /> Open file</button>
-        {#if !web}<span class="hint ml-1">an .ef32 file, or drop it here</span>{/if}
+        {#if !web}<span class="hint ml-1">.ef32, or drop it here</span>{/if}
       </div>
-      <textarea class="input h-20 resize-none font-mono text-[12px]" placeholder="Or paste a message: ESPTEXT-…" aria-label="Encrypted message" spellcheck="false" bind:value={send.pasted}></textarea>
-      {#if send.pasted.trim()}<button type="button" class="btn btn-primary" disabled={send.busy || !app.status.connected} onclick={() => openText(send.pasted)}>{#if send.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="unlock" />{/if} Open message</button>{/if}
+      <textarea class="input h-20 resize-none font-mono text-[12px]" placeholder="ESPTEXT-…" aria-label="Encrypted message" spellcheck="false" bind:value={send.pasted}></textarea>
+      {#if send.pasted.trim()}<button type="button" class="btn btn-primary" disabled={send.busy || !app.status.connected} onclick={() => openText(send.pasted)}>{#if send.busy}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="unlock" />{/if} Decrypt message</button>{/if}
     </section>
 
     {#if send.codes?.length}
