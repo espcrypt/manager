@@ -143,6 +143,50 @@ func Connect(portName string, mode ResetMode, log func(string)) (*Loader, error)
 	return connectPort(p, mode, log)
 }
 
+// Revive gets a board that says nothing back into its firmware. One that waits
+// for new firmware in its ROM loader is restarted out of it. Anything else is
+// only restarted when force is set. It tells whether the board was restarted.
+func Revive(portName string, force bool, log func(string)) (bool, error) {
+	if log == nil {
+		log = func(string) {}
+	}
+	p, err := serial.Open(portName, &serial.Mode{BaudRate: 115200, InitialStatusBits: &serial.ModemOutputBits{}})
+	if err != nil {
+		return false, err
+	}
+	l := &Loader{port: p, log: log}
+	_ = p.ResetInputBuffer()
+	if l.trySync(3) {
+		defer p.Close()
+		if err := l.detect(); err != nil {
+			l.resetIntoApp()
+			return true, err
+		}
+		l.HardReset()
+		return true, nil
+	}
+	if !force {
+		// Ends what the sync left in the line the firmware is reading.
+		if !l.dead {
+			_ = l.write([]byte{'\n'})
+		}
+		_ = p.Close()
+		return false, nil
+	}
+	if l.dead {
+		// This port takes nothing any more; a new one may.
+		_ = p.Close()
+		if l, err = Connect(portName, ResetUSBJTAG, log); err != nil {
+			return true, err
+		}
+	} else if l, err = connectPort(p, ResetUSBJTAG, log); err != nil {
+		return true, err
+	}
+	defer l.Close()
+	l.HardReset()
+	return true, nil
+}
+
 func connectPort(p serial.Port, mode ResetMode, log func(string)) (*Loader, error) {
 	if log == nil {
 		log = func(string) {}

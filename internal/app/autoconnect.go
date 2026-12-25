@@ -69,6 +69,11 @@ func (a *App) autoConnectOnce(failed map[string]time.Time, connect bool) {
 		present[strings.ToUpper(p.Name)] = true
 	}
 	a.dropVanishedDevices(present)
+	for port := range silentBoards {
+		if !present[strings.ToUpper(port)] {
+			delete(silentBoards, port)
+		}
+	}
 	a.mu.Lock()
 	for port := range a.userDisconnected {
 		if !present[port] {
@@ -97,6 +102,7 @@ func (a *App) autoConnectOnce(failed map[string]time.Time, connect bool) {
 		}
 		if _, registered := a.vaultDeviceForPort(p.Name); registered {
 			delete(failed, p.Name)
+			delete(silentBoards, p.Name)
 			continue
 		}
 
@@ -116,10 +122,14 @@ func (a *App) autoConnectOnce(failed map[string]time.Time, connect bool) {
 		}
 		if err != nil || (!espcrypt.SupportedChip(st.Chip)) {
 			probe.Close()
+			if err != nil && p.USBJTAG && a.isKnownBoard(p.Serial) {
+				a.reviveBoard(p.Name)
+			}
 			failed[p.Name] = time.Now()
 			continue
 		}
 		delete(failed, p.Name)
+		delete(silentBoards, p.Name)
 		answered = append(answered, found{probe, st})
 	}
 
@@ -138,6 +148,40 @@ func (a *App) autoConnectOnce(failed map[string]time.Time, connect bool) {
 		if err != nil {
 			a.logf("warn", "Auto-connect on %s failed: %v", f.dev.Port, err)
 		}
+	}
+}
+
+// silentBoards: espvaults on USB that do not answer. Only used by the port
+// watch loop.
+type silentBoard struct {
+	since  time.Time
+	forced int
+}
+
+var silentBoards = map[string]*silentBoard{}
+
+// reviveBoard restarts an espvault that is plugged in but says nothing, so
+// that nobody has to pull it out or look for it under Firmware. An ESP32-C3
+// can start in the loader of the chip, where it waits for new firmware; that
+// one is restarted at once. Any other gets time first: it may be busy.
+func (a *App) reviveBoard(port string) {
+	b := silentBoards[port]
+	if b == nil {
+		b = &silentBoard{since: time.Now()}
+		silentBoards[port] = b
+	}
+	force := b.forced < 2 && time.Since(b.since) > time.Duration(b.forced+1)*20*time.Second
+	a.romBusy.Add(1)
+	defer a.romBusy.Add(-1)
+	restarted, err := esp.Revive(port, force, nil)
+	if force {
+		b.forced++
+	}
+	switch {
+	case restarted && err == nil:
+		a.logf("info", "[ESP32] The espvault on %s did not answer; it was restarted", port)
+	case restarted:
+		a.logf("warn", "[ESP32] The espvault on %s does not answer, also not after a restart: %v", port, err)
 	}
 }
 
