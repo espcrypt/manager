@@ -35,19 +35,35 @@ type LiveDisk struct {
 	saves  atomic.Int64
 	saving atomic.Int64 // time spent on saves, in nanoseconds
 	loose  atomic.Int64 // bytes the server has, but maybe not on its disk yet
-	ahead  sync.Mutex   // held while a save ahead runs
-	lost   error        // what a save ahead said, for the next Flush; with ahead
+	due    atomic.Bool  // a save is going to run soon
+	ahead  sync.Mutex   // held while a save runs
+
+	// What the server may not have on its disk yet, oldest first. When it was
+	// gone, it gets these again: its power may have failed.
+	keepMu sync.Mutex
+	kept   []*keptWrite
+	keptN  int
+	lost   error // what a save said, for the next Flush
 	// closing is when closing began, in Unix seconds; 0 before that. patience is
 	// how long closing keeps trying to reach the server.
 	closing  atomic.Int64
 	patience atomic.Int64
 }
 
+type keptWrite struct {
+	data []byte
+	off  int64
+	done bool // the server answered
+}
+
 const (
-	// So much may be waiting for the disk of the server before it is told to
-	// save. It would do nothing until the next Flush, which then takes long,
-	// with the connection doing nothing meanwhile.
+	// The server saves this long after a write, or when so much is waiting for
+	// its disk. Windows asks for a save a few times for every small file; a
+	// wait for the disk of the server each time made those take for ever.
+	saveSoon  = time.Second
 	saveAhead = 8 << 20
+	// No more than this is kept to send again; then the writes wait.
+	keepMost = 64 << 20
 	// A laptop that slept or changed networks needs a while to get back.
 	liveRetry = 5 * time.Minute
 	// Closing waits less long: the user is waiting for it.
@@ -184,6 +200,10 @@ func (d *LiveDisk) connect(ctx context.Context, again bool) error {
 		return err
 	}
 	if again {
+		if err := d.again(c); err != nil {
+			_ = c.Close()
+			return err
+		}
 		d.log("info", "[Server] %s is connected again", d.name)
 	}
 	d.nbd = c
@@ -261,23 +281,96 @@ func (d *LiveDisk) do(fn func(*nbdClient) error) error {
 	}
 }
 
-func (d *LiveDisk) send(p []byte, off int64) error {
-	err := d.do(func(c *nbdClient) error { _, err := c.WriteAt(p, off); return err })
-	if err == nil && d.loose.Add(int64(len(p))) >= saveAhead && d.ahead.TryLock() {
-		go d.saveEarly()
+// again repeats every write that the server may not have saved, in order.
+func (d *LiveDisk) again(c *nbdClient) error {
+	d.keepMu.Lock()
+	kept := append([]*keptWrite(nil), d.kept...)
+	d.keepMu.Unlock()
+	for _, k := range kept {
+		if _, err := c.WriteAt(k.data, k.off); err != nil {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
-// saveEarly makes the server save while the next writes are on their way.
-func (d *LiveDisk) saveEarly() {
-	defer d.ahead.Unlock()
-	d.loose.Store(0)
-	// The server tells only once that saving failed.
-	var refused nbdError
-	if err := d.do((*nbdClient).Flush); errors.As(err, &refused) {
-		d.lost = err
+func (d *LiveDisk) send(p []byte, off int64) error {
+	d.keepMu.Lock()
+	full := d.keptN >= keepMost
+	d.keepMu.Unlock()
+	if full {
+		_ = d.save()
 	}
+	k := &keptWrite{data: p, off: off}
+	d.keepMu.Lock()
+	d.kept, d.keptN = append(d.kept, k), d.keptN+len(p)
+	d.keepMu.Unlock()
+	err := d.do(func(c *nbdClient) error { _, err := c.WriteAt(p, off); return err })
+	if err != nil {
+		d.drop(func(x *keptWrite) bool { return x == k })
+		return err
+	}
+	d.keepMu.Lock()
+	k.done = true
+	d.keepMu.Unlock()
+	if d.loose.Add(int64(len(p))) >= saveAhead && d.ahead.TryLock() {
+		go func() { defer d.ahead.Unlock(); _ = d.saveNow() }()
+	}
+	if d.due.CompareAndSwap(false, true) {
+		time.AfterFunc(saveSoon, func() { d.due.Store(false); _ = d.save() })
+	}
+	return nil
+}
+
+func (d *LiveDisk) drop(which func(*keptWrite) bool) {
+	d.keepMu.Lock()
+	defer d.keepMu.Unlock()
+	left := make([]*keptWrite, 0, len(d.kept))
+	d.keptN = 0
+	for _, k := range d.kept {
+		if !which(k) {
+			left, d.keptN = append(left, k), d.keptN+len(k.data)
+		}
+	}
+	d.kept = left
+}
+
+// save makes the server put on its disk what it has got.
+func (d *LiveDisk) save() error {
+	d.ahead.Lock()
+	defer d.ahead.Unlock()
+	return d.saveNow()
+}
+
+// saveNow is save, with ahead.
+func (d *LiveDisk) saveNow() error {
+	there := map[*keptWrite]bool{}
+	d.keepMu.Lock()
+	for _, k := range d.kept {
+		if k.done {
+			there[k] = true
+		}
+	}
+	d.keepMu.Unlock()
+	if len(there) == 0 {
+		return nil
+	}
+	d.loose.Store(0)
+	start := time.Now()
+	err := d.do((*nbdClient).Flush)
+	d.saves.Add(1)
+	d.saving.Add(int64(time.Since(start)))
+	var refused nbdError
+	if err == nil || errors.As(err, &refused) {
+		// The server tells only once that saving failed.
+		d.drop(func(k *keptWrite) bool { return there[k] })
+	}
+	if refused != 0 {
+		d.keepMu.Lock()
+		d.lost = err
+		d.keepMu.Unlock()
+	}
+	return err
 }
 
 func (d *LiveDisk) receive(p []byte, off int64) error {
@@ -308,20 +401,31 @@ func (d *LiveDisk) WriteAt(p []byte, off int64) (int, error) {
 	return len(p), nil
 }
 
-// Flush makes everything written before it durable on the server.
+// Flush keeps what is written after it behind what was written before it, and
+// tells when saving went wrong. It does not wait: the server saves within about
+// a second. Close does wait.
 func (d *LiveDisk) Flush() error {
-	start := time.Now()
-	defer func() { d.saves.Add(1); d.saving.Add(int64(time.Since(start))) }()
+	d.keepMu.Lock()
+	err := d.lost
+	d.lost = nil
+	d.keepMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return d.writes.barrier()
+}
+
+// finish waits until everything is on the disk of the server.
+func (d *LiveDisk) finish() error {
 	if err := d.writes.flush(); err != nil {
 		return err
 	}
-	d.loose.Store(0)
-	if err := d.do((*nbdClient).Flush); err != nil {
-		return err
+	err := d.save()
+	d.keepMu.Lock()
+	defer d.keepMu.Unlock()
+	if err == nil {
+		err = d.lost
 	}
-	d.ahead.Lock()
-	defer d.ahead.Unlock()
-	err := d.lost
 	d.lost = nil
 	return err
 }
@@ -330,7 +434,7 @@ func (d *LiveDisk) Flush() error {
 func (d *LiveDisk) Close() error {
 	d.closing.Store(time.Now().Unix())
 	d.writes.end()
-	err := d.Flush()
+	err := d.finish()
 	d.mu.Lock()
 	if d.nbd != nil {
 		_ = d.nbd.Close()

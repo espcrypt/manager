@@ -11,6 +11,11 @@ import (
 // disk; flush waits until everything before it is on the server. Without this
 // every block waits for the network, which makes a fast connection slow.
 //
+// A barrier does not wait: it only sees to it that nothing after it reaches the
+// server before everything in front of it has. So whatever happens, the server
+// has the vault as it was at some moment, never a later write without an
+// earlier one that it builds on.
+//
 // Nothing is dropped when the server is gone for long: the callers get the
 // error, and the writes stay here and go out when the server is back.
 type writeBack struct {
@@ -22,6 +27,7 @@ type writeBack struct {
 	bytes   int
 	busy    int
 	seq     uint64
+	epoch   uint64 // how many barriers there were
 	stuck   error // sending fails at the moment
 	dead    error // sending will never work again
 	ending  bool
@@ -36,7 +42,9 @@ type pendingWrite struct {
 	off  int64
 	data []byte
 	seq  uint64
-	sent bool // on its way: the data may not change any more
+	// Writes of a later epoch wait until all of an earlier one are there.
+	epoch uint64
+	sent  bool // on its way: the data may not change any more
 }
 
 const (
@@ -103,6 +111,9 @@ func (w *writeBack) write(data []byte, off int64) error {
 			return w.dead
 		}
 		p := w.overlap(off, len(data))
+		if p != nil && p.epoch != w.epoch {
+			p = nil // the barrier keeps the two in order
+		}
 		if p != nil && !p.sent && p.holds(off, len(data)) {
 			copy(p.data[off-p.off:], data)
 			return nil
@@ -122,18 +133,46 @@ func (w *writeBack) write(data []byte, off int64) error {
 	}
 	w.bytes += len(data)
 	if n := len(w.waiting); n > 0 {
-		if p := w.waiting[n-1]; !p.sent && p.off+int64(len(p.data)) == off && len(p.data)+len(data) <= writeMerge {
+		if p := w.waiting[n-1]; !p.sent && p.epoch == w.epoch && p.off+int64(len(p.data)) == off && len(p.data)+len(data) <= writeMerge {
 			p.data = append(p.data, data...)
 			return nil
 		}
 	}
 	w.seq++
-	w.waiting = append(w.waiting, &pendingWrite{off: off, data: append([]byte(nil), data...), seq: w.seq})
-	if w.busy < writeDepth {
+	w.waiting = append(w.waiting, &pendingWrite{off: off, data: append([]byte(nil), data...), seq: w.seq, epoch: w.epoch})
+	w.start()
+	return nil
+}
+
+// next is the oldest write that may go out now, if any. With w.mu.
+func (w *writeBack) next() *pendingWrite {
+	for _, p := range w.waiting {
+		if p.epoch != w.waiting[0].epoch {
+			break
+		}
+		if !p.sent {
+			return p
+		}
+	}
+	return nil
+}
+
+// start adds a worker when there is something for it to do. With w.mu.
+func (w *writeBack) start() {
+	if w.busy < writeDepth && w.next() != nil {
 		w.busy++
 		go w.work()
 	}
-	return nil
+}
+
+// barrier keeps the writes after it behind those before it, without waiting.
+func (w *writeBack) barrier() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if n := len(w.waiting); n > 0 && w.waiting[n-1].epoch == w.epoch {
+		w.epoch++
+	}
+	return w.failed()
 }
 
 func (w *writeBack) work() {
@@ -141,17 +180,12 @@ func (w *writeBack) work() {
 	defer w.mu.Unlock()
 	defer func() { w.busy--; w.change.Broadcast() }()
 	for {
-		var p *pendingWrite
-		for _, x := range w.waiting {
-			if !x.sent {
-				p = x
-				break
-			}
-		}
+		p := w.next()
 		if p == nil || w.dead != nil {
 			return
 		}
 		p.sent = true
+		w.start()
 		for {
 			w.mu.Unlock()
 			err := w.send(p.data, p.off)
