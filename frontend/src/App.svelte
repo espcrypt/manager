@@ -40,7 +40,21 @@
 
   let phase = $derived(boardState())
   $effect(() => { app.filesWaiting; untrack(takeFiles) })
-  $effect(() => { if ((phase === 'storage' || phase === 'setup') && !app.setupDone) app.setupRunning = true })
+  // The setup belongs to one board: another one that needs it starts it anew,
+  // and one that is set up already closes it.
+  $effect(() => {
+    const serial = app.status.serial
+    const needed = phase === 'storage' || phase === 'setup'
+    if (!needed && phase !== 'locked' && phase !== 'unlocked') return
+    untrack(() => {
+      if (serial !== app.setupFor) {
+        if (app.setupRunning && app.sheet?.type === 'password-import') app.sheet = null
+        app.setupRunning = false
+        if (needed) { app.setupFor = serial; app.setupDone = false }
+      }
+    })
+    if (needed && !app.setupDone) app.setupRunning = true
+  })
   let visible = $derived(top.filter(([id]) => (id !== 'ssh' || canSSH()) && (id !== 'passkeys' || app.status.passkey) && (id !== 'codesign' || app.status.certificates)))
   let all = $derived([...visible, ...bottom])
   const names = { boot: 'Starting', reading: 'Reading', searching: 'Checking Wi-Fi', none: 'Not connected', storage: 'Set up', setup: 'Set up', locked: 'Locked', unlocked: 'Unlocked' }
@@ -155,7 +169,7 @@
 </div>
 
 {#if (phase === 'storage' || phase === 'setup' || app.setupRunning) && !app.setupDone}
-  <Setup finish={() => { app.setupDone = true; app.setupRunning = false }} />
+  {#key app.setupFor}<Setup finish={() => { app.setupDone = true; app.setupRunning = false }} />{/key}
 {/if}
 <Sheets />
 <PinSheet />
