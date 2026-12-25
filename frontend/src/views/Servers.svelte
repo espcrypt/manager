@@ -4,7 +4,7 @@
   import { EventsOn } from '../../wailsjs/runtime/runtime.js'
   import { app, Go, run, ask, promptText, toast, fmtBytes, boardState, askUnlock, go, withVaultPIN } from '../lib/store.svelte.js'
   import { lockVault, openServerVault, openElsewhere, serverVaultBusy, serverVaultMenu } from '../lib/vaults.js'
-  import { remote, loadServer, loadServerVaults, listServers, plainError, within } from '../lib/serverVaults.svelte.js'
+  import { remote, loadServer, loadServerVaults, listServers, plainError, serverAddress, serverAddresses, within } from '../lib/serverVaults.svelte.js'
   import { machines } from '../lib/machines.svelte.js'
   import Icon from '../lib/ui/Icon.svelte'
   import Live from '../lib/ui/Live.svelte'
@@ -101,15 +101,7 @@
     const name = await promptText('Rename server', s.name)
     if (name && name !== s.name && (await run(() => Go.RenameServer(s.id, name), 'Renamed'))) load()
   }
-  async function move(s) {
-    const to = await promptText('New address', s.port === 22 ? s.host : `${s.host}:${s.port}`, 'Use this when the server got a new name or IP address. Its host key must stay the same.')
-    if (!to) return
-    const m = to.trim().match(/^\[?([^\]]+?)\]?(?::(\d+))?$/)
-    if (!m) return toast('Type an address such as nas.local or 10.0.0.5:2222', 'err')
-    busy = s.id
-    if (await run(() => Go.MoveServer(s.id, m[1], +(m[2] || 22)), 'Address changed')) check(s.id)
-    busy = ''
-  }
+  const move = (s) => { app.sheet = { type: 'server-address', server: s, done: () => check(s.id) } }
   async function measure(s) {
     busy = s.id
     const r = await run(() => Go.MeasureServer(s.id))
@@ -197,7 +189,8 @@
           <span class="grid h-11 w-11 shrink-0 place-items-center rounded-lg {s.connected ? 'bg-accent/15 text-accent' : 'bg-raised text-mute'}"><Icon name="server" class="h-5 w-5" /></span>
           <div class="min-w-0 flex-1">
             <p class="truncate text-[15px] font-semibold text-ink">{s.name}</p>
-            <p class="hint truncate" title={`Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`}>{s.user}@{s.host}{s.port !== 22 ? ':' + s.port : ''} · {checking[s.id] ? 'connecting…' : s.connected ? tr('connected') : s.error || unreachable[s.id] ? tr(s.error || unreachable[s.id]) : 'not connected'}</p>
+            <p class="hint truncate" title={`Folder ${s.folder}\nSigns in with a key on ${s.board || 'your espvault'}\nHost key ${s.fingerprint}`}>{s.user}@{serverAddress(s)} · {checking[s.id] ? 'connecting…' : s.connected ? (s.via === 'inside' ? 'connected over the internal address' : s.via === 'outside' ? 'connected over the external address' : tr('connected')) : s.error || unreachable[s.id] ? tr(s.error || unreachable[s.id]) : 'not connected'}</p>
+            {#if s.outside}{@const [inside, outside] = serverAddresses(s)}<p class="hint truncate">Internal {inside} · External {outside}</p>{/if}
           </div>
           <span class="flex shrink-0 items-center gap-2">
           {#if !s.connected}<button type="button" class="btn" disabled={!!checking[s.id] || phase !== 'unlocked'} onclick={() => check(s.id)}>{#if checking[s.id]}<Spinner class="h-3.5 w-3.5" />{:else}<Icon name="refresh" />{/if} Connect</button>{/if}
@@ -206,7 +199,7 @@
             { icon: 'bolt', label: 'Measure speed', run: () => measure(s) },
             { icon: 'vm', label: 'Machines on this server', run: () => go('machines') },
             { icon: 'edit', label: 'Rename', run: () => rename(s) },
-            { icon: 'wifi', label: 'Change address', run: () => move(s) },
+            { icon: 'wifi', label: 'Change addresses', run: () => move(s) },
             { icon: 'trash', label: 'Remove server', danger: true, run: () => askRemove(s) },
           ]} />
           </span>

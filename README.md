@@ -75,8 +75,11 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
   work on several computers at once; a VeraCrypt vault or a machine runs on
   one computer at a time, and the others see where. A machine always computes
   on your computer; only its disk is on the server, encrypted before it
-  leaves. The server only ever sees encrypted data. From outside your home,
-  reach it through WireGuard; use a network cable for machines.
+  leaves. The server only ever sees encrypted data. A server can have two
+  addresses, one in your own network and one from outside: espcrypt uses the
+  one where this server answers, which its host key proves, and changes over by
+  itself. From outside your home, reach it through WireGuard; use a network
+  cable for machines.
 - **SSH keys:** made on the board and used for ssh, git and VS Code Remote. The
   private key never leaves the board. Works with both firmwares.
 - **Passkeys:** an ESP32-S3 with the `espcrypt` firmware also works as a

@@ -606,10 +606,6 @@ export function MoveMachineToServer(arg1, arg2, arg3) {
   return window['go']['app']['App']['MoveMachineToServer'](arg1, arg2, arg3);
 }
 
-export function MoveServer(arg1, arg2, arg3) {
-  return window['go']['app']['App']['MoveServer'](arg1, arg2, arg3);
-}
-
 export function MoveVaultToComputer(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['MoveVaultToComputer'](arg1, arg2, arg3, arg4);
 }
@@ -920,6 +916,10 @@ export function SetPasskeyTouch(arg1, arg2) {
 
 export function SetSSHConfig(arg1) {
   return window['go']['app']['App']['SetSSHConfig'](arg1);
+}
+
+export function SetServerAddresses(arg1, arg2, arg3) {
+  return window['go']['app']['App']['SetServerAddresses'](arg1, arg2, arg3);
 }
 
 export function SetWireless(arg1, arg2) {

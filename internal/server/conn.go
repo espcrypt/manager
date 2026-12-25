@@ -49,7 +49,12 @@ type Target struct {
 	Port    int
 	User    string
 	HostKey string
-	dial    func(ctx context.Context, address string) (net.Conn, error)
+	// Outside is a second address of the same server, or empty.
+	Outside     string
+	OutsidePort int
+	// chosen hears which of the two was used.
+	chosen func(outside bool)
+	dial   func(ctx context.Context, address string) (net.Conn, error)
 }
 
 func (t Target) connect(ctx context.Context) (net.Conn, error) {
@@ -154,6 +159,20 @@ func probeHostKey(ctx context.Context, t Target) (string, error) {
 }
 
 func dialOnce(ctx context.Context, t Target, auth []ssh.AuthMethod) (*ssh.Client, error) {
+	routes := t.routes()
+	if len(routes) == 1 {
+		return signIn(ctx, routes[0], auth, nil)
+	}
+	client, route, err := dialRoutes(ctx, routes, auth)
+	if err == nil && t.chosen != nil {
+		t.chosen(route > 0)
+	}
+	return client, err
+}
+
+// signIn connects to t. Once its host key is the right one, mine may still say
+// no: then somebody else goes on.
+func signIn(ctx context.Context, t Target, auth []ssh.AuthMethod, mine func() bool) (*ssh.Client, error) {
 	pinned, err := parseKey(t.HostKey)
 	if err != nil {
 		return nil, err
@@ -170,6 +189,9 @@ func dialOnce(ctx context.Context, t Target, auth []ssh.AuthMethod) (*ssh.Client
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			if !bytes.Equal(key.Marshal(), want) {
 				return ErrHostKey
+			}
+			if mine != nil && !mine() {
+				return errOtherRoute
 			}
 			return nil
 		}}
@@ -232,10 +254,14 @@ type Conn struct {
 	closed bool
 	// up mirrors client != nil, readable while a sign-in holds mu.
 	up atomic.Bool
+	// outside: the last sign-in used the outside address.
+	outside atomic.Bool
 }
 
 func newConn(t Target, folder string, auth func() ([]ssh.AuthMethod, error)) *Conn {
-	return &Conn{target: t, folder: folder, auth: auth}
+	c := &Conn{target: t, folder: folder, auth: auth}
+	c.target.chosen = c.outside.Store
+	return c
 }
 
 func (c *Conn) lock(ctx context.Context) error {

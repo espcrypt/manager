@@ -1012,6 +1012,7 @@ export namespace app {
 	    request: server.SetupRequest;
 	    fingerprint: string;
 	    known: string;
+	    note: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ServerProbe(source);
@@ -1022,6 +1023,7 @@ export namespace app {
 	        this.request = this.convertValues(source["request"], server.SetupRequest);
 	        this.fingerprint = source["fingerprint"];
 	        this.known = source["known"];
+	        this.note = source["note"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2452,6 +2454,8 @@ export namespace server {
 	    keyPassphrase: string;
 	    sudoPassword: string;
 	    useKey: string;
+	    outside: string;
+	    outsidePort: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new SetupRequest(source);
@@ -2471,6 +2475,22 @@ export namespace server {
 	        this.keyPassphrase = source["keyPassphrase"];
 	        this.sudoPassword = source["sudoPassword"];
 	        this.useKey = source["useKey"];
+	        this.outside = source["outside"];
+	        this.outsidePort = source["outsidePort"];
+	    }
+	}
+	export class Address {
+	    host: string;
+	    port: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Address(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.port = source["port"];
 	    }
 	}
 	export class AddKeyRequest {
@@ -2959,6 +2979,10 @@ export namespace server {
 	    fingerprint: string;
 	    key: string;
 	    board: string;
+	    outside: string;
+	    outsidePort: number;
+	    inside: boolean;
+	    via: string;
 	    connected: boolean;
 	    error: string;
 	    free: number;
@@ -2980,6 +3004,10 @@ export namespace server {
 	        this.fingerprint = source["fingerprint"];
 	        this.key = source["key"];
 	        this.board = source["board"];
+	        this.outside = source["outside"];
+	        this.outsidePort = source["outsidePort"];
+	        this.inside = source["inside"];
+	        this.via = source["via"];
 	        this.connected = source["connected"];
 	        this.error = source["error"];
 	        this.free = source["free"];

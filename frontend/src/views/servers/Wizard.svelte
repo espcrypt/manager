@@ -6,10 +6,11 @@
   import Spinner from '../../lib/ui/Spinner.svelte'
   import Password from '../../lib/ui/Password.svelte'
   import { tr } from '../../lib/i18n.js'
+  import Addresses from './Addresses.svelte'
 
   let { done, cancel } = $props()
 
-  let form = $state({ name: '', host: '', port: 22, user: '', folder: '', method: 'password', password: '', keyPath: '', keyPassphrase: '', useKey: '' })
+  let form = $state({ name: '', host: '', port: 22, outside: '', outsidePort: 22, user: '', folder: '', method: 'password', password: '', keyPath: '', keyPassphrase: '', useKey: '' })
   let probe = $state(null)
   let setup = $state(null)
   let startFolder = ''
@@ -27,7 +28,7 @@
 
   let failed = $derived(setup?.steps?.find((s) => s.state === 'failed'))
   let need = $derived(failed?.need ?? '')
-  let canProbe = $derived(!!form.host.trim() && !!form.user.trim() && form.port > 0 && form.port < 65536)
+  let canProbe = $derived(!!(form.host.trim() || form.outside.trim()) && !!form.user.trim())
 
   async function pickKey(target) {
     const path = await run(() => Go.ChooseServerKey())
@@ -38,7 +39,7 @@
     e?.preventDefault()
     if (!canProbe || busy) return
     busy = true
-    probe = await run(() => Go.ProbeServer({ name: form.name, host: form.host, port: +form.port, user: form.user, folder: form.folder }))
+    probe = await run(() => Go.ProbeServer({ name: form.name, host: form.host, port: +form.port, outside: form.outside, outsidePort: +form.outsidePort, user: form.user, folder: form.folder }))
     busy = false
     if (probe === true) probe = null
   }
@@ -82,13 +83,10 @@
   {#if !setup}
     <p class="text-mute text-sm">A Linux computer you can reach over SSH. espcrypt signs in once, puts a key from your espvault on it, installs what it needs and tests it. After that it only signs in with that key, and the password is never stored.</p>
     <form class="space-y-3" onsubmit={check}>
-      <div class="grid grid-cols-[1fr_90px] gap-2">
-        <label class="field"><span>Address</span><input class="input" bind:value={form.host} placeholder="nas.local or 192.168.1.20" autocapitalize="off" spellcheck="false" disabled={!!probe} /></label>
-        <label class="field"><span>Port</span><input class="input" type="number" min="1" max="65535" bind:value={form.port} disabled={!!probe} /></label>
-      </div>
+      <Addresses bind:to={form} disabled={!!probe} />
       <div class="grid grid-cols-2 gap-2">
         <label class="field"><span>User name</span><input class="input" bind:value={form.user} autocapitalize="off" spellcheck="false" disabled={!!probe} /></label>
-        <label class="field"><span>Name in espcrypt</span><input class="input" bind:value={form.name} placeholder={form.host || 'Home server'} /></label>
+        <label class="field"><span>Name in espcrypt</span><input class="input" bind:value={form.name} placeholder={form.host || form.outside || 'Home server'} /></label>
       </div>
       <label class="field"><span>Storage folder on the server</span><input class="input" bind:value={form.folder} placeholder="espcrypt (in the user's home folder)" autocapitalize="off" spellcheck="false" /></label>
 
@@ -115,6 +113,7 @@
           <p><b>Is this your server?</b> It shows this host key:</p>
           <p class="font-mono text-[12px] break-all select-all">{probe.fingerprint}</p>
           <p class="hint">Compare it with <span class="font-mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</span> on the server. espcrypt remembers it and refuses the server if it ever changes.</p>
+          {#if probe.note}<p class="note note-warn">{tr(probe.note)}</p>{/if}
           {#if probe.known}<p class="note note-warn">This server is on your espvault already as {probe.known}. Going on sets it up again; that is safe.</p>{/if}
         </div>
         <div class="grid grid-cols-2 gap-2">

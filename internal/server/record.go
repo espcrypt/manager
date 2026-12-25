@@ -44,6 +44,10 @@ type Record struct {
 	HostKey string `json:"hostKey"`
 	Key     string `json:"key"`
 	Secret  string `json:"secret"`
+	// Outside is a second address, for when this computer is not in the network
+	// of the server. Host is then the one inside.
+	Outside     string `json:"outside,omitempty"`
+	OutsidePort int    `json:"outsidePort,omitempty"`
 
 	object int
 	board  Board
@@ -131,7 +135,8 @@ func Fingerprint(line string) string {
 }
 
 func (r Record) validate() error {
-	if !idExpression.MatchString(r.ID) || r.Host == "" || r.User == "" || !path.IsAbs(r.Folder) || r.Port < 1 || r.Port > 65535 {
+	if !idExpression.MatchString(r.ID) || r.Host == "" || r.User == "" || !path.IsAbs(r.Folder) || r.Port < 1 || r.Port > 65535 ||
+		r.Outside != "" && (r.OutsidePort < 1 || r.OutsidePort > 65535) {
 		return errors.New("the server record on your espvault is damaged")
 	}
 	if r.Derive("mark", r.ID) == nil {

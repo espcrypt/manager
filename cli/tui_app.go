@@ -417,6 +417,9 @@ func (m *model) serverRows() []row {
 		if s.Server.Port != 22 {
 			detail += fmt.Sprintf(":%d", s.Server.Port)
 		}
+		if s.Server.Outside != "" {
+			detail += " or " + server.Address{Host: s.Server.Outside, Port: s.Server.OutsidePort}.String()
+		}
 		r = append(r, row{label: s.Server.Name, detail: detail + " · " + s.Server.Folder, enter: line(at + "server vaults " + name),
 			keys: map[string]func(m *model) tea.Cmd{
 				"t": line(at + "server test " + name),

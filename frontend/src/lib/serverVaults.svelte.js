@@ -1,8 +1,16 @@
 import { Go } from './store.svelte.js'
 
+const address = (host, port) => (port && port !== 22 ? `${host}:${port}` : host)
+
+/** The address of a server that is in use, or else its first one. */
+export const serverAddress = (s) => (s.via === 'outside' ? address(s.outside, s.outsidePort) : address(s.host, s.port))
+
+/** The addresses of a server that has two of them. */
+export const serverAddresses = (s) => (s.outside ? [address(s.host, s.port), address(s.outside, s.outsidePort)] : [])
+
 /** A server in a list to choose from: its name with the address behind it. */
 export function serverTitle(s) {
-  const at = s.port && s.port !== 22 ? `${s.host}:${s.port}` : s.host
+  const at = serverAddress(s)
   return !s.host || s.name === s.host ? s.name : `${s.name} (${at})`
 }
 

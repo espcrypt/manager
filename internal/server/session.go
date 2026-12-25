@@ -29,6 +29,9 @@ type Session struct {
 	ID      string `json:"id"`
 	Token   string `json:"token"`
 	Seed    []byte `json:"seed"`
+
+	Outside     string `json:"outside,omitempty"`
+	OutsidePort int    `json:"outsidePort,omitempty"`
 }
 
 func NewSessionKey() ([]byte, string, error) {
@@ -44,7 +47,7 @@ func NewSessionKey() ([]byte, string, error) {
 }
 
 func (r Record) Session(kind, id, token string, seed []byte) Session {
-	return Session{Host: r.Host, Port: r.Port, User: r.User, HostKey: r.HostKey, Folder: r.Folder, Kind: kind, ID: id, Token: token, Seed: seed}
+	return Session{Host: r.Host, Port: r.Port, Outside: r.Outside, OutsidePort: r.OutsidePort, User: r.User, HostKey: r.HostKey, Folder: r.Folder, Kind: kind, ID: id, Token: token, Seed: seed}
 }
 
 type Link struct {
@@ -76,7 +79,7 @@ func (l *Link) sign(ctx context.Context) (*ssh.Client, error) {
 		return nil, err
 	}
 	s := l.Session
-	return dial(ctx, Target{Host: s.Host, Port: s.Port, User: s.User, HostKey: s.HostKey}, []ssh.AuthMethod{ssh.PublicKeys(signer)})
+	return dial(ctx, Target{Host: s.Host, Port: s.Port, Outside: s.Outside, OutsidePort: s.OutsidePort, User: s.User, HostKey: s.HostKey}, []ssh.AuthMethod{ssh.PublicKeys(signer)})
 }
 
 func (l *Link) command(ctx context.Context, client *ssh.Client, input []byte, line string) (string, error) {

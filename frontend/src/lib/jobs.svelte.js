@@ -14,7 +14,7 @@ const names = {
   MoveVaultToServer: 'Copying the vault to the server…', MoveVaultToComputer: 'Copying the vault to this computer…',
   CreateServerVault: 'Making the shared folder…', OpenServerVault: 'Opening the shared folder…', CloseServerVault: 'Closing the shared folder…',
   DeleteServerVault: 'Deleting the shared folder…', RenameServerVault: 'Renaming the shared folder…',
-  MeasureServer: 'Measuring the connection…', MoveServer: 'Checking the new address…', RemoveServer: 'Removing the server…', RenameServer: 'Renaming the server…',
+  MeasureServer: 'Measuring the connection…', SetServerAddresses: 'Checking the addresses…', RemoveServer: 'Removing the server…', RenameServer: 'Renaming the server…',
   OpenServerFile: 'Getting the file from the server…', RenameServerEntry: 'Renaming…', MakeServerFolder: 'Making the folder…',
   CreateMachine: 'Making the machine…', CreateServerMachine: 'Making the machine on the server…', StartMachine: 'Starting the machine…', StartServerMachine: 'Starting the machine…',
   StopMachine: 'Stopping the machine…', StopServerMachine: 'Stopping the machine…', DeleteMachine: 'Deleting the machine…', DeleteServerMachine: 'Deleting the machine from the server…',

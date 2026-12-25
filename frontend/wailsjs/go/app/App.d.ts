@@ -319,8 +319,6 @@ export function MoveMachineToComputer(arg1:string,arg2:string,arg3:string,arg4:s
 
 export function MoveMachineToServer(arg1:string,arg2:string,arg3:boolean):Promise<vmachine.VM>;
 
-export function MoveServer(arg1:string,arg2:string,arg3:number):Promise<void>;
-
 export function MoveVaultToComputer(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<vault.View>;
 
 export function MoveVaultToServer(arg1:string,arg2:string,arg3:boolean):Promise<void>;
@@ -476,6 +474,8 @@ export function SetPasskeyPIN(arg1:string,arg2:string):Promise<void>;
 export function SetPasskeyTouch(arg1:string,arg2:string):Promise<void>;
 
 export function SetSSHConfig(arg1:boolean):Promise<void>;
+
+export function SetServerAddresses(arg1:string,arg2:server.Address,arg3:server.Address):Promise<string>;
 
 export function SetWireless(arg1:string,arg2:app.WirelessConfig):Promise<void>;
 

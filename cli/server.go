@@ -24,11 +24,14 @@ const serverUsage = `usage: espcrypt server <command>
                                    the packages it needs, a storage folder, and a test of everything
       --name <name>                what to call it
       --key <file>                 sign in the first time with this private key instead of a password
+      --outside <host[:port]>      a second address, for when you are not in the network of the server
       --folder <folder>            where espcrypt keeps its files (default: espcrypt in your home folder)
       --fingerprint SHA256:...     the host key you expect, instead of the question
   server test <server>             is it there, what is on it, and how fast is it
   server rename <server> <name>
-  server address <server> <host[:port]>   the same server at another address, such as a VPN
+  server address <server> [<host[:port]>] [--outside <host[:port]>|none]
+                                   where the same server is: its address in your own network, and the one
+                                   for when you are somewhere else. Each time espcrypt uses the one that works
   server remove <server>           forget it, delete its vaults and machines, and take the key off the server and your espvault
       --keep-key                   leave the key on the server (also when it no longer answers)
       --keep-files                 leave the vaults and machines on the server
@@ -119,7 +122,7 @@ func (l *link) find(name string) (server.View, error) {
 	}
 	var names []string
 	for _, s := range list {
-		if s.ID == name || strings.EqualFold(s.Name, name) || strings.EqualFold(s.Host, name) {
+		if s.ID == name || strings.EqualFold(s.Name, name) || strings.EqualFold(s.Host, name) || s.Outside != "" && strings.EqualFold(s.Outside, name) {
 			return s, nil
 		}
 		names = append(names, s.Name)
@@ -275,14 +278,23 @@ func signInOnce(ctx context.Context, address string, f *flagSet) (server.SetupRe
 		return none, err
 	}
 	r := server.SetupRequest{Name: f.val["name"], Host: host, Port: port, User: user, Folder: f.val["folder"], Method: "password"}
+	if outside := f.val["outside"]; outside != "" {
+		if _, r.Outside, r.OutsidePort, err = splitAddress(outside); err != nil {
+			return none, err
+		}
+	}
 	if key := f.val["key"]; key != "" {
 		r.Method, r.KeyPath = "keyfile", absPath(key)
 	}
 	if err := server.CleanRequest(&r); err != nil {
 		return none, err
 	}
-	if r.HostKey, err = server.ProbeHostKey(ctx, server.Target{Host: r.Host, Port: r.Port, User: r.User}); err != nil {
+	note := ""
+	if r.HostKey, note, err = server.Probe(ctx, r); err != nil {
 		return none, err
+	}
+	if note != "" {
+		fmt.Fprintln(os.Stderr, note)
 	}
 	print := server.Fingerprint(r.HostKey)
 	if want := f.val["fingerprint"]; want != "" {
@@ -411,7 +423,7 @@ func yes(f *flagSet, question string) error {
 
 func serverCmd(a []string, bs []*board) error {
 	cmd, rest := sub(a, "list add test rename address remove ls get put mkdir mv rm edit vaults vault")
-	f, err := parseFlags(rest, "name key folder fingerprint vault to password keyfile size encryption hash filesystem pim", "full keep-key keep-files replace keep-both skip keep take-over yes force")
+	f, err := parseFlags(rest, "name key folder fingerprint outside vault to password keyfile size encryption hash filesystem pim", "full keep-key keep-files replace keep-both skip keep take-over yes force")
 	if err != nil {
 		return err
 	}
@@ -438,9 +450,10 @@ func serverCmd(a []string, bs []*board) error {
 		}
 		var rows []string
 		for _, s := range list {
-			rows = append(rows, fmt.Sprintf("%s\t%s@%s\t%d\t%s\t%s", s.Name, s.User, s.Host, s.Port, s.Folder, s.Fingerprint))
+			outside := or(server.Address{Host: s.Outside, Port: s.OutsidePort}.String(), "-")
+			rows = append(rows, fmt.Sprintf("%s\t%s@%s\t%d\t%s\t%s\t%s", s.Name, s.User, s.Host, s.Port, outside, s.Folder, s.Fingerprint))
 		}
-		return table("SERVER\tADDRESS\tPORT\tFOLDER\tHOST KEY", rows)
+		return table("SERVER\tADDRESS\tPORT\tFROM OUTSIDE\tFOLDER\tHOST KEY", rows)
 	case "add":
 		if len(f.args) != 1 {
 			return errors.New("usage: espcrypt server add user@address[:port]")
@@ -477,14 +490,27 @@ func serverCmd(a []string, bs []*board) error {
 		}
 		return l.Rename(s.ID, strings.Join(args, " "))
 	case "address":
-		if len(args) != 1 {
-			return errors.New("usage: espcrypt server address <server> <host[:port]>")
+		if len(args) > 1 || len(args) == 0 && f.val["outside"] == "" {
+			return errors.New("usage: espcrypt server address <server> [<host[:port]>] [--outside <host[:port]>|none]")
 		}
-		_, host, port, err := splitAddress(args[0])
-		if err != nil {
-			return err
+		at, outside := server.Address{Host: s.Host, Port: s.Port}, server.Address{Host: s.Outside, Port: s.OutsidePort}
+		if len(args) == 1 {
+			if _, at.Host, at.Port, err = splitAddress(args[0]); err != nil {
+				return err
+			}
 		}
-		return l.Move(ctx, s.ID, host, port)
+		if to := f.val["outside"]; to == "none" {
+			outside = server.Address{}
+		} else if to != "" {
+			if _, outside.Host, outside.Port, err = splitAddress(to); err != nil {
+				return err
+			}
+		}
+		note, err := l.SetAddresses(ctx, s.ID, at, outside)
+		if note != "" {
+			fmt.Fprintln(os.Stderr, note)
+		}
+		return err
 	case "remove":
 		data := !f.has("keep-files")
 		question := "Remove " + s.Name + " from your espvault?"

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,8 @@ type SetupRequest struct {
 	KeyPassphrase string `json:"keyPassphrase"`
 	SudoPassword  string `json:"sudoPassword"`
 	UseKey        string `json:"useKey"`
+	Outside       string `json:"outside"`
+	OutsidePort   int    `json:"outsidePort"`
 }
 
 type Step struct {
@@ -127,23 +130,29 @@ func (s *Setup) plan() []setupStep {
 }
 
 func CleanRequest(r *SetupRequest) error {
-	r.Host, r.User, r.Name, r.Folder = strings.TrimSpace(r.Host), strings.TrimSpace(r.User), cleanLabel(r.Name), strings.TrimSpace(r.Folder)
-	r.Host = strings.TrimSuffix(strings.TrimPrefix(r.Host, "["), "]")
-	if user, host, ok := strings.Cut(r.Host, "@"); ok {
-		r.Host = host
-		if r.User == "" {
-			r.User = user
+	r.User, r.Name, r.Folder = strings.TrimSpace(r.User), cleanLabel(r.Name), strings.TrimSpace(r.Folder)
+	if strings.TrimSpace(r.Host) == "" {
+		r.Host, r.Port, r.Outside, r.OutsidePort = r.Outside, r.OutsidePort, "", 0
+	}
+	address := Address{r.Host, r.Port}
+	user, err := address.clean()
+	if err != nil {
+		return err
+	}
+	if r.User == "" {
+		r.User = user
+	}
+	outside := Address{}
+	if strings.TrimSpace(r.Outside) != "" {
+		outside = Address{r.Outside, r.OutsidePort}
+		if _, err := outside.clean(); err != nil {
+			return err
 		}
 	}
-	if r.Host == "" || !hostExpression.MatchString(r.Host) {
-		return errors.New("type the address of the server: a name or an IP address")
+	if outside.same(address) {
+		outside = Address{}
 	}
-	if r.Port == 0 {
-		r.Port = 22
-	}
-	if r.Port < 1 || r.Port > 65535 {
-		return errors.New("the port is a number from 1 to 65535")
-	}
+	r.Host, r.Port, r.Outside, r.OutsidePort = address.Host, address.Port, outside.Host, outside.Port
 	if !userExpression.MatchString(r.User) {
 		return errors.New("type the user name on the server")
 	}
@@ -324,12 +333,14 @@ func (s *Setup) Close(ctx context.Context) {
 	s.closeFirst()
 }
 
-func (s *Setup) target() Target {
-	return Target{Host: s.req.Host, Port: s.req.Port, User: s.req.User, HostKey: s.req.HostKey}
+func (s *Setup) target() Target { return s.req.target() }
+
+func (r SetupRequest) target() Target {
+	return Target{Host: r.Host, Port: r.Port, Outside: r.Outside, OutsidePort: r.OutsidePort, User: r.User, HostKey: r.HostKey}
 }
 
 func (s *Setup) reach(ctx context.Context) (string, error) {
-	line, err := ProbeHostKey(ctx, s.target())
+	line, _, err := Probe(ctx, s.req)
 	if err != nil {
 		return "", err
 	}
@@ -408,7 +419,7 @@ func (s *Setup) known() (Record, bool) {
 		}
 	}
 	for _, r := range list {
-		if strings.EqualFold(r.Host, s.req.Host) && r.Port == s.req.Port && r.User == s.req.User {
+		if r.User == s.req.User && slices.ContainsFunc(s.target().routes(), func(t Target) bool { return r.has(t.at()) }) {
 			return r, true
 		}
 	}
@@ -581,7 +592,12 @@ func (s *Setup) claim(ctx context.Context, folder string) error {
 	keep := s.record
 	pick := func(r Record) {
 		s.record, s.existing = r, true
-		s.record.Host, s.record.Port, s.record.User, s.record.HostKey, s.record.Name = s.req.Host, s.req.Port, s.req.User, s.req.HostKey, s.req.Name
+		s.record.User, s.record.HostKey, s.record.Name = s.req.User, s.req.HostKey, s.req.Name
+		if s.req.Outside == "" {
+			s.record.meet(Address{s.req.Host, s.req.Port})
+		} else {
+			s.record.Host, s.record.Port, s.record.Outside, s.record.OutsidePort = s.req.Host, s.req.Port, s.req.Outside, s.req.OutsidePort
+		}
 		s.record.Folder = folder
 	}
 	if mark != nil {
@@ -632,7 +648,7 @@ func (s *Setup) claim(ctx context.Context, folder string) error {
 		}
 		wipe(extra)
 	}
-	s.record = Record{ID: newID(), Name: s.req.Name, Host: s.req.Host, Port: s.req.Port, User: s.req.User, Folder: folder, HostKey: s.req.HostKey,
+	s.record = Record{ID: newID(), Name: s.req.Name, Host: s.req.Host, Port: s.req.Port, Outside: s.req.Outside, OutsidePort: s.req.OutsidePort, User: s.req.User, Folder: folder, HostKey: s.req.HostKey,
 		Secret: base64.StdEncoding.EncodeToString(secret), board: board}
 	wipe(secret)
 	s.existing = false
@@ -969,7 +985,7 @@ func (s *Setup) save(ctx context.Context) (string, error) {
 	same := false
 	if list, err := s.m.Records.List(); err == nil {
 		for _, have := range list {
-			if have.ID == r.ID && have.Host == r.Host && have.Port == r.Port && have.User == r.User && have.Folder == r.Folder && have.HostKey == r.HostKey && have.Key == r.Key && have.Name == r.Name {
+			if have.ID == r.ID && have.Host == r.Host && have.Port == r.Port && have.Outside == r.Outside && have.OutsidePort == r.OutsidePort && have.User == r.User && have.Folder == r.Folder && have.HostKey == r.HostKey && have.Key == r.Key && have.Name == r.Name {
 				same = true
 			}
 		}

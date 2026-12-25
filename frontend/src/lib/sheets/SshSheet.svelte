@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { app, Go, run, withVaultPIN, changed, go } from '../store.svelte.js'
+  import { serverAddress } from '../serverVaults.svelte.js'
   import Sheet from '../ui/Sheet.svelte'
   import Spinner from '../ui/Spinner.svelte'
   import Icon from '../ui/Icon.svelte'
@@ -189,7 +190,7 @@
       {#if servers.length}
         <label class="field"><span>Server</span>
           <select class="input" bind:value={server} disabled={busy} onchange={() => (probe = null)}>
-            {#each servers as s (s.id)}<option value={s.id}>{s.name} · {s.user}@{s.host}</option>{/each}
+            {#each servers as s (s.id)}<option value={s.id}>{s.name} · {s.user}@{serverAddress(s)}</option>{/each}
             <option value="">Another server…</option>
           </select>
         </label>

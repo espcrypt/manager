@@ -190,6 +190,8 @@ type ServerProbe struct {
 	Request     server.SetupRequest `json:"request"`
 	Fingerprint string              `json:"fingerprint"`
 	Known       string              `json:"known"`
+	// Note is about an address that could not be checked from here.
+	Note string `json:"note"`
 }
 
 func (a *App) ProbeServer(r server.SetupRequest) (ServerProbe, error) {
@@ -199,12 +201,12 @@ func (a *App) ProbeServer(r server.SetupRequest) (ServerProbe, error) {
 	}
 	ctx, cancel := context.WithTimeout(a.ctxOrBg(), 30*time.Second)
 	defer cancel()
-	line, err := server.ProbeHostKey(ctx, server.Target{Host: r.Host, Port: r.Port, User: r.User})
+	line, note, err := server.Probe(ctx, r)
 	if err != nil {
 		return ServerProbe{}, err
 	}
 	r.HostKey = line
-	p := ServerProbe{Request: r, Fingerprint: server.Fingerprint(line)}
+	p := ServerProbe{Request: r, Fingerprint: server.Fingerprint(line), Note: note}
 	if list, err := a.servers().List(); err == nil {
 		for _, s := range list {
 			if s.Fingerprint == p.Fingerprint {
@@ -289,11 +291,13 @@ func (a *App) ChooseServerKey() (string, error) {
 
 func (a *App) RenameServer(id, name string) error { return a.servers().Rename(id, name) }
 
-func (a *App) MoveServer(id, host string, port int) error {
+// SetServerAddresses changes where a server is: inside its network, and from
+// outside. It returns a note about an address that does not answer from here.
+func (a *App) SetServerAddresses(id string, inside, outside server.Address) (string, error) {
 	if err := a.ownServer(id); err != nil {
-		return err
+		return "", err
 	}
-	return a.servers().Move(a.ctxOrBg(), id, host, port)
+	return a.servers().SetAddresses(a.ctxOrBg(), id, inside, outside)
 }
 
 func (a *App) MeasureServer(id string) (server.Speed, error) {

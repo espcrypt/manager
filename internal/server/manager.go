@@ -55,6 +55,13 @@ type View struct {
 	Fingerprint string `json:"fingerprint"`
 	Key         string `json:"key"`
 	Board       string `json:"board"`
+	// Outside is the address from outside the network of the server, if it has
+	// one next to Host. Inside: Host looks like one that only works inside.
+	Outside     string `json:"outside"`
+	OutsidePort int    `json:"outsidePort"`
+	Inside      bool   `json:"inside"`
+	// Via is the address in use now: "inside", "outside", or empty with one.
+	Via string `json:"via"`
 	Health
 }
 
@@ -95,7 +102,7 @@ func (m *Manager) active() (Board, error) {
 }
 
 func (r Record) Target() Target {
-	return Target{Host: r.Host, Port: r.Port, User: r.User, HostKey: r.HostKey}
+	return Target{Host: r.Host, Port: r.Port, Outside: r.Outside, OutsidePort: r.OutsidePort, User: r.User, HostKey: r.HostKey}
 }
 
 func (m *Manager) forget(id string) {
@@ -235,6 +242,13 @@ func (m *Manager) view(r Record) View {
 	h.Connected = c != nil && c.Connected()
 	v := View{ID: r.ID, Name: r.Name, Host: r.Host, Port: r.Port, User: r.User, Folder: r.Folder, Fingerprint: Fingerprint(r.HostKey), Key: r.Key, Health: h}
 	v.Board = r.serial
+	v.Outside, v.OutsidePort, v.Inside = r.Outside, r.OutsidePort, r.Outside != "" || Address{r.Host, r.Port}.inside()
+	if h.Connected && r.Outside != "" {
+		v.Via = "inside"
+		if c.outside.Load() {
+			v.Via = "outside"
+		}
+	}
 	return v
 }
 
@@ -254,31 +268,6 @@ func (m *Manager) Rename(id, name string) error {
 	if err := m.Records.Rename(id, name); err != nil {
 		return err
 	}
-	m.changed()
-	return nil
-}
-
-func (m *Manager) Move(ctx context.Context, id, host string, port int) error {
-	r, err := m.Records.Get(id)
-	if err != nil {
-		return err
-	}
-	check := SetupRequest{Host: host, Port: port, User: r.User}
-	if err := CleanRequest(&check); err != nil {
-		return err
-	}
-	r.Host, r.Port = check.Host, check.Port
-	line, err := ProbeHostKey(ctx, r.Target())
-	if err != nil {
-		return err
-	}
-	if line != r.HostKey {
-		return fmt.Errorf("the server at %s has another host key (%s), so it is not the same server", r.Address(), Fingerprint(line))
-	}
-	if err := m.Records.save(&r); err != nil {
-		return err
-	}
-	m.forget(r.ID)
 	m.changed()
 	return nil
 }
