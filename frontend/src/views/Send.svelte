@@ -37,6 +37,12 @@
     const list = await run(() => Go.PickFilesToSeal(folder))
     if (Array.isArray(list)) addPaths(list)
   }
+  async function codeFile() {
+    const code = await run(() => Go.OpenReceiveCode())
+    if (typeof code !== 'string' || !code) return
+    send.code = code
+    checkCode()
+  }
   async function make() {
     if (making || !name.trim()) return
     making = true
@@ -100,7 +106,7 @@
             <li>The sender pastes that code and chooses what to send.</li>
             <li>The sender sends the encrypted file or message, in any way. The receiver opens it with the espvault.</li>
           </ol>
-          <p class="hint">Every receive code is new and is only made when you ask for one. The key that opens things never leaves the espvault. After encrypting, not even the sender can open the file.</p>
+          <p class="hint">Every receive code is new and is only made when you ask for one. The key that opens things never leaves the espvault. After encrypting, not even the sender can open the file. Two kinds of keys are used together, one of which a quantum computer cannot break either (X25519 and ML-KEM-1024, with AES-256).</p>
         </div>
       {/if}
     </div>
@@ -119,7 +125,8 @@
         {:else if send.wrong}<p class="note note-warn">{tr(send.wrong)}</p>{/if}
         <div class="flex flex-wrap items-center gap-2.5">
           <button type="button" class="btn" onclick={() => copy('I want to send you something with espcrypt. Open espcrypt, choose Send, then Receive, make a receive code and send it to me.', 'Copied. Paste it in a chat or mail')}><Icon name="copy" /> Copy a message that asks for it</button>
-          <span class="hint">No code yet? Send this to the other person first.</span>
+          <button type="button" class="btn" onclick={codeFile}><Icon name="folder" /> Open code from a file</button>
+          <span class="hint">No code yet? Send the message to the other person first.</span>
         </div>
       {/if}
     </section>
@@ -217,9 +224,10 @@
     <section class="card space-y-3 p-4">
       {@render step(1, 'Give the other person a receive code', !!send.made)}
       {#if send.made}
-        <div class="well p-3 font-mono text-[12px] leading-relaxed break-all text-ink select-text">{send.made.code}</div>
+        <textarea class="input h-20 resize-none font-mono text-[12px]" readonly aria-label="Receive code" value={send.made.code}></textarea>
         <div class="flex flex-wrap items-center gap-2">
           <button type="button" class="btn btn-primary" onclick={() => copy(`Send me files and messages safely with espcrypt: choose Send, then “Send something”, and paste this code: ${send.made.code}`, 'Copied. Paste it in a chat or mail')}><Icon name="copy" /> Copy for {send.made.name}</button>
+          <button type="button" class="btn" title="For a chat that does not take such a long text" onclick={() => run(() => Go.SaveReceiveCode(send.made.id), 'Saved')}><Icon name="file" /> Save as file</button>
           <button type="button" class="btn" onclick={() => (send.made = null)}>Code for somebody else</button>
         </div>
         {@render number(send.made.check)}

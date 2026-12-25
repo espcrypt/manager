@@ -353,6 +353,8 @@ export function OpenMachineScreen(arg1:string):Promise<void>;
 
 export function OpenPath(arg1:string):Promise<void>;
 
+export function OpenReceiveCode():Promise<string>;
+
 export function OpenReceivedText(arg1:string):Promise<app.Received>;
 
 export function OpenSealedFile(arg1:string):Promise<app.OpenedFile>;
@@ -444,6 +446,8 @@ export function RevealVault(arg1:string):Promise<void>;
 export function SSHKeyTypes():Promise<Array<app.SSHTypeView>>;
 
 export function SaveAccount(arg1:pwdb.Account):Promise<number>;
+
+export function SaveReceiveCode(arg1:string):Promise<string>;
 
 export function SaveReceived(arg1:string,arg2:string):Promise<string>;
 

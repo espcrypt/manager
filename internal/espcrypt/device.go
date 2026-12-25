@@ -205,8 +205,9 @@ type DeviceStatus struct {
 	BoardOptions bool `json:"boardOptions"`
 	// FactoryReset: the board can erase everything on itself.
 	FactoryReset bool `json:"factoryReset"`
-	// Send: the board can receive files from others (0.1.77+).
-	Send bool `json:"send"`
+	// Send: the board can receive files from others (0.1.78+; 0.1.77 made
+	// another kind of key).
+	Send bool `json:"send2"`
 	// PSS: the board can sign ESP32 firmware (0.1.77+).
 	PSS          bool `json:"pss"`
 	NoPassphrase bool `json:"noPassphrase"`

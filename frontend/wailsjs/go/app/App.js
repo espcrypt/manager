@@ -674,6 +674,10 @@ export function OpenPath(arg1) {
   return window['go']['app']['App']['OpenPath'](arg1);
 }
 
+export function OpenReceiveCode() {
+  return window['go']['app']['App']['OpenReceiveCode']();
+}
+
 export function OpenReceivedText(arg1) {
   return window['go']['app']['App']['OpenReceivedText'](arg1);
 }
@@ -856,6 +860,10 @@ export function SSHKeyTypes() {
 
 export function SaveAccount(arg1) {
   return window['go']['app']['App']['SaveAccount'](arg1);
+}
+
+export function SaveReceiveCode(arg1) {
+  return window['go']['app']['App']['SaveReceiveCode'](arg1);
 }
 
 export function SaveReceived(arg1, arg2) {

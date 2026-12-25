@@ -67,6 +67,8 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
 - **Send:** encrypt files or a message for somebody else with an espvault. The
   receiver makes a receive code (a new public key for that one request) and
   gives it away; only the board that made it can open what is sent with it.
+  The keys are X25519 and ML-KEM-1024 together, so a quantum computer does
+  not break them either; the content is AES-256-GCM.
   The app tells by itself whether an `.ef32` file is your own or shared.
 - **ESP32 firmware:** sign `.bin` files for secure boot v2 with an RSA key of
   3072 bits on the board, under Code signing or with `espcrypt codesign`.

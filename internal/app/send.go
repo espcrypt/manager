@@ -92,7 +92,14 @@ func (a *App) changeReceiveCodes(change func([]ReceiveCode) []ReceiveCode) error
 func (a *App) ListReceiveCodes() ([]ReceiveCode, error) {
 	a.sealed.mu.Lock()
 	defer a.sealed.mu.Unlock()
-	l, err := readReceiveCodes()
+	all, err := readReceiveCodes()
+	l := []ReceiveCode{}
+	for _, c := range all {
+		// Leaves out codes of a kind that is not used any more.
+		if _, err := sealfile.ReadCode(c.Code); err == nil {
+			l = append(l, c)
+		}
+	}
 	sort.SliceStable(l, func(i, j int) bool { return l[i].Made > l[j].Made })
 	return l, err
 }
@@ -156,6 +163,29 @@ func (a *App) ForgetReceiveCode(id string) error {
 		}
 		return kept
 	})
+}
+
+// SaveReceiveCode puts a receive code in a text file, for where it is too long
+// to paste.
+func (a *App) SaveReceiveCode(id string) (string, error) {
+	c, ok := a.receiveCode(id)
+	if !ok {
+		return "", errors.New("this receive code is not on the list any more")
+	}
+	return a.saveFile("Save the receive code", "espcrypt receive code.txt", []byte(c.Code+"\r\n"), front.Filter{Name: "Text files (*.txt)", Pattern: "*.txt"})
+}
+
+// OpenReceiveCode reads a receive code from a text file.
+func (a *App) OpenReceiveCode() (string, error) {
+	_, data, err := a.openFile("Open a receive code", front.Filter{Name: "Text files (*.txt)", Pattern: "*.txt"})
+	if err != nil {
+		return "", err
+	}
+	c, err := sealfile.ReadCode(string(data))
+	if err != nil {
+		return "", err
+	}
+	return c.String(), nil
 }
 
 func (a *App) CheckReceiveCode(code string) (SendTo, error) {

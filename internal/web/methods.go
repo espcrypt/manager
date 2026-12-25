@@ -57,6 +57,8 @@ func methods(a *app.App) map[string]reflect.Value {
 		"LookAtFiles":                   a.LookAtFiles,
 		"ListReceiveCodes":              a.ListReceiveCodes,
 		"MakeReceiveCode":               a.MakeReceiveCode,
+		"SaveReceiveCode":               a.SaveReceiveCode,
+		"OpenReceiveCode":               a.OpenReceiveCode,
 		"ForgetReceiveCode":             a.ForgetReceiveCode,
 		"CheckReceiveCode":              a.CheckReceiveCode,
 		"SendFiles":                     a.SendFiles,

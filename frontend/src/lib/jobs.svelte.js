@@ -32,7 +32,7 @@ const names = {
   AddStaticKey: 'Saving on your espvault…', DeleteStaticKey: 'Deleting the key…', DeletePasskey: 'Deleting the passkey…', RenamePasskey: 'Renaming…',
   SyncMirrorNow: 'Comparing your espvaults…', SwapMirror: 'Swapping…', StartMirror: 'Starting the sync…', ResolveMirrorConflict: 'Syncing your espvaults…', BackupNow: 'Making a backup…', ServerBackups: 'Looking for backups on the server…', OpenServerBackup: 'Getting the backup from the server…', DecryptBackup: '', RestoreBackup: 'Restoring the backup…',
   EncryptFiles: 'Encrypting…', DecryptFiles: 'Decrypting…', OpenSealedFile: 'Opening the file…', CloseSealedFile: 'Saving and closing…', CloseAllSealedFiles: 'Saving and closing…',
-  SendFiles: 'Encrypting…', SendText: '', MakeReceiveCode: 'Making the code on your espvault…', OpenReceivedText: 'Opening the message…', SaveReceived: 'Decrypting…', SignFirmware: '',
+  SendFiles: 'Encrypting…', SendText: '', SaveReceiveCode: '', OpenReceiveCode: '', MakeReceiveCode: 'Making the code on your espvault…', OpenReceivedText: 'Opening the message…', SaveReceived: 'Decrypting…', SignFirmware: '',
   SetWireless: 'Saving the Wi-Fi settings…', PairWireless: 'Pairing this computer…', UnpairWireless: 'Removing the computer…', SetLEDBrightness: '',
   FlashFirmware: 'Installing the firmware…', UpdateVaultFirmware: 'Updating the firmware…', UpdatePasskeyFirmware: 'Updating the firmware…', ESPChipInfo: 'Reading the chip…', ResetEspvault: '', InstallUpdate: 'Downloading the update…',
   BackupToFile: '', RestoreFromFile: '', SignPrograms: '', SignFileWithRSAKey: '', VerifyFileWithRSAKey: '',

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdh"
 	"crypto/hkdf"
+	"crypto/mlkem"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -21,16 +22,24 @@ import (
 	"unicode/utf8"
 )
 
-// A file for somebody else starts with "espsend1", the id of the receive code
-// (16 bytes) and a public key that was made for this file alone (32). What
-// follows is a file as in format.go. Its key comes from that public key and the
-// one in the receive code (X25519). Only the espvault that made the code has
-// the other half of that, and it never gives it out.
+// A file for somebody else starts with "espsend2", the id of the receive code
+// (16 bytes), an X25519 public key that was made for this file alone (32) and
+// an ML-KEM-1024 capsule (1568). What follows is a file as in format.go.
+//
+// Its key comes from two exchanges with the public keys in the receive code:
+// X25519, and ML-KEM-1024 (FIPS 203), which a quantum computer cannot break
+// either. Whoever wants in has to break both. Only the espvault that made the
+// code has the other halves, and it never gives them out.
 
 const (
-	sendMagic  = "espsend1"
+	sendMagic  = "espsend2"
 	sendIDSize = 16
-	prefixSize = len(sendMagic) + sendIDSize + 32
+	// publicSize is an X25519 key and a key or capsule of ML-KEM-1024.
+	publicSize = 32 + mlkem.EncapsulationKeySize1024
+	prefixSize = len(sendMagic) + sendIDSize + publicSize
+
+	codeVersion = 2
+	codeSize    = 1 + sendIDSize + publicSize + 4
 
 	codeMark = "ESPCODE-"
 	textMark = "ESPTEXT-"
@@ -52,7 +61,7 @@ type Code struct {
 }
 
 func NewCode(id, public []byte) (Code, error) {
-	if len(id) != sendIDSize || len(public) != 32 {
+	if len(id) != sendIDSize || len(public) != publicSize {
 		return Code{}, errors.New("your espvault gave a wrong receive code")
 	}
 	return Code{id: bytes.Clone(id), public: bytes.Clone(public)}, nil
@@ -61,7 +70,7 @@ func NewCode(id, public []byte) (Code, error) {
 func (c Code) ID() string { return hex.EncodeToString(c.id) }
 
 func (c Code) String() string {
-	raw := append(append([]byte{1}, c.id...), c.public...)
+	raw := append(append([]byte{codeVersion}, c.id...), c.public...)
 	sum := sha256.Sum256(raw)
 	return codeMark + base64.RawURLEncoding.EncodeToString(append(raw, sum[:4]...))
 }
@@ -69,7 +78,7 @@ func (c Code) String() string {
 // Check is a number that both sides can compare over the phone. It is slow to
 // compute, so nobody can look for another code with the same number.
 func (c Code) Check() string {
-	sum, err := pbkdf2.Key(sha256.New, string(c.id)+string(c.public), []byte("espcrypt send v1|check"), 600_000, 8)
+	sum, err := pbkdf2.Key(sha256.New, string(c.id)+string(c.public), []byte("espcrypt send v2|check"), 600_000, 8)
 	if err != nil {
 		return ""
 	}
@@ -88,7 +97,7 @@ func joined(text string) string {
 }
 
 var (
-	codeForm = regexp.MustCompile(codeMark + `([A-Za-z0-9_-]{71})`)
+	codeForm = regexp.MustCompile(codeMark + `([A-Za-z0-9_-]+)`)
 	textForm = regexp.MustCompile(textMark + `([A-Za-z0-9_-]+)\.`)
 )
 
@@ -101,16 +110,26 @@ func ReadCode(text string) (Code, error) {
 		}
 		return Code{}, ErrCode
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(m[1])
-	if err != nil || len(raw) != 1+sendIDSize+32+4 {
+	whole := base64.RawURLEncoding.EncodedLen(codeSize)
+	if first, err := base64.RawURLEncoding.DecodeString(m[1][:min(4, len(m[1]))]); err == nil && len(first) == 3 {
+		switch v := first[0]; {
+		case v < codeVersion:
+			return Code{}, errors.New("this receive code is from an older espcrypt; ask for a new one")
+		case v > codeVersion:
+			return Code{}, errors.New("this receive code is from a newer espcrypt; update the app first")
+		}
+	}
+	if len(m[1]) < whole {
+		return Code{}, ErrCode
+	}
+	// Words that came right after it were joined to it.
+	raw, err := base64.RawURLEncoding.DecodeString(m[1][:whole])
+	if err != nil {
 		return Code{}, ErrCode
 	}
 	sum := sha256.Sum256(raw[:len(raw)-4])
 	if !bytes.Equal(sum[:4], raw[len(raw)-4:]) {
 		return Code{}, ErrCode
-	}
-	if raw[0] != 1 {
-		return Code{}, errors.New("this receive code is from a newer espcrypt; update the app first")
 	}
 	return NewCode(raw[1:1+sendIDSize], raw[1+sendIDSize:len(raw)-4])
 }
@@ -118,7 +137,11 @@ func ReadCode(text string) (Code, error) {
 // Key is for one file to the owner of the code. Who makes it can use it only
 // until it is forgotten.
 func (c Code) Key() (Key, error) {
-	to, err := ecdh.X25519().NewPublicKey(c.public)
+	to, err := ecdh.X25519().NewPublicKey(c.public[:32])
+	if err != nil {
+		return Key{}, ErrCode
+	}
+	kem, err := mlkem.NewEncapsulationKey1024(c.public[32:])
 	if err != nil {
 		return Key{}, ErrCode
 	}
@@ -130,8 +153,13 @@ func (c Code) Key() (Key, error) {
 	if err != nil {
 		return Key{}, ErrCode
 	}
-	sender := own.PublicKey().Bytes()
-	raw, err := hkdf.Key(sha256.New, shared, append(bytes.Clone(sender), c.public...), "espcrypt send v1|file", keySize)
+	second, capsule := kem.Encapsulate()
+	sender := append(own.PublicKey().Bytes(), capsule...)
+	all := sha256.New()
+	for _, part := range [][]byte{c.id, sender, c.public} {
+		all.Write(part)
+	}
+	raw, err := hkdf.Key(sha256.New, append(shared, second...), all.Sum(nil), "espcrypt send v2|file", keySize)
 	if err != nil {
 		return Key{}, err
 	}
