@@ -16,7 +16,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 const HELPER: &str = include_str!("server.sh");
-const HELPER_NAME: &str = "server-2.sh";
+const HELPER_NAME: &str = "server-3.sh";
 
 type SignIn = Arc<dyn Fn() -> Result<Auth> + Send + Sync>;
 
@@ -144,6 +144,13 @@ impl Conn {
         Session { no_aes: self.now.lock().no_aes.unwrap_or_default(), ..s }
     }
 
+    /// Makes the next command quicker, when there is a connection already.
+    pub fn get_ready(&self) {
+        if let Some(c) = self.now.try_lock().and_then(|n| n.client.clone()) {
+            c.get_ready();
+        }
+    }
+
     pub fn drop_now(&self) {
         let mut now = self.now.lock();
         let client = now.client.take();
@@ -181,13 +188,31 @@ impl Conn {
     }
 
     pub fn helper_with(self: &Arc<Self>, ctx: &Ctx, args: &[&str], input: Option<&[u8]>) -> (String, Result<()>) {
+        self.ask_helper(ctx, &self.line(args), input, &mut |_| {})
+    }
+
+    /// Asks two things, the second only when the first worked. hear gets what
+    /// was said so far, every time that there is more.
+    pub fn helper_twice(self: &Arc<Self>, ctx: &Ctx, first: &[&str], then: &[&str], hear: &mut dyn FnMut(&str)) -> (String, Result<()>) {
+        let both = format!("{} && {}", self.line(first), self.line(then));
+        self.ask_helper(ctx, &format!("sh -c {}", quote(&both)), None, hear)
+    }
+
+    fn line(&self, args: &[&str]) -> String {
         let mut line = format!("sh {}", quote(&path::join(&[&self.folder.lock(), ".espcrypt", HELPER_NAME])));
         for a in args {
             line += &format!(" {}", quote(a));
         }
-        let attempt = || match self.client(ctx) {
+        line
+    }
+
+    fn ask_helper(self: &Arc<Self>, ctx: &Ctx, line: &str, input: Option<&[u8]>, hear: &mut dyn FnMut(&str)) -> (String, Result<()>) {
+        let mut attempt = || match self.client(ctx) {
             Err(e) => (String::new(), Err(e)),
-            Ok(c) => read_helper(run(ctx, &c, &line, input)),
+            Ok(c) => {
+                let r = wait(ctx, async { Ok(c.run_and_hear(line, input, hear).await) });
+                read_helper(r.unwrap_or_else(|e| (String::new(), Err(e))))
+            }
         };
         let first = attempt();
         match &first.1 {

@@ -3,7 +3,7 @@
 
 use super::containers::{ContainerConfig, ContainerView};
 use super::fail::Fail;
-use super::keeper::{Stand, Watcher};
+use super::keeper::{Early, Headers, Stand, Watcher};
 use super::live::{Grip, LiveDisk};
 use super::traffic::{Traffic, now_ms};
 use super::{Servers, vault_meta};
@@ -221,8 +221,9 @@ impl Drives {
         self.vaults.registry().into_iter().filter(|v| v.server == server && v.server_item == id).collect()
     }
 
-    fn here(&self, server: &str, id: &str) -> Vec<vault::View> {
-        self.vaults.list().into_iter().filter(|v| v.server == server && v.server_item == id).collect()
+    /// Those of them that are open. It does not ask the espvault anything.
+    fn here(&self, server: &str, id: &str) -> Vec<Vault> {
+        self.entries(server, id).into_iter().filter(still_mounted).collect()
     }
 
     fn forget(&self, server: &str, id: &str) {
@@ -252,6 +253,10 @@ impl Drives {
 
     /// Reads what a vault needs to open.
     fn meta(&self, ctx: &Ctx, server: &str, id: &str) -> Result<Vault> {
+        Ok(self.look(ctx, server, id)?.0)
+    }
+
+    fn look(&self, ctx: &Ctx, server: &str, id: &str) -> Result<(Vault, ContainerConfig)> {
         let short = ctx.within(READ_WAIT);
         let (m, c, s, i) = (self.servers.clone(), short.clone(), server.to_string(), id.to_string());
         let (tell, answer) = std::sync::mpsc::channel();
@@ -267,7 +272,7 @@ impl Drives {
             }
         };
         let v = vault_meta(&c.meta).ok_or_else(|| anyhow!("the settings of this vault are damaged"))?;
-        Ok(Vault { name: c.name, server: server.into(), server_item: id.into(), ..v })
+        Ok((Vault { name: c.name.clone(), server: server.into(), server_item: id.into(), ..v }, c))
     }
 
     // Opening.
@@ -275,15 +280,22 @@ impl Drives {
     pub fn open(&self, ctx: &Ctx, server: &str, id: &str, take: bool, password: &str) -> Result<vault::View> {
         let _turn = self.soon(ctx, server, id)?;
         self.live().settled(ctx, server, id)?;
-        if let Some(have) = self.here(server, id).into_iter().find(|v| v.mounted) {
-            return Ok(have);
+        if let Some(have) = self.here(server, id).first() {
+            return self.vaults.get(&have.id);
         }
         self.step("Asking the server for the vault…");
         self.open_now(ctx, server, id, take, password)
     }
 
     fn open_now(&self, ctx: &Ctx, server: &str, id: &str, take: bool, password: &str) -> Result<vault::View> {
-        let mut v = self.meta(ctx, server, id)?;
+        self.servers.end_old(ctx, server, id)?;
+        // What needs no lease goes on while this asks for the rest: a keeper
+        // starts and goes to the server, and the headers for the key come here.
+        let early = self.apart.then(|| {
+            let (m, s, i, short) = (self.servers.clone(), server.to_string(), id.to_string(), ctx.within(READ_WAIT));
+            (self.servers.early(server, id), std::thread::spawn(move || m.headers(&short, &s, &i)))
+        });
+        let (mut v, mut config) = self.look(ctx, server, id)?;
         self.vaults.ready(&v)?;
         if v.has_password && password.is_empty() {
             bail!("{PASSWORD_REQUIRED}: this vault also has a password");
@@ -291,10 +303,10 @@ impl Drives {
         if v.next_keyfile_id != 0 {
             // A new keyfile that was cut off: finish it first.
             self.rekey(ctx, &v, server, id, password, 0, take)?;
-            v = self.meta(ctx, server, id)?;
+            (v, config) = self.look(ctx, server, id)?;
         }
         let first = !v.format.is_empty();
-        let (open, ready) = self.start(ctx, &v, server, id, take, password)?;
+        let (open, ready) = self.start(ctx, &v, config, server, id, take, password, early)?;
         // Entries of an earlier time that this vault was open are of no use now.
         self.forget(server, id);
         let listed = self.vaults.adopt(Vault { path: live_path(server, id), ..v.clone() }).and_then(|e| self.vaults.opened(&e.id, &ready));
@@ -314,13 +326,28 @@ impl Drives {
     }
 
     /// Opens a server vault as a drive, without the list.
-    fn start(&self, ctx: &Ctx, v: &Vault, server: &str, id: &str, take: bool, password: &str) -> Result<(Arc<LiveVault>, Ready)> {
+    #[allow(clippy::too_many_arguments)]
+    fn start(&self, ctx: &Ctx, v: &Vault, config: ContainerConfig, server: &str, id: &str, take: bool, password: &str, early: Option<(Result<Early>, Headers)>) -> Result<(Arc<LiveVault>, Ready)> {
         let k = key(server, id);
         let keys = self.vaults.key(v, password, false)?;
         self.step(&format!("Connecting {} live on the server…", v.name));
-        let g = self.servers.grab(ctx, server, id, take, self.apart)?;
-        if g.seed.is_some() {
-            match g.keep(ctx, &keys) {
+        let alone = |e: anyhow::Error| {
+            let text = "opens without a process of its own, so do not stop espcrypt by force while it is open";
+            self.log("warn", format!("{} {text}: {e:#}", v.name));
+        };
+        let early = early.and_then(|(early, headers)| {
+            let early = early.map_err(alone).ok()?;
+            early.open(&self.servers, &config, &keys);
+            // A drive without a file system opens without reading anything, so
+            // that one waits for the vault itself.
+            if v.format != "none" {
+                early.headers(headers);
+            }
+            Some(early)
+        });
+        let g = self.servers.grab(ctx, server, id, take, Some(config), early.as_ref())?;
+        if let Some(early) = early.filter(|_| g.kept) {
+            match g.keep(ctx, early) {
                 Ok((w, ready)) => {
                     let open = LiveVault::new(g, Holder::Keeper(w.clone()));
                     self.live().put(k.clone(), &open);
@@ -332,10 +359,7 @@ impl Drives {
                     let _ = g.free(&Ctx::new());
                     return Err(self.vaults.explain(v, e));
                 }
-                Err((true, e)) => {
-                    let text = "opens without a process of its own, so do not stop espcrypt by force while it is open";
-                    self.log("warn", format!("{} {text}: {e:#}", v.name));
-                }
+                Err((true, e)) => alone(e),
             }
         }
         let disk = g.open(ctx).inspect_err(|_| drop(g.free(&Ctx::new())))?;
@@ -398,7 +422,7 @@ impl Drives {
 
     /// Locks this vault when it is open here and gives it free on the server.
     fn close_now(&self, ctx: &Ctx, server: &str, id: &str, force: bool) -> Result<()> {
-        for v in self.here(server, id).iter().filter(|v| v.mounted) {
+        for v in self.here(server, id) {
             self.vaults.lock(ctx, &v.id, force)?;
         }
         self.live().settled(ctx, server, id)?;
@@ -672,7 +696,7 @@ impl Drives {
     /// Locks a server vault to change its header; also tells whether to open it
     /// again afterwards.
     fn lock_for(&self, ctx: &Ctx, server: &str, id: &str) -> Result<(Vault, bool)> {
-        let was_open = self.here(server, id).iter().any(|v| v.mounted);
+        let was_open = !self.here(server, id).is_empty();
         self.close_now(ctx, server, id, false)?;
         Ok((self.meta(ctx, server, id)?, was_open))
     }
@@ -680,7 +704,7 @@ impl Drives {
     /// Takes a locked server vault, without connecting it as a drive. Give it
     /// free with close_live.
     fn home(&self, ctx: &Ctx, server: &str, id: &str, take: bool) -> Result<Home<'_>> {
-        let g = self.servers.grab(ctx, server, id, take, false)?;
+        let g = self.servers.grab(ctx, server, id, take, None, None)?;
         let disk = g.open(ctx).inspect_err(|_| drop(g.free(&Ctx::new())))?;
         let (size, there) = (disk.size(), disk.clone());
         self.live().put(key(server, id), &LiveVault::new(g, Holder::Here { disk, held: None }));

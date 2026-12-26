@@ -70,7 +70,7 @@ impl Calls {
 
 pub struct Nbd {
     pub size: u64,
-    to: tokio::sync::Mutex<WriteHalf<Stream>>,
+    to: tokio::sync::Mutex<Option<WriteHalf<Stream>>>,
     calls: Arc<Mutex<Calls>>,
     listen: JoinHandle<()>,
 }
@@ -78,6 +78,10 @@ pub struct Nbd {
 impl Drop for Nbd {
     fn drop(&mut self) {
         self.listen.abort();
+        // The SSH library needs the runtime when a stream ends, and this can be
+        // dropped by any thread.
+        let _in = runtime().enter();
+        *self.to.get_mut() = None;
     }
 }
 
@@ -146,7 +150,7 @@ impl Nbd {
         }
         let calls = Arc::<Mutex<Calls>>::default();
         let listen = tokio::spawn(hear(from, calls.clone()));
-        Ok(Nbd { size, to: tokio::sync::Mutex::new(to), calls, listen })
+        Ok(Nbd { size, to: tokio::sync::Mutex::new(Some(to)), calls, listen })
     }
 
     async fn send(&self, what: Do, handle: u64, at: u64, len: u32, data: &[u8]) -> std::io::Result<()> {
@@ -159,6 +163,7 @@ impl Nbd {
         b.extend(len.to_be_bytes());
         b.extend(data);
         let mut to = self.to.lock().await;
+        let to = to.as_mut().ok_or(std::io::ErrorKind::NotConnected)?;
         to.write_all(&b).await?;
         to.flush().await
     }
@@ -201,7 +206,9 @@ impl Nbd {
 
     pub async fn close(&self) {
         let _ = self.send(Do::Leave, 0, 0, 0, &[]).await;
-        let _ = self.to.lock().await.shutdown().await;
+        if let Some(mut to) = self.to.lock().await.take() {
+            let _ = to.shutdown().await;
+        }
         self.break_now();
     }
 

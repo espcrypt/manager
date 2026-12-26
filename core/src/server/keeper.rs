@@ -6,30 +6,36 @@
 //! It has a key of its own for this vault only, so it also finds its way back
 //! after a network change, without the espvault.
 //!
+//! It is started before the vault is taken. Until it hears that it is, it only
+//! does what changes nothing: it goes to the server, and makes the key of the
+//! vault from headers that were read ahead. Those are compared with the vault
+//! itself before anything else is read.
+//!
 //! The same process, started as a guard, locks the vaults on this computer when
 //! espcrypt stops without doing so.
 
-use super::Servers;
-use super::fail::Fail;
-use super::lease::{CONTAINERS, LastWords};
+use super::containers::ContainerConfig;
+use super::fail::{Common, Fail};
+use super::lease::{CONTAINERS, Disk, LastWords, new_session};
 use super::live::{Grip, LiveDisk};
-use super::session::{Later, Link, Session};
+use super::session::{Later, Link, Session, new_key};
 use super::ssh::Stream;
 use super::traffic::now_ms;
+use super::{Conn, Servers};
 use crate::drive::Held;
 use crate::proc::Ctx;
 use crate::util::{self, process_alive};
 use crate::vault::{self, Key, Manager, NoBoard, Ready, Vault, Why, still_mounted};
-use crate::apart;
+use crate::{apart, veracrypt};
 use anyhow::{Result, anyhow};
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
-use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -38,23 +44,46 @@ pub const KEEPER: &str = "--espcrypt-vault-keeper";
 /// waiting, and giving up loses changes.
 const ORPHAN: Duration = Duration::from_secs(12 * 3600);
 
+/// The first line for this process.
+#[derive(Serialize, Deserialize)]
+struct Begin {
+    guard: bool,
+    parent: u32,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Job {
-    guard: bool,
-    session: Session,
     name: String,
     size: i64,
     held: PathBuf,
     note: PathBuf,
-    parent: u32,
     key: Key,
     /// Under what other processes find the drive.
     path: String,
 }
 
-/// What espcrypt tells the keeper to make it close.
-const CLOSE: &str = "close";
+/// What stands at which place in a vault.
+type Pieces = Vec<(u64, Vec<u8>)>;
+/// The headers of a vault, while they are being read.
+pub(super) type Headers = JoinHandle<Result<Pieces>>;
+
+/// What espcrypt tells the keeper, one per line.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase")]
+enum Order {
+    /// Go to the server, which does not know the key of this session yet.
+    Reach { session: Session },
+    /// What to open, once it is ours.
+    Open { job: Job },
+    /// The headers of the vault, as they were a moment ago.
+    Headers { list: Pieces },
+    /// The vault is ours, and the server knows the key.
+    Taken,
+    /// Where the disk service has it; empty when it does not run yet.
+    Served { disks: Vec<Disk> },
+    Close,
+}
 
 /// What the keeper tells espcrypt, one per line.
 #[derive(Clone, Serialize, Deserialize)]
@@ -82,19 +111,24 @@ pub struct Stand {
 /// The main function of a keeper.
 pub fn run_keeper() -> i32 {
     let mut from = BufReader::new(std::io::stdin());
-    let mut line = Zeroizing::new(String::new());
-    let job = from.read_line(&mut line).ok().and_then(|_| serde_json::from_str::<Job>(&line).ok());
-    let Some(job) = job else { return 1 };
+    let mut line = String::new();
+    let begin = from.read_line(&mut line).ok().and_then(|_| serde_json::from_str::<Begin>(&line).ok());
+    let Some(Begin { guard, parent }) = begin else { return 1 };
     let (say, words) = channel();
     let (tell, end) = channel();
     let k = Arc::new(Keeper {
-        job,
+        session: Told::default(),
+        job: Told::default(),
+        taken: Told::default(),
+        served: Told::default(),
+        soon: Arc::default(),
         say,
         tell,
         gone: AtomicBool::new(false),
         connecting: Ctx::new(),
         disk: OnceLock::new(),
         lost: AtomicBool::new(false),
+        over: Mutex::new(false),
     });
     std::thread::spawn(move || speak(words));
     let me = k.clone();
@@ -102,14 +136,14 @@ pub fn run_keeper() -> i32 {
     let me = k.clone();
     std::thread::spawn(move || {
         // For when another program holds the pipe of espcrypt open.
-        while process_alive(me.job.parent) {
+        while process_alive(parent) {
             util::sleep_ms(2000);
         }
         me.leave();
     });
     let me = k.clone();
     apart::on_stop(move || me.leave());
-    if k.job.guard {
+    if guard {
         k.guard(&end);
         return 0;
     }
@@ -135,8 +169,117 @@ fn speak(words: Receiver<Word>) {
     }
 }
 
+/// Something that espcrypt is going to tell, or None when it never will.
+struct Told<T>(OnceLock<Option<T>>);
+
+impl<T> Default for Told<T> {
+    fn default() -> Self {
+        Told(OnceLock::new())
+    }
+}
+
+impl<T> Told<T> {
+    fn set(&self, x: Option<T>) {
+        let _ = self.0.set(x);
+    }
+
+    fn get(&self) -> Option<&T> {
+        self.0.get()?.as_ref()
+    }
+
+    fn wait(&self) -> Option<&T> {
+        self.0.wait().as_ref()
+    }
+}
+
+/// The vault before it is connected: its headers can be here already, and
+/// everything else waits for the vault itself.
+#[derive(Default)]
+struct Soon {
+    now: Mutex<SoonNow>,
+    change: Condvar,
+}
+
+#[derive(Default)]
+struct SoonNow {
+    headers: Pieces,
+    /// They are being compared, so other ones come too late.
+    late: bool,
+    disk: Option<Result<Arc<LiveDisk>, Common>>,
+}
+
+impl Soon {
+    fn headers(&self, list: Pieces) {
+        let mut now = self.now.lock();
+        if !now.late {
+            now.headers = list;
+            self.change.notify_all();
+        }
+    }
+
+    /// Whether the headers that were read ahead are still the ones of the
+    /// vault.
+    fn fits(&self, disk: &LiveDisk) -> bool {
+        let headers = {
+            let mut now = self.now.lock();
+            now.late = true;
+            now.headers.clone()
+        };
+        headers.iter().all(|(at, was)| {
+            let mut is = vec![0; was.len()];
+            disk.read_at(&mut is, *at).is_ok() && is == *was
+        })
+    }
+
+    fn set(&self, disk: Result<Arc<LiveDisk>, Common>) {
+        self.now.lock().disk.get_or_insert(disk);
+        self.change.notify_all();
+    }
+
+    /// Waits for the vault, or for first to find what it needs.
+    fn wait(&self, mut first: impl FnMut(&Pieces) -> bool) -> Result<Option<Arc<LiveDisk>>> {
+        let mut now = self.now.lock();
+        loop {
+            match &now.disk {
+                Some(d) => return Ok(Some(d.clone()?)),
+                None if first(&now.headers) => return Ok(None),
+                None => self.change.wait(&mut now),
+            }
+        }
+    }
+
+    fn disk(&self) -> Result<Arc<LiveDisk>> {
+        self.wait(|_| false)?.ok_or_else(|| Fail::Closed.into())
+    }
+}
+
+impl veracrypt::Disk for Soon {
+    fn read_at(&self, b: &mut [u8], at: u64) -> Result<()> {
+        let disk = self.wait(|headers| {
+            let found = headers.iter().find(|(place, h)| *place == at && h.len() == b.len());
+            found.map(|(_, h)| b.copy_from_slice(h)).is_some()
+        })?;
+        disk.map_or(Ok(()), |d| d.read_at(b, at))
+    }
+
+    fn write_at(&self, b: &[u8], at: u64) -> Result<()> {
+        self.disk()?.write_at(b, at)
+    }
+
+    fn flush(&self) -> Result<()> {
+        self.disk()?.flush()
+    }
+}
+
+/// The vault as a drive, while its key is being made.
+type Opening = JoinHandle<Result<(Arc<Held>, Ready)>>;
+
 struct Keeper {
-    job: Job,
+    session: Told<Session>,
+    job: Told<Job>,
+    taken: Told<()>,
+    served: Told<Vec<Disk>>,
+    soon: Arc<Soon>,
     say: Sender<Word>,
     /// Hears when it is time to close.
     tell: Sender<()>,
@@ -145,6 +288,8 @@ struct Keeper {
     connecting: Ctx,
     disk: OnceLock<Arc<LiveDisk>>,
     lost: AtomicBool,
+    /// Everything is closed, so there is nothing to say about it any more.
+    over: Mutex<bool>,
 }
 
 impl Keeper {
@@ -164,12 +309,20 @@ impl Keeper {
     }
 
     fn listen(&self, mut from: impl BufRead) {
-        let mut line = String::new();
-        while from.read_line(&mut line).is_ok_and(|n| n > 0) {
-            if line.trim() == CLOSE {
-                let _ = self.tell.send(());
+        loop {
+            let mut line = Zeroizing::new(String::new());
+            if !from.read_line(&mut line).is_ok_and(|n| n > 0) {
+                break;
             }
-            line.clear();
+            match serde_json::from_str(&line) {
+                Ok(Order::Reach { session }) => self.session.set(Some(session)),
+                Ok(Order::Open { job }) => self.job.set(Some(job)),
+                Ok(Order::Headers { list }) => self.soon.headers(list),
+                Ok(Order::Taken) => self.taken.set(Some(())),
+                Ok(Order::Served { disks }) => self.served.set(Some(disks)),
+                Ok(Order::Close) => drop(self.tell.send(())),
+                Err(_) => {}
+            }
         }
         self.leave();
     }
@@ -183,9 +336,15 @@ impl Keeper {
         if self.gone.swap(true, SeqCst) {
             return;
         }
-        if !self.job.held.as_os_str().is_empty() {
-            let _ = std::fs::write(&self.job.held, format!("{} closing", std::process::id()));
+        self.session.set(None);
+        self.job.set(None);
+        self.taken.set(None);
+        self.served.set(None);
+        let over = self.over.lock();
+        if !*over && let (Some(job), Some(())) = (self.job.get(), self.taken.get()) {
+            let _ = std::fs::write(&job.held, format!("{} closing", std::process::id()));
         }
+        drop(over);
         if let Some(d) = self.disk.get() {
             d.be_patient(ORPHAN);
         }
@@ -193,8 +352,16 @@ impl Keeper {
         let _ = self.tell.send(());
     }
 
-    /// Opens the vault as a drive of this computer.
-    fn start(self: &Arc<Self>, link: &Arc<Link>) -> Result<(Arc<LiveDisk>, Arc<Held>, Ready), (bool, anyhow::Error)> {
+    /// Makes the key of the vault, and opens it as a drive of this computer.
+    fn open(self: &Arc<Self>, disk: Arc<dyn veracrypt::Disk>) -> Result<(Arc<Held>, Ready)> {
+        let me = self.clone();
+        let log = Arc::new(move |text| me.log("warn", format!("[Server] {text}")));
+        let job = self.job.get().ok_or(Fail::Closed)?;
+        job.key.open(&self.connecting, disk, job.size.max(0) as u64, &job.path, log)
+    }
+
+    /// Connects the vault on the server, for opening that waits for it.
+    fn start(self: &Arc<Self>, link: &Arc<Link>, job: &Job, opening: Opening) -> Result<(Arc<LiveDisk>, Arc<Held>, Ready), (bool, anyhow::Error)> {
         let (me, l) = (self.clone(), link.clone());
         let dial = move |again: bool| -> Later<Result<Stream>> {
             let (me, link) = (me.clone(), l.clone());
@@ -217,12 +384,18 @@ impl Keeper {
         };
         let me = self.clone();
         let log = Arc::new(move |level: &str, text| me.log(level, text));
-        let (ctx, job) = (&self.connecting, &self.job);
-        let disk = LiveDisk::open(ctx, &job.name, &job.session.token, job.size, Box::new(dial), log).map_err(|e| (true, e))?;
+        let disk = LiveDisk::open(&self.connecting, &job.name, &link.session.token, job.size, Box::new(dial), log).map_err(|e| (true, e))?;
+        disk.get_ready();
         let _ = self.disk.set(disk.clone());
-        let me = self.clone();
-        let log = Arc::new(move |text| me.log("warn", format!("[Server] {text}")));
-        match job.key.open(ctx, disk.clone(), disk.size(), &job.path, log) {
+        let fits = self.soon.fits(&disk);
+        self.soon.set(if fits { Ok(disk.clone()) } else { Err(Common::new(Fail::Closed.into())) });
+        let mut open = opening.join().unwrap_or_else(|_| Err(anyhow!("it stopped at once")));
+        if !fits {
+            // Another computer changed the headers just before this one took
+            // the vault, so that key says nothing.
+            open = self.open(disk.clone());
+        }
+        match open {
             Ok((held, open)) => Ok((disk, held, open)),
             Err(e) => {
                 let _ = disk.close();
@@ -232,10 +405,23 @@ impl Keeper {
     }
 
     fn run(self: &Arc<Self>, end: &Receiver<()>) -> i32 {
+        // Nothing changes until this vault is taken, so when that does not
+        // happen there is nothing to end either.
+        let Some(session) = self.session.wait() else { return 1 };
         let me = self.clone();
-        let link = Link::new(self.job.session.clone(), true, move |text| me.log("info", format!("[Server] {text}")));
+        let link = Link::new(session.clone(), true, move |text| me.log("info", format!("[Server] {text}")));
+        let (me, l) = (self.clone(), link.clone());
+        let way = std::thread::spawn(move || l.reach(&me.connecting));
+        let Some(job) = self.job.wait() else { return 1 };
+        let me = self.clone();
+        let opening = std::thread::spawn(move || me.open(me.soon.clone()));
+        if self.taken.wait().is_none() {
+            return 1;
+        }
+        let _ = way.join();
         let keep = Ctx::new();
-        let connected = link.connect(&self.connecting).map_err(|e| (true, e)).and_then(|()| {
+        let served = || self.served.wait().cloned().unwrap_or_default();
+        let connected = link.connect_to(&self.connecting, served).map_err(|e| (true, e)).and_then(|()| {
             let (me, l, keep) = (self.clone(), link.clone(), keep.clone());
             std::thread::spawn(move || {
                 if l.keep(&keep).is_err() && !keep.done() {
@@ -243,14 +429,14 @@ impl Keeper {
                     me.say(News::Taken);
                 }
             });
-            self.start(&link)
+            self.start(&link, job, opening)
         });
         let (disk, held, open) = match connected {
             Ok(x) => x,
             Err((early, e)) => {
                 keep.cancel();
                 if self.gone() && self.release(&link).is_ok() {
-                    let _ = std::fs::remove_file(&self.job.held);
+                    let _ = std::fs::remove_file(&job.held);
                 }
                 link.close();
                 self.say(News::Failed { why: Why::of(&e), text: format!("{e:#}"), early });
@@ -270,6 +456,7 @@ impl Keeper {
         // Whether told to or alone. Programs get a moment to finish what they
         // write, then it goes by force: nobody can lock it any more.
         let _ = end.recv();
+        link.get_ready();
         let late = Ctx::new().within(Duration::from_secs(8));
         while !held.close(late.done()).unwrap_or(late.done()) {
             util::sleep_ms(1000);
@@ -284,15 +471,17 @@ impl Keeper {
         }
         link.close();
         if closed.is_ok() {
-            let _ = std::fs::remove_file(&self.job.held);
+            let mut over = self.over.lock();
+            *over = true;
+            let _ = std::fs::remove_file(&job.held);
         }
         let error = closed.err().map(|e| format!("{e:#}"));
         let alone = self.gone();
         self.say(News::Closed { error: error.clone() });
         if alone {
-            let words = LastWords { name: self.job.name.clone(), error: error.unwrap_or_default() };
-            let _ = self.job.note.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(&self.job.note, serde_json::to_vec(&words).unwrap_or_default());
+            let words = LastWords { name: job.name.clone(), error: error.unwrap_or_default() };
+            let _ = job.note.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(&job.note, serde_json::to_vec(&words).unwrap_or_default());
         }
         self.finish();
         0
@@ -322,7 +511,8 @@ impl Keeper {
 
 /// The side of espcrypt: what it knows of a keeper.
 pub(super) struct Watcher {
-    to: Mutex<Option<File>>,
+    /// The lines for it.
+    to: Mutex<Option<Sender<Zeroizing<String>>>>,
     now: Mutex<Known>,
     change: Condvar,
     /// It was told to close.
@@ -340,35 +530,58 @@ struct Known {
 type Say = Box<dyn Fn(&str, String) + Send>;
 
 impl Watcher {
-    fn start(job: &Job, log: Say, taken: Box<dyn Fn() + Send>) -> Result<Arc<Watcher>> {
-        let (to, from) = apart::start(KEEPER, job)?;
+    /// Starts the process without waiting for it, because that takes a moment.
+    /// The second tells whether it worked.
+    fn start(guard: bool, log: Say, taken: Box<dyn Fn() + Send>) -> (Arc<Watcher>, JoinHandle<Result<()>>) {
+        let (to, lines) = channel::<Zeroizing<String>>();
         let w = Arc::new(Watcher { to: Mutex::new(Some(to)), now: Mutex::default(), change: Condvar::new(), ended: AtomicBool::new(false) });
         let me = w.clone();
-        std::thread::spawn(move || {
-            for line in BufReader::new(from).lines() {
-                let Ok(line) = line else { break };
-                let Ok(n) = serde_json::from_str::<News>(&line) else { continue };
-                let mut now = me.now.lock();
-                match n {
-                    News::Ready { open, pid } => now.ready = Some(Ok((open, pid))),
-                    News::Failed { why, text, early } => now.ready = Some(Err((early, why, text))),
-                    News::Closed { error } => now.closed = Some(error),
-                    News::Moved(s) => now.last = Some(s),
-                    News::Taken => {
-                        drop(now);
-                        taken();
-                    }
-                    News::Log { level, text } => {
-                        drop(now);
-                        log(&level, text);
-                    }
-                }
-                me.change.notify_all();
-            }
-            me.now.lock().gone = true;
-            me.change.notify_all();
+        let started = std::thread::spawn(move || {
+            let begin = Begin { guard, parent: std::process::id() };
+            let (mut to, from) = apart::start(KEEPER, &begin).inspect_err(|e| {
+                me.now.lock().ready = Some(Err((true, Why::Other, format!("{e:#}"))));
+                me.end();
+            })?;
+            std::thread::spawn(move || me.hear(from, &log, &taken));
+            std::thread::spawn(move || lines.iter().all(|line| to.write_all(line.as_bytes()).is_ok()));
+            Ok(())
         });
-        Ok(w)
+        (w, started)
+    }
+
+    fn end(&self) {
+        self.now.lock().gone = true;
+        self.change.notify_all();
+    }
+
+    fn hear(&self, from: impl Read, log: &Say, taken: &dyn Fn()) {
+        for line in BufReader::new(from).lines() {
+            let Ok(line) = line else { break };
+            let Ok(n) = serde_json::from_str::<News>(&line) else { continue };
+            let mut now = self.now.lock();
+            match n {
+                News::Ready { open, pid } => now.ready = Some(Ok((open, pid))),
+                News::Failed { why, text, early } => now.ready = Some(Err((early, why, text))),
+                News::Closed { error } => now.closed = Some(error),
+                News::Moved(s) => now.last = Some(s),
+                News::Taken => {
+                    drop(now);
+                    taken();
+                }
+                News::Log { level, text } => {
+                    drop(now);
+                    log(&level, text);
+                }
+            }
+            self.change.notify_all();
+        }
+        self.end();
+    }
+
+    fn tell(&self, o: &Order) {
+        if let (Some(to), Ok(line)) = (&*self.to.lock(), serde_json::to_string(o)) {
+            let _ = to.send(Zeroizing::new(line + "\n"));
+        }
     }
 
     /// Leaves the keeper alone, which makes it close what it has.
@@ -391,9 +604,7 @@ impl Watcher {
     /// Asks the keeper to lock and waits until it did.
     pub fn close(&self) -> Result<()> {
         self.ended.store(true, SeqCst);
-        if let Some(to) = &mut *self.to.lock() {
-            let _ = writeln!(to, "{CLOSE}");
-        }
+        self.tell(&Order::Close);
         let mut now = self.now.lock();
         while now.closed.is_none() && !now.gone {
             self.change.wait(&mut now);
@@ -413,27 +624,97 @@ impl Watcher {
     }
 }
 
-impl Grip {
-    /// Starts a keeper for this vault, which opens it. The error tells whether
-    /// the vault can still be opened without one.
-    pub(super) fn keep(&self, ctx: &Ctx, key: &Key) -> Result<(Arc<Watcher>, Ready), (bool, anyhow::Error)> {
-        let (m, token) = (&self.m, &self.lease.session);
-        let session = self.r.session(CONTAINERS, &self.id, token, self.seed.clone().unwrap_or_default());
-        let job = Job {
-            guard: false,
-            session: self.conn.tuned(session),
-            name: self.config.name.clone(),
-            size: self.config.size,
-            held: m.held_file(token),
-            note: m.note_file(token),
-            parent: std::process::id(),
-            key: key.clone(),
-            path: vault::live_path(&self.r.id, &self.id),
-        };
-        let (a, b, server, id) = (m.clone(), m.clone(), self.r.id.clone(), self.id.clone());
+/// A keeper for a vault that is not taken yet. It ends by itself when this is
+/// dropped before the vault is open.
+pub(super) struct Early {
+    w: Arc<Watcher>,
+    conn: Arc<Conn>,
+    server: String,
+    session: Session,
+    /// Its key, for the server.
+    pub public: String,
+    /// It was told where the server is.
+    goes: AtomicBool,
+    stays: bool,
+}
+
+impl Drop for Early {
+    fn drop(&mut self) {
+        if !self.stays {
+            self.w.drop_it();
+        }
+    }
+}
+
+impl Servers {
+    pub(super) fn early(&self, server: &str, id: &str) -> Result<Early> {
+        let (r, conn) = self.open(server)?;
+        let ((seed, public), m) = (new_key()?, self.me.upgrade().ok_or(Fail::Closed)?);
+        let session = r.session(CONTAINERS, id, &new_session(), seed);
+        let (a, server, id) = (m.clone(), r.id.clone(), id.to_string());
         let log = Box::new(move |level: &str, text| a.log(level, text));
-        let taken = Box::new(move || b.hooks.taken(&server, &id));
-        let w = Watcher::start(&job, log, taken).map_err(|e| (true, e))?;
+        let taken = Box::new(move || m.hooks.taken(&server, &id));
+        let (w, _) = Watcher::start(false, log, taken);
+        let k = Early { w, conn, server: r.id, session, public, goes: AtomicBool::new(false), stays: false };
+        // Before the first connection it is not known which encryption is fast
+        // on that server.
+        if k.conn.connected() {
+            k.reach();
+            k.conn.get_ready();
+        }
+        Ok(k)
+    }
+}
+
+impl Early {
+    pub fn session(&self) -> &str {
+        &self.session.token
+    }
+
+    fn reach(&self) {
+        if !self.goes.swap(true, SeqCst) {
+            self.w.tell(&Order::Reach { session: self.conn.tuned(self.session.clone()) });
+        }
+    }
+
+    /// Tells what to open, once it is taken.
+    pub fn open(&self, m: &Servers, config: &ContainerConfig, key: &Key) {
+        self.reach();
+        let job = Job {
+            name: config.name.clone(),
+            size: config.size,
+            held: m.held_file(self.session()),
+            note: m.note_file(self.session()),
+            key: key.clone(),
+            path: vault::live_path(&self.server, &self.session.id),
+        };
+        self.w.tell(&Order::Open { job });
+    }
+
+    /// Hands the headers over as soon as they are here.
+    pub fn headers(&self, list: Headers) {
+        let w = self.w.clone();
+        std::thread::spawn(move || {
+            if let Ok(Ok(list)) = list.join() {
+                w.tell(&Order::Headers { list });
+            }
+        });
+    }
+
+    pub fn taken(&self) {
+        self.w.tell(&Order::Taken);
+    }
+
+    pub fn served(&self, disks: Vec<Disk>) {
+        self.w.tell(&Order::Served { disks });
+    }
+}
+
+impl Grip {
+    /// Waits until the keeper of this vault has opened it. The error tells
+    /// whether the vault can still be opened without one.
+    pub(super) fn keep(&self, ctx: &Ctx, mut early: Early) -> Result<(Arc<Watcher>, Ready), (bool, anyhow::Error)> {
+        let w = early.w.clone();
         let mut now = w.now.lock();
         while now.ready.is_none() && !now.gone {
             if ctx.done() {
@@ -451,6 +732,7 @@ impl Grip {
         drop(now);
         match ready {
             Some(Ok((open, pid))) => {
+                early.stays = true;
                 self.lease.lend(pid);
                 Ok((w, open))
             }
@@ -470,8 +752,9 @@ pub fn guard() -> Result<()> {
     static NOW: Mutex<Option<Arc<Watcher>>> = Mutex::new(None);
     let mut now = NOW.lock();
     if !now.as_ref().is_some_and(|w| !w.is_gone()) {
-        let job = Job { guard: true, parent: std::process::id(), ..Default::default() };
-        *now = Some(Watcher::start(&job, Box::new(|_, _| {}), Box::new(|| {}))?);
+        let (w, started) = Watcher::start(true, Box::new(|_, _| {}), Box::new(|| {}));
+        started.join().map_err(|_| anyhow!("it stopped at once"))??;
+        *now = Some(w);
     }
     Ok(())
 }

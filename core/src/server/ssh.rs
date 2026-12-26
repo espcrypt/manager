@@ -11,14 +11,14 @@ use crate::proc::Ctx;
 use anyhow::{Context, Result, anyhow, bail};
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse, Msg};
 use russh::keys::{Algorithm, EcdsaCurve, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
-use russh::{ChannelMsg, ChannelWriteHalf, cipher};
+use russh::{Channel, ChannelMsg, ChannelWriteHalf, cipher};
 use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context as TaskContext, Poll, Waker, ready};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
@@ -28,6 +28,8 @@ use zeroize::Zeroizing;
 const DIAL: Duration = Duration::from_secs(12);
 const HANDSHAKE: Duration = Duration::from_secs(45);
 const KEEP_ALIVE: Duration = Duration::from_secs(10);
+/// How long a way that was opened ahead for a command is used.
+const SPARE: Duration = Duration::from_secs(15);
 /// How long the inside address has before the other one is tried. At home it is
 /// the faster way, also where the outside address works too.
 const HEAD_START: Duration = Duration::from_millis(600);
@@ -300,6 +302,8 @@ pub struct Client {
     here: watch::Receiver<()>,
     cut: Arc<Scissors>,
     pub ping: Pinger,
+    /// The way for the next command, when it was opened ahead.
+    spare: tokio::sync::Mutex<Option<(Instant, Channel<Msg>)>>,
 }
 
 impl Drop for Client {
@@ -308,19 +312,14 @@ impl Drop for Client {
     }
 }
 
-struct Knock {
-    handle: Handle<Door>,
-    here: watch::Receiver<()>,
-    cut: Arc<Scissors>,
-}
-
 impl Target {
-    async fn knock(&self, keys: Vec<Algorithm>, door: Door, here: watch::Receiver<()>) -> Result<Knock> {
+    /// Connects, without saying who this is.
+    async fn knock(&self, keys: Vec<Algorithm>, door: Door, here: watch::Receiver<()>) -> Result<Client> {
         let tcp = self.connect().await?;
         let cut = Arc::<Scissors>::default();
         let config = Arc::new(settings(keys, self.no_aes));
         match client::connect_stream(config, Cuttable { tcp, cut: cut.clone(), later: Vec::new(), sent: 0 }, door).await {
-            Ok(handle) => Ok(Knock { handle, here, cut }),
+            Ok(handle) => Ok(Client { handle, here, cut, ping: Pinger::default(), spare: Default::default() }),
             Err(e) => {
                 let e = self.explain(e);
                 Err(if is(&e, Fail::Offline) { Fail::Offline.hasty(format!("{e:#}").strip_prefix(Fail::Offline.text()).unwrap_or_default()) } else { e })
@@ -348,20 +347,39 @@ impl Target {
         .await
     }
 
-    async fn sign_in(&self, auth: &Auth, mine: Option<(Arc<AtomicUsize>, usize)>) -> Result<Client> {
+    /// Without auth it goes as far as it can.
+    async fn sign_in(&self, auth: Option<&Auth>, mine: Option<(Arc<AtomicUsize>, usize)>) -> Result<Client> {
         let want = PublicKey::from_bytes(&key_from_line(&self.host_key)?).context("the saved key of this server is damaged")?;
         let go = async {
             let (here_too, here) = watch::channel(());
             let keys = host_algorithms(&want);
             let door = Door { want: Some(want), seen: watch::channel(None).0, mine, _here: here_too };
-            let mut k = self.knock(keys, door, here).await?;
-            if !self.show(&mut k.handle, auth).await.map_err(|e| self.explain(e))? {
-                k.cut.cut();
-                return Err(Fail::Auth.with(format_args!(" for {}", self.user)));
+            let mut c = self.knock(keys, door, here).await?;
+            match auth {
+                Some(auth) => self.enter(&mut c, auth).await?,
+                // What every SSH program asks first: how one can sign in here.
+                None => match c.handle.authenticate_none(self.user.as_str()).await {
+                    Ok(AuthResult::Failure { .. }) => {}
+                    Ok(AuthResult::Success) => bail!("this server lets everybody in"),
+                    Err(e) => return Err(self.explain(e.into())),
+                },
             }
-            Ok(Client { handle: k.handle, here: k.here, cut: k.cut, ping: Pinger::default() })
+            Ok(c)
         };
         tokio::time::timeout(DIAL + HANDSHAKE, go).await.unwrap_or_else(|_| Err(self.timed_out()))
+    }
+
+    async fn enter(&self, c: &mut Client, auth: &Auth) -> Result<()> {
+        if self.show(&mut c.handle, auth).await.map_err(|e| self.explain(e))? {
+            return Ok(());
+        }
+        c.close();
+        Err(Fail::Auth.with(format_args!(" for {}", self.user)))
+    }
+
+    /// Signs in on a connection that reach made.
+    pub async fn finish(&self, c: &mut Client, auth: &Auth) -> Result<()> {
+        tokio::time::timeout(HANDSHAKE, self.enter(c, auth)).await.unwrap_or_else(|_| Err(self.timed_out()))
     }
 
     async fn show(&self, h: &mut Handle<Door>, auth: &Auth) -> Result<bool> {
@@ -373,7 +391,9 @@ impl Target {
         let refused = match auth {
             Auth::Key(k) => {
                 let hash = hash(h, k.algorithm().is_rsa()).await;
-                h.authenticate_publickey(user, PrivateKeyWithHashAlg::new(k.clone(), hash)).await?
+                // The key is here, so there is no need to ask first whether it
+                // is a good one.
+                h.authenticate_publickey_direct(user, PrivateKeyWithHashAlg::new(k.clone(), hash)).await?
             }
             Auth::Board(s) => {
                 let s = s.clone();
@@ -446,6 +466,16 @@ async fn patiently<T, F: Future<Output = Result<T>>>(mut f: impl FnMut() -> F) -
 
 /// Signs in; true when that was over the outside address.
 pub async fn dial(t: &Target, auth: &Auth) -> Result<(Client, bool)> {
+    dial_as(t, Some(auth)).await
+}
+
+/// Reaches the server for a key that it does not know yet. finish does the
+/// rest.
+pub async fn reach(t: &Target) -> Result<Client> {
+    Ok(dial_as(t, None).await?.0)
+}
+
+async fn dial_as(t: &Target, auth: Option<&Auth>) -> Result<(Client, bool)> {
     patiently(|| async {
         let routes = t.routes();
         match &routes[..] {
@@ -458,17 +488,17 @@ pub async fn dial(t: &Target, auth: &Auth) -> Result<(Client, bool)> {
 
 /// Signs in over the first address where this server answers. Only that one
 /// gets as far as signing in, so the espvault is asked once.
-async fn dial_routes(routes: Vec<Target>, auth: &Auth) -> Result<(Client, bool)> {
+async fn dial_routes(routes: Vec<Target>, auth: Option<&Auth>) -> Result<(Client, bool)> {
     let winner = Arc::new(AtomicUsize::new(0));
     let next = Arc::new(Notify::new());
     let mut tasks = tokio::task::JoinSet::new();
     for (i, t) in routes.iter().cloned().enumerate() {
-        let (winner, next, auth) = (winner.clone(), next.clone(), auth.clone());
+        let (winner, next, auth) = (winner.clone(), next.clone(), auth.cloned());
         tasks.spawn(async move {
             if i > 0 {
                 let _ = tokio::time::timeout(HEAD_START, next.notified()).await;
             }
-            (i, t.sign_in(&auth, Some((winner, i + 1))).await)
+            (i, t.sign_in(auth.as_ref(), Some((winner, i + 1))).await)
         });
     }
     let mut errs: Vec<Option<anyhow::Error>> = routes.iter().map(|_| None).collect();
@@ -541,15 +571,41 @@ impl Client {
         }
     }
 
+    /// Opens the way for the next command, which then has to wait less.
+    pub fn get_ready(self: &Arc<Self>) {
+        let me = self.clone();
+        runtime().spawn(async move {
+            let mut spare = me.spare.lock().await;
+            if spare.is_none() {
+                *spare = me.handle.channel_open_session().await.ok().map(|c| (Instant::now(), c));
+            }
+        });
+    }
+
+    async fn way(&self) -> Result<Channel<Msg>> {
+        if let Some((at, c)) = self.spare.lock().await.take() {
+            if at.elapsed() < SPARE {
+                return Ok(c);
+            }
+            drop(Running(Some(c.split().1)));
+        }
+        self.handle.channel_open_session().await.map_err(lost)
+    }
+
     /// Runs a command; what it said is there too when it failed.
     pub async fn run(&self, command: &str, stdin: Option<&[u8]>) -> (String, Result<()>) {
+        self.run_and_hear(command, stdin, &mut |_| {}).await
+    }
+
+    /// The same; hear gets what it said so far, every time that it says more.
+    pub async fn run_and_hear(&self, command: &str, stdin: Option<&[u8]>, hear: &mut dyn FnMut(&str)) -> (String, Result<()>) {
         let mut out = Vec::new();
-        let r = self.run_into(command, stdin, &mut out).await;
+        let r = self.run_into(command, stdin, &mut out, hear).await;
         (String::from_utf8_lossy(&out).into_owned(), r)
     }
 
-    async fn run_into(&self, command: &str, stdin: Option<&[u8]>, out: &mut Vec<u8>) -> Result<()> {
-        let c = self.handle.channel_open_session().await.map_err(lost)?;
+    async fn run_into(&self, command: &str, stdin: Option<&[u8]>, out: &mut Vec<u8>, tell: &mut dyn FnMut(&str)) -> Result<()> {
+        let c = self.way().await?;
         let (mut from, to) = c.split();
         let to = Running(Some(to));
         let w = to.0.as_ref().context("closed")?;
@@ -567,7 +623,10 @@ impl Client {
             let mut code = None;
             while let Some(m) = from.wait().await {
                 match m {
-                    ChannelMsg::Data { data } => out.extend_from_slice(&data),
+                    ChannelMsg::Data { data } => {
+                        out.extend_from_slice(&data);
+                        tell(&String::from_utf8_lossy(out));
+                    }
                     ChannelMsg::ExtendedData { data, .. } => err.extend_from_slice(&data),
                     ChannelMsg::ExitStatus { exit_status } => code = Some(i64::from(exit_status)),
                     ChannelMsg::ExitSignal { signal_name, .. } => {

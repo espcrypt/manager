@@ -6,7 +6,7 @@ use super::conn::{read_helper, run};
 use super::fail::{Fail, is};
 use super::lease::{BEAT_EVERY, Disk, Lease, lease_error, parse_disks};
 use super::record::{Record, line_of};
-use super::ssh::{Auth, Client, Stream, Target, runtime, wait};
+use super::ssh::{Auth, Client, Stream, Target, reach, runtime, wait};
 use super::traffic::{Counted, Moved};
 use crate::proc::Ctx;
 use crate::util;
@@ -70,8 +70,8 @@ impl Record {
 }
 
 impl Session {
-    fn sign_in(&self, ctx: &Ctx) -> Result<Client> {
-        let target = Target {
+    fn target(&self) -> Target {
+        Target {
             host: self.host.clone(),
             port: self.port as u16,
             user: self.user.clone(),
@@ -79,8 +79,11 @@ impl Session {
             outside: self.outside.clone(),
             outside_port: self.outside_port as u16,
             no_aes: self.no_aes,
-        };
-        super::Conn::try_sign_in(ctx, &target, &Auth::seed(&self.seed)?)
+        }
+    }
+
+    fn sign_in(&self, ctx: &Ctx) -> Result<Client> {
+        super::Conn::try_sign_in(ctx, &self.target(), &Auth::seed(&self.seed)?)
     }
 }
 
@@ -102,12 +105,14 @@ pub struct Link {
     /// Goes on after the server restarted, instead of saying so.
     any_boot: bool,
     reason: Mutex<String>,
+    /// A connection that still has to sign in.
+    early: Mutex<Option<Client>>,
 }
 
 impl Link {
     pub fn new(session: Session, any_boot: bool, log: impl Fn(String) + Send + Sync + 'static) -> Arc<Link> {
         let up = Arc::new(watch::channel(None).0);
-        Arc::new(Link { session, log: Box::new(log), up, served: AtomicBool::new(false), any_boot, reason: Mutex::default() })
+        Arc::new(Link { session, log: Box::new(log), up, served: AtomicBool::new(false), any_boot, reason: Mutex::default(), early: Mutex::default() })
     }
 
     /// The key of this session only starts the helper, which reads what to do
@@ -116,12 +121,39 @@ impl Link {
         lease_error(None, &self.session.id, read_helper(run(ctx, client, line, input)))
     }
 
+    /// Goes to the server while it does not know the key of this session yet.
+    /// connect signs in on this connection, or makes another when it is gone.
+    pub fn reach(&self, ctx: &Ctx) {
+        let found = wait(&ctx.within(Duration::from_secs(90)), reach(&self.session.target()));
+        *self.early.lock() = found.ok();
+    }
+
+    fn sign_in(&self, ctx: &Ctx) -> Result<Client> {
+        if let Some(mut c) = self.early.lock().take().filter(|c| !c.gone()) {
+            match wait(ctx, self.session.target().finish(&mut c, &Auth::seed(&self.session.seed)?)) {
+                Ok(()) => return Ok(c),
+                Err(e) if is(&e, Fail::Auth) => return Err(e),
+                Err(_) => {}
+            }
+        }
+        self.session.sign_in(ctx)
+    }
+
     pub fn connect(&self, ctx: &Ctx) -> Result<()> {
+        self.connect_to(ctx, Vec::new)
+    }
+
+    /// The same, when somebody else may have started the disk service for this
+    /// session already.
+    pub fn connect_to(&self, ctx: &Ctx, served: impl FnOnce() -> Vec<Disk>) -> Result<()> {
         let ctx = &ctx.within(Duration::from_secs(90));
-        let client = Arc::new(self.session.sign_in(ctx)?);
-        let again = self.served.load(SeqCst) && !self.any_boot;
-        let out = self.command(ctx, &client, None, if again { "serve again" } else { "serve" })?;
-        let sockets = parse_disks(&out).into_iter().map(|d| (d.name, d.socket)).collect();
+        let client = Arc::new(self.sign_in(ctx)?);
+        let mut disks = served();
+        if disks.is_empty() {
+            let again = self.served.load(SeqCst) && !self.any_boot;
+            disks = parse_disks(&self.command(ctx, &client, None, if again { "serve again" } else { "serve" })?);
+        }
+        let sockets = disks.into_iter().map(|d| (d.name, d.socket)).collect();
         self.served.store(true, SeqCst);
         self.reason.lock().clear();
         let (up, end) = (self.up.clone(), client.end());
@@ -216,6 +248,13 @@ impl Link {
             }
             ctx.check()?;
             ctx.sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Makes giving the lease back quicker.
+    pub fn get_ready(&self) {
+        if let Some(u) = self.current() {
+            u.client.get_ready();
         }
     }
 

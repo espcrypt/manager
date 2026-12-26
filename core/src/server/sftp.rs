@@ -19,6 +19,7 @@ use tokio::task::JoinSet;
 
 /// So much is on its way at once.
 const FLYING: usize = 8 << 20;
+const SMALL: usize = 32 << 10;
 
 pub struct Files {
     raw: RawSftpSession,
@@ -207,6 +208,13 @@ impl Files {
     /// The whole of a small file, or its first bytes.
     pub fn read(self: &Arc<Self>, p: &str, most: usize) -> Result<Vec<u8>> {
         let f = self.open(p)?;
+        // Most are complete after this one question.
+        let start = self.raw.read(f.handle(), 0, SMALL.min(self.block).min(most) as u32);
+        if let (Ok(d), Ok(m)) = runtime().block_on(async { tokio::join!(start, self.raw.fstat(f.handle())) })
+            && m.attrs.size == Some(d.data.len() as u64)
+        {
+            return Ok(d.data);
+        }
         let mut out = Vec::new();
         f.stream(self.block.min(most)).take(most as u64).read_to_end(&mut out)?;
         Ok(out)
@@ -301,6 +309,14 @@ impl File {
             }
             Ok(if n == 1 { got.remove(0) } else { got.concat() })
         })
+    }
+
+    /// Reads four places at once.
+    pub fn read_four(&self, [a, b, c, d]: [u64; 4], len: usize) -> Result<[Vec<u8>; 4]> {
+        let h = self.handle();
+        let get = |at| self.files.full(&h, at, len);
+        let (a, b, c, d) = runtime().block_on(async { tokio::try_join!(get(a), get(b), get(c), get(d)) })?;
+        Ok([a, b, c, d])
     }
 
     pub fn write_at(&self, data: &[u8], at: u64) -> Result<()> {

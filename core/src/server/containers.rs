@@ -9,8 +9,9 @@ use super::sftp::{Files, each, random_name, try_each};
 use super::transfer::{extension, shorten};
 use super::{Conn, Servers, clean_name, crypt, free_space};
 use crate::proc::Ctx;
+use crate::veracrypt::ROOM;
 use crate::{time, util};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,6 +23,9 @@ use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 const CHUNK: i64 = 1 << 20;
 const HASH: usize = 32;
 const DISK: &str = "disk.img";
+/// The size of one header of a vault. There are four: two at the start, and
+/// two at the end.
+const HEADER: usize = 512;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -240,6 +244,16 @@ impl Servers {
         self.container_settings(ctx, &r, &conn, id)
     }
 
+    /// The headers of a vault as they are on the server right now, with their
+    /// places. It may still be open elsewhere, so they can change.
+    pub(super) fn headers(&self, ctx: &Ctx, server: &str, id: &str) -> Result<Vec<(u64, Vec<u8>)>> {
+        let (r, conn) = self.open(server)?;
+        let f = conn.files(ctx)?.open(&r.path(&[CONTAINERS, id, DISK]))?;
+        let end = f.stat()?.size.checked_sub(ROOM).context("the file is too small")?;
+        let places = [0, ROOM / 2, end, end + ROOM / 2];
+        Ok(places.into_iter().zip(f.read_four(places, HEADER)?).collect())
+    }
+
     /// Copies a vault file to the server. Gives its id there.
     pub fn add_container(&self, ctx: &Ctx, server: &str, file: &str, c: ContainerConfig, tell: Progress) -> Result<String> {
         let name = clean_name(&c.name)?;
@@ -381,6 +395,12 @@ impl Servers {
         send_chunks(ctx, &files, &tmp, f, state.config.size, &state.hashes, Some(after), tell)
             .and_then(|()| l.swap(ctx, &tmp))
             .inspect_err(|_| drop(conn.help(&Ctx::new(), &["rm", &tmp])))
+    }
+
+    /// Sends the changes of an old working copy first, when there is one.
+    pub(super) fn end_old(&self, ctx: &Ctx, server: &str, id: &str) -> Result<()> {
+        let (r, conn) = self.open(server)?;
+        self.end_old_copy(ctx, &r, &conn, id)
     }
 
     /// Ends a working copy from the old way of opening: sends it back, or drops

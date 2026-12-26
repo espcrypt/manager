@@ -3,17 +3,18 @@
 //! uploaded as a whole. The data is encrypted by VeraCrypt on this computer;
 //! the server only sees encrypted blocks.
 
-use super::cache::ReadCache;
+use super::cache::{BLOCK, ReadCache};
 use super::containers::ContainerConfig;
 use super::fail::{Common, Fail, is};
+use super::keeper::Early;
 use super::lease::{CONTAINERS, Lease, new_session};
 use super::nbd::{Nbd, refused};
 use super::record::Record;
-use super::session::{Later, new_key};
+use super::session::Later;
 use super::ssh::{Stream, runtime, wait};
 use super::traffic::{Counted, Moved};
 use super::write_back::WriteBack;
-use super::{Conn, Servers};
+use super::Servers;
 use crate::proc::Ctx;
 use crate::util;
 use anyhow::{Context, Result, anyhow, bail};
@@ -302,6 +303,14 @@ impl LiveDisk {
         self.size
     }
 
+    /// Reads what every vault needs first while its key is still being made:
+    /// the headers, and where a file system begins and ends.
+    pub fn get_ready(&self) {
+        let end = |n: u64| self.size.saturating_sub(n * BLOCK);
+        let start = |i: u64| i * BLOCK;
+        self.reads.expect(&[0, end(2), start(1), end(1), start(2), start(3), start(4), start(5), start(6), start(7), end(3)]);
+    }
+
     pub fn moved(&self) -> &Moved {
         &self.wire.moved
     }
@@ -377,41 +386,38 @@ impl LiveDisk {
 pub struct Grip {
     pub m: Arc<Servers>,
     pub r: Record,
-    pub conn: Arc<Conn>,
     pub lease: Arc<Lease>,
     pub server: String,
     pub id: String,
     pub config: ContainerConfig,
-    /// The key of a keeper, when there is one.
-    pub seed: Option<Vec<u8>>,
+    /// The server has the key of a keeper.
+    pub kept: bool,
 }
 
 impl Servers {
-    /// Takes a vault on the server. With own it also gets a key of its own,
-    /// with which a keeper reaches this vault and nothing else.
-    pub(super) fn grab(&self, ctx: &Ctx, server: &str, id: &str, take: bool, own: bool) -> Result<Arc<Grip>> {
+    /// Takes a vault on the server. A keeper has a key of its own, with which
+    /// it reaches this vault and nothing else. The settings are read when they
+    /// are not known.
+    pub(super) fn grab(&self, ctx: &Ctx, server: &str, id: &str, take: bool, config: Option<ContainerConfig>, early: Option<&Early>) -> Result<Arc<Grip>> {
         let (r, conn) = self.open(server)?;
         self.end_old_copy(ctx, &r, &conn, id)?;
-        let config = self.container_settings(ctx, &r, &conn, id)?;
-        let session = new_session();
-        let get = |public: &str| self.acquire_here(ctx, &r, &conn, CONTAINERS, id, &session, public, take);
-        let mut seed = None;
-        let lease = if own {
-            let (s, public) = new_key()?;
-            match get(&public) {
+        let config = config.map_or_else(|| self.container_settings(ctx, &r, &conn, id), Ok)?;
+        let get = |session: &str| self.acquire_here(ctx, &r, &conn, CONTAINERS, id, session, "", take);
+        let mut kept = false;
+        let lease = match early {
+            None => get(&new_session()),
+            Some(k) => match self.acquire_here_for(ctx, &r, &conn, CONTAINERS, id, k.session(), &k.public, take, early) {
                 // Its sign-in file cannot be written: this vault goes without a
                 // keeper.
-                Err(e) if format!("{e:#}").contains("session key") => get(""),
+                Err(e) if format!("{e:#}").contains("session key") => get(k.session()),
                 l => {
-                    seed = Some(s);
+                    kept = true;
                     l
                 }
-            }
-        } else {
-            get("")
+            },
         };
         let m = self.me.upgrade().ok_or(Fail::Closed)?;
-        Ok(Arc::new(Grip { m, r, conn, lease: Arc::new(lease?), server: server.into(), id: id.into(), config, seed }))
+        Ok(Arc::new(Grip { m, r, lease: Arc::new(lease?), server: server.into(), id: id.into(), config, kept }))
     }
 }
 

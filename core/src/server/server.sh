@@ -36,10 +36,11 @@ stop_one() {
   if grep -q qemu-nbd "/proc/$p/comm" 2>/dev/null; then
     kill "$p" 2>/dev/null
     n=0
-    while [ -d "/proc/$p" ] && [ $n -lt 100 ]; do
-      sleep 0.1
+    while [ -d "/proc/$p" ] && [ $n -lt 120 ]; do
+      # It mostly ends at once.
+      if [ $n -lt 20 ]; then sleep 0.01; else sleep 0.1; fi
       n=$((n + 1))
-      if [ $n -eq 80 ]; then kill -9 "$p" 2>/dev/null; fi
+      if [ $n -eq 100 ]; then kill -9 "$p" 2>/dev/null; fi
     done
     if grep -q qemu-nbd "/proc/$p/comm" 2>/dev/null; then return 1; fi
   fi

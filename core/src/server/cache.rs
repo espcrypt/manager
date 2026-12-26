@@ -13,7 +13,7 @@ use parking_lot::{Condvar, Mutex};
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-const BLOCK: u64 = 64 << 10;
+pub const BLOCK: u64 = 64 << 10;
 /// 64 MB
 const KEPT: usize = 1024;
 /// 4 MB
@@ -106,6 +106,18 @@ impl ReadCache {
             overlay(&now.data, i * BLOCK, out, at);
         }
         Ok(())
+    }
+
+    /// Reads what somebody is going to ask for soon, without waiting for it.
+    pub fn expect(&self, places: &[u64]) {
+        let mut now = self.now.lock();
+        now.clock += 1;
+        for at in places.iter().filter(|at| **at < self.size) {
+            if !now.blocks.contains_key(&(at / BLOCK)) {
+                now.ahead += 1;
+                self.get(&mut now, at / BLOCK, true);
+            }
+        }
     }
 
     /// Gives a block, and starts reading it when it is not here.

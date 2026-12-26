@@ -3,6 +3,7 @@
 
 use super::conn::Conn;
 use super::fail::{Fail, exit_code, is};
+use super::keeper::Early;
 use super::record::{Record, valid_id};
 use super::sftp::random_name;
 use super::{Servers, crypt};
@@ -49,7 +50,7 @@ pub fn busy(e: &anyhow::Error) -> Option<&Owner> {
     e.chain().find_map(|c| c.downcast_ref::<Busy>()).map(|b| &b.0)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Disk {
     pub name: String,
     pub socket: String,
@@ -231,9 +232,43 @@ impl Lease {
 impl Servers {
     #[allow(clippy::too_many_arguments)]
     pub fn acquire(&self, ctx: &Ctx, r: &Record, conn: &Arc<Conn>, kind: &str, id: &str, session: &str, public: &str, take: bool) -> Result<Lease> {
+        self.acquire_for(ctx, r, conn, kind, id, session, public, take, None)
+    }
+
+    /// The same for a keeper that waits for it already: that hears at once
+    /// that the lease is there, and then where the disk is.
+    #[allow(clippy::too_many_arguments)]
+    fn acquire_for(&self, ctx: &Ctx, r: &Record, conn: &Arc<Conn>, kind: &str, id: &str, session: &str, public: &str, take: bool, early: Option<&Early>) -> Result<Lease> {
         let public = if public.is_empty() { "-".into() } else { public.replace(' ', "_") };
         let args = ["acquire", kind, id, session, &r.seal_label(id, &pc_name()), &public, if take { "take" } else { "new" }];
-        let (out, res) = conn.helper(ctx, &args);
+        let (out, res) = match early {
+            None => conn.helper(ctx, &args),
+            Some(early) => {
+                let mut ours = false;
+                let mut taken = || {
+                    if !std::mem::replace(&mut ours, true) {
+                        self.hold(session);
+                        early.taken();
+                    }
+                };
+                let (out, res) = conn.helper_twice(ctx, &args, &["serve", kind, id, session], &mut |said| {
+                    // A server can say something of its own before it.
+                    if said.ends_with('\n') && said.lines().any(|l| l == "ok") {
+                        taken();
+                    }
+                });
+                if res.is_ok() {
+                    taken();
+                }
+                if ours {
+                    // Whatever went wrong after that, the lease is there. The
+                    // keeper asks for the disk itself when it is not in here.
+                    early.served(res.map(|()| parse_disks(&out)).unwrap_or_default());
+                    return Ok(Lease::of(self, r, conn, kind, id, session));
+                }
+                (out, res)
+            }
+        };
         if let Err(e) = res {
             return Err(match exit_code(&e) {
                 3 => r.busy(id, &out).into(),
@@ -360,7 +395,12 @@ impl Servers {
     /// asking.
     #[allow(clippy::too_many_arguments)]
     pub fn acquire_here(&self, ctx: &Ctx, r: &Record, conn: &Arc<Conn>, kind: &str, id: &str, session: &str, public: &str, take: bool) -> Result<Lease> {
-        let get = |take| self.acquire(ctx, r, conn, kind, id, session, public, take);
+        self.acquire_here_for(ctx, r, conn, kind, id, session, public, take, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn acquire_here_for(&self, ctx: &Ctx, r: &Record, conn: &Arc<Conn>, kind: &str, id: &str, session: &str, public: &str, take: bool, early: Option<&Early>) -> Result<Lease> {
+        let get = |take| self.acquire_for(ctx, r, conn, kind, id, session, public, take, early);
         let mut l = get(take);
         if let Some(o) = l.as_ref().err().and_then(busy).filter(|o| self.closing(&o.session)) {
             self.log("info", "[Server] Waiting until this vault is closed after espcrypt was stopped".into());

@@ -21,7 +21,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-const DEPTH: usize = 16;
+/// Many small writes in different places, as when a drive is closed, take one
+/// round trip together. Of big ones no more than MEMORY is on its way.
+const DEPTH: usize = 64;
 const MERGE: usize = 1 << 20;
 const MEMORY: usize = 16 << 20;
 /// No more waits than goes out in this time: macOS gives up on a disk that is
