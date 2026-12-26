@@ -1,6 +1,9 @@
 //! espcrypt in a terminal: commands, pages to walk through, and --web.
 
+mod common;
+mod settings;
 mod tui;
+mod wireless;
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();

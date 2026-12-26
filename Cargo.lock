@@ -1454,7 +1454,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "arboard",
- "clipboard-win",
  "crossterm",
  "ctrlc",
  "espcrypt-core",
