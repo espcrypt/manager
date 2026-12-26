@@ -19,3 +19,18 @@ core/src:
 
 Rules: English texts stay letter for letter the same (they are the i18n keys and
 are matched on), same config folder and file formats, same release file names.
+
+## App logic: how it is set up (started, not in lib.rs yet)
+
+`core/src/app/front.rs` is written but not compiled: `mod.rs` with `App` does not exist yet.
+
+- `App` (in an Arc) holds what were globals in Go: remembered passphrases, boards held
+  locked, known boards, silent boards, boards in their recovery, boards being unlocked.
+- The screens call its methods straight, on threads of their own. No JSON layer.
+- `Front` is what shows the pages; `Event` is what they may have to show.
+- `settings.json` keeps the same names and defaults as in Go.
+- The UI goes in a crate of its own, for the app (eframe) and for `espcrypt --web`,
+  which draws on the server and sends the shapes to a small page in the browser.
+- Order: mod.rs (settings, log, progress, status), boards (espvault, autoconnect,
+  knownboards, unlocking, stayunlocked, devicelock, reset), wireless, harden, led, agent,
+  ssh, passkey, mirror, away, vault, esp; then the rest of internal/app.
