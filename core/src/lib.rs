@@ -29,6 +29,7 @@ pub mod linuxsys;
 pub mod machine;
 #[cfg(target_os = "macos")]
 pub mod nfs;
+mod packed;
 pub mod pam;
 pub mod passkey;
 pub mod passwords;

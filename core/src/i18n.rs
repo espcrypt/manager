@@ -13,12 +13,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// A language is always called by its own name.
 pub const LANGUAGES: [(&str, &str); 4] = [("en", "English"), ("nl", "Nederlands"), ("de", "Deutsch"), ("fr", "Français")];
 
-macro_rules! texts {
-    ($($l:literal),*) => {
-        [("{}", "{}"), $((include_str!(concat!("../i18n/app.", $l, ".json")), include_str!(concat!("../i18n/screen.", $l, ".json")))),*]
-    };
-}
-static FILES: [(&str, &str); 4] = texts!("nl", "de", "fr");
 static TEXTS: [OnceLock<Texts>; 4] = [const { OnceLock::new() }; 4];
 static NOW: AtomicUsize = AtomicUsize::new(0);
 
@@ -126,9 +120,10 @@ fn fill(text: &str, arg: impl Fn(usize) -> String) -> String {
 }
 
 impl Texts {
-    fn load((app, screen): (&str, &str)) -> Texts {
-        let map = |s| serde_json::from_str::<HashMap<String, String>>(s).unwrap_or_default();
-        let mut t = Texts { app: map(app), screen: map(screen), ..Default::default() };
+    fn load(language: &str) -> Texts {
+        let all = crate::packed::packed!("i18n");
+        let map = |kind| all.get(&format!("{kind}.{language}.json")).and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
+        let mut t = Texts { app: map("app"), screen: map("screen"), ..Default::default() };
         t.patterns = t.app.keys().filter_map(|k| Pattern::new(k)).collect();
         // The text with the most words of its own first.
         t.patterns.sort_by(|a, b| b.size().cmp(&a.size()).then_with(|| a.key.cmp(&b.key)));
@@ -167,7 +162,7 @@ impl Texts {
 
 fn texts() -> Option<&'static Texts> {
     let now = NOW.load(Ordering::Relaxed);
-    (now > 0).then(|| TEXTS[now].get_or_init(|| Texts::load(FILES[now])))
+    (now > 0).then(|| TEXTS[now].get_or_init(|| Texts::load(LANGUAGES[now].0)))
 }
 
 /// Sets the language, or that of the system when this one is not known. Gives

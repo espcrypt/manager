@@ -17,7 +17,6 @@ getrandom = "0.4"
 zeroize = { version = "1", features = ["derive", "serde"] }
 subtle = "2"
 memchr = "2"
-include_dir = "0.7"
 roxmltree = "0.21"
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
@@ -67,13 +66,18 @@ russh-sftp = { version = "4", features = ["raw-string"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "gzip", "platform-verifier"] }
 
+[build-dependencies]
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+walkdir = "2"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties",
     "Win32_Foundation", "Win32_Globalization", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading",
     "Win32_Security",
     "Win32_NetworkManagement_IpHelper", "Win32_Storage_FileSystem", "Win32_Storage_IscsiDisc", "Win32_System_Services",
-    "Win32_System_IO",
+    "Win32_System_ErrorReporting", "Win32_System_IO", "Win32_System_Memory",
     "Win32_System_Ioctl",
     "Win32_System_Power",
     "Win32_System_RemoteDesktop",

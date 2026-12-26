@@ -3,13 +3,10 @@
 //! manifest of their own.
 
 use anyhow::{Context, Result, anyhow};
-use include_dir::{Dir, include_dir};
 use serde_json::{Value, json};
 use sha2::Digest;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-static FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/../extension");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Browser {
@@ -36,20 +33,12 @@ pub const MANIFEST: &str = "manifest.json";
 /// would ask Mozilla, which does not have this extension.
 const UPDATES: &str = "https://github.com/espcrypt/manager/releases/latest/download/espcrypt-firefox-updates.json";
 
-fn walk(d: &'static Dir, out: &mut BTreeMap<String, Vec<u8>>) {
-    for f in d.files() {
-        out.insert(f.path().to_string_lossy().replace('\\', "/"), f.contents().to_vec());
-    }
-    d.dirs().for_each(|d| walk(d, out));
-}
-
 /// Every file of the extension for a browser by its name. An empty version keeps
 /// the one in the manifest. For Chrome the manifest also has a mark of all
 /// files: with it the extension that runs in the browser sees that the app wrote
 /// a newer one.
 pub fn files(b: Browser, version: &str) -> Result<BTreeMap<String, Vec<u8>>> {
-    let mut out = BTreeMap::new();
-    walk(&FILES, &mut out);
+    let mut out = crate::packed::packed!("extension");
     let mut sum = sha2::Sha256::new();
     for (name, data) in &out {
         sum.update(format!("{name} {}\n", data.len()));

@@ -20,6 +20,24 @@ strip = true
 [profile.release.package."*"]
 opt-level = 3
 
+# These are large and have no work that anybody waits for.
+[profile.release.package]
+eframe.opt-level = "s"
+egui.opt-level = "s"
+egui-winit.opt-level = "s"
+harfrust.opt-level = "s"
+read-fonts.opt-level = "s"
+regex-automata.opt-level = "s"
+regex-syntax.opt-level = "s"
+rustls.opt-level = "s"
+skrifa.opt-level = "s"
+ureq.opt-level = "s"
+ureq-proto.opt-level = "s"
+vello_common.opt-level = "s"
+vello_cpu.opt-level = "s"
+winit.opt-level = "s"
+espcrypt-ui.opt-level = "z"
+
 [profile.dev]
 debug = "line-tables-only"
 

@@ -2,12 +2,8 @@
 
 use super::Vm;
 use anyhow::Result;
-use include_dir::{Dir, include_dir};
 use std::collections::BTreeMap;
 use std::path::Path;
-
-/// The network driver for Windows on ARM, which has none of its own for QEMU.
-static NETKVM: Dir = include_dir!("$CARGO_MANIFEST_DIR/src/machine/netkvm-arm64");
 
 const NETWORK_BY_HAND: &str = r#"@echo off
 powershell -NoProfile -Command "Start-Process pnputil -Verb RunAs -ArgumentList '/add-driver','%~dp0netkvm\netkvm.inf','/install'"
@@ -69,7 +65,8 @@ pub fn windows_stick(vm: &Vm, disc_first: bool) -> Files {
         if vm.network == "none" {
             passes += WITHOUT_INTERNET;
         }
-        files.extend(NETKVM.files().map(|f| (format!("netkvm/{}", f.path().display()), f.contents().to_vec())));
+        // The network driver for Windows on ARM, which has none of its own for QEMU.
+        files.extend(crate::packed::packed!("netkvm").into_iter().map(|(name, data)| (format!("netkvm/{name}"), data)));
         files.insert("Internet.cmd".into(), dos(NETWORK_BY_HAND));
     }
     if disc_first && !passes.is_empty() {
