@@ -1,2 +1,3 @@
-internal/vmachine/netkvm-arm64/** -text
+# Signed by Microsoft: every byte counts.
+core/src/machine/netkvm-arm64/** -text
 *.sh text eol=lf

@@ -11,7 +11,7 @@ mod grab;
 
 use anyhow::{Context, Result};
 use eframe::UserEvent;
-use eframe::egui::{self, Align, Id, Layout, Order, Rect, ResizeDirection, UiBuilder, ViewportCommand, pos2, vec2};
+use eframe::egui::{self, Align, Id, Layout, Order, Rect, UiBuilder, ViewportCommand, pos2, vec2};
 use espcrypt_core::machine::picture_of;
 use espcrypt_core::{i18n, t};
 use espcrypt_ui::frame::title_bar;
@@ -413,7 +413,7 @@ fn edges(ctx: &egui::Context, all: Rect) -> bool {
     const NEAR: f32 = 6.0;
     let Some(p) = ctx.input(|i| i.pointer.latest_pos()) else { return false };
     let (l, r, t, b) = (p.x < all.left() + NEAR, p.x > all.right() - NEAR, p.y < all.top() + NEAR, p.y > all.bottom() - NEAR);
-    use egui::CursorIcon as C;
+    use egui::{CursorIcon as C, ResizeDirection};
     let (way, look) = match (l, r, t, b) {
         (true, _, true, _) => (ResizeDirection::NorthWest, C::ResizeNwSe),
         (_, true, _, true) => (ResizeDirection::SouthEast, C::ResizeNwSe),

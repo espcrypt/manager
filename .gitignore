@@ -11,3 +11,4 @@ test-results/
 /build/picohsm
 cli/cli
 /target/
+/out/

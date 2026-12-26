@@ -1,0 +1,29 @@
+# build-windows.ps1 <version>: makes everything for Windows in out\: the app, its
+# installer, and the command for x64 and ARM.
+#
+# Needs Rust with the targets x86_64-pc-windows-msvc and aarch64-pc-windows-msvc,
+# clang (for ARM) and NSIS.
+param([Parameter(Mandatory)][string]$Version)
+
+$ErrorActionPreference = 'Stop'
+$env:ESPCRYPT_VERSION = $Version
+Set-Location (Split-Path $PSScriptRoot)
+$out = (New-Item -ItemType Directory -Force out).FullName
+
+function Build($target, $crate) {
+    cargo build --release --locked --target $target -p $crate
+    if ($LASTEXITCODE) { throw "building $crate for $target failed" }
+}
+
+Build x86_64-pc-windows-msvc espcrypt-app
+$app = Join-Path $out "espcrypt-$Version-windows-x64.exe"
+Copy-Item target\x86_64-pc-windows-msvc\release\espcrypt-app.exe $app
+$env:Path += ";${env:ProgramFiles(x86)}\NSIS"
+makensis -V3 "-DVERSION=$Version" "-DEXE=$app" "-DOUT=$out\espcrypt-$Version-windows-x64-setup.exe" build\windows\installer.nsi
+if ($LASTEXITCODE) { throw 'making the installer failed' }
+
+foreach ($t in @(@('x86_64', 'x64'), @('aarch64', 'arm64'))) {
+    $target = "$($t[0])-pc-windows-msvc"
+    Build $target espcrypt
+    Compress-Archive "target\$target\release\espcrypt.exe" "$out\espcrypt-cli-$Version-windows-$($t[1]).zip" -Force
+}

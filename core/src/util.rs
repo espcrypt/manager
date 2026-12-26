@@ -171,7 +171,7 @@ pub fn local_offset(at: i64) -> Option<i32> {
     #[cfg(unix)]
     {
         let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
-        let t = at as libc::time_t;
+        let t = at.try_into().ok()?;
         (!unsafe { libc::localtime_r(&t, &mut tm) }.is_null()).then_some(tm.tm_gmtoff as i32)
     }
 }

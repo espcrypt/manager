@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/espcrypt/manager/main/scripts/install-linux.sh | bash
 #
 # ESPCRYPT_VERSION=0.0.40 installs that version; ESPCRYPT_BIN_DIR picks where
-# it goes (default /usr/local/bin); ESPCRYPT_NO_DEPS=1 skips "espcrypt setup".
+# it goes (default /usr/local/bin); ESPCRYPT_NO_DEPS=1 leaves your groups alone.
 set -euo pipefail
 
 REPO="espcrypt/manager"
@@ -25,23 +25,6 @@ esac
 
 sudo=""
 [ "$(id -u)" -eq 0 ] || sudo="sudo"
-
-if ! { ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null || true; } | grep libpcsclite.so.1 >/dev/null; then
-  say "Installing the PC/SC library"
-  if command -v apt-get >/dev/null 2>&1; then
-    $sudo apt-get update -qq && $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libpcsclite1 curl ca-certificates
-  elif command -v dnf >/dev/null 2>&1; then
-    $sudo dnf install -y -q pcsc-lite-libs curl
-  elif command -v pacman >/dev/null 2>&1; then
-    $sudo pacman -Sy --needed --noconfirm pcsclite curl
-  elif command -v zypper >/dev/null 2>&1; then
-    $sudo zypper --non-interactive install libpcsclite1 curl
-  elif command -v apk >/dev/null 2>&1; then
-    $sudo apk add pcsc-lite-libs curl
-  else
-    die "unknown package manager: install the PC/SC library (libpcsclite) yourself"
-  fi
-fi
 
 if [ -n "${ESPCRYPT_VERSION:-}" ]; then
   base="https://github.com/$REPO/releases/download/v${ESPCRYPT_VERSION#v}"
@@ -66,13 +49,19 @@ fi
 ok "espcrypt installed in $BIN_DIR"
 "$BIN_DIR/espcrypt" filetypes on >/dev/null 2>&1 || true
 
-if [ "${ESPCRYPT_NO_DEPS:-0}" != "1" ]; then
-  say "Setting up the smart card service, serial access and VeraCrypt"
-  if (exec </dev/tty) 2>/dev/null; then
-    "$BIN_DIR/espcrypt" setup </dev/tty || printf '%sSetup did not finish; run "espcrypt setup" later.%s\n' "$dim" "$reset"
-  else
-    "$BIN_DIR/espcrypt" setup || printf '%sSetup did not finish; run "espcrypt setup" later.%s\n' "$dim" "$reset"
-  fi
+# Only the members of a group may use a serial port, and with it a board on USB.
+user="${SUDO_USER:-$(id -un)}"
+if [ "${ESPCRYPT_NO_DEPS:-0}" != "1" ] && [ "$user" != root ]; then
+  for group in dialout uucp; do
+    grep -q "^$group:" /etc/group || continue
+    if ! id -nG "$user" | tr ' ' '\n' | grep -qx "$group"; then
+      say "Adding $user to the group $group, for boards on USB"
+      if $sudo usermod -aG "$group" "$user" 2>/dev/null || $sudo addgroup "$user" "$group"; then
+        printf '%sLog out and in again before you use a board on USB.%s\n' "$dim" "$reset"
+      fi
+    fi
+    break
+  done
 fi
 
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) printf '%sAdd %s to your PATH to use espcrypt.%s\n' "$dim" "$BIN_DIR" "$reset" ;; esac

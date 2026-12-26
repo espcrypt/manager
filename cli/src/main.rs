@@ -27,6 +27,7 @@ use anyhow::{Result, bail};
 use common::*;
 use espcrypt_core::app::App;
 use espcrypt_core::release::VERSION;
+use espcrypt_core::webext::{self, Browser};
 use std::io::IsTerminal;
 
 const USAGE: &str = include_str!("help/usage.txt");
@@ -112,9 +113,21 @@ fn alone(words: &[String]) -> Option<Result<()>> {
         "passwords" if arg(a, 0) == "help" => print(passwords::USAGE),
         "self-update" => update::itself(a),
         "app-update" => update::app(),
+        "extension" => extension(a),
         "backup" if arg(a, 0) == "show" => backups::show(&a[1..]),
         _ => return None,
     })
+}
+
+/// For the build of a release: writes the browser extension in a folder.
+fn extension(a: &[String]) -> Result<()> {
+    let (b, dir) = match (arg(a, 0), arg(a, 1)) {
+        ("chrome", d) if !d.is_empty() => (Browser::Chrome, d),
+        ("firefox", d) if !d.is_empty() => (Browser::Firefox, d),
+        ("safari", d) if !d.is_empty() => (Browser::Safari, d),
+        _ => bail!("use: espcrypt extension <chrome|firefox|safari> <folder>"),
+    };
+    webext::write(b, if VERSION == "dev" { "" } else { VERSION }, dir.as_ref()).map(drop)
 }
 
 fn with_boards(bs: &Boards, words: &[String]) -> Result<()> {

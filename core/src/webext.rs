@@ -7,6 +7,7 @@ use include_dir::{Dir, include_dir};
 use serde_json::{Value, json};
 use sha2::Digest;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 static FILES: Dir = include_dir!("$CARGO_MANIFEST_DIR/../extension");
 
@@ -76,6 +77,22 @@ pub fn files(b: Browser, version: &str) -> Result<BTreeMap<String, Vec<u8>>> {
     text.push(b'\n');
     out.insert(MANIFEST.into(), text);
     Ok(out)
+}
+
+/// Writes the files in a folder. A browser can have it open, so it is never
+/// without files, and the manifest goes last: with that one the rest is there.
+pub fn write(b: Browser, version: &str, dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+    let all = files(b, version)?;
+    let last = |name: &str| name == MANIFEST;
+    for (name, data) in all.iter().filter(|f| !last(f.0)).chain(all.iter().filter(|f| last(f.0))) {
+        let to = dir.join(name);
+        if std::fs::read(&to).is_ok_and(|now| now == *data) {
+            continue;
+        }
+        std::fs::create_dir_all(to.parent().unwrap_or(dir))?;
+        std::fs::write(to, data)?;
+    }
+    Ok(all)
 }
 
 /// Makes the background a page. Firefox has no other kind, and in Safari it can

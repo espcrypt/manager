@@ -14,7 +14,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let bad = 0
 const is = (name, ok, more = '') => { if (!ok) bad++; console.log(ok ? 'ok  ' : 'BAD ', name, ok ? '' : more) }
 
-// ---- the program Firefox starts, as internal/app/bridge_host.go
+// ---- the program Firefox starts, as core/src/app/browser.rs
 
 const heard = path.join(work, 'heard.txt')
 const program = path.join(work, 'app.mjs')

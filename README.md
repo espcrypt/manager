@@ -53,7 +53,7 @@ Or download a file yourself:
 | Linux | – | [x64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-x64.tar.gz) · [arm64](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-arm64.tar.gz) · [armv7](https://github.com/espcrypt/manager/releases/latest/download/espcrypt-linux-armv7.tar.gz) |
 
 All versions are on [Releases](https://github.com/espcrypt/manager/releases).
-For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
+You do not need VeraCrypt: espcrypt opens the vaults itself.
 
 ## What it does
 
@@ -72,9 +72,10 @@ For encrypted vaults, also install [VeraCrypt](https://veracrypt.io).
   The app tells by itself whether an `.ef32` file is your own or shared.
 - **ESP32 firmware:** sign `.bin` files for secure boot v2 with an RSA key of
   3072 bits on the board, under Code signing or with `espcrypt codesign`.
-- **Virtual machines:** run in QEMU from an encrypted drive. One `.vm32` file
-  holds the disk and the settings; copy it to another Windows, Mac or Linux
-  computer, open it with your board and it runs there too.
+- **Virtual machines:** run in QEMU, which espcrypt can install for you, from an
+  encrypted drive. One `.vm32` file holds the disk and the settings; copy it to
+  another Windows, Mac or Linux computer, open it with your board and it runs
+  there too.
 - **Servers:** keep vaults and virtual machine disks on your own Linux server
   and reach them from every computer with espcrypt and your board. A wizard
   signs in once, puts a key from the board on the server, installs `qemu-nbd`
@@ -180,10 +181,29 @@ first, as only one of them can use the boards.
 There is no way to recover a forgotten passphrase. Make a backup
 early, under **Device → Backup and sync**.
 
+## Build it yourself
+
+espcrypt is written in Rust. With [Rust](https://rustup.rs) and a C compiler:
+
+```bash
+cargo build --release              # espcrypt-app and espcrypt, in target/release
+```
+
+| Folder | What is in it |
+| --- | --- |
+| `core` | everything except how it looks: boards, vaults, machines, servers, keys |
+| `ui` | the pages of the app, drawn with egui |
+| `app` | the window and the icon next to the clock |
+| `web` | the same pages in a browser, for `espcrypt --web` |
+| `cli` | the `espcrypt` command and its terminal UI |
+
+The releases are made with `scripts/build-windows.ps1`, `scripts/build-linux.sh`
+and `scripts/build-macos.sh`.
+
 ## License
 
 GNU Lesser General Public License v3.0 or later. See [LICENSE](LICENSE).
 
 Windows on ARM machines get the NetKVM network driver from the
 [virtio-win](https://github.com/virtio-win) project, signed by Microsoft and
-under its own [BSD license](internal/vmachine/netkvm-arm64/LICENSE.txt).
+under its own [BSD license](core/src/machine/netkvm-arm64/LICENSE.txt).

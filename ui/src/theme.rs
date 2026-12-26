@@ -74,6 +74,7 @@ struct Source {
     axes: Vec<(&'static [u8; 4], f32)>,
 }
 
+#[cfg(any(windows, target_os = "macos"))]
 fn source(path: impl Into<String>) -> Source {
     Source { path: path.into(), index: 0, axes: Vec::new() }
 }

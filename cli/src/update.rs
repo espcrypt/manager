@@ -95,11 +95,11 @@ pub fn app() -> Result<()> {
 /// Its installer closes the app, after its open vaults are saved.
 #[cfg(windows)]
 fn put_app(_: &Path, file: &Path) -> Result<String> {
-    let run = espcrypt_core::elevate::start(&file.to_string_lossy(), &["/S"])?.context("the installer was not allowed to run")?;
-    match run.code() {
-        Some(0) => Ok(String::new()),
-        code => bail!("the installer failed ({})", code.map_or("no answer".into(), |c| c.to_string())),
+    let done = hidden(file).arg("/S").status().context("the installer did not start")?;
+    if !done.success() {
+        bail!("the installer failed ({done})");
     }
+    Ok(String::new())
 }
 
 #[cfg(not(windows))]

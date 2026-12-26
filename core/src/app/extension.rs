@@ -28,23 +28,9 @@ fn folder(b: Browser) -> PathBuf {
     config::dir().join(if b == Browser::Chrome { "extension" } else { "extension-firefox" })
 }
 
-/// Writes that folder. A browser can have it open, so it is never without files,
-/// and the manifest goes last: with that one the rest is there.
 fn write(b: Browser) -> Result<PathBuf> {
-    let (dir, mut files) = (folder(b), webext::files(b, "")?);
-    let manifest = files.remove(MANIFEST);
-    let put = |name: &str, data: &[u8]| -> Result<()> {
-        let to = dir.join(name);
-        if std::fs::read(&to).is_ok_and(|now| now == data) {
-            return Ok(());
-        }
-        std::fs::create_dir_all(to.parent().unwrap_or(&dir))?;
-        Ok(std::fs::write(to, data)?)
-    };
-    for (name, data) in &files {
-        put(name, data)?;
-    }
-    put(MANIFEST, &manifest.context("the extension has no manifest")?)?;
+    let dir = folder(b);
+    let files = webext::write(b, "", &dir)?;
     sweep(&dir, &dir, &files);
     Ok(dir)
 }
@@ -57,9 +43,7 @@ fn sweep(top: &Path, dir: &Path, files: &BTreeMap<String, Vec<u8>>) {
             sweep(top, &path, files);
         } else if kind.is_ok_and(|k| k.is_file())
             && let Ok(rel) = path.strip_prefix(top)
-            && let rel = rel.to_string_lossy().replace('\\', "/")
-            && rel != MANIFEST
-            && !files.contains_key(&rel)
+            && !files.contains_key(&rel.to_string_lossy().replace('\\', "/"))
         {
             let _ = std::fs::remove_file(&path);
         }

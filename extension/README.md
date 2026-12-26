@@ -19,10 +19,10 @@ can and says what is left to do there.
   on "Allow unsigned extensions" under Developer, each time Safari was closed.
 
 ## One code, three browsers
-This folder is the one for Chrome and works as it is. `internal/webext` makes the manifest for the
+This folder is the one for Chrome and works as it is. `core/src/webext.rs` makes the manifest for the
 others, and `lib/browser.js` has what a browser does in another way:
 
-    go run ./scripts/extension firefox build/extension-firefox
+    cargo run -p espcrypt -- extension firefox out/extension-firefox
 
 | | Chrome, Edge, Brave | Firefox | Safari |
 |---|---|---|---|
@@ -69,4 +69,4 @@ WebSocket layer and the password store (`pw_*` commands).
 ## Format
 The password store is one object inside the encrypted container of the espvault: a string table
 (every email, username or password is stored once) coded with a canonical Huffman code, and the
-accounts as indexes into it. `lib/codec.js` and `internal/pwdb` (Go) read and write the same bytes.
+accounts as indexes into it. `lib/codec.js` and `core/src/passwords` read and write the same bytes.

@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 // Bridge asks the espcrypt app one question, the way the program that other
-// browsers start does (internal/app/bridge_host.go): a line of JSON to a port on
+// browsers start does (core/src/app/browser.rs): a line of JSON to a port on
 // this computer, with the token the app keeps in its own folder.
 enum Bridge {
     static let origin = "safari:espcrypt"

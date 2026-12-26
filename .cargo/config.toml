@@ -1,0 +1,3 @@
+# The programs for Windows need nothing that is not in Windows itself.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

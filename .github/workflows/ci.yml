@@ -7,77 +7,59 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libpcsclite-dev
-      - name: Vet and test the shared packages
-        shell: bash
-        run: |
-          go vet -unsafeptr=false ./internal/...
-          go test ./internal/...
-
-  firefox:
+  linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - run: go run ./scripts/extension firefox build/extension-firefox 0.0.1
-      - name: Look for mistakes in the extension
-        run: npx --yes web-ext@8 lint --self-hosted --source-dir build/extension-firefox
+      - name: Rust and zig
+        run: bash scripts/linux-tools.sh
+      - name: Check everything
+        run: cargo check --workspace --locked
+      - name: Build the command
+        run: bash scripts/build-linux.sh 0.0.1
+      - name: Look for mistakes in the browser extension
+        run: |
+          mkdir work && tar -xzf out/espcrypt-cli-0.0.1-linux-x64.tar.gz -C work
+          work/espcrypt extension firefox work/firefox
+          npx --yes web-ext@8 lint --self-hosted --source-dir work/firefox
       - name: Use the extension in Firefox
         shell: bash
-        run: node scripts/firefox-test.mjs build/extension-firefox 2>&1 | tee test.txt
+        run: node scripts/firefox-test.mjs work/firefox 2>&1 | tee test.txt
       - name: Tell what went wrong
         if: failure()
         run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
 
-  macos-app:
+  macos:
     # As in release.yml: the Apple silicon runners are often all taken.
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
-      - uses: actions/setup-node@v4
-        with: { node-version: "22" }
-      - name: Install Wails CLI
-        shell: bash
-        run: bash scripts/install-wails.sh
-      - name: Build the macOS app (universal)
-        run: wails build -platform darwin/universal -clean
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default stable
+      - name: Build the app and the command (universal)
+        run: sh scripts/build-macos.sh 0.0.1
       - name: Check the app bundle
         run: |
-          test -d "build/bin/espcrypt.app"
-          lipo -info "build/bin/espcrypt.app/Contents/MacOS/"*
+          lipo -info out/espcrypt.app/Contents/MacOS/*
+          out/espcrypt version
       - name: Check the extension for Safari
         shell: bash
-        run: sh scripts/safari-test.sh build/bin/espcrypt.app 2>&1 | tee test.txt
+        run: sh scripts/safari-test.sh out/espcrypt.app 2>&1 | tee test.txt
       - name: Tell what went wrong
         if: failure()
         run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
 
-  windows-app:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: go.mod }
-      - uses: actions/setup-node@v4
-        with: { node-version: "22" }
-      - name: Install Wails CLI
-        shell: bash
-        run: bash scripts/install-wails.sh
-      - name: Build the Windows app
-        run: wails build -platform windows/amd64 -clean
+      - name: Rust and NSIS
+        shell: pwsh
+        run: ./scripts/windows-tools.ps1
+      - name: Build the app, its installer and the command
+        shell: pwsh
+        run: ./scripts/build-windows.ps1 0.0.1
