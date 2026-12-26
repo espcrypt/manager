@@ -1,12 +1,14 @@
 //! The pages.
 
 pub mod codesign;
+pub mod device;
 pub mod lists;
 pub mod machines;
 pub mod remote;
 pub mod send;
 pub mod servers;
 pub mod settings;
+pub mod setup;
 
 use crate::desk::{Desk, Tab};
 use crate::flows;
@@ -23,6 +25,8 @@ pub struct Pages {
     pub send: send::Send,
     pub codesign: codesign::CodeSign,
     pub settings: settings::SettingsPage,
+    pub device: device::Device,
+    pub setup: setup::SetupPage,
 }
 
 /// What the firmware on a board is called.
@@ -43,7 +47,7 @@ impl Pages {
             Tab::Send => self.send.show(ui, d),
             Tab::CodeSign => self.codesign.show(ui, d),
             Tab::Settings => self.settings.show(ui, d),
-            Tab::Device => {}
+            Tab::Device => self.device.show(ui, d),
             tab => self.lists.show(ui, d, m, &self.remote, tab),
         }
     }
@@ -63,5 +67,8 @@ impl Pages {
         }
     }
 
-    pub fn setup(&mut self, _ctx: &Context, _d: &Desk, _round: u64) {}
+    /// A new board is set up over the pages.
+    pub fn first(&mut self, ctx: &Context, d: &Desk, round: u64) {
+        self.setup.show(ctx, d, round, &mut self.settings.browsers);
+    }
 }

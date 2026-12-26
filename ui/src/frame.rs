@@ -493,7 +493,7 @@ impl Screens {
         let d = self.desk.clone();
         let (running, round) = d.see(|s| (s.setup.running && !s.setup.done, s.setup.round));
         if running {
-            self.pages.setup(ctx, &d, round);
+            self.pages.first(ctx, &d, round);
         }
     }
 

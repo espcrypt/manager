@@ -282,6 +282,12 @@ pub fn busy(ui: &mut Ui, text: &str, rows: usize) {
 }
 
 /// A line that opens more below it.
+/// How full the storage of a board is.
+pub fn room(ui: &mut Ui, used: i64, all: i64) {
+    let full = (used as f32 / all.max(1) as f32).min(1.0);
+    meter(ui, Some(full.max(0.01)), 6.0, if full >= 0.9 { WARN } else { ACCENT });
+}
+
 /// The name of a part that has a number.
 pub fn step(ui: &mut Ui, n: usize, name: &str, done: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());

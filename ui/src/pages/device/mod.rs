@@ -1,0 +1,154 @@
+//! The board itself.
+
+mod agent;
+mod backup;
+mod firmware;
+mod key;
+mod led;
+mod passphrase;
+mod wireless;
+
+use crate::desk::{Desk, Phase, Res};
+use crate::frame::short_port;
+use crate::icon;
+use crate::kit::*;
+use crate::pages::firmware_name;
+use egui::{Ui, vec2};
+use espcrypt_core::app::AgentStatus;
+use espcrypt_core::board::has_led;
+use espcrypt_core::t;
+use std::time::Duration;
+
+#[derive(Default)]
+pub struct Device {
+    pub agent: agent::Agent,
+    pub backup: backup::BackupPage,
+    pub firmware: firmware::FirmwarePage,
+    pub key: key::SecurityKey,
+    pub led: led::LedPage,
+    pub passphrase: passphrase::Passphrase,
+    pub wireless: wireless::WirelessPage,
+    ssh: Res<AgentStatus>,
+}
+
+/// A page inside this one, with a way back.
+fn page(ui: &mut Ui, d: &Desk, name: &str, busy: bool, right: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui)) {
+    if back_head(ui, name, busy, right) {
+        d.hold(|s| s.screen = "");
+    }
+    body(ui, name, add);
+}
+
+/// Text in the middle, for a page that has nothing to show.
+fn nothing(ui: &mut Ui, text: &str) {
+    gap(ui, 32.0);
+    hint(text).center().show(ui);
+}
+
+fn connect_first(ui: &mut Ui) {
+    nothing(ui, t!("Connect your espvault first."));
+}
+
+/// Whether a passphrase has a length that a board takes.
+pub fn good_length(pass: &str) -> bool {
+    (4..=64).contains(&pass.len())
+}
+
+/// The chosen board is on Wi-Fi.
+fn over_air(d: &Desk) -> bool {
+    d.see(|s| s.board().is_some_and(|b| b.wifi()))
+}
+
+impl Device {
+    pub fn show(&mut self, ui: &mut Ui, d: &Desk) {
+        match d.see(|s| s.screen) {
+            "passphrase" => self.passphrase.show(ui, d),
+            "firmware" => self.firmware.show(ui, d),
+            "wireless" => self.wireless.show(ui, d),
+            "backup" => self.backup.show(ui, d),
+            "key" => self.key.show(ui, d),
+            "agent" => self.agent.show(ui, d),
+            "led" => self.led.show(ui, d),
+            _ => self.all(ui, d),
+        }
+    }
+
+    fn all(&mut self, ui: &mut Ui, d: &Desk) {
+        page_head(ui, t!("Device"), t!("Your espvault"), |_| {});
+        body(ui, "device", |ui| {
+            let (phase, st) = (d.phase(), d.status());
+            let connected = phase.connected();
+            self.board(ui, d, phase);
+            let open = |g: &mut Group, row: Row, on: bool, screen: &'static str| {
+                if g.line(row.press(on).on(on)) {
+                    d.hold(|s| s.screen = screen);
+                }
+            };
+            let (wifi, chip) = d.see(|s| s.board().map_or((false, String::new()), |b| (b.wifi(), b.chip.clone())));
+            head(ui, t!("Manage"));
+            group(ui, |g| {
+                let safety = match phase {
+                    Phase::Setup => t!("Not set yet"),
+                    _ if st.no_passphrase => t!("No passphrase"),
+                    _ => t!("Passphrase, BOOT confirmation, storage"),
+                };
+                open(g, Row::new(t!("Passphrase & safety")).icon(icon::SHIELD).sub(safety), connected, "passphrase");
+                open(g, Row::new(t!("Firmware")).icon(icon::CHIP).sub(t!("Update, or set up a new board")), true, "firmware");
+                let air = if wifi { t!("Connected over Wi-Fi") } else { t!("Wi-Fi and paired computers") };
+                open(g, Row::new(t!("Wireless")).icon(icon::WIFI).sub(air), connected, "wireless");
+                open(g, Row::new(t!("Backup and sync")).icon(icon::SYNC).sub(t!("Backup file or a second espvault")), true, "backup");
+                if has_led(&chip) {
+                    open(g, Row::new(t!("LED")).icon(icon::BOLT).sub(t!("On, off and brightness per state")), connected, "led");
+                }
+            });
+            head(ui, t!("Sign in with it"));
+            group(ui, |g| {
+                if d.see(|s| s.can_ssh()) {
+                    let on = self.ssh.every(d, 0, 0, Duration::from_secs(3), |a| Ok(a.agent_status())).data.is_some_and(|a| a.running);
+                    open(g, Row::new(t!("SSH agent")).icon(icon::TERMINAL).sub(if on { t!("On") } else { t!("Off") }), true, "agent");
+                }
+                open(g, Row::new(t!("Security key")).icon(icon::KEY).sub(t!("Passkey PIN and button")), true, "key");
+            });
+        });
+    }
+
+    fn board(&self, ui: &mut Ui, d: &Desk, phase: Phase) {
+        if !phase.connected() {
+            group(ui, |g| {
+                let (name, sub) = if phase == Phase::None {
+                    (t!("None connected"), t!("Plug it in by USB. A new ESP32 board is set up under Firmware."))
+                } else {
+                    (t!("Looking for your espvault…"), "")
+                };
+                let row = Row::new(name).explain(sub);
+                g.line(if phase == Phase::None { row } else { row.mark(Mark::Busy) });
+            });
+            return;
+        }
+        let Some(b) = d.see(|s| s.board().cloned()) else { return };
+        let st = d.status();
+        card(ui, |ui| {
+            ui.allocate_ui(vec2(ui.available_width(), 44.0), |ui| {
+                let way = if b.wifi() { format!("Wi-Fi {}", short_port(&b.port)) } else { "USB".into() };
+                group_bare(ui, |g| {
+                    let row = Row::new(crate::frame::board_name(&b)).icon(icon::CHIP).sub(format!("{} {} · {way}", firmware_name(&st.firmware), st.version));
+                    g.row(row, |ui| {
+                        if button(t!("Disconnect")).show(ui) {
+                            let id = b.id.clone();
+                            d.flow(move |d| {
+                                d.run("", |a| a.disconnect(&id));
+                                d.look();
+                            });
+                        }
+                    });
+                });
+            });
+            if let Some((used, all)) = st.storage.room() {
+                gap(ui, 14.0);
+                room(ui, used, all);
+                gap(ui, 8.0);
+                sub(t!("{0} free of {1}", bytes(all - used), bytes(all))).show(ui);
+            }
+        });
+    }
+}

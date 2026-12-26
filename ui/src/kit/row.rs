@@ -136,7 +136,7 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Group) -> R) -> R {
 
 /// Rows without a card of their own, inside another card.
 pub fn group_bare<R>(ui: &mut Ui, add: impl FnOnce(&mut Group) -> R) -> R {
-    group_on(ui, Color32::TRANSPARENT, 14.0, add)
+    group_on(ui, Color32::TRANSPARENT, 0.0, add)
 }
 
 pub(super) fn group_bare_at<R>(ui: &mut Ui, pad: f32, add: impl FnOnce(&mut Group) -> R) -> R {

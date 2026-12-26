@@ -945,6 +945,47 @@ impl Flag {
     }
 }
 
+/// One thing at a time on a page, by its name.
+#[derive(Clone, Default)]
+pub struct Doing(Arc<Mutex<(&'static str, Option<&'static str>)>>);
+
+impl Doing {
+    /// What goes on, or nothing.
+    pub fn now(&self) -> &'static str {
+        self.0.lock().0
+    }
+
+    pub fn on(&self) -> bool {
+        !self.now().is_empty()
+    }
+
+    pub fn is(&self, name: &str) -> bool {
+        self.now() == name
+    }
+
+    /// What went well since the last time this was asked.
+    pub fn done(&self) -> Option<&'static str> {
+        self.0.lock().1.take()
+    }
+
+    /// Does the work, which gives whether it went well.
+    pub fn flow(&self, d: &Desk, name: &'static str, f: impl FnOnce(&Desk) -> bool + Send + 'static) {
+        {
+            let mut now = self.0.lock();
+            if d.still() || !now.0.is_empty() {
+                return;
+            }
+            now.0 = name;
+        }
+        let me = self.clone();
+        d.flow(move |d| {
+            let good = f(d);
+            *me.0.lock() = ("", good.then_some(name));
+            d.wake();
+        });
+    }
+}
+
 /// Something that is done once because the user asked, in a sheet.
 pub struct Work<T>(Arc<Mutex<(bool, Option<Result<T, String>>)>>);
 

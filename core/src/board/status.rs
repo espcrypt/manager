@@ -172,6 +172,17 @@ pub struct Storage {
 }
 
 impl Storage {
+    /// How many bytes are used, and how many there are.
+    pub fn room(&self) -> Option<(i64, i64)> {
+        let entry = if self.entry_bytes > 0 { self.entry_bytes } else { 32 };
+        let used = self.used_entries * entry;
+        let all = used + self.free_entries * entry;
+        if all > 0 {
+            return Some((used, all));
+        }
+        (self.max_container_bytes > 0).then_some((self.container_bytes, self.max_container_bytes))
+    }
+
     /// How full the storage is; everything on the board shares it.
     pub fn text(&self) -> String {
         format!("{} of {} KB", (self.used_entries * 32 + 512) / 1024, self.total_entries * 32 / 1024)
