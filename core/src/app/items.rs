@@ -2,10 +2,10 @@
 //! pages show.
 
 use super::*;
-use crate::board::{DataObject, MAX_KEYFILE};
+use crate::board::{DataObject, MAX_KEYFILE_BYTES};
 use crate::slots::{ImportItem, Slot, Slots};
 use crate::util::{safe_file_name, stem};
-use crate::{health, slots, static_keys, veracrypt};
+use crate::{health, slots, static_keys};
 use anyhow::bail;
 use zeroize::Zeroizing;
 
@@ -34,7 +34,7 @@ impl App {
             bail!(KEYFILE);
         }
         let d = self.key_store()?;
-        let size = if (32..=MAX_KEYFILE).contains(&size) { size } else { 64 };
+        let size = if (32..=MAX_KEYFILE_BYTES).contains(&size) { size } else { 64 };
         let data = Zeroizing::new(d.new_keyfile_bytes(size)?);
         let id = d.create(label, VERACRYPT, true, &data).inspect_err(|e| say!(self, "error", "Creating keyfile failed: {e:#}"))?;
         say!(self, "info", "VeraCrypt keyfile {label:?} created ({size} bytes)");
@@ -45,8 +45,8 @@ impl App {
         let d = self.key_store()?;
         let path = self.pick(Files::new("Choose VeraCrypt keyfile"))?;
         let data = Zeroizing::new(std::fs::read(&path)?);
-        if data.is_empty() || data.len() > MAX_KEYFILE {
-            bail!("keyfile must contain 1 to {MAX_KEYFILE} bytes");
+        if data.is_empty() || data.len() > MAX_KEYFILE_BYTES {
+            bail!("keyfile must contain 1 to {MAX_KEYFILE_BYTES} bytes");
         }
         let label = if label.trim().is_empty() { stem(&path) } else { label };
         let id = d.create(label, VERACRYPT, true, &data)?;
@@ -161,18 +161,6 @@ impl App {
 
     // ---- This computer ----
 
-    pub fn veracrypt(&self) -> veracrypt::Info {
-        veracrypt::detect()
-    }
-
-    pub fn install_veracrypt(&self) -> Result<()> {
-        say!(self, "info", "[VeraCrypt] Installation started");
-        veracrypt::install(&self.ctx, &|step, done, total| self.progress("vcinstall", done as i64, total as i64, step))
-            .inspect_err(|e| say!(self, "error", "[VeraCrypt] {e:#}"))?;
-        say!(self, "info", "[VeraCrypt] Installed");
-        Ok(())
-    }
-
     /// Opens a file or folder in the program for it, or a page in the browser.
     pub fn open_path(&self, path: &str) {
         #[cfg(windows)]
@@ -217,7 +205,7 @@ impl App {
         self.launch(cmd);
     }
 
-    fn launch(&self, mut c: std::process::Command) {
+    pub(super) fn launch(&self, mut c: std::process::Command) {
         match c.spawn() {
             // Without a wait it would stay behind as a dead process.
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),

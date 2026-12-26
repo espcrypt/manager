@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::config;
-use crate::passwords::{Account, list};
+use crate::passwords::{self as logins, Account};
 use crate::util::{b64, random};
 use crate::webext::{Browser, CHROME, FIREFOX, FIREFOX_ID, ORIGINS, SAFARI, STORE};
 use anyhow::{Context, bail};
@@ -236,7 +236,7 @@ impl App {
             }
             "code" => {
                 let t = self.account(p.id)?.totp.context("this account has no one-time code")?;
-                let (code, remaining) = list::code(&t, crate::util::unix_now()).context("this secret is not valid")?;
+                let (code, remaining) = logins::code(&t, crate::util::unix_now()).context("this secret is not valid")?;
                 json!({ "code": code, "remaining": remaining, "period": t.period })
             }
             // The browser cannot take it off the clipboard again; the app does.
@@ -264,7 +264,7 @@ impl App {
 
     /// Tells the browsers of this user where the app is. Safari needs none of it:
     /// the app carries the extension along for that one.
-    fn register_host(&self) {
+    pub(super) fn register_host(&self) {
         if let Err(e) = register() {
             say!(self, "warn", "The browser extension cannot reach this app: {e:#}");
         }

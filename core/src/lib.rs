@@ -2,6 +2,7 @@
 //! command line.
 
 pub mod apart;
+pub mod app;
 pub mod asn1;
 pub mod away;
 pub mod backup;
@@ -36,6 +37,7 @@ pub mod proc;
 pub mod quick_unlock;
 #[cfg(windows)]
 pub mod registry;
+pub mod release;
 pub mod sealed;
 pub mod serial;
 pub mod server;

@@ -7,7 +7,6 @@ use crate::util::cut;
 use anyhow::{Context, anyhow, bail};
 use std::collections::BTreeMap;
 
-const PORT: &str = "wifi://";
 const LOST_AFTER: Duration = secs(20);
 
 /// What the page shows of a board and its radio.
@@ -340,7 +339,7 @@ impl App {
 
     fn connect_wifi(&self, mut p: WirelessPairing, ip: &str) -> Result<()> {
         let name = p.pairing.name.clone();
-        let d = Device::over(format!("{PORT}{ip}"), Arc::new(WifiDialer::new(p.pairing.clone(), ip)));
+        let d = Device::over(Arc::new(WifiDialer::new(p.pairing.clone(), ip)));
         let st = d.status().and_then(|st| if supported_chip(&st.chip) { Ok(st) } else { bail!("it does not run espcrypt firmware") });
         let st = match st {
             Ok(st) => st,

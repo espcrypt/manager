@@ -170,7 +170,7 @@ impl App {
     }
 
     /// As change, for what works also when it is not kept.
-    fn remember(&self, f: impl FnOnce(&mut Settings)) {
+    pub(super) fn remember(&self, f: impl FnOnce(&mut Settings)) {
         if let Err(e) = self.change(f) {
             say!(self, "error", "Could not save the settings: {e:#}");
         }
@@ -186,6 +186,7 @@ impl App {
         if !self.web {
             crate::i18n::choose(&s.language);
         }
+        self.settle_system();
         Ok(())
     }
 }

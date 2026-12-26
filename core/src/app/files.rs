@@ -130,7 +130,7 @@ impl sealed::Watcher for Watcher {
         Hooks(self.0.clone()).say(level, text);
     }
     fn running(&self, pid: u32) -> bool {
-        server::process_alive(pid)
+        crate::util::process_alive(pid)
     }
 }
 
@@ -354,7 +354,7 @@ impl App {
             let mut d = FileDone { path: p.clone(), ..Default::default() };
             let text_now = many(what, p, i, paths.len());
             self.progress("files", 0, 0, &text_now);
-            if let Err(e) = f(&ctx, i, p, &mut d, &|n, t| self.progress("files", n as i64, t as i64, &text_now)) {
+            if let Err(e) = f(&ctx, i, p, &mut d, &mut |n, t| self.progress("files", n as i64, t as i64, &text_now)) {
                 if ctx.done() {
                     d.error = "Stopped".into();
                 } else {
@@ -426,7 +426,7 @@ impl App {
         }
         let text = format!("Opening {}…", about.name);
         self.progress("files", 0, 0, &text);
-        let o = self.files.desk.open(&self.files_ctx(), &k, path.as_ref(), Some(&|n, t| self.progress("files", n as i64, t as i64, &text)))?;
+        let o = self.files.desk.open(&self.files_ctx(), &k, path.as_ref(), Some(&mut |n, t| self.progress("files", n as i64, t as i64, &text)))?;
         self.open_path(&o.local.to_string_lossy());
         Ok(OpenedFile::File(o))
     }
@@ -688,7 +688,7 @@ impl App {
         let ctx = self.files_ctx();
         let text = many("Decrypting", path, 0, 1);
         self.progress("files", 0, 0, &text);
-        let out = match sealed::decrypt(&ctx, &k, path.as_ref(), dir.as_ref(), Some(&|n, t| self.progress("files", n as i64, t as i64, &text))) {
+        let out = match sealed::decrypt(&ctx, &k, path.as_ref(), dir.as_ref(), Some(&mut |n, t| self.progress("files", n as i64, t as i64, &text))) {
             Err(_) if ctx.done() => return Err(Cancelled.into()),
             Err(e) => {
                 say!(self, "error", "[Send] Opening {path} failed: {e:#}");

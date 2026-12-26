@@ -4,33 +4,54 @@
 
 mod agent;
 mod away;
+mod backups;
 mod boards;
+mod browser;
+mod extension;
 mod files;
 mod firmware;
 mod front;
 mod harden;
+mod items;
+mod keys;
 mod lock;
 mod mirror;
+mod passkeys;
+mod passwords;
 mod servers;
 mod settings;
+mod system;
+mod update;
 mod vaults;
 mod wireless;
 
+pub use agent::{AgentStatus, SshCertificate, SshItem, SshKind};
+pub use backups::{DailyBackups, Outline, RestoreChoice};
 pub use boards::{BoardView, Chosen, Entry};
+pub use browser::{BACKGROUND, browser_origin, run_host};
+pub use extension::{BrowserKind, Install};
 pub use files::*;
+pub use firmware::{ChipInfo, FlashPort};
 pub use front::{Cancelled, Event, Files, Front, Line};
+pub use harden::{Harden, HardenStep};
+pub use items::SlotSetup;
+pub use keys::{Confirmed, FirmwareKey, KeyFile, ProgramKey, SignedFile};
 pub use lock::QuickUnlock;
 pub use mirror::{MirrorBoard, MirrorState, MirrorStatus};
+pub use passkeys::PasskeyBoard;
 pub use settings::{MirrorConfig, ServerBackup, Settings, WirelessPairing};
+pub use update::Update;
+pub use wireless::{Problem, Searching, Wireless, WirelessChange};
 
 use crate::proc::Ctx;
-use crate::{firmware as fw, machine, server, time, vault, veracrypt};
+use crate::{drive, firmware as fw, machine, server, time, vault};
 use anyhow::Result;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// Writes to the log that people see.
 macro_rules! say {
@@ -66,10 +87,20 @@ pub struct App {
     /// Something has the USB port of a board for itself.
     rom: AtomicUsize,
     search: Mutex<wireless::Search>,
-    mirror: Mutex<mirror::Pending>,
+    /// One copy between the boards of the mirror at a time.
+    mirror: Mutex<()>,
     mirror_error: Mutex<String>,
     agent: Mutex<Option<crate::ssh::agent::Agent>>,
     files: files::SealedFiles,
+    backups: backups::Backups,
+    /// A private key from a file, until it is on the board.
+    picked_key: Mutex<Zeroizing<Vec<u8>>>,
+    passwords: Mutex<passwords::Open>,
+    browsers: Mutex<browser::Browsers>,
+    /// A vault or machine that was double-clicked.
+    pending_vault: Mutex<String>,
+    update: Mutex<Option<Update>>,
+    updating: Mutex<()>,
 
     pub vaults: Arc<vault::Manager>,
     pub machines: Arc<machine::Manager>,
@@ -110,6 +141,13 @@ impl App {
                 mirror_error: Mutex::default(),
                 agent: Mutex::default(),
                 files: files::SealedFiles::new(me.clone()),
+                backups: Default::default(),
+                picked_key: Mutex::default(),
+                passwords: Mutex::default(),
+                browsers: Mutex::default(),
+                pending_vault: Mutex::default(),
+                update: Mutex::default(),
+                updating: Mutex::default(),
                 remote: machine::Remote::new(servers.clone(), machines.clone(), hooks),
                 drives: Arc::new(server::Drives { servers: servers.clone(), vaults: vaults.clone(), apart: true }),
                 vaults,
@@ -132,16 +170,13 @@ impl App {
 
     pub fn start(&self) {
         say!(self, "info", "espcrypt started");
-        self.go(|a| {
-            let n = veracrypt::cleanup_stale_mounts();
-            if n > 0 {
-                say!(a, "info", "[Vault] Cleaned up {n} stale VeraCrypt helper mount(s)");
-            }
-            let n = veracrypt::cleanup_leftovers(&a.ctx);
-            if n > 0 {
-                say!(a, "info", "[Vault] Stopped {n} leftover FUSE-T server(s) of closed vaults");
-            }
-        });
+        if !self.web {
+            self.settle_system();
+            self.open_door();
+            self.go(|a| a.report_update());
+            self.go(|a| a.watch_updates());
+        }
+        self.go(|_| drive::clean_up());
         self.go(|a| {
             // Vaults that are open already need the same care.
             if a.vaults.list().iter().any(|v| v.mounted && v.server.is_empty()) {
@@ -151,6 +186,7 @@ impl App {
         self.go(|a| a.sweep_files());
         self.go(|a| a.watch_ports());
         self.go(|a| a.watch_mirror());
+        self.go(|a| a.watch_backups());
         self.go(|a| a.watch_network());
         self.go(|a| a.watch_links());
         self.go(|a| a.watch_status());
@@ -167,6 +203,9 @@ impl App {
 
     /// Locks and closes everything.
     pub fn stop(&self) {
+        if !self.web {
+            Self::close_door();
+        }
         self.close_server_setup();
         // Vaults of a server first, by force if needed: their disk is espcrypt itself.
         self.close_servers("", false);

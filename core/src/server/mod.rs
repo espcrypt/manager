@@ -38,7 +38,7 @@ pub use containers::{ContainerConfig, ContainerView, human};
 pub use drives::{DriveView, Drives};
 pub use fail::{Fail, Said, is, offline, plain};
 pub use files::{Entry, Expect, Fs};
-pub use folders::{VaultInfo, VaultKey, files_place, vault_place};
+pub use folders::{LOCAL, VaultInfo, VaultKey, files_place, vault_place};
 pub use keeper::{KEEPER, guard, run_keeper};
 pub use lease::{Busy, CONTAINERS, Disk, Item, Lease, MACHINES, Owner, busy, new_session, pc_name, seal_config};
 pub use record::{DEFAULT_FOLDER, Record, Records, fingerprint, new_id, valid_id};

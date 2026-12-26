@@ -324,8 +324,8 @@ impl Shared {
                 for (i, (id, name, handle)) in all.iter().enumerate().skip(from as usize) {
                     o.u32(1).u64(*id).bytes(name.as_bytes()).u64(i as u64 + 1);
                     if what == 17 {
-                        o.extend(self.after(handle));
-                        o.u32(1).bytes(handle);
+                        o.extend(self.after(&handle[..]));
+                        o.u32(1).bytes(&handle[..]);
                     }
                 }
                 o.u32(0).u32(1);

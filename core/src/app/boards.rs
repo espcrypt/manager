@@ -14,6 +14,7 @@ pub struct Entry {
     /// "ESP32-S3:1C2904BD668C"
     pub id: String,
     pub label: String,
+    /// "COM5", or "wifi://" with the address.
     pub port: String,
     pub chip: String,
     pub serial: String,
@@ -25,10 +26,11 @@ pub struct Entry {
 impl Entry {
     fn new(device: Arc<Device>, st: &Status) -> Entry {
         let serial = if st.device_id.is_empty() { &st.serial } else { &st.device_id };
+        let port = device.link.as_ref().map_or_else(|| device.port.clone(), |l| format!("wifi://{}", l.address()));
         Entry {
-            id: id_of(st, &device.port),
-            label: format!("{} · {}", st.chip, if serial.is_empty() { &device.port } else { serial }),
-            port: device.port.clone(),
+            id: id_of(st, &port),
+            label: format!("{} · {}", st.chip, if serial.is_empty() { &port } else { serial }),
+            port,
             chip: st.chip.clone(),
             serial: serial.clone(),
             device,
@@ -245,7 +247,9 @@ impl App {
                 gone.push(old);
             }
             let was = b.active.clone();
-            gone.iter().for_each(|o| drop(b.remove(o)));
+            gone.iter().for_each(|o| {
+                b.remove(o);
+            });
             b.list.insert(e.id.clone(), e.clone());
             let first = !b.list.contains_key(&was);
             if first {

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::board::Device;
-use crate::passwords::{Account, Passwords, check, import, leaks, list};
+use crate::passwords::{self as logins, Account, Passwords, check, import, leaks};
 use anyhow::Context;
 use zeroize::Zeroizing;
 
@@ -21,7 +21,7 @@ impl App {
         let mut open = self.passwords.lock();
         self.key_store()?;
         let e = self.chosen_board()?;
-        let rev = e.status(2)?.revision;
+        let rev = e.status(2)?.rev;
         if rev == 0 || open.now.as_ref().is_none_or(|(_, serial, r)| *serial != e.serial || *r != rev) {
             open.now = Some((Passwords::load(&e.device)?, e.serial.clone(), rev));
         }
@@ -50,8 +50,8 @@ impl App {
         *self.passwords.lock() = Open::default();
     }
 
-    pub fn accounts(&self) -> Result<Vec<list::View>> {
-        self.read_passwords(|db| Ok(list::list(db, crate::util::unix_now())))
+    pub fn accounts(&self) -> Result<Vec<logins::View>> {
+        self.read_passwords(|db| Ok(logins::list(db, crate::util::unix_now())))
     }
 
     pub fn account(&self, id: i64) -> Result<Account> {
@@ -61,7 +61,7 @@ impl App {
     /// Without an id it is a new one. Gives the id.
     pub fn save_account(&self, a: Account) -> Result<i64> {
         let title = a.title.clone();
-        let id = self.change_passwords(|db, _| list::put(db, a))?;
+        let id = self.change_passwords(|db, _| logins::put(db, a))?;
         say!(self, "info", "Account {title:?} saved on the espvault");
         Ok(id)
     }
@@ -77,29 +77,29 @@ impl App {
 
     /// field is "username", "password", "code" and so on.
     pub fn copy_account(&self, id: i64, field: &str) -> Result<()> {
-        let text = self.read_passwords(|db| list::field(db.find(id)?, field).map(Zeroizing::new))?;
+        let text = self.read_passwords(|db| logins::field(db.find(id)?, field).map(Zeroizing::new))?;
         self.copy_secret(&text)
     }
 
     pub fn generate_password(&self, length: usize) -> Result<String> {
         let d = self.key_store()?;
-        list::generate(|n| d.new_keyfile_bytes(n), length)
+        logins::generate(|n| d.new_keyfile_bytes(n), length)
     }
 
     // ---- From another program ----
 
     /// Reads the file of another program, and tells its format and accounts.
-    pub fn pick_passwords(&self) -> Result<(&'static str, Vec<list::Row>)> {
+    pub fn pick_passwords(&self) -> Result<(String, Vec<logins::Row>)> {
         let path = self.pick(Files::new("Import passwords and codes"))?;
         let found = import::parse(&Zeroizing::new(std::fs::read(&path)?))?;
         say!(self, "info", "Read {} accounts ({}) from {path}", found.accounts.len(), found.format);
-        let out = (found.format, self.read_passwords(|db| Ok(list::preview(db, &found)))?);
+        let out = (found.format.clone(), self.read_passwords(|db| Ok(logins::preview(db, &found)))?);
         self.passwords.lock().found = Some(found);
         Ok(out)
     }
 
-    pub fn import_passwords(&self, indexes: &[usize], passwords: bool, codes: bool) -> Result<list::Summary> {
-        let sum = self.change_passwords(|db, found| Ok(list::import(db, found.context("choose a file to import first")?, indexes, passwords, codes)))?;
+    pub fn import_passwords(&self, indexes: &[usize], passwords: bool, codes: bool) -> Result<logins::Summary> {
+        let sum = self.change_passwords(|db, found| Ok(logins::import(db, found.context("choose a file to import first")?, indexes, passwords, codes)))?;
         self.cancel_import();
         let n = sum.added + sum.merged;
         say!(self, "info", "Imported {n} accounts ({} added, {} merged, {} already there)", sum.added, sum.merged, sum.duplicate);

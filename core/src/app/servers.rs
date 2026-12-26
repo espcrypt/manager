@@ -7,8 +7,8 @@
 
 use super::*;
 use crate::keys::Alg;
-use crate::machine::{Opened, Request, SshSetup, Status, Vm, guest, runner};
-use crate::server::{Entry as FileEntry, Fail, Place, Setup, SetupRequest, SetupState, Traffic, View};
+use crate::machine::{Opened, Request, SshSetup, Status, Vm};
+use crate::server::{Entry as FileEntry, Fail, Setup, SetupRequest, SetupState, Traffic, View};
 use crate::ssh::{agent as ssh_agent, config as ssh_config};
 use anyhow::{Context, bail};
 
@@ -194,7 +194,7 @@ impl App {
 
     pub fn remove_server(&self, id: &str, o: server::RemoveOptions) -> Result<()> {
         self.own_server(id)?;
-        if let Some(s) = runner::running().into_iter().find(|s| s.server == id) {
+        if let Some(s) = machine::running().into_iter().find(|s| s.server == id) {
             bail!("{} still runs from this server; shut it down first", s.name);
         }
         if let Some(v) = self.vaults.list().into_iter().find(|v| v.server == id && v.mounted) {
@@ -221,7 +221,7 @@ impl App {
     pub fn list_folder(&self, place: &str, dir: &str) -> Result<Vec<FileEntry>> {
         self.servers.place(place)?.list(&self.ctx.within(secs(60)), dir).map_err(|e| {
             let io = e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|i| i.kind() == std::io::ErrorKind::NotFound);
-            if io || crate::errors::is(&e, Fail::NotThere) { e.context("SERVER_NO_FOLDER: this folder is no longer there") } else { e }
+            if io || server::is(&e, Fail::NotThere) { e.context("SERVER_NO_FOLDER: this folder is no longer there") } else { e }
         })
     }
 
@@ -319,21 +319,21 @@ impl App {
     /// Makes a key for a machine: its id, and the public part.
     fn new_machine_key(&self, name: &str) -> Result<(i64, String)> {
         let modern = self.ssh_kinds().iter().any(|k| k.alg == Alg::Ed25519 && k.here);
-        let k = self.new_ssh_key(&guest::key_name(name), if modern { Alg::Ed25519 } else { Alg::P256 }, 0)?;
-        Ok((k.key.id, guest::public_key(&k.line).unwrap_or_default()))
+        let k = self.new_ssh_key(&machine::key_name(name), if modern { Alg::Ed25519 } else { Alg::P256 }, 0)?;
+        Ok((k.key.id, machine::public_key(&k.line).unwrap_or_default()))
     }
 
     fn machine_key(&self, public: &str) -> Option<SshItem> {
         if public.is_empty() {
             return None;
         }
-        self.ssh_keys().ok()?.into_iter().find(|k| guest::public_key(&k.line).as_deref() == Some(public))
+        self.ssh_keys().ok()?.into_iter().find(|k| machine::public_key(&k.line).as_deref() == Some(public))
     }
 
     /// Deletes the key that was made for a machine that is gone.
     fn drop_machine_key(&self, vm: &Vm) {
         if let Some(k) = self.machine_key(&vm.ssh_key)
-            && k.key.label.starts_with(guest::KEY_PREFIX)
+            && k.key.label.starts_with(machine::KEY_PREFIX)
             && let Err(e) = self.delete_ssh_key(k.key.id)
         {
             say!(self, "warn", "The SSH key of {} stays on your espvault: {e:#}", vm.name);
@@ -345,7 +345,7 @@ impl App {
         if let Some(s) = server {
             self.own_server(s)?;
         }
-        let key = if r.auto && r.ssh == guest::KEY { Some(self.new_machine_key(&r.name)?) } else { None };
+        let key = if r.auto && r.ssh == machine::KEY { Some(self.new_machine_key(&r.name)?) } else { None };
         if let Some((_, public)) = &key {
             r.ssh_key.clone_from(public);
         }
@@ -413,7 +413,7 @@ impl App {
         let vm = self.find_machine(server, id)?;
         let mut made = None;
         s.key.clear();
-        if s.mode == guest::KEY {
+        if s.mode == machine::KEY {
             s.key = if self.machine_key(&vm.ssh_key).is_some() {
                 vm.ssh_key.clone()
             } else {
@@ -424,7 +424,7 @@ impl App {
         }
         let keys = [&s.key, &vm.ssh_key].into_iter().filter_map(|p| self.machine_key(p));
         s.signers = keys.map(|k| k.board.device.ssh_signer(&k.key)).collect();
-        let by_key = s.mode == guest::KEY;
+        let by_key = s.mode == machine::KEY;
         let mode = s.mode.clone();
         let show = |command: &str| self.emit(Event::MachineSsh { id: id.into(), command: command.into() });
         let done = match server {
@@ -485,11 +485,13 @@ impl App {
             bail!("run in a terminal: {}", machine::install_hint());
         };
         self.progress("vm", 0, 0, "Installing QEMU…");
-        let (out, res) = crate::proc::run(&self.ctx, &mut cmd);
-        res.map_err(|_| {
-            let lines: Vec<&str> = out.trim().lines().collect();
-            anyhow::anyhow!("installing QEMU failed: {}", lines[lines.len().saturating_sub(3)..].join("\n"))
-        })
+        let out = crate::proc::run(&self.ctx, &mut cmd, None)?;
+        if !out.ok() {
+            let text = out.both();
+            let lines: Vec<&str> = text.lines().collect();
+            bail!("installing QEMU failed: {}", lines[lines.len().saturating_sub(3)..].join("\n"));
+        }
+        Ok(())
     }
 
     /// The keyfiles that belong to machines, with the name of the machine.
@@ -510,12 +512,23 @@ impl App {
         let list = {
             let mut now = self.server.lock();
             now.quiet.retain(|_, t| t.elapsed() < QUIET);
-            runner::running().into_iter().filter(|s| !now.quiet.contains_key(&s.session)).take(64).collect::<Vec<_>>()
+            machine::running().into_iter().filter(|s| !now.quiet.contains_key(&s.session)).take(64).collect::<Vec<_>>()
         };
         for s in list {
             let tx = tx.clone();
             self.go(move |a| match s.status() {
-                Some(st) => drop(tx.send(Traffic::of_machine(&s.server, &s.id, &st))),
+                Some(st) => {
+                    let _ = tx.send(Traffic {
+                        kind: "machine".into(),
+                        server: s.server.clone(),
+                        id: s.id.clone(),
+                        read: st.read,
+                        written: st.written,
+                        ms: st.ms,
+                        up: st.up,
+                        at: st.at,
+                    });
+                }
                 None => drop(a.server.lock().quiet.insert(s.session.clone(), Instant::now())),
             });
         }
