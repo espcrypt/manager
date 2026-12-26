@@ -64,7 +64,7 @@ fn say(e: Wrong) -> anyhow::Error {
             _ => anyhow!("{}", s.error_message),
         },
         Wrong::Limited(s) => anyhow!("{s}"),
-        e => Fail::Gone.with(format_args!(": {e}")),
+        _ => Fail::Gone.into(),
     }
 }
 
@@ -122,27 +122,23 @@ impl Files {
     }
 
     pub fn list(&self, ctx: &Ctx, p: &str) -> Result<Vec<(String, Meta)>> {
-        let h = self.wait(self.raw.opendir(path(p)))?.handle;
-        let mut out = Vec::new();
-        let r = loop {
-            if let Err(e) = ctx.check() {
-                break Err(e);
-            }
-            match runtime().block_on(self.raw.readdir(h.clone())) {
-                Ok(n) => {
-                    for f in n.files {
-                        let name = f.filename.to_string_lossy().into_owned();
-                        if name != "." && name != ".." {
-                            out.push((name, f.attrs.into()));
-                        }
+        let go = async {
+            let h = self.raw.opendir(path(p)).await?.handle;
+            let mut out = Vec::new();
+            let r = loop {
+                match self.raw.readdir(h.clone()).await {
+                    Ok(n) => {
+                        let names = n.files.into_iter().map(|f| (f.filename.to_string_lossy().into_owned(), f.attrs.into()));
+                        out.extend(names.filter(|(n, _)| n != "." && n != ".."));
                     }
+                    Err(Wrong::Status(s)) if s.status_code == StatusCode::Eof => break Ok(()),
+                    Err(e) => break Err(e),
                 }
-                Err(Wrong::Status(s)) if s.status_code == StatusCode::Eof => break Ok(()),
-                Err(e) => break Err(self.say(e)),
-            }
+            };
+            let _ = self.raw.close(h).await;
+            r.map(|()| out)
         };
-        let _ = self.wait(self.raw.close(h));
-        r.map(|()| out)
+        super::ssh::wait(ctx, async { go.await.map_err(|e| self.say(e)) })
     }
 
     pub fn mkdir(&self, p: &str) -> Result<()> {

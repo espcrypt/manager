@@ -196,7 +196,7 @@ fn chosen_key(b: &Board, want: &str) -> Result<String> {
     found.map(|k| board_line(&k.public)).ok_or_else(|| need(Ask::Password, format!("the SSH key {want:?} is not on your espvault; choose another one")))
 }
 
-const LOOK: &str = r##". /etc/os-release 2>/dev/null
+const LOOK: &str = r##"[ ! -r /etc/os-release ] || . /etc/os-release
 echo "kernel $(uname -s)"
 echo "id $ID"
 echo "like $ID_LIKE"

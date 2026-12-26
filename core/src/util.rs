@@ -214,6 +214,19 @@ pub fn real_path(p: &std::path::Path) -> std::path::PathBuf {
     r
 }
 
+/// Ends a connection, also for a thread that is waiting for its data: on
+/// Windows shutdown alone does not wake that one.
+pub fn end_now(c: &std::net::TcpStream) -> std::io::Result<()> {
+    let r = c.shutdown(std::net::Shutdown::Both);
+    #[cfg(windows)]
+    // SAFETY: the socket is open as long as c is.
+    unsafe {
+        use std::os::windows::io::AsRawSocket;
+        windows_sys::Win32::System::IO::CancelIoEx(c.as_raw_socket() as _, std::ptr::null());
+    }
+    r
+}
+
 pub fn read_exact_at(f: &std::fs::File, mut b: &mut [u8], mut at: u64) -> std::io::Result<()> {
     while !b.is_empty() {
         let n = read_at(f, b, at)?;

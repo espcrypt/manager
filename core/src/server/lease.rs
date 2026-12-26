@@ -7,7 +7,7 @@ use super::record::{Record, valid_id};
 use super::sftp::random_name;
 use super::{Servers, crypt};
 use crate::proc::Ctx;
-use crate::util::{b64_raw, clean_path};
+use crate::util::b64_raw;
 use anyhow::{Result, anyhow, bail};
 use base64::Engine;
 use serde::{Deserialize, Serialize};

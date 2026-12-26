@@ -6,11 +6,12 @@ Go source stays here until its Rust part is complete. `[x]` = ported and compile
 core/src:
 - [x] errors, util, serial, asn1, keys (rsa.go, ssh.go parsing)
 - [x] board (internal/espcrypt)
-- [ ] config (vault/configdir.go), http
-- [ ] esp (internal/esp), firmware, passkey
-- [ ] vault, slots, pwdb, veracrypt, sealfile, backup, sshagent, sshcert, statickeys
-- [ ] certs, pgpkey, gitsign, espsign, pwimport, pwcheck, health, i18n, quickunlock
-- [ ] app logic (internal/app), live vaults, server, vmachine, iscsi, nfs, away, web
+- [t] config (vault/configdir.go), http
+- [t] esp (internal/esp), firmware, passkey
+- [t] vault, slots, pwdb, veracrypt, sealfile, backup, sshagent, sshcert, statickeys
+- [t] certs, pgpkey, gitsign, espsign, pwimport, pwcheck, health, i18n, quickunlock
+- [t] server, iscsi, nfs
+- [ ] vmachine, away, web, app logic (internal/app)
 - [ ] app: egui screens (frontend/src)
 - [ ] cli + terminal UI
 - [ ] installer, updater, workflows, native mac parts

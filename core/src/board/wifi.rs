@@ -4,7 +4,7 @@ use super::*;
 use crate::errors::is;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 
 pub const WIFI_PORT: u16 = 7531;
 
@@ -330,7 +330,7 @@ impl LineConn for Tcp {
         let s = self.r.get_ref().try_clone().ok();
         Box::new(move || {
             if let Some(s) = &s {
-                let _ = s.shutdown(Shutdown::Both);
+                let _ = crate::util::end_now(s);
             }
         })
     }

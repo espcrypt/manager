@@ -12,11 +12,14 @@ use anyhow::{Context, Result, anyhow, bail};
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse, Msg};
 use russh::keys::{Algorithm, EcdsaCurve, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
 use russh::{ChannelMsg, ChannelWriteHalf, cipher};
+use parking_lot::Mutex;
 use std::borrow::Cow;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, OnceLock};
+use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, watch};
@@ -206,11 +209,57 @@ fn settings(keys: Vec<Algorithm>, no_aes: bool) -> client::Config {
     c
 }
 
+/// A connection that can be cut at once: shutting a socket down does not wake
+/// a task that waits for it everywhere.
+struct Cuttable(TcpStream, Arc<Scissors>);
+
+#[derive(Default)]
+struct Scissors {
+    cut: AtomicBool,
+    /// Who waits to read, and who to write.
+    waits: Mutex<[Option<Waker>; 2]>,
+}
+
+impl Scissors {
+    fn cut(&self) {
+        self.cut.store(true, SeqCst);
+        let waits = std::mem::take(&mut *self.waits.lock());
+        waits.into_iter().flatten().for_each(Waker::wake);
+    }
+
+    fn whole(&self, who: usize, cx: &TaskContext) -> std::io::Result<()> {
+        self.waits.lock()[who] = Some(cx.waker().clone());
+        if self.cut.load(SeqCst) { Err(std::io::ErrorKind::ConnectionAborted.into()) } else { Ok(()) }
+    }
+}
+
+impl AsyncRead for Cuttable {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut TaskContext, b: &mut ReadBuf) -> Poll<std::io::Result<()>> {
+        self.1.whole(0, cx)?;
+        Pin::new(&mut self.0).poll_read(cx, b)
+    }
+}
+
+impl AsyncWrite for Cuttable {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut TaskContext, b: &[u8]) -> Poll<std::io::Result<usize>> {
+        self.1.whole(1, cx)?;
+        Pin::new(&mut self.0).poll_write(cx, b)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
 /// A connection on which somebody is signed in. It closes with the last Arc.
 pub struct Client {
     handle: Handle<Door>,
     here: watch::Receiver<()>,
-    cut: socket2::Socket,
+    cut: Arc<Scissors>,
     pub ping: Pinger,
 }
 
@@ -223,18 +272,17 @@ impl Drop for Client {
 struct Knock {
     handle: Handle<Door>,
     here: watch::Receiver<()>,
-    cut: socket2::Socket,
+    cut: Arc<Scissors>,
 }
 
 impl Target {
     async fn knock(&self, keys: Vec<Algorithm>, door: Door, here: watch::Receiver<()>) -> Result<Knock> {
         let tcp = self.connect().await?;
-        let cut = socket2::SockRef::from(&tcp).try_clone()?;
+        let cut = Arc::<Scissors>::default();
         let config = Arc::new(settings(keys, self.no_aes));
-        match client::connect_stream(config, tcp, door).await {
+        match client::connect_stream(config, Cuttable(tcp, cut.clone()), door).await {
             Ok(handle) => Ok(Knock { handle, here, cut }),
             Err(e) => {
-                let _ = cut.shutdown(std::net::Shutdown::Both);
                 let e = self.explain(e);
                 Err(if is(&e, Fail::Offline) { Fail::Offline.hasty(format!("{e:#}").strip_prefix(Fail::Offline.text()).unwrap_or_default()) } else { e })
             }
@@ -269,7 +317,7 @@ impl Target {
             let door = Door { want: Some(want), seen: watch::channel(None).0, mine, _here: here_too };
             let mut k = self.knock(keys, door, here).await?;
             if !self.show(&mut k.handle, auth).await.map_err(|e| self.explain(e))? {
-                let _ = k.cut.shutdown(std::net::Shutdown::Both);
+                k.cut.cut();
                 return Err(Fail::Auth.with(format_args!(" for {}", self.user)));
             }
             Ok(Client { handle: k.handle, here: k.here, cut: k.cut, ping: Pinger::default() })
@@ -417,7 +465,7 @@ fn lost(e: russh::Error) -> anyhow::Error {
 
 impl Client {
     pub fn close(&self) {
-        let _ = self.cut.shutdown(std::net::Shutdown::Both);
+        self.cut.cut();
     }
 
     pub fn gone(&self) -> bool {

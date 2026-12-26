@@ -3,6 +3,7 @@
 //! one connection per session, error recovery level 0, and the SCSI commands
 //! that Windows uses for a data disk.
 
+use crate::util::end_now;
 use crate::veracrypt::Disk;
 use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
@@ -81,7 +82,7 @@ impl Target {
                 let run = std::thread::spawn(move || {
                     if let Err(e) = Conn::new(&t, &c).run() {
                         let usual = [ErrorKind::UnexpectedEof, ErrorKind::ConnectionAborted, ErrorKind::ConnectionReset];
-                        if !e.downcast_ref::<std::io::Error>().is_some_and(|e| usual.contains(&e.kind())) {
+                        if !all.lock().end && !e.downcast_ref::<std::io::Error>().is_some_and(|e| usual.contains(&e.kind())) {
                             (t.log)(format!("iSCSI connection ended: {e:#}"));
                         }
                     }
@@ -103,7 +104,7 @@ impl Drop for Served {
         if let Some(a) = self.accept.take().filter(|_| woken) {
             let _ = a.join();
         }
-        let left: Vec<_> = self.open.lock().conns.values_mut().filter_map(|(c, run)| c.shutdown(Shutdown::Both).ok().and(run.take())).collect();
+        let left: Vec<_> = self.open.lock().conns.values_mut().filter_map(|(c, run)| end_now(c).ok().and(run.take())).collect();
         for run in left {
             let _ = run.join();
         }
