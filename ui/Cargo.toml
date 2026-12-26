@@ -1,0 +1,19 @@
+[package]
+name = "espcrypt-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The pages of the app. They draw on egui only, so the same pages work in the
+# window of the app and in a browser with espcrypt --web.
+[dependencies]
+anyhow = "1"
+egui = { version = "0.38.1", default-features = false }
+epaint_default_fonts = "0.38.1"
+espcrypt-core = { path = "../core" }
+memmap2 = "0.9"
+parking_lot = "0.12"
+png = "0.18"
+serde_json = "1"
+zeroize = "1"

@@ -39,6 +39,7 @@ pub use keys::{Confirmed, FirmwareKey, KeyFile, ProgramKey, SignedFile};
 pub use lock::QuickUnlock;
 pub use mirror::{MirrorBoard, MirrorState, MirrorStatus};
 pub use passkeys::PasskeyBoard;
+pub use servers::Probed;
 pub use settings::{MirrorConfig, ServerBackup, Settings, WirelessPairing};
 pub use update::Update;
 pub use wireless::{Problem, Searching, Wireless, WirelessChange};
@@ -111,6 +112,11 @@ pub struct App {
 }
 
 impl App {
+    /// Whether somebody may be looking at the pages.
+    pub fn in_view(&self) -> bool {
+        self.front.in_view()
+    }
+
     pub fn new(front: Arc<dyn Front>, web: bool) -> Arc<App> {
         let settings = Settings::load();
         if !web {

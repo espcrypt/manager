@@ -88,12 +88,13 @@ impl App {
 
     // ---- From another program ----
 
-    /// Reads the file of another program, and tells its format and accounts.
-    pub fn pick_passwords(&self) -> Result<(String, Vec<logins::Row>)> {
+    /// Reads the file of another program, and tells its format, its accounts and
+    /// what was left out.
+    pub fn pick_passwords(&self) -> Result<(String, Vec<logins::Row>, Vec<String>)> {
         let path = self.pick(Files::new("Import passwords and codes"))?;
         let found = import::parse(&Zeroizing::new(std::fs::read(&path)?))?;
         say!(self, "info", "Read {} accounts ({}) from {path}", found.accounts.len(), found.format);
-        let out = (found.format.clone(), self.read_passwords(|db| Ok(logins::preview(db, &found)))?);
+        let out = (found.format.clone(), self.read_passwords(|db| Ok(logins::preview(db, &found)))?, found.skipped.clone());
         self.passwords.lock().found = Some(found);
         Ok(out)
     }

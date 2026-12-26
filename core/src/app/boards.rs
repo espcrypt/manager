@@ -24,7 +24,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    fn new(device: Arc<Device>, st: &Status) -> Entry {
+    pub fn new(device: Arc<Device>, st: &Status) -> Entry {
         let serial = if st.device_id.is_empty() { &st.serial } else { &st.device_id };
         let port = device.link.as_ref().map_or_else(|| device.port.clone(), |l| format!("wifi://{}", l.address()));
         Entry {
