@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["core", "cli", "app"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+publish = false
+
+# One small executable: no C++, no web page inside.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The ciphers carry gigabytes for vaults and machines.
+[profile.release.package."*"]
+opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

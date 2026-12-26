@@ -10,3 +10,4 @@ test-results/
 /build/espcrypt
 /build/picohsm
 cli/cli
+/target/

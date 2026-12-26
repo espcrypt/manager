@@ -1,0 +1,213 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Everything a board says about itself. Older firmware leaves things out.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Status {
+    pub chip: String,
+    pub initialized: bool,
+    pub unlocked: bool,
+    pub serial: String,
+    pub device_id: String,
+    pub secure_boot: bool,
+    pub flash_encrypted: bool,
+    pub storage_ready: bool,
+    pub secure_download: bool,
+    pub jtag_disabled: bool,
+    pub chip_key: Option<ChipKey>,
+    pub passkey: bool,
+    pub storage: Storage,
+    pub rev: u32,
+    pub passkey_rev: u32,
+    /// Counts changes to the codes and passwords.
+    pub slot_rev: Option<u32>,
+    #[serde(rename = "pwStore")]
+    pub password_store: bool,
+    pub container_hash: String,
+    pub uptime: f64,
+    pub reset_reason: String,
+    pub busy: bool,
+    pub version: String,
+    pub built: String,
+    pub firmware: String,
+    pub clock_set: bool,
+    pub last_crash: String,
+    pub totp: bool,
+    pub heap_free: i64,
+    /// What the last unlock used, "hardware" or "software".
+    pub kdf: String,
+    /// Said by firmware that has SSH keys built in (espcrypt lite); the full
+    /// firmware always has them.
+    pub ssh: bool,
+    pub rsa_keys: bool,
+    /// Private keys can be exported, after a BOOT press.
+    pub rsa_export: bool,
+    pub key_types: Vec<String>,
+    pub certificates: bool,
+    pub danger_confirm: bool,
+    /// The board keeps a usage log.
+    pub usage: bool,
+    pub passkey_rename: bool,
+    /// The passphrase and the BOOT confirmation can be turned off;
+    /// no_passphrase and skip_confirm say whether they are.
+    pub board_options: bool,
+    pub factory_reset: bool,
+    /// The board can receive files from others.
+    #[serde(rename = "send2")]
+    pub send: bool,
+    /// The board can sign ESP32 firmware.
+    pub pss: bool,
+    pub no_passphrase: bool,
+    /// The board keeps every item on its own and makes a backup itself, which
+    /// it can only do unlocked.
+    pub item_store: bool,
+    /// One place for the firmware and a small recovery that writes it, over
+    /// USB. recovery: that is what answers now.
+    pub recovery_updates: bool,
+    pub recovery: bool,
+    pub skip_confirm: bool,
+    pub ssh_key_types: Vec<String>,
+    /// The firmware can turn on the chip key and secure boot itself.
+    pub hardening: bool,
+    pub via: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radio: Option<Radio>,
+    /// What the firmware did with the last BOOT pattern.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<Trigger>,
+}
+
+/// How the board keeps its secrets: "absent", "on" (sealed with a key only its
+/// chip can make), "partial" (some data could not be sealed yet), "fault" (the
+/// chip key cannot be used) or "unknown".
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChipKey {
+    pub state: String,
+    pub note: String,
+    pub plain: i64,
+    pub block: Option<i64>,
+}
+
+impl Status {
+    /// A board whose data is bound to its chip: its passphrase container only
+    /// leaves it unlocked, it takes no older firmware, and it is never written
+    /// over USB download mode by this app.
+    pub fn sealed(&self) -> bool {
+        match &self.chip_key {
+            None => false,
+            // 255 is no key block: firmware from 0.1.70 on names it to keep
+            // old app versions from writing over its storage.
+            Some(k) if k.state.is_empty() || k.state == "absent" => k.block.is_some_and(|b| b != 255),
+            Some(_) => true,
+        }
+    }
+
+    /// What is on the board only leaves it while it is unlocked.
+    pub fn leaves_unlocked(&self) -> bool {
+        self.item_store || self.sealed()
+    }
+
+    pub fn hardened(&self) -> bool {
+        self.secure_boot || self.flash_encrypted || self.sealed()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Trigger {
+    pub seq: i64,
+    pub presses: i64,
+    pub hold_ms: i64,
+    pub result: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Radio {
+    pub supported: bool,
+    pub name: String,
+    pub features: BTreeMap<String, bool>,
+    pub ssid: String,
+    pub wifi_connected: bool,
+    pub ip: String,
+    pub port: i64,
+    pub wifi_active: bool,
+    pub passkey_supported: bool,
+    pub rssi: i64,
+    pub tx_power: i64,
+    pub safe_mode: bool,
+    /// Off until the chip has cooled down.
+    pub too_warm: bool,
+    pub clients: Vec<RadioClient>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RadioClient {
+    #[serde(rename = "kid")]
+    pub key_id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Storage {
+    pub used_entries: i64,
+    pub free_entries: i64,
+    pub total_entries: i64,
+    pub entry_bytes: i64,
+    pub partition_bytes: i64,
+    pub container_bytes: i64,
+    pub max_container_bytes: i64,
+    pub max_objects: i64,
+    pub max_object_bytes: i64,
+    pub objects: i64,
+    /// Flash wear: pages taken into use since the storage was made, the page
+    /// size and the erases a sector stands.
+    pub pages_used: i64,
+    pub page_bytes: i64,
+    pub erase_cycles: i64,
+}
+
+impl Storage {
+    /// How full the storage is; everything on the board shares it.
+    pub fn text(&self) -> String {
+        format!("{} of {} KB", (self.used_entries * 32 + 512) / 1024, self.total_entries * 32 / 1024)
+    }
+}
+
+pub fn supported_chip(chip: &str) -> bool {
+    matches!(chip, "ESP32-C3" | "ESP32-C6" | "ESP32-S3")
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinStatus {
+    pub verified: bool,
+    pub not_initialized: bool,
+    pub text: &'static str,
+}
+
+impl PinStatus {
+    pub fn from(st: Option<&Status>) -> PinStatus {
+        let (verified, not_initialized, text) = match st {
+            None => (false, false, "Not responding"),
+            Some(s) if !s.storage_ready => (false, true, "Vault storage not initialized"),
+            Some(s) if !s.initialized => (false, true, "Passphrase not set"),
+            Some(s) if s.unlocked => (true, false, "Unlocked"),
+            Some(_) => (false, false, "Locked"),
+        };
+        PinStatus { verified, not_initialized, text }
+    }
+}
+
+/// How often something on the board was used, when last (Unix seconds, 0 when
+/// the board had no clock yet) and over which connection.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Usage {
+    pub uses: i64,
+    pub last_used: i64,
+    pub last_via: String,
+}
