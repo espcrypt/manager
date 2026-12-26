@@ -93,7 +93,6 @@ impl App {
         let open = || -> Result<TcpListener> {
             let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
             let door = Door { port: l.local_addr()?.port(), token: token.clone() };
-            std::fs::create_dir_all(config::dir())?;
             crate::util::write_file(&door_file(), &serde_json::to_vec(&door)?)?;
             Ok(l)
         };

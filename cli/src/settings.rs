@@ -88,7 +88,6 @@ pub fn value<T: DeserializeOwned + Default>(all: &Raw, key: &str) -> T {
 pub fn set(key: &str, value: impl Into<Value>) -> Result<()> {
     let mut all = raw();
     all.insert(key.into(), value.into());
-    std::fs::create_dir_all(config::dir())?;
     util::write_file(&path(), &serde_json::to_vec_pretty(&all)?)
 }
 

@@ -544,7 +544,6 @@ impl App {
         let _one = self.files.disk.lock();
         let mut l = read_codes().context("the list of receive codes cannot be read")?;
         f(&mut l);
-        std::fs::create_dir_all(crate::config::dir())?;
         write_file(&file("receive.json"), &serde_json::to_vec(&l)?)?;
         self.emit(Event::Receive);
         Ok(())

@@ -176,7 +176,16 @@ pub fn local_offset(at: i64) -> Option<i32> {
     }
 }
 
-/// Writes a file at once: a power cut leaves the old one or the new one.
+/// Makes a folder that only this user can read.
+pub fn private_folder(p: &std::path::Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.recursive(true).create(p)
+}
+
+/// Writes a file at once: a power cut leaves the old one or the new one. The
+/// folder is made when it is not there.
 pub fn write_file(path: &std::path::Path, data: &[u8]) -> Result<()> {
     use std::io::Write;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -186,7 +195,13 @@ pub fn write_file(path: &std::path::Path, data: &[u8]) -> Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
     let done = (|| {
-        let mut f = open.open(&tmp)?;
+        let mut f = open.open(&tmp).or_else(|e| match path.parent() {
+            Some(folder) if e.kind() == std::io::ErrorKind::NotFound => {
+                private_folder(folder)?;
+                open.open(&tmp)
+            }
+            _ => Err(e),
+        })?;
         f.write_all(data)?;
         f.sync_all()?;
         drop(f);

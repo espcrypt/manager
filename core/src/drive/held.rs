@@ -93,7 +93,6 @@ impl Held {
                 Err(e) => format!("{e:#}").into_bytes(),
             })
         })?;
-        std::fs::create_dir_all(folder())?;
         let open = Open { path: path.into(), target: held.target.clone(), pid: std::process::id(), port: door.port, token };
         util::write_file(&held.file, &serde_json::to_vec(&open)?)?;
         *held.door.lock() = Some(door);

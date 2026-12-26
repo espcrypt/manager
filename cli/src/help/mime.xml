@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-espcrypt-vault">
+    <comment>espcrypt vault</comment>
+    <generic-icon name="drive-harddisk"/>
+    <glob pattern="*.hc32"/>
+  </mime-type>
+  <mime-type type="application/x-espcrypt-machine">
+    <comment>espcrypt machine</comment>
+    <generic-icon name="computer"/>
+    <glob pattern="*.vm32"/>
+  </mime-type>
+  <mime-type type="application/x-espcrypt-file">
+    <comment>espcrypt file</comment>
+    <generic-icon name="text-x-generic"/>
+    <glob pattern="*.ef32"/>
+  </mime-type>
+</mime-info>

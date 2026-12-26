@@ -1,0 +1,45 @@
+usage: espcrypt server <command>
+
+  server list                      the servers on your espvault
+  server add <user@host[:port]>    connect to a Linux server and set it up: SSH key on your espvault,
+                                   the packages it needs, a storage folder, and a test of everything
+      --name <name>                what to call it
+      --key <file>                 sign in the first time with this private key instead of a password
+      --outside <host[:port]>      a second address, for when you are not in the network of the server
+      --folder <folder>            where espcrypt keeps its files (default: espcrypt in your home folder)
+      --fingerprint SHA256:...     the host key you expect, instead of the question
+  server test <server>             is it there, what is on it, and how fast is it
+  server rename <server> <name>
+  server address <server> [<host[:port]>] [--outside <host[:port]>|none]
+                                   where the same server is: its address in your own network, and the one
+                                   for when you are somewhere else. Each time espcrypt uses the one that works
+  server remove <server>           forget it, delete its vaults and machines, and take the key off the server and your espvault
+      --keep-key                   leave the key on the server (also when it no longer answers)
+      --keep-files                 leave the vaults and machines on the server
+
+Files; add --vault <vault> to work inside an encrypted vault on the server
+  server ls <server> [folder]
+  server get <server> <path>... [--to <folder>]
+  server put <server> <file>... [--to <folder>]
+  server mkdir <server> <folder>
+  server mv <server> <path> <new path>
+  server edit <server> <file>      open it on this computer; every save goes back to the server
+  server rm <server> <path>...
+      --replace, --keep-both, --skip   what to do with files that exist already
+
+Vaults on a server
+  server vaults <server>
+  server vault new <server> <name>        a vault that several computers use at the same time
+      --size 1GB                          a VeraCrypt vault instead, for one computer at a time; also
+                                          --password --encryption --hash --filesystem --pim --keyfile
+  server vault rename <server> <vault> <name>
+  server vault password <server> <vault>  another password for a VeraCrypt vault
+  server vault delete <server> <vault> [--force]   --force: also when another computer has it open
+  server vault key <server> <vault>       the folder and password for the gocryptfs program
+  server vault open <server> <vault> [--take-over]   mount a vault live; leave it running
+  server vault close <server> <vault>     lock it
+  server vault rekey <server> <vault> [--keyfile 32|64|256]   a new keyfile, the old one is deleted
+  server vault move <vault> --to <server> [--keep]   put a VeraCrypt vault of this computer on a server
+  server vault fetch <server> <vault> [--to <file>] [--keep]   and back
+
+Set the server up again with the same "server add" whenever something is missing; that is safe.

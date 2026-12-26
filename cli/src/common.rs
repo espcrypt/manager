@@ -4,7 +4,7 @@
 use anyhow::{Result, anyhow, bail};
 use espcrypt_core::board::{Device, Status, supported_chip};
 use espcrypt_core::proc::Ctx;
-use espcrypt_core::{esp, quick_unlock, util};
+use espcrypt_core::{esp, quick_unlock, time, util};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::io::{IsTerminal, Write};
@@ -238,16 +238,17 @@ impl Flags {
         or(self.val(name), other)
     }
 
-    pub fn set(&mut self, name: &str, value: &str) {
-        self.val.insert(name.into(), value.into());
-    }
-
     /// A whole-number flag, or other when it is not set.
     pub fn number(&self, name: &str, other: i64) -> Result<i64> {
         match self.val.get(name) {
             None => Ok(other),
             Some(v) => v.parse().map_err(|_| anyhow!("--{name} needs a whole number")),
         }
+    }
+
+    /// Whether there is no flag at all.
+    pub fn is_empty(&self) -> bool {
+        self.val.is_empty()
     }
 
     pub fn arg(&self, i: usize) -> &str {
@@ -257,6 +258,11 @@ impl Flags {
 
 pub fn or<'a>(s: &'a str, other: &'a str) -> &'a str {
     if s.is_empty() { other } else { s }
+}
+
+/// The same but for capitals.
+pub fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 pub fn arg(a: &[String], i: usize) -> &str {
@@ -327,6 +333,21 @@ pub fn on_off(s: &str) -> Result<bool> {
 
 pub fn on_word(on: bool) -> &'static str {
     if on { "on" } else { "off" }
+}
+
+/// How long ago something was.
+pub fn ago(at: i64) -> String {
+    if at <= 0 {
+        return "-".into();
+    }
+    let min = (util::unix_now() - at).max(0) / 60;
+    match min {
+        0 => "just now".into(),
+        ..60 => format!("{min} min ago"),
+        ..2880 => format!("{} h ago", min / 60),
+        ..86400 => format!("{} days ago", min / 1440),
+        _ => time::date(at),
+    }
 }
 
 pub fn yes_no(yes: bool) -> &'static str {
@@ -451,10 +472,6 @@ pub fn find_named<T: Clone>(list: &[T], name: &str, what: &str, label: impl Fn(&
     }
 }
 
-/// Gets every report while something else than a command has the screen.
-pub type Sink = Arc<dyn Fn(&str, i64, i64) + Send + Sync>;
-
-static SINK: Mutex<Option<Sink>> = Mutex::new(None);
 static LAST: Mutex<Last> = Mutex::new(Last { text: String::new(), pct: 0, open: false });
 
 struct Last {
@@ -463,18 +480,8 @@ struct Last {
     open: bool,
 }
 
-/// Where reports go: to the pages of the terminal, or (None) to one line of
-/// the error output.
-pub fn set_sink(s: Option<Sink>) {
-    *SINK.lock() = s;
-}
-
 /// Shows how far a long task is.
 pub fn report(text: &str, done: i64, total: i64) {
-    let sink = SINK.lock().clone();
-    if let Some(f) = sink {
-        return f(text, done, total);
-    }
     let mut last = LAST.lock();
     let pct = if total > 0 { done * 100 / total } else { 0 };
     if text == last.text && pct == last.pct {
@@ -622,21 +629,25 @@ pub fn open_path(p: &str) {
 
 /// What a user typed or dragged into the terminal, as a path.
 pub fn typed_path(p: &str) -> String {
-    let p = p.trim().trim_matches(['"', '\'']).replace("\\ ", " ");
-    match p.strip_prefix('~') {
-        Some(rest) => dirs_home().join(rest.trim_start_matches(['/', '\\'])).to_string_lossy().into_owned(),
-        None => p,
+    let p = p.trim().trim_matches(['"', '\'']);
+    let p = if cfg!(windows) { p.to_string() } else { p.replace("\\ ", " ") };
+    match (p.strip_prefix('~'), std::env::home_dir()) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            home.join(rest.trim_start_matches(['/', '\\'])).to_string_lossy().into_owned()
+        }
+        _ => p,
     }
-}
-
-fn dirs_home() -> std::path::PathBuf {
-    std::env::home_dir().unwrap_or_default()
 }
 
 /// The whole path of something that was typed.
 pub fn whole_path(p: &str) -> String {
     let p = typed_path(p);
     std::path::absolute(&p).map_or(p, |a| a.to_string_lossy().into_owned())
+}
+
+pub fn read_file(p: &str) -> Result<Vec<u8>> {
+    let p = typed_path(p);
+    std::fs::read(&p).map_err(|e| anyhow!("{p}: {e}"))
 }
 
 /// Writes a file that only this user can read.

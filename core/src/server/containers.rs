@@ -194,9 +194,7 @@ impl Servers {
     }
 
     fn save_checkout(&self, r: &Record, id: &str, c: &Checkout) -> Result<()> {
-        let dir = self.checkout_dir(r, id);
-        std::fs::create_dir_all(&dir)?;
-        util::write_file(&dir.join("state"), &crypt::seal(&*r.derive("checkout", id), id, &serde_json::to_vec(c)?))
+        util::write_file(&self.checkout_dir(r, id).join("state"), &crypt::seal(&*r.derive("checkout", id), id, &serde_json::to_vec(c)?))
     }
 
     fn drop_checkout(&self, r: &Record, id: &str) -> Result<()> {

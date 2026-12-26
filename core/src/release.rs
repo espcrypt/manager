@@ -5,6 +5,7 @@ use crate::util::hidden;
 use crate::{firmware, http, util};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -21,6 +22,19 @@ pub const APP: Option<&str> = if cfg!(windows) {
     Some("-macOS-universal.zip")
 } else {
     None
+};
+
+/// The same for the command.
+const COMMAND: &str = if cfg!(target_os = "macos") {
+    "-macOS-universal.tar.gz"
+} else if cfg!(windows) {
+    if cfg!(target_arch = "aarch64") { "-windows-arm64.zip" } else { "-windows-x64.zip" }
+} else if cfg!(target_arch = "aarch64") {
+    "-linux-arm64.tar.gz"
+} else if cfg!(target_arch = "arm") {
+    "-linux-armv7.tar.gz"
+} else {
+    "-linux-x64.tar.gz"
 };
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -74,6 +88,11 @@ impl Release {
     pub fn app(&self) -> Option<&Asset> {
         self.find("espcrypt-", APP?)
     }
+
+    /// The command for this computer.
+    pub fn command(&self) -> Option<&Asset> {
+        self.find("espcrypt-cli-", COMMAND)
+    }
 }
 
 impl Asset {
@@ -97,4 +116,25 @@ pub fn unpack_app(ctx: &Ctx, zip: &Path, dir: &Path) -> Result<PathBuf> {
         bail!("the update does not contain the espcrypt app");
     }
     Ok(app)
+}
+
+/// Takes the program out of the archive of the command.
+pub fn unpack_command(archive: &Path) -> Result<Vec<u8>> {
+    const MOST: u64 = 200 << 20;
+    let mut out = Vec::new();
+    if cfg!(windows) {
+        let data = std::fs::read(archive)?;
+        let all = crate::zip::entries(&data)?;
+        let e = all.iter().find(|e| util::base(&e.name) == "espcrypt.exe").context("the archive has no espcrypt.exe")?;
+        return e.read();
+    }
+    let mut all = tar::Archive::new(flate2::read::GzDecoder::new(std::fs::File::open(archive)?));
+    for e in all.entries()? {
+        let mut e = e?;
+        if e.header().entry_type().is_file() && e.path()?.file_name().is_some_and(|n| n == "espcrypt") {
+            e.by_ref().take(MOST).read_to_end(&mut out)?;
+            return Ok(out);
+        }
+    }
+    bail!("the archive has no espcrypt")
 }

@@ -181,7 +181,6 @@ impl App {
             f(&mut s);
             serde_json::to_vec_pretty(&*s)?
         };
-        std::fs::create_dir_all(crate::config::dir())?;
         crate::util::write_file(&crate::config::dir().join("settings.json"), &data)
     }
 

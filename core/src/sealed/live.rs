@@ -5,7 +5,7 @@
 use super::files::{Hash, conflict, copy, name, place_file};
 use super::*;
 use crate::proc::Ctx;
-use crate::util::{unix_now, write_file};
+use crate::util::{private_folder, unix_now, write_file};
 use anyhow::Context;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -311,7 +311,7 @@ impl Desk {
         }
         let id = hex::encode(random::<8>());
         let dir = self.dir.join(&id);
-        make_private(&dir.join("files"))?;
+        private_folder(&dir.join("files"))?;
         let note = Note { path: path.clone(), key: k.id.clone(), pid: std::process::id(), ..Default::default() };
         let mut s = Sheet {
             dir,
@@ -474,12 +474,4 @@ impl Desk {
         }
         out
     }
-}
-
-/// Makes a folder that only this user can read.
-fn make_private(dir: &Path) -> io::Result<()> {
-    let mut b = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.recursive(true).create(dir)
 }

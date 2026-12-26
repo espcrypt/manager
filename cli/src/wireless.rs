@@ -8,6 +8,7 @@ use espcrypt_core::board::{self, Device, Pairing, WifiBoard, WifiDialer};
 use espcrypt_core::errors::{self, Known};
 use espcrypt_core::{config, util};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,7 +46,6 @@ impl Own {
     }
 
     pub fn save(&self) -> Result<()> {
-        std::fs::create_dir_all(config::dir())?;
         util::write_file(&own_path(), &serde_json::to_vec_pretty(self)?)
     }
 
@@ -274,6 +274,16 @@ pub fn remove_client(b: &Board, key_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Drops the pairing that this command made with a board.
+pub fn forget(id: &str) -> Result<()> {
+    let mut own = Own::load();
+    if own.pairings.contains_key(&id.to_uppercase()) {
+        own.forget(&id.to_uppercase());
+        own.save()?;
+    }
+    Ok(())
+}
+
 pub fn pair(a: &[String], bs: &Boards) -> Result<()> {
     let b = pick_usb(bs, arg(a, 0))?;
     say!("Press BOOT on {} to confirm (the LED blinks white, 30 s)...", b.label());
@@ -319,7 +329,7 @@ pub fn radio(b: &Board) -> Result<board::Radio> {
     if b.remote() {
         return b.dev.cached_status(Duration::from_secs(5))?.radio.ok_or_else(|| anyhow!("plug the board in to read its wireless settings"));
     }
-    b.dev.radio()
+    b.dev.radio().map_err(|e| if errors::says(&e, "unknown command") { anyhow!("this firmware has no Wi-Fi") } else { e })
 }
 
 pub fn set_radio(b: &Board, change: serde_json::Value) -> Result<()> {
@@ -327,4 +337,71 @@ pub fn set_radio(b: &Board, change: serde_json::Value) -> Result<()> {
         bail!("wireless settings change over USB only: plug the board in");
     }
     b.dev.tell("radio_set", "", &change.to_string())
+}
+
+/// espcrypt wifi: the wireless settings of a board on USB.
+pub fn wifi(a: &[String], bs: &Boards) -> Result<()> {
+    let (cmd, rest) = sub(a, "on off name retry remove");
+    let f = parse_flags(rest, "", "keep-password")?;
+    if cmd.is_empty() {
+        return status(f.arg(0), bs);
+    }
+    let b = pick_usb(bs, "")?;
+    let change = match cmd {
+        "remove" => return remove_computer(&b, &f.args.join(" ")),
+        "name" => json!({"features": {}, "newName": true}),
+        "off" => json!({"features": {"wifiMirror": false}}),
+        "retry" => json!({"features": radio(&b)?.features}),
+        _ => {
+            let mut change = json!({"features": {"wifiMirror": true}});
+            let ssid = f.args.join(" ");
+            if ssid.is_empty() {
+                if radio(&b)?.ssid.is_empty() {
+                    bail!("name the network: espcrypt wifi on <network>");
+                }
+            } else {
+                if !f.has("keep-password") {
+                    let pw = secret(&format!("Password of {ssid} (empty keeps the saved one): "))?;
+                    if !pw.is_empty() {
+                        change["password"] = json!(*pw);
+                    }
+                }
+                change["ssid"] = json!(ssid);
+            }
+            change
+        }
+    };
+    say!("Press BOOT on {} if it blinks white...", b.label());
+    set_radio(&b, change)?;
+    out!("{} saved its wireless settings and restarts", b.label());
+    Ok(())
+}
+
+fn status(sel: &str, bs: &Boards) -> Result<()> {
+    let b = pick(bs, sel)?;
+    let r = radio(&b)?;
+    out!("{}: {}", b.label(), crate::board::radio_line(&r));
+    if r.safe_mode {
+        out!("Wireless is off after repeated crashes: `espcrypt wifi retry` turns it on again.");
+    }
+    if r.too_warm {
+        out!("Wi-Fi is off for a while because the espvault got too warm. It comes back by itself.");
+    }
+    if !r.clients.is_empty() {
+        let own = pairings().remove(&b.id().to_uppercase()).map(|p| p.pairing.key_id);
+        let row = |c: &board::RadioClient| format!("{}\t{}{}", c.label, c.key_id, if own.as_ref() == Some(&c.key_id) { "  (this computer)" } else { "" });
+        table("PAIRED COMPUTER\tID", &r.clients.iter().map(row).collect::<Vec<_>>());
+    }
+    Ok(())
+}
+
+fn remove_computer(b: &Board, name: &str) -> Result<()> {
+    let r = radio(b)?;
+    let Some(c) = r.clients.iter().find(|c| same(&c.key_id, name) || same(&c.label, name)) else {
+        bail!("no paired computer {name:?} (espcrypt wifi lists them)");
+    };
+    sure_on(Some(b), &format!("{} can no longer reach this board over Wi-Fi.", c.label))?;
+    remove_client(b, &c.key_id)?;
+    out!("{} removed", c.label);
+    Ok(())
 }
