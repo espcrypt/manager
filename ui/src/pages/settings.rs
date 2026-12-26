@@ -321,7 +321,7 @@ impl Browsers {
         let busy = self.work.busy();
         group(ui, |g| {
             for b in list.iter() {
-                let mut row = Row::new(b.name);
+                let mut row = Row::new(tr(b.name));
                 if !b.found {
                     row = row.sub(t!("Not found on this computer"));
                 }

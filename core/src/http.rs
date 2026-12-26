@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 fn agent(timeout: Duration, redirects: u32) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).unversioned_rustls_crypto_provider(crate::tls::provider()).build();
     ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .timeout_connect(Some(Duration::from_secs(15)))
@@ -16,7 +17,7 @@ fn agent(timeout: Duration, redirects: u32) -> ureq::Agent {
         .max_redirects(redirects)
         .max_redirects_will_error(false)
         .user_agent("espcrypt-app")
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
+        .tls_config(tls)
         .build()
         .new_agent()
 }

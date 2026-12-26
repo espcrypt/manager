@@ -46,6 +46,7 @@ pub mod slots;
 pub mod ssh;
 pub mod static_keys;
 pub mod time;
+pub mod tls;
 pub mod util;
 pub mod vault;
 pub mod veracrypt;

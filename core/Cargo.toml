@@ -64,7 +64,9 @@ ml-kem = { version = "0.3", features = ["getrandom"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "signal", "macros"] }
 russh = { version = "0.67", default-features = false, features = ["ring", "key-rsa", "key-ecdsa", "key-encryption", "kex-ecdh", "kex-dh", "kex-mlkem", "kex-sntrup", "cipher-aes-gcm", "cipher-aes-ctr"] }
 russh-sftp = { version = "4", features = ["raw-string"] }
-ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "platform-verifier"] }
+# ring is here already for SSH: a second set of ciphers would make every build ask for CMake.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "gzip", "platform-verifier"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

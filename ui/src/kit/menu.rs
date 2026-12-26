@@ -21,7 +21,9 @@ fn frame() -> Frame {
 
 impl Menu<'_> {
     fn line(&mut self, icon: Icon, text: &str, ink: Color32, mark: Color32) -> bool {
-        let wide = (words(text).width(self.ui) + 16.0 + 10.0 + 20.0).max(self.ui.available_width()).max(182.0);
+        let own = (words(text).width(self.ui) + 16.0 + 10.0 + 20.0).max(182.0);
+        // The first round finds the widest line, after that every line is as wide.
+        let wide = if self.ui.is_sizing_pass() { own } else { own.max(self.ui.available_width()) };
         let (rect, r) = self.ui.allocate_exact_size(vec2(wide, 32.0), Sense::click());
         if r.hovered() || r.has_focus() {
             self.ui.painter().rect_filled(rect, 6.0, white(0x14));

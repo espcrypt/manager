@@ -57,6 +57,31 @@ pub fn admin(ctx: &Ctx, env: &[(&str, &str)], name: &str, args: &[&str]) -> Resu
     bail!("{short}: {}", lines[lines.len().saturating_sub(4)..].join("\n"))
 }
 
+/// Runs a script as administrator. When that takes a password, the desktop asks
+/// for it in its own window, and the app never sees it.
+pub fn ask(ctx: &Ctx, script: &str) -> Result<proc::Output> {
+    let run = |name: &str, args: &[&str]| proc::run(ctx, hidden(name).args(args).args(["/bin/sh", "-c", script]), None);
+    if is_root() {
+        return run("/usr/bin/env", &[]);
+    }
+    if has_admin() {
+        return run("sudo", &["-n"]);
+    }
+    let desktop = ["WAYLAND_DISPLAY", "DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
+    if !desktop || proc::find("pkexec").is_none() {
+        bail!("this computer cannot ask for your password in a window. Run the command shown in a terminal");
+    }
+    let out = run("pkexec", &["--disable-internal-agent"])?;
+    match out.status.code() {
+        Some(126) => bail!("you did not give permission"),
+        // The same number as a program that is not there, but sh always is.
+        Some(127) if out.both().contains("uthoriz") || out.both().contains("agent") => {
+            bail!("this computer cannot ask for your password in a window. Run the command shown in a terminal")
+        }
+        _ => Ok(out),
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct OsRelease {
     pub id: String,

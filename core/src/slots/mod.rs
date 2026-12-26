@@ -298,7 +298,7 @@ fn move_out(d: &Device, log: &dyn Fn(&str, String)) {
     }
 }
 
-fn check_label(label: &str) -> Result<String> {
+pub fn check_label(label: &str) -> Result<String> {
     match label.trim() {
         l if (1..=64).contains(&l.len()) => Ok(l.into()),
         _ => bail!("the slot name must contain 1 to 64 characters"),

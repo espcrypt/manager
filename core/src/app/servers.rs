@@ -515,26 +515,8 @@ impl App {
     }
 
     pub fn install_qemu(&self) -> Result<()> {
-        let mut cmd = if cfg!(target_os = "macos") {
-            let brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].into_iter().find(|p| std::path::Path::new(p).exists());
-            let mut c = crate::util::hidden(brew.context("Homebrew is needed to install QEMU: run the command shown, after installing brew.sh")?);
-            c.args(["install", "qemu"]);
-            c
-        } else if cfg!(windows) {
-            let mut c = crate::util::hidden("winget");
-            c.args(["install", "--id", "SoftwareFreedomConservancy.QEMU", "-e", "--accept-package-agreements", "--accept-source-agreements"]);
-            c
-        } else {
-            bail!("run in a terminal: {}", machine::install_hint());
-        };
         self.progress("vm", 0, 0, "Installing QEMU…");
-        let out = crate::proc::run(&self.ctx, &mut cmd, None)?;
-        if !out.ok() {
-            let text = out.both();
-            let lines: Vec<&str> = text.lines().collect();
-            bail!("installing QEMU failed: {}", lines[lines.len().saturating_sub(3)..].join("\n"));
-        }
-        Ok(())
+        machine::install(&self.ctx)
     }
 
     /// The keyfiles that belong to machines, with the name of the machine.

@@ -1,5 +1,6 @@
 //! The QEMU of this computer, and the command that starts a machine with it.
 
+use super::install::{can_install, install_hint};
 use super::expert::{split_args, split_forward, split_usb};
 use super::uefi::{self, Uefi};
 use super::{Share, Vm};
@@ -13,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-const MAC: bool = cfg!(target_os = "macos");
-const LINUX: bool = cfg!(target_os = "linux");
-const WINDOWS: bool = cfg!(windows);
+pub(super) const MAC: bool = cfg!(target_os = "macos");
+pub(super) const LINUX: bool = cfg!(target_os = "linux");
+pub(super) const WINDOWS: bool = cfg!(windows);
 
 /// The kind of processor in this computer, as QEMU names it.
 pub const HERE: &str = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
@@ -28,7 +29,9 @@ pub struct Info {
     pub host_arch: &'static str,
     pub arches: Vec<&'static str>,
     pub accel: &'static str,
-    pub install: &'static str,
+    /// The command that installs it, and whether the app can do that itself.
+    pub install: String,
+    pub can_install: bool,
     pub can_bridge: bool,
     pub can_pci: bool,
     pub can_gl: bool,
@@ -60,23 +63,8 @@ pub fn locate(tool: &str) -> Option<PathBuf> {
     proc::find(&name).or_else(|| search_dirs().iter().map(|d| d.join(&name)).find(|p| p.is_file()))
 }
 
-pub fn install_hint() -> &'static str {
-    if MAC {
-        return "brew install qemu";
-    }
-    if WINDOWS {
-        return "winget install --id SoftwareFreedomConservancy.QEMU -e";
-    }
-    let ways = [
-        ("apt-get", "sudo apt-get install -y qemu-system qemu-system-gui qemu-utils ovmf qemu-efi-aarch64"),
-        ("dnf", "sudo dnf install -y qemu-system-x86 qemu-system-aarch64 qemu-img edk2-ovmf edk2-aarch64"),
-        ("pacman", "sudo pacman -S --noconfirm qemu-full edk2-ovmf edk2-aarch64"),
-    ];
-    ways.iter().find(|w| proc::find(w.0).is_some()).map_or("install the qemu and qemu-img packages of your system", |w| w.1)
-}
-
 pub fn detect() -> Info {
-    let mut info = Info { host_arch: HERE, install: install_hint(), ..Default::default() };
+    let mut info = Info { host_arch: HERE, install: install_hint(), can_install: can_install(), ..Default::default() };
     let Some(img) = locate("qemu-img") else { return info };
     info.dir = img.parent().unwrap_or(Path::new("")).to_string_lossy().into_owned();
     info.arches = ["x86_64", "aarch64"].into_iter().filter(|a| locate(&format!("qemu-system-{a}")).is_some()).collect();

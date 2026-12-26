@@ -258,7 +258,7 @@ impl Wizard {
                     Some(Ask::Sudo) => field(ui, t!("sudo password"), |ui| {
                         password(&mut a.sudo).id("sudo").focus().show(ui);
                     }),
-                    Some(Ask::Folder) => field(ui, t!("Another folder"), |ui| {
+                    Some(Ask::Folder) => field(ui, t!("Folder"), |ui| {
                         input(&mut a.folder).id("other").hint("espcrypt-2").focus().show(ui);
                     }),
                     Some(Ask::Root) => {

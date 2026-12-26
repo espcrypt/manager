@@ -470,7 +470,7 @@ impl Send {
                     if button(t!("Stop")).show(ui) {
                         d.flow(|d| d.app.stop_files());
                     }
-                } else if button(t!("Another folder")).icon(icon::FOLDER).show(ui) {
+                } else if button(t!("Choose a folder")).icon(icon::FOLDER).show(ui) {
                     self.save(d, got, true);
                 }
             });

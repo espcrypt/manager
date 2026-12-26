@@ -399,7 +399,7 @@ fn install(ui: &mut Ui, d: &Desk, ov: &Overview) {
         gap(ui, 4.0);
         hint(t!("QEMU is the free, open source program that runs the machines. It works on Mac, Windows and Linux.")).show(ui);
         gap(ui, 14.0);
-        if !cfg!(target_os = "linux") {
+        if ov.qemu.can_install {
             let busy = d.is_busy("qemu");
             if primary(t!("Install QEMU")).icon(icon::DOWNLOAD).spin(busy).on(!busy).show(ui) {
                 d.flow(|d| {
@@ -412,8 +412,8 @@ fn install(ui: &mut Ui, d: &Desk, ov: &Overview) {
             hint(t!("Or run this in a terminal:")).show(ui);
             gap(ui, 6.0);
         }
-        if command(ui, ov.qemu.install) {
-            copy(d, ov.qemu.install.into());
+        if command(ui, &ov.qemu.install) {
+            copy(d, ov.qemu.install.clone());
         }
     });
 }

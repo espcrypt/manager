@@ -61,10 +61,7 @@ fn read(text: &str) -> Option<(Arc<ServerConfig>, String)> {
     if Certificate::parse(cert).ok()?.not_after - util::unix_now() < 30 * 86400 {
         return None;
     }
-    // The other one of rustls needs more than Rust to be built.
-    #[allow(deprecated)]
-    let ring = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ServerConfig::builder_with_provider(ring)
+    let config = ServerConfig::builder_with_provider(espcrypt_core::tls::provider())
         .with_safe_default_protocol_versions()
         .ok()?
         .with_no_client_auth()

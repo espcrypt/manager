@@ -166,6 +166,7 @@ fn totp(value: &str) -> Option<(Totp, String, String)> {
     base32.then(|| (Totp { secret: value.into(), algorithm: "SHA1".into(), digits: 6, period: 30 }, String::new(), String::new()))
 }
 
-fn only_totp(value: &str) -> Option<Totp> {
+/// The key of a 2FA code, as it is typed or as an otpauth link.
+pub fn only_totp(value: &str) -> Option<Totp> {
     totp(value).map(|(t, ..)| t)
 }
