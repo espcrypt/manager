@@ -14,7 +14,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Error, Write};
+use std::io::{BufRead, BufReader, Error, Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
@@ -36,7 +37,7 @@ use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath}
 const NAME: &str = "espcrypt-disks";
 const PIPE: &str = r"\\.\pipe\espcrypt-disks";
 /// Goes up when an older service can no longer do what is asked.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// Every disk of espcrypt has a name that starts with this.
 const OURS: &str = "iqn.2026-12.nl.espcrypt:";
@@ -49,7 +50,11 @@ const DROP: &str = "--espcrypt-disk-remove";
 
 /// Everybody who is signed in to this computer may start it and ask it.
 const MAY_START: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRP;;;AU)";
-const MAY_ASK: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)";
+const MAY_ASK: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;AU)";
+/// Reading and writing, without the right to make another pipe with this name.
+const ASK: u32 = (FILE_GENERIC_READ | FILE_GENERIC_WRITE) & !FILE_CREATE_PIPE_INSTANCE;
+/// Nothing that is asked or answered is longer than this.
+const LONGEST: u64 = 64 << 10;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "lowercase")]
@@ -104,7 +109,7 @@ pub struct Pipe(BufReader<File>);
 impl Pipe {
     fn read<T: for<'a> Deserialize<'a>>(&mut self) -> Result<Option<T>> {
         let mut line = String::new();
-        if self.0.read_line(&mut line)? == 0 {
+        if (&mut self.0).take(LONGEST).read_line(&mut line)? == 0 {
             return Ok(None);
         }
         Ok(Some(serde_json::from_str(&line)?))
@@ -215,7 +220,7 @@ fn reach(ctx: &Ctx) -> Result<Option<Pipe>> {
     let began = Instant::now();
     loop {
         let pid = start(NAME)?;
-        match File::options().read(true).write(true).open(PIPE) {
+        match File::options().access_mode(ASK).security_qos_flags(SECURITY_IDENTIFICATION).open(PIPE) {
             Ok(f) => {
                 let mut who = 0;
                 // SAFETY: the pipe is open. Another program can make a pipe with
@@ -423,8 +428,10 @@ fn listen() -> Result<()> {
             let mut mine = None;
             let _ = talk(Pipe(BufReader::new(File::from(pipe))), &mut mine);
             if let Some(c) = mine {
-                // Nobody offers that disk any more.
-                c.take_letter();
+                // Nobody offers that disk any more. A letter of a closed drive may be of another one now.
+                if *c.stand.lock() == Stand::Open {
+                    c.take_letter();
+                }
                 c.close(true);
                 forget(&c);
             }

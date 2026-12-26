@@ -480,7 +480,7 @@ impl Keeper {
         self.say(News::Closed { error: error.clone() });
         if alone {
             let words = LastWords { name: job.name.clone(), error: error.unwrap_or_default() };
-            let _ = job.note.parent().map(std::fs::create_dir_all);
+            let _ = job.note.parent().map(crate::util::private_folder);
             let _ = std::fs::write(&job.note, serde_json::to_vec(&words).unwrap_or_default());
         }
         self.finish();

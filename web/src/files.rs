@@ -35,7 +35,7 @@ fn private_dir(at: &Path) -> std::io::Result<()> {
 impl Files {
     /// offer tells the browser that there is something to download.
     pub fn new(offer: impl Fn(&str, &str) + Send + Sync + 'static) -> Result<Files> {
-        std::fs::create_dir_all(config::dir())?;
+        config::make()?;
         // Left behind when the computer went down.
         for e in std::fs::read_dir(config::dir())?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(PREFIX)) {
             let _ = std::fs::remove_dir_all(e.path());

@@ -605,7 +605,7 @@ impl Drives {
 
     pub fn create(&self, ctx: &Ctx, server: &str, r: CreateRequest) -> Result<String> {
         self.servers.open(server)?;
-        std::fs::create_dir_all(self.servers.work_dir())?;
+        crate::util::private_folder(self.servers.work_dir())?;
         let dir = tempfile::Builder::new().prefix("new-").tempdir_in(self.servers.work_dir())?;
         let path = dir.path().join(vault::safe_name(&r.name) + EXT).to_string_lossy().into_owned();
         let v = self.vaults.create(ctx, CreateRequest { path, passing: true, ..r })?;

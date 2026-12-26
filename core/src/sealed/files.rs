@@ -204,7 +204,7 @@ pub fn encrypt(ctx: &Ctx, k: &Key, src: &Path, progress: Option<Progress>) -> Re
     let dir = src.parent().unwrap_or(&src);
     let about = About { name: name(&src), modified: unix(m.modified()?), folder: m.is_dir(), size: 0 };
     let (tmp, was) = k.seal_to(ctx, &src, dir, about, progress)?;
-    let path = place_file(tmp, &dir.join(name(&src) + EXT))?;
+    let path = place_file(for_all(tmp), &dir.join(name(&src) + EXT))?;
     Ok(Sealed { path, src, was })
 }
 
@@ -237,14 +237,17 @@ impl Key {
     }
 }
 
+/// Others may read what is encrypted, as every normal file. What is decrypted
+/// stays of this user alone.
+pub(super) fn for_all(tmp: tempfile::NamedTempFile) -> tempfile::NamedTempFile {
+    #[cfg(unix)]
+    let _ = tmp.as_file().set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o644));
+    tmp
+}
+
 /// Gives a file its name, or that name with a number when it is taken.
 pub(super) fn place_file(tmp: tempfile::NamedTempFile, want: &Path) -> Result<PathBuf> {
     let mut tmp = tmp;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = tmp.as_file().set_permissions(fs::Permissions::from_mode(0o644));
-    }
     loop {
         let path = free(want)?;
         match tmp.persist_noclobber(&path) {
@@ -352,6 +355,18 @@ pub fn decrypt(ctx: &Ctx, k: &Key, path: &Path, dir: &Path, progress: Option<Pro
     Ok(out)
 }
 
+/// Whether the way from dir to something in it goes through a link. It looks
+/// at the first part first, so it never follows one.
+fn through_link(dir: &Path, to: &Path) -> bool {
+    let mut at = dir.to_path_buf();
+    to.strip_prefix(dir).unwrap_or(to).components().any(|c| {
+        at.push(c);
+        is_link(&at)
+    })
+}
+
+/// Another person may have made this file, so nothing comes outside dir. The
+/// links come last: then there is none yet that a file could go through.
 fn unpack(from: &mut impl Read, dir: &Path) -> Result<()> {
     let mut folders = Vec::new();
     let mut links = Vec::new();
@@ -362,10 +377,6 @@ fn unpack(from: &mut impl Read, dir: &Path) -> Result<()> {
         let parts: Vec<String> = name.trim_end_matches('/').split('/').map(safe_file_name).collect();
         let inside: PathBuf = parts.iter().collect();
         let to = dir.join(&inside);
-        // Never through a link that is in the file itself.
-        if links.iter().any(|l: &PathBuf| to.starts_with(l)) {
-            bail!(Bad::Damaged);
-        }
         let at = e.header().mtime().unwrap_or(0) as i64;
         match e.header().entry_type() {
             tar::EntryType::Directory => {
@@ -382,11 +393,16 @@ fn unpack(from: &mut impl Read, dir: &Path) -> Result<()> {
             }
             tar::EntryType::Symlink => {
                 let link = e.link_name_bytes().map(|l| String::from_utf8_lossy(&l).into_owned()).unwrap_or_default();
-                symlink(&link, &to).with_context(|| format!("the link {name} could not be made"))?;
-                links.push(to);
+                links.push((name, link, to));
             }
             _ => bail!(Bad::Damaged),
         }
+    }
+    for (name, link, to) in links {
+        if to.parent().is_none_or(|p| through_link(dir, p)) {
+            bail!(Bad::Damaged);
+        }
+        symlink(&link, &to, dir).with_context(|| format!("the link {name} could not be made"))?;
     }
     for (f, at) in folders.into_iter().rev() {
         set_modified(&f, at);
@@ -395,14 +411,40 @@ fn unpack(from: &mut impl Read, dir: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn symlink(link: &str, at: &Path) -> io::Result<()> {
+fn symlink(link: &str, at: &Path, _: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(link, at)
 }
 
+/// Windows has other links to folders than to files. Looking at what a link
+/// goes to can make Windows sign in to a computer that the maker of the file
+/// chose, so that is only done on this computer.
 #[cfg(windows)]
-fn symlink(link: &str, at: &Path) -> io::Result<()> {
+fn goes_to_folder(link: &Path, at: &Path, dir: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use std::path::{Component, Prefix};
+    match link.components().next() {
+        Some(Component::Prefix(p)) => matches!(p.kind(), Prefix::Disk(_)) && link.is_dir(),
+        Some(Component::RootDir) | None => false,
+        _ => {
+            let mut to = at.with_file_name("");
+            for c in link.components() {
+                match c {
+                    Component::ParentDir if to == dir || !to.pop() => return false,
+                    Component::Normal(n) => to.push(n),
+                    _ => {}
+                }
+            }
+            to.starts_with(dir)
+                && to.parent().is_some_and(|p| to == dir || !through_link(dir, p))
+                && fs::symlink_metadata(&to).is_ok_and(|m| m.file_attributes() & 0x10 != 0)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn symlink(link: &str, at: &Path, dir: &Path) -> io::Result<()> {
     let link = link.replace('/', "\\");
-    let folder = at.parent().is_some_and(|p| p.join(&link).is_dir());
+    let folder = goes_to_folder(link.as_ref(), at, dir);
     if folder { std::os::windows::fs::symlink_dir(link, at) } else { std::os::windows::fs::symlink_file(link, at) }
 }
 

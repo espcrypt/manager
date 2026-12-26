@@ -359,6 +359,9 @@ impl<'a> Conn<'a> {
                 bail!("expected a login, got opcode {:#x}", p.op());
             }
             pending.append(&mut p.data);
+            if pending.len() > 64 << 10 {
+                bail!("a login of {} bytes is too large", pending.len());
+            }
             let flags = p.head[1];
             let mut r = Pdu::to(&p, op::LOGIN_DONE, flags & 0x0c, vec![]).with_lun(&p);
             {

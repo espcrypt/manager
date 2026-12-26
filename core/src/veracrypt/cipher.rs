@@ -128,6 +128,12 @@ impl Xts {
         names.iter().enumerate().map(one).collect::<Result<_>>().map(Xts)
     }
 
+    /// For a vault that stays open.
+    pub fn keep(self) -> Xts {
+        crate::util::keep_in_memory(&self.0);
+        self
+    }
+
     fn slow(&self) -> bool {
         !matches!(self.0[..], [(One::Aes(_), _)])
     }

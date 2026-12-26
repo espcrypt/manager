@@ -147,8 +147,26 @@ impl Settings {
         [dir, &old]
             .iter()
             .find_map(|d| std::fs::read(d.join("settings.json")).ok())
-            .and_then(|b| crate::util::from_json(&b).ok())
+            .map(|b| Settings::read(&b))
             .unwrap_or_default()
+    }
+
+    /// One part that cannot be read does not take the others along, such as
+    /// when the boards lock.
+    fn read(b: &[u8]) -> Settings {
+        use serde_json::{Map, Value};
+        if let Ok(s) = crate::util::from_json(b) {
+            return s;
+        }
+        let Ok(all) = crate::util::from_json::<Map<String, Value>>(b) else { return Settings::default() };
+        let mut good = Map::new();
+        for (k, v) in all {
+            good.insert(k.clone(), v);
+            if Settings::deserialize(&Value::Object(good.clone())).is_err() {
+                good.remove(&k);
+            }
+        }
+        serde_json::from_value(Value::Object(good)).unwrap_or_default()
     }
 }
 

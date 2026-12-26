@@ -179,7 +179,7 @@ impl Remote {
         let _one = self.parts.lock();
         let mut all = parts();
         f(&mut all);
-        let _ = std::fs::create_dir_all(config::dir());
+        let _ = config::make();
         let _ = write_json(&parts_file(), &all);
     }
 

@@ -180,7 +180,7 @@ impl App {
         #[cfg(windows)]
         let cmd = {
             use std::os::windows::process::CommandExt;
-            let mut c = std::process::Command::new("explorer.exe");
+            let mut c = crate::util::hidden("explorer.exe");
             // One argument to it, whatever is in the path.
             c.raw_arg(format!("/select,\"{path}\""));
             c

@@ -61,7 +61,7 @@ impl Drive {
             ask.format.clear();
         }
         #[cfg(unix)]
-        std::fs::create_dir_all(&ask.target)?;
+        crate::util::private_folder(ask.target.as_ref())?;
         let (target, held) = system::open(ctx, v, &ask, log)?;
         Ok(Drive { target, held: Some(held) })
     }
@@ -152,5 +152,5 @@ const PREFIX: &str = "espcrypt-disk-";
 
 #[cfg(unix)]
 fn folder() -> Result<std::path::PathBuf> {
-    Ok(tempfile::Builder::new().prefix(&format!("{PREFIX}{}-", std::process::id())).tempdir()?.keep())
+    Ok(crate::util::temp_folder(&format!("{PREFIX}{}-", std::process::id()))?.keep())
 }

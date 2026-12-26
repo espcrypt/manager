@@ -35,7 +35,7 @@ pub fn saved(board: &str) -> bool {
 
 pub fn save(board: &str, secret: &str) -> Result<()> {
     let path = file(board)?;
-    std::fs::create_dir_all(folder())?;
+    crate::util::private_folder(&folder())?;
     sys::seal(&path, secret.as_bytes())
 }
 

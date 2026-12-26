@@ -494,7 +494,7 @@ impl App {
             if known.len() > before
                 && let Ok(b) = serde_json::to_vec_pretty(&known)
             {
-                let _ = std::fs::create_dir_all(crate::config::dir()).and_then(|()| std::fs::write(known_file(), b));
+                let _ = crate::config::make().and_then(|_| std::fs::write(known_file(), b));
             }
         });
     }

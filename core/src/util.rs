@@ -138,8 +138,52 @@ pub fn hide_file(path: &std::path::Path) {
     let _ = path;
 }
 
+/// Where a program is of which only the name is given. Without this Windows
+/// first looks next to espcrypt, where a download can have put another one.
+#[cfg(windows)]
+fn own_tool(name: &std::ffi::OsStr) -> Option<std::path::PathBuf> {
+    let file = std::path::Path::new(name);
+    if file.components().count() != 1 {
+        return None;
+    }
+    let file = if file.extension().is_some() { file.to_path_buf() } else { file.with_extension("exe") };
+    let root = std::env::var_os("SystemRoot").map_or_else(|| r"C:\Windows".into(), std::path::PathBuf::from);
+    let of_windows = [r"System32", r"System32\WindowsPowerShell\v1.0", ""].map(|d| root.join(d).join(&file));
+    of_windows.into_iter().find(|p| p.is_file()).or_else(|| crate::proc::find(&name.to_string_lossy()))
+}
+
+/// Keeps keys out of the page file and out of what is saved when a program
+/// crashes, as far as the system allows that.
+pub fn keep_in_memory<T>(x: &[T]) {
+    let (at, len) = (x.as_ptr().cast::<u8>(), size_of_val(x));
+    if len == 0 {
+        return;
+    }
+    // SAFETY: the memory is that of x; nothing in it changes.
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::Memory::VirtualLock(at.cast(), len);
+        // Reports about a crash go without the memory that a program asked for.
+        use windows_sys::Win32::System::ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerSetFlags};
+        WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP);
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::mlock(at.cast(), len);
+        #[cfg(target_os = "linux")]
+        {
+            // It takes whole pages.
+            let page = libc::sysconf(libc::_SC_PAGESIZE).max(1) as usize;
+            let first = at as usize / page * page;
+            libc::madvise(first as *mut _, at as usize + len - first, libc::MADV_DONTDUMP);
+        }
+    }
+}
+
 /// A program that shows no console window on Windows.
 pub fn hidden(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[cfg(windows)]
+    let program = own_tool(program.as_ref()).unwrap_or_else(|| program.as_ref().into());
     #[allow(unused_mut)]
     let mut c = std::process::Command::new(program);
     #[cfg(windows)]
@@ -182,6 +226,14 @@ pub fn private_folder(p: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.recursive(true).create(p)
+}
+
+/// A temporary folder that only this user can read.
+pub fn temp_folder(prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut b = tempfile::Builder::new();
+    #[cfg(unix)]
+    b.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    b.prefix(prefix).tempdir()
 }
 
 /// Writes a file at once: a power cut leaves the old one or the new one. The

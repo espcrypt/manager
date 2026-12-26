@@ -819,7 +819,7 @@ fn mount_root() -> PathBuf {
 
 fn free_mount_dir(name: &str) -> String {
     let root = mount_root();
-    let _ = fs::create_dir_all(&root);
+    let _ = util::private_folder(&root);
     let name = safe_name(name);
     for i in 1..100 {
         let p = root.join(if i == 1 { name.clone() } else { format!("{name} {i}") });

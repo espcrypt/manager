@@ -39,7 +39,7 @@ fn door_file() -> PathBuf {
 }
 
 pub fn first(args: &[String]) -> Start {
-    let _ = std::fs::create_dir_all(config::dir());
+    let _ = config::make();
     let file = File::options().create(true).truncate(false).write(true).open(config::dir().join("app.lock"));
     // Without a place for files there is nothing to look at; better two than none.
     let Ok(lock) = file else { return Start::First(First { _lock: None, door: None }) };

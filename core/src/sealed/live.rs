@@ -206,7 +206,7 @@ impl Sheet {
             if main && !other {
                 tmp.persist(&target).map_err(|e| e.error)?;
             } else {
-                target = place_file(tmp, &if other { conflict(&target) } else { target })?;
+                target = place_file(for_all(tmp), &if other { conflict(&target) } else { target })?;
             }
             if main {
                 (work.salt, work.note.path) = (salt, target.clone());

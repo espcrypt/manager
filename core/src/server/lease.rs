@@ -338,7 +338,7 @@ impl Servers {
     pub(super) fn hold(&self, session: &str) {
         HELD.lock().get_or_insert_default().insert(session.into());
         let f = self.held_file(session);
-        let _ = std::fs::create_dir_all(self.work_dir.join("sessions"));
+        let _ = crate::util::private_folder(&self.work_dir.join("sessions"));
         let _ = std::fs::write(f, std::process::id().to_string());
     }
 

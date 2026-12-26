@@ -339,7 +339,7 @@ impl Bridge {
             };
             #[cfg(unix)]
             let (l, door) = {
-                let dir = tempfile::Builder::new().prefix("ec").tempdir()?;
+                let dir = crate::util::temp_folder("ec")?;
                 let p = dir.path().join("d");
                 (tokio::net::UnixListener::bind(&p)?, Door::Socket(p, dir))
             };

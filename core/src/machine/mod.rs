@@ -221,7 +221,7 @@ impl Default for Store {
 
 fn folder(name: &str) -> PathBuf {
     let d = config::dir().join(name);
-    let _ = std::fs::create_dir_all(&d);
+    let _ = crate::util::private_folder(&d);
     d
 }
 

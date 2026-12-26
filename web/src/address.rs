@@ -86,7 +86,7 @@ pub fn only_one() -> Result<Only> {
             bail!("espcrypt --web already runs on this computer; stop that one first (Ctrl+C in its terminal)");
         }
     }
-    std::fs::create_dir_all(config::dir())?;
+    config::make()?;
     let app = File::options().create(true).truncate(false).write(true).open(config::dir().join("app.lock")).ok();
     if old_app() || app.as_ref().is_some_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock))) {
         bail!("the espcrypt app is running and has the boards and the settings: quit it first (also in the tray), or use its own window");

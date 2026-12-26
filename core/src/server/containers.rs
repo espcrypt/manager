@@ -299,7 +299,7 @@ impl Servers {
             }
         }
         let c = self.container_settings(ctx, &r, &conn, id)?;
-        std::fs::create_dir_all(&self.work_dir)?;
+        util::private_folder(&self.work_dir)?;
         if let Some(free) = crate::vault::free_space(&self.work_dir)
             && free < c.size + (64 << 20)
         {

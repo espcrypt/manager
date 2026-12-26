@@ -130,7 +130,8 @@ impl Files {
                 match self.raw.readdir(h.clone()).await {
                     Ok(n) => {
                         let names = n.files.into_iter().map(|f| (f.filename.to_string_lossy().into_owned(), f.attrs.into()));
-                        out.extend(names.filter(|(n, _)| n != "." && n != ".."));
+                        // A name with a slash would be a path to another folder, also where it is copied to.
+                        out.extend(names.filter(|(n, _)| !["", ".", ".."].contains(&n.as_str()) && !n.contains('/')));
                     }
                     Err(Wrong::Status(s)) if s.status_code == StatusCode::Eof => break Ok(()),
                     Err(e) => break Err(e),

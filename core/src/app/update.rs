@@ -59,7 +59,7 @@ impl App {
         let Some(asset) = r.app() else {
             bail!("automatic updates are available on macOS and Windows; download the new version from the releases page");
         };
-        let dir = tempfile::Builder::new().prefix("espcrypt-update-").tempdir()?;
+        let dir = crate::util::temp_folder("espcrypt-update-")?;
         let file = dir.path().join(&asset.name);
         let text = format!("Downloading espcrypt {}…", r.version());
         asset.download(&self.ctx, &file, |n, all| self.progress("update", n, all, &text))?;

@@ -19,7 +19,7 @@ fn current(r: &Release) -> bool {
 }
 
 fn get(a: &Asset) -> Result<(tempfile::TempDir, PathBuf)> {
-    let dir = tempfile::Builder::new().prefix("espcrypt-update-").tempdir()?;
+    let dir = espcrypt_core::util::temp_folder("espcrypt-update-")?;
     let file = dir.path().join(&a.name);
     let text = format!("Downloading {}…", a.name);
     let done = a.download(&Ctx::new().within(Duration::from_secs(600)), &file, |n, all| report(&text, n, all));

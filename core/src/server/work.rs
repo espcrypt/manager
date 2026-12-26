@@ -293,7 +293,7 @@ impl Work {
     fn shelve(&self) -> Result<()> {
         let crypt = Crypt::new(&*self.key);
         let shelf = self.dir.join("shelf");
-        std::fs::create_dir_all(&shelf)?;
+        util::private_folder(&shelf)?;
         for (i, name) in names_in(&self.files())?.iter().enumerate() {
             let local = self.files().join(name);
             let Ok((hash, _)) = hash_file(&local) else { continue };
@@ -315,7 +315,7 @@ impl Work {
             return Ok(());
         }
         let crypt = Crypt::new(&*self.key);
-        std::fs::create_dir_all(self.files())?;
+        util::private_folder(&self.files())?;
         for enc in list {
             let name = crypt::open(&*self.key, &self.label(), &std::fs::read(enc.with_extension("name"))?)?;
             let name = String::from_utf8_lossy(&name).into_owned();
@@ -350,7 +350,7 @@ impl Servers {
         let id = format!("{}-{}", r.id, new_id());
         let me = self.me.upgrade().ok_or(Fail::Closed)?;
         let w = Arc::new(Work::new(me, &r, &id, self.work_dir.join(&id)));
-        std::fs::create_dir_all(w.files())?;
+        util::private_folder(&w.files())?;
         let get = || {
             let version = fs.version(ctx, &name)?;
             let (mut body, e) = fs.open(ctx, &name)?;

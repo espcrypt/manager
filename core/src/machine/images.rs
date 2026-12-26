@@ -183,7 +183,7 @@ impl Images {
     /// Makes empty encrypted disks in the room that is there.
     pub fn format(&self, ctx: &Ctx, disk_gb: i64, vars: u64) -> Result<()> {
         self.hooks.progress("Preparing the encrypted disk on the server", 0, 0);
-        let dir = tempfile::Builder::new().prefix("ec").tempdir()?;
+        let dir = crate::util::temp_folder("ec")?;
         let empty = dir.path().join("empty").to_string_lossy().into_owned();
         let make = |b: &Bridge, key: &str, image: i64, size: i64| -> Result<()> {
             let run = |args: &[&str]| self.tool(ctx, &[("ec", key)], "", args);
@@ -230,7 +230,7 @@ impl Images {
             self.fill(ctx, b, key, "", "raw", &f)?;
             return self.equal(ctx, &[("ec", key)], &file_spec("raw", &f), &self.spec(b));
         }
-        let dir = tempfile::Builder::new().prefix("ec").tempdir()?;
+        let dir = crate::util::temp_folder("ec")?;
         let (name, size) = (dir.path().join("vars"), vars_for(arch)?);
         if uefi::make_vars(arch, &name, size).is_err() {
             std::fs::write(&name, vec![0; size as usize])?;

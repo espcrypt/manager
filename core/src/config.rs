@@ -13,6 +13,21 @@ pub fn dir() -> &'static Path {
     DIR.get_or_init(|| settle(&base()))
 }
 
+/// The same folder, made when it is not there. Only this user can read it.
+pub fn make() -> std::io::Result<&'static Path> {
+    let dir = dir();
+    crate::util::private_folder(dir)?;
+    #[cfg(unix)]
+    {
+        // Version 0.0.136 made it for everybody.
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        }
+    }
+    Ok(dir)
+}
+
 /// Where this system keeps the settings of programs.
 fn base() -> PathBuf {
     #[cfg(windows)]

@@ -35,7 +35,7 @@ fn whole(at: u64, len: usize) -> bool {
 
 impl Volume {
     pub fn new(disk: Arc<dyn Disk>, h: &Header, read_only: bool) -> Result<Volume> {
-        Ok(Volume { disk, cipher: h.cipher()?, start: h.start(), size: h.size(), read_only, id: h.id(), half: RwLock::new(()) })
+        Ok(Volume { disk, cipher: h.cipher()?.keep(), start: h.start(), size: h.size(), read_only, id: h.id(), half: RwLock::new(()) })
     }
 
     fn inside(&self, at: u64, len: usize) -> Result<()> {
