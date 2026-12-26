@@ -1,0 +1,386 @@
+//! The app without its pages. Pages call the methods of App from a thread of
+//! their own, since most of them wait for a board; what they have to show again
+//! comes as an Event.
+
+mod agent;
+mod away;
+mod boards;
+mod files;
+mod firmware;
+mod front;
+mod harden;
+mod lock;
+mod mirror;
+mod servers;
+mod settings;
+mod vaults;
+mod wireless;
+
+pub use boards::{BoardView, Chosen, Entry};
+pub use files::*;
+pub use front::{Cancelled, Event, Files, Front, Line};
+pub use lock::QuickUnlock;
+pub use mirror::{MirrorBoard, MirrorState, MirrorStatus};
+pub use settings::{MirrorConfig, ServerBackup, Settings, WirelessPairing};
+
+use crate::proc::Ctx;
+use crate::{firmware as fw, machine, server, time, vault, veracrypt};
+use anyhow::Result;
+use parking_lot::Mutex;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+/// Writes to the log that people see.
+macro_rules! say {
+    ($a:expr, $level:literal, $($x:tt)*) => { $a.log($level, format!($($x)*)) };
+}
+use say;
+
+const fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+pub struct App {
+    me: Weak<App>,
+    front: Arc<dyn Front>,
+    /// The pages are shown by espcrypt --web, which is not the installed app: it
+    /// does not start itself at sign-in, updates itself in another way, and
+    /// leaves the browser extension to the app.
+    pub web: bool,
+    pub ctx: Ctx,
+    started: Instant,
+
+    settings: Mutex<Settings>,
+    settings_file: Mutex<()>,
+    log: Mutex<VecDeque<Line>>,
+    /// When the page last heard of a job.
+    told: Mutex<HashMap<String, Instant>>,
+
+    boards: Mutex<boards::Boards>,
+    /// One board at a time comes or goes.
+    switching: Mutex<()>,
+    lock: lock::Lock,
+    known: Mutex<Option<HashSet<String>>>,
+    /// Something has the USB port of a board for itself.
+    rom: AtomicUsize,
+    search: Mutex<wireless::Search>,
+    mirror: Mutex<mirror::Pending>,
+    mirror_error: Mutex<String>,
+    agent: Mutex<Option<crate::ssh::agent::Agent>>,
+    files: files::SealedFiles,
+
+    pub vaults: Arc<vault::Manager>,
+    pub machines: Arc<machine::Manager>,
+    pub servers: Arc<server::Servers>,
+    pub drives: Arc<server::Drives>,
+    pub remote: Arc<machine::Remote>,
+    server: Mutex<servers::Now>,
+}
+
+impl App {
+    pub fn new(front: Arc<dyn Front>, web: bool) -> Arc<App> {
+        let settings = Settings::load();
+        if !web {
+            crate::i18n::choose(&settings.language);
+        }
+        Arc::new_cyclic(|me: &Weak<App>| {
+            let hooks = Arc::new(Hooks(me.clone()));
+            let vaults = Arc::new(vault::Manager::new(hooks.clone()));
+            let machines = machine::Manager::new(vaults.clone(), hooks.clone());
+            let servers = server::Servers::new(hooks.clone(), crate::config::dir().join("server-files"));
+            App {
+                me: me.clone(),
+                front,
+                web,
+                ctx: Ctx::new(),
+                started: Instant::now(),
+                settings: Mutex::new(settings),
+                settings_file: Mutex::default(),
+                log: Mutex::default(),
+                told: Mutex::default(),
+                boards: Mutex::default(),
+                switching: Mutex::default(),
+                lock: lock::Lock::default(),
+                known: Mutex::default(),
+                rom: AtomicUsize::new(0),
+                search: Mutex::default(),
+                mirror: Mutex::default(),
+                mirror_error: Mutex::default(),
+                agent: Mutex::default(),
+                files: files::SealedFiles::new(me.clone()),
+                remote: machine::Remote::new(servers.clone(), machines.clone(), hooks),
+                drives: Arc::new(server::Drives { servers: servers.clone(), vaults: vaults.clone(), apart: true }),
+                vaults,
+                machines,
+                servers,
+                server: Mutex::default(),
+            }
+        })
+    }
+
+    fn me(&self) -> Arc<App> {
+        self.me.upgrade().expect("it is in use")
+    }
+
+    /// Does something on its own, without anybody waiting for it.
+    pub fn go(&self, f: impl FnOnce(Arc<App>) + Send + 'static) {
+        let a = self.me();
+        std::thread::spawn(move || f(a));
+    }
+
+    pub fn start(&self) {
+        say!(self, "info", "espcrypt started");
+        self.go(|a| {
+            let n = veracrypt::cleanup_stale_mounts();
+            if n > 0 {
+                say!(a, "info", "[Vault] Cleaned up {n} stale VeraCrypt helper mount(s)");
+            }
+            let n = veracrypt::cleanup_leftovers(&a.ctx);
+            if n > 0 {
+                say!(a, "info", "[Vault] Stopped {n} leftover FUSE-T server(s) of closed vaults");
+            }
+        });
+        self.go(|a| {
+            // Vaults that are open already need the same care.
+            if a.vaults.list().iter().any(|v| v.mounted && v.server.is_empty()) {
+                a.guard("a vault");
+            }
+        });
+        self.go(|a| a.sweep_files());
+        self.go(|a| a.watch_ports());
+        self.go(|a| a.watch_mirror());
+        self.go(|a| a.watch_network());
+        self.go(|a| a.watch_links());
+        self.go(|a| a.watch_status());
+        self.go(|a| a.watch_away());
+        self.go(|a| a.watch_servers());
+        self.go(|a| a.watch_machines());
+        self.go(|_| drop(fw::dir()));
+        if self.settings().agent_autostart
+            && let Err(e) = self.start_agent()
+        {
+            say!(self, "error", "SSH agent could not start: {e:#}");
+        }
+    }
+
+    /// Locks and closes everything.
+    pub fn stop(&self) {
+        self.close_server_setup();
+        // Vaults of a server first, by force if needed: their disk is espcrypt itself.
+        self.close_servers("", false);
+        if let (_, Err(e)) = self.vaults.lock_all(&Ctx::new()) {
+            say!(self, "error", "Could not lock open vaults during shutdown: {e:#}");
+        }
+        self.stop_agent();
+        self.ctx.cancel();
+        let boards = std::mem::take(&mut *self.boards.lock());
+        within(secs(10), boards.list.into_values().map(|e| {
+            let own = self.paired_as(&e.serial);
+            move || {
+                let _ = e.device.leave_or_lock(&own);
+                e.device.close();
+            }
+        }));
+    }
+
+    pub fn log(&self, level: &'static str, text: String) {
+        let mut l = self.log.lock();
+        l.push_back(Line { time: time::second(crate::util::unix_now())[11..].into(), level, text });
+        if l.len() > 1000 {
+            l.pop_front();
+        }
+        drop(l);
+        self.emit(Event::Log);
+    }
+
+    pub fn log_lines(&self) -> Vec<Line> {
+        self.log.lock().iter().cloned().collect()
+    }
+
+    pub fn clear_log(&self) {
+        self.log.lock().clear();
+        self.emit(Event::Log);
+    }
+
+    /// Tells the page how far a job is, five times a second at most: a copy
+    /// reports every block, and no page keeps up with that.
+    pub fn progress(&self, task: &'static str, done: i64, total: i64, text: &str) {
+        if total > 0 {
+            let key = format!("{task}|{text}");
+            let mut told = self.told.lock();
+            if done >= total {
+                told.remove(&key);
+            } else if told.get(&key).is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+                return;
+            } else {
+                told.insert(key, Instant::now());
+            }
+        }
+        self.emit(Event::Progress { task, done, total, text: text.into() });
+    }
+
+    /// Keeps the program that looks after open vaults running, for when this one
+    /// is stopped by force.
+    fn guard(&self, name: &str) {
+        if let Err(e) = server::guard() {
+            say!(self, "warn", "[Vault] When espcrypt is stopped by force, {name} stays open: {e:#}");
+        }
+    }
+
+    fn use_rom(&self) -> Rom<'_> {
+        self.rom.fetch_add(1, SeqCst);
+        Rom(self)
+    }
+
+    fn rom_busy(&self) -> bool {
+        self.rom.load(SeqCst) > 0
+    }
+}
+
+struct Rom<'a>(&'a App);
+
+impl Drop for Rom<'_> {
+    fn drop(&mut self) {
+        self.0.rom.fetch_sub(1, SeqCst);
+    }
+}
+
+/// Does things at the same time, and waits for them no longer than t.
+fn within<F: FnOnce() + Send + 'static>(t: Duration, jobs: impl Iterator<Item = F>) {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    for f in jobs {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            f();
+            drop(tx);
+        });
+    }
+    drop(tx);
+    let _ = rx.recv_timeout(t);
+}
+
+/// What the parts of the core tell the app.
+struct Hooks(Weak<App>);
+
+impl vault::Hooks for Hooks {
+    fn device(&self) -> Option<vault::Store> {
+        self.0.upgrade()?.key_store().ok()
+    }
+    fn devices(&self) -> Vec<vault::Store> {
+        self.0.upgrade().map_or(vec![], |a| a.entries().iter().map(|e| vault::store(&e.device)).collect())
+    }
+    fn progress(&self, text: &str) {
+        vault::Hooks::step(self, 0, 0, text);
+    }
+    fn step(&self, done: i64, total: i64, text: &str) {
+        self.with(|a| a.progress("vault", done, total, text));
+    }
+    fn log(&self, level: &str, text: String) {
+        self.say(level, text);
+    }
+    fn same_data(&self, a: &str, b: &str) -> bool {
+        self.0.upgrade().is_some_and(|app| app.mirror_partners(a, b))
+    }
+    fn changed(&self) {
+        self.with(|a| a.emit(Event::Vaults));
+    }
+    fn before_lock(&self, ctx: &Ctx, id: &str) -> Result<()> {
+        self.with(|a| a.machines.stop_for_vault(ctx, id));
+        Ok(())
+    }
+    fn after_lock(&self, ctx: &Ctx, v: &vault::Vault) -> Result<()> {
+        self.with(|a| {
+            if !v.server.is_empty() {
+                a.drives.after_lock(ctx, v);
+            }
+        });
+        Ok(())
+    }
+    fn after_open(&self, v: &vault::Vault) {
+        self.with(|a| {
+            if v.server.is_empty() {
+                a.guard(&v.name);
+            }
+        });
+    }
+    fn used_elsewhere(&self, v: &vault::Vault) -> Option<String> {
+        self.0.upgrade()?.drives.uses_keyfile(v)
+    }
+}
+
+impl machine::Hooks for Hooks {
+    fn progress(&self, stage: &str, done: i64, total: i64) {
+        self.with(|a| a.progress("vm", done, total, stage));
+    }
+    fn log(&self, level: &str, text: String) {
+        self.say(level, text);
+    }
+    fn changed(&self) {
+        self.with(|a| a.emit(Event::Machines));
+    }
+    fn in_app(&self) -> bool {
+        true
+    }
+}
+
+impl server::Hooks for Hooks {
+    fn boards(&self) -> Vec<server::Board> {
+        self.0.upgrade().map_or(vec![], |a| a.entries().iter().map(|e| server::Board(e.device.clone())).collect())
+    }
+    fn chosen(&self) -> Option<Result<server::Board>> {
+        let e = self.0.upgrade().and_then(|a| a.active());
+        Some(e.map(|e| server::Board(e.device.clone())).ok_or(server::Fail::NoBoard.into()))
+    }
+    fn active(&self) -> Result<server::Board> {
+        let a = self.0.upgrade().ok_or(server::Fail::NoBoard)?;
+        a.key_store()?;
+        a.active().map(|e| server::Board(e.device.clone())).ok_or(server::Fail::NoBoard.into())
+    }
+    fn log(&self, level: &str, text: String) {
+        self.say(level, text);
+    }
+    fn changed(&self) {
+        self.with(|a| a.emit(Event::Servers));
+    }
+    fn transfer(&self, t: &server::Transfer) {
+        self.with(|a| a.emit(Event::Transfer(t.clone())));
+    }
+    fn work(&self, f: &server::OpenFile) {
+        self.with(|a| {
+            if f.state == server::WorkState::Conflict {
+                a.notify(&format!("{} was also changed on another computer", f.name), &f.message, "servers");
+            }
+            a.emit(Event::TransferFile(f.clone()));
+        });
+    }
+    fn taken(&self, server: &str, id: &str) {
+        self.with(|a| a.vault_taken(server, id));
+    }
+    fn progress(&self, text: &str, done: i64, total: i64) {
+        self.with(|a| a.progress("server", done, total, text));
+    }
+    fn notice(&self, title: &str, body: &str) {
+        self.with(|a| {
+            a.notify(title, body, "vaults");
+            a.emit(Event::Warn(format!("{title}. {body}")));
+        });
+    }
+    fn waits(&self, server: &str) {
+        self.with(|a| a.recover_later(server));
+    }
+}
+
+impl Hooks {
+    fn with(&self, f: impl FnOnce(&App)) {
+        if let Some(a) = self.0.upgrade() {
+            f(&a);
+        }
+    }
+
+    fn say(&self, level: &str, text: String) {
+        let level = ["debug", "info", "warn", "error"].into_iter().find(|l| *l == level).unwrap_or("info");
+        self.with(|a| a.log(level, text));
+    }
+}

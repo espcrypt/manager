@@ -2,6 +2,7 @@
 //! command line.
 
 pub mod asn1;
+pub mod away;
 pub mod backup;
 pub mod board;
 pub mod certs;

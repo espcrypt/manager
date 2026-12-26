@@ -726,3 +726,42 @@ pub fn certificate_key(der: &[u8]) -> Result<PublicKey> {
 pub fn public_of(pkcs8_der: &[u8]) -> Result<PublicKey> {
     Ok(from_pkcs8(pkcs8_der)?.public.clone())
 }
+
+/// A private key in PKCS#8 as a key file of OpenSSH, without a passphrase.
+pub fn openssh_private(pkcs8_der: &[u8], comment: &str) -> Result<zeroize::Zeroizing<String>> {
+    let parsed = from_pkcs8(pkcs8_der)?;
+    let public = &parsed.public;
+    let mut r = Reader(&parsed.der).take(asn1::SEQ)?.inside();
+    r.take(asn1::INT)?;
+    r.take(asn1::SEQ)?;
+    let key = r.take(asn1::OCTETS)?.body;
+    let check = u32::from_be_bytes(crate::util::random());
+    let mut w = SshWriter::default();
+    w.u32(check).u32(check).text(public.ssh_type());
+    match public {
+        PublicKey::Ed25519(p) => {
+            let seed = Reader(key).take(asn1::OCTETS)?.body;
+            w.bytes(p).bytes(&[seed, p].concat());
+        }
+        PublicKey::P256(p) | PublicKey::P384(p) => {
+            let mut r = Reader(key).take(asn1::SEQ)?.inside();
+            r.take(asn1::INT)?;
+            w.text(if public.alg() == Alg::P256 { "nistp256" } else { "nistp384" }).bytes(p).mpint(r.take(asn1::OCTETS)?.body);
+        }
+        PublicKey::Rsa { .. } => {
+            // Version, n, e, d, p, q, dp, dq and the inverse of q.
+            let all = Reader(key).take(asn1::SEQ)?.inside().all()?;
+            let n = |i: usize| all.get(i).map(|x| x.number()).ok_or_else(|| anyhow!("the RSA key is not whole"));
+            w.mpint(n(1)?).mpint(n(2)?).mpint(n(3)?).mpint(n(8)?).mpint(n(4)?).mpint(n(5)?);
+        }
+    }
+    w.text(comment);
+    for i in 1..=(8 - w.0.len() % 8) % 8 {
+        w.0.push(i as u8);
+    }
+    let private = zeroize::Zeroizing::new(w.0);
+    let mut out = SshWriter(b"openssh-key-v1\0".to_vec());
+    out.text("none").text("none").text("").u32(1).bytes(&public.ssh_wire()).bytes(&private);
+    let whole = zeroize::Zeroizing::new(out.0);
+    Ok(zeroize::Zeroizing::new(asn1::pem("OPENSSH PRIVATE KEY", &whole)))
+}

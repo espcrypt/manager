@@ -3,6 +3,7 @@
 //! requests and other keys, and chain checks. The private key always signs on
 //! the board.
 
+pub mod pkcs12;
 mod x509;
 
 pub use x509::*;
@@ -352,6 +353,24 @@ pub fn verify(certs: &[Certificate], pool: &[Certificate]) -> Check {
     match chain(leaf, &others, &roots, unix_now()) {
         Ok(way) => (out.valid, out.chain) = (true, way.iter().map(|c| c.subject.to_string()).collect()),
         Err(why) => out.problem = why,
+    }
+    out
+}
+
+/// The certificate in all that belongs to this key.
+pub fn find_for<'a>(all: &'a [Certificate], key: &PublicKey) -> Option<&'a Certificate> {
+    all.iter().find(|c| c.public.as_ref() == Some(key))
+}
+
+/// The CA certificates above c, the nearest first.
+pub fn above<'a>(c: &'a Certificate, known: &'a [Certificate]) -> Vec<&'a Certificate> {
+    let (mut out, mut last) = (Vec::new(), c);
+    while out.len() < 8
+        && last.issuer.raw != last.subject.raw
+        && let Some(next) = known.iter().find(|p| p.ca && p.signed(last))
+    {
+        out.push(next);
+        last = next;
     }
     out
 }

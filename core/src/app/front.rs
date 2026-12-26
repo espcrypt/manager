@@ -1,9 +1,9 @@
 //! What the app needs from whatever shows its pages: the window of the app, or
 //! a browser with espcrypt --web.
 
-use super::App;
+use super::{App, say};
 use crate::i18n::tr;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
@@ -92,6 +92,8 @@ impl Files {
     }
 }
 
+const CONNECTED: &str = "espvault connected";
+
 /// The questions wait for their answer: never ask from the thread that draws.
 /// None is that nothing was chosen.
 pub trait Front: Send + Sync {
@@ -107,6 +109,8 @@ pub trait Front: Send + Sync {
     fn clipboard(&self) -> Result<String>;
     fn set_clipboard(&self, text: &str) -> Result<()>;
 
+    /// Whether the window is in front of the user.
+    fn in_view(&self) -> bool;
     fn show(&self);
     /// Puts the app away while it goes on in the background.
     fn close(&self);
@@ -143,24 +147,71 @@ impl App {
         }
     }
 
+    /// Tells that a board is here, when the user does not see that already.
+    pub(super) fn connected(&self, e: &super::Entry) {
+        if self.started.elapsed() > std::time::Duration::from_secs(15) && !self.front.in_view() {
+            self.notify(CONNECTED, "Click to manage your encrypted vaults.", "dashboard");
+        }
+        say!(self, "debug", "{} is here", e.label);
+    }
+
     pub fn try_notifications(&self) -> Result<()> {
         self.front.notifications()?;
-        self.front.notify(&tr("espvault connected"), &tr("Click to manage your encrypted vaults."), "dashboard")
+        self.front.notify(&tr(CONNECTED), &tr("Click to manage your encrypted vaults."), "dashboard")
     }
 
     pub(super) fn sure(&self, title: &str, message: &str) -> bool {
         self.front.ask(&tr(title), &tr(message), &[&tr("Yes"), &tr("No")]) == 0
     }
 
-    pub(super) fn pick(&self, f: Files) -> Result<Option<String>> {
-        use anyhow::Context;
-        self.front.open_file(f).context("could not open the file dialog")
+    pub(super) fn pick(&self, f: Files) -> Result<String> {
+        self.front.open_file(f).context(DIALOG)?.ok_or(Cancelled.into())
     }
 
-    /// Asks where a file goes, and writes it. None when nothing was chosen.
-    pub(super) fn save_as(&self, f: Files, data: &[u8]) -> Result<Option<String>> {
-        let Some(path) = self.front.save_file(f)? else { return Ok(None) };
+    pub(super) fn pick_many(&self, f: Files) -> Result<Vec<String>> {
+        let l = self.front.open_files(f).context(DIALOG)?;
+        if l.is_empty() { Err(Cancelled.into()) } else { Ok(l) }
+    }
+
+    pub(super) fn pick_folder(&self, f: Files) -> Result<String> {
+        self.front.open_folder(f).context(DIALOG)?.ok_or(Cancelled.into())
+    }
+
+    /// Asks where something goes that is written later.
+    pub(super) fn choose_new(&self, f: Files) -> Result<String> {
+        self.front.save_file(f).context(DIALOG)?.ok_or(Cancelled.into())
+    }
+
+    /// Asks where something goes, and writes it.
+    pub(super) fn save_as(&self, f: Files, data: &[u8]) -> Result<String> {
+        let path = self.choose_new(f)?;
         crate::util::write_file(path.as_ref(), data)?;
-        Ok(Some(path))
+        say!(self, "info", "Saved: {path}");
+        Ok(path)
+    }
+
+    pub fn copy(&self, text: &str) -> Result<()> {
+        self.front.set_clipboard(text)
+    }
+
+    /// Copies something secret, and takes it off the clipboard again after half a
+    /// minute when it is still there.
+    pub fn copy_secret(&self, text: &str) -> Result<()> {
+        self.front.set_clipboard(text)?;
+        let text = zeroize::Zeroizing::new(text.to_string());
+        self.go(move |a| {
+            std::thread::sleep(super::secs(30));
+            if a.front.clipboard().is_ok_and(|now| now == *text) {
+                let _ = a.front.set_clipboard("");
+            }
+        });
+        Ok(())
     }
 }
+
+/// The user closed the dialog. Pages say nothing then.
+#[derive(Debug, thiserror::Error)]
+#[error("cancelled")]
+pub struct Cancelled;
+
+const DIALOG: &str = "could not open the file dialog";
