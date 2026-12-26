@@ -1197,7 +1197,9 @@ checksum = "0b5343afd4a8365a643ac588dab4cf234a190c7f6c88c9f6dd6ffe00837661b7"
 name = "espcrypt"
 version = "0.0.0"
 dependencies = [
+ "anyhow",
  "espcrypt-core",
+ "espcrypt-web",
 ]
 
 [[package]]
@@ -1300,6 +1302,16 @@ dependencies = [
  "png",
  "serde_json",
  "zeroize",
+]
+
+[[package]]
+name = "espcrypt-web"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "egui",
+ "espcrypt-core",
+ "espcrypt-ui",
 ]
 
 [[package]]

@@ -6,4 +6,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow = "1"
 espcrypt-core = { path = "../core" }
+espcrypt-web = { path = "../web" }

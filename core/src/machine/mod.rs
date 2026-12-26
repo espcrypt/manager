@@ -18,7 +18,7 @@ mod running;
 mod screen;
 mod secrets;
 mod seed;
-mod socket;
+pub mod socket;
 mod stick;
 mod uefi;
 mod usb;
