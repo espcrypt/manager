@@ -157,9 +157,25 @@ impl App {
         self.settings.lock().clone()
     }
 
+    /// The app runs as well. It has the settings, the mirror and the daily
+    /// backups, so a terminal leaves those alone for as long.
+    pub fn step_aside(&self, on: bool) {
+        if self.aside.swap(on, SeqCst) && !on {
+            *self.settings.lock() = Settings::load();
+        }
+    }
+
+    pub fn aside(&self) -> bool {
+        self.aside.load(SeqCst)
+    }
+
     /// Changes what is remembered, and keeps it.
     pub fn change(&self, f: impl FnOnce(&mut Settings)) -> Result<()> {
         let _one = self.settings_file.lock();
+        if self.aside() {
+            f(&mut self.settings.lock());
+            return Ok(());
+        }
         let data = {
             let mut s = self.settings.lock();
             f(&mut s);

@@ -231,7 +231,9 @@ impl App {
     pub(super) fn watch_mirror(&self) {
         while self.ctx.sleep(secs(3)) {
             self.restore_pending();
-            self.sync_mirror(false);
+            if !self.aside() {
+                self.sync_mirror(false);
+            }
         }
     }
 

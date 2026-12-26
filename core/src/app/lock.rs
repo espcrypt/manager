@@ -269,7 +269,7 @@ impl App {
 
     /// Closes the vaults of a board that is gone.
     pub(super) fn lock_on_removal(&self, e: &Arc<Entry>) {
-        if !self.settings().lock_on_remove {
+        if !self.settings().lock_on_remove || self.aside() {
             return;
         }
         let partner = |o: &Arc<Entry>| !o.wifi() && o.id != e.id && self.mirror_partners(&o.id, &e.id) && o.status(2).is_ok_and(|s| s.unlocked);

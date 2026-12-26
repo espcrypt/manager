@@ -49,7 +49,7 @@ use crate::{drive, firmware as fw, machine, server, time, vault};
 use anyhow::Result;
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -73,6 +73,9 @@ pub struct App {
     pub web: bool,
     pub ctx: Ctx,
     started: Instant,
+    /// See step_aside and keep_open.
+    aside: AtomicBool,
+    keeps_open: AtomicBool,
 
     settings: Mutex<Settings>,
     settings_file: Mutex<()>,
@@ -133,6 +136,8 @@ impl App {
                 web,
                 ctx: Ctx::new(),
                 started: Instant::now(),
+                aside: AtomicBool::new(false),
+                keeps_open: AtomicBool::new(false),
                 settings: Mutex::new(settings),
                 settings_file: Mutex::default(),
                 log: Mutex::default(),
@@ -182,14 +187,17 @@ impl App {
             self.go(|a| a.report_update());
             self.go(|a| a.watch_updates());
         }
-        self.go(|_| drive::clean_up());
+        if !self.aside() {
+            self.go(|_| drive::clean_up());
+            self.go(|a| a.sweep_files());
+            self.go(|a| a.watch_servers());
+        }
         self.go(|a| {
             // Vaults that are open already need the same care.
             if a.vaults.list().iter().any(|v| v.mounted && v.server.is_empty()) {
                 a.guard("a vault");
             }
         });
-        self.go(|a| a.sweep_files());
         self.go(|a| a.watch_ports());
         self.go(|a| a.watch_mirror());
         self.go(|a| a.watch_backups());
@@ -197,7 +205,6 @@ impl App {
         self.go(|a| a.watch_links());
         self.go(|a| a.watch_status());
         self.go(|a| a.watch_away());
-        self.go(|a| a.watch_servers());
         self.go(|a| a.watch_machines());
         self.go(|_| drop(fw::dir()));
         if self.settings().agent_autostart
@@ -228,6 +235,22 @@ impl App {
                 e.device.close();
             }
         }));
+    }
+
+    /// Vaults stay open when this one ends, as after a command.
+    pub fn keep_open(&self) {
+        self.keeps_open.store(true, SeqCst);
+    }
+
+    /// Ends without locking the boards or the vaults on this computer.
+    pub fn leave(&self) {
+        self.close_server_setup();
+        // Their disk is espcrypt itself.
+        self.close_servers("", false);
+        self.stop_agent();
+        self.ctx.cancel();
+        let boards = std::mem::take(&mut *self.boards.lock());
+        within(secs(5), boards.list.into_values().map(|e| move || e.device.close()));
     }
 
     pub fn log(&self, level: &'static str, text: String) {
@@ -269,6 +292,9 @@ impl App {
     /// Keeps the program that looks after open vaults running, for when this one
     /// is stopped by force.
     fn guard(&self, name: &str) {
+        if self.keeps_open.load(SeqCst) {
+            return;
+        }
         if let Err(e) = server::guard() {
             say!(self, "warn", "[Vault] When espcrypt is stopped by force, {name} stays open: {e:#}");
         }

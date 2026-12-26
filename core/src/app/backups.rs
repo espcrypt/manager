@@ -288,6 +288,7 @@ impl App {
         self.ctx.sleep(secs(20));
         while !self.ctx.done() {
             if self.settings().auto_backup
+                && !self.aside()
                 && let Err(e) = self.back_up_all(false)
             {
                 say!(self, "warn", "[Backup] The backup folder cannot be used: {e:#}");
