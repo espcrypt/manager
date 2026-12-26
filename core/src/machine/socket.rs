@@ -1,7 +1,8 @@
 //! Socket files, which Windows has too.
 
 use anyhow::{Result, bail};
-use socket2::{Domain, SockAddr, Socket, Type};
+pub use socket2::Socket;
+use socket2::{Domain, SockAddr, Type};
 use std::path::Path;
 use std::time::Duration;
 

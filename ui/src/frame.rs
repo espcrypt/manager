@@ -145,7 +145,7 @@ impl Screens {
         ui.painter().rect_filled(screen, 0.0, RAIL);
         let top = if d.web { 0.0 } else { BAR };
         if !d.web {
-            title_bar(&ctx, screen.with_max_y(screen.top() + BAR), true, &d, |ui| {
+            title_bar(&ctx, screen.with_max_y(screen.top() + BAR), true, &|| d.app.close_window(), |ui| {
                 icon::logo(ui, 16.0, ACCENT);
                 words("espcrypt").bold().color(INK).show(ui);
             });
@@ -811,15 +811,20 @@ pub fn jobs_bar(ui: &mut Ui, list: &[jobs::Job], side: f32) {
 
 /// The bar at the top of a window: the system draws none. fixed: the window
 /// has one size, so only minimise and close.
-pub fn title_bar(ctx: &Context, rect: Rect, fixed: bool, d: &Desk, name: impl FnOnce(&mut Ui)) {
+pub fn title_bar(ctx: &Context, rect: Rect, fixed: bool, shut: &dyn Fn(), name: impl FnOnce(&mut Ui)) {
     let mac = cfg!(target_os = "macos");
     let front = ctx.input(|i| i.viewport().focused.unwrap_or(true));
     let (big, full) = ctx.input(|i| (i.viewport().maximized.unwrap_or(false), i.viewport().fullscreen.unwrap_or(false)));
     egui::Area::new(Id::unique("title bar")).order(Order::Foreground).fixed_pos(rect.min).constrain(false).fade_in(false).show(ctx, |ui| {
         let r = ui.allocate_rect(rect, Sense::click_and_drag());
-        ui.painter().rect_filled(rect, 0.0, RAIL);
-        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
-        if r.drag_started() {
+        if full {
+            // It floats over what fills the screen.
+            ui.painter().rect(rect, 10.0, RAIL, Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
+        } else {
+            ui.painter().rect_filled(rect, 0.0, RAIL);
+            ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+        }
+        if r.drag_started() && !full {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         if r.double_clicked() && !fixed && !full {
@@ -830,7 +835,7 @@ pub fn title_bar(ctx: &Context, rect: Rect, fixed: bool, d: &Desk, name: impl Fn
         }
         let mut left = rect.left() + 14.0;
         if mac {
-            left += lights(ui, rect, fixed, full, front, d);
+            left += lights(ui, rect, fixed, full, front, shut);
         }
         let mut c = ui.new_child(UiBuilder::new().id_salt("name").max_rect(rect.with_min_x(left)).layout(Layout::left_to_right(Align::Center)));
         c.spacing_mut().item_spacing.x = 8.0;
@@ -861,7 +866,7 @@ pub fn title_bar(ctx: &Context, rect: Rect, fixed: bool, d: &Desk, name: impl Fn
             ui.painter().line_segment([b.right_top(), b.left_bottom()], pen);
         });
         if close {
-            d.app.close_window();
+            shut();
         }
         if !fixed && control(ui, "size", false, &|ui, b, pen| {
             if big {
@@ -883,7 +888,7 @@ pub fn title_bar(ctx: &Context, rect: Rect, fixed: bool, d: &Desk, name: impl Fn
 }
 
 /// The three round buttons of a Mac. Gives how wide they are.
-fn lights(ui: &mut Ui, rect: Rect, fixed: bool, full: bool, front: bool, d: &Desk) -> f32 {
+fn lights(ui: &mut Ui, rect: Rect, fixed: bool, full: bool, front: bool, shut: &dyn Fn()) -> f32 {
     let n = if fixed { 2 } else { 3 };
     let place = |i: usize| pos2(rect.left() + 20.0 + i as f32 * 20.0, rect.center().y);
     let all = Rect::from_min_max(pos2(rect.left(), rect.top()), pos2(place(n - 1).x + 12.0, rect.bottom()));
@@ -912,7 +917,7 @@ fn lights(ui: &mut Ui, rect: Rect, fixed: bool, full: bool, front: bool, d: &Des
         }
         if r.clicked() {
             match i {
-                0 => d.app.close_window(),
+                0 => shut(),
                 1 => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
                 _ => ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full)),
             }

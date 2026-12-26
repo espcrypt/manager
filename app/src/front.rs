@@ -27,6 +27,7 @@ pub struct Window {
     /// The window for the system, 0 when there is none.
     pub handle: AtomicIsize,
     clipboard: Mutex<Option<arboard::Clipboard>>,
+    screens: crate::screen::Windows,
 }
 
 impl Window {
@@ -213,6 +214,10 @@ impl Front for Window {
         self.want.lock().end = true;
         self.changed.notify_all();
         self.command(egui::ViewportCommand::Close);
+    }
+
+    fn screen(&self, id: &str, name: &str, path: &str) -> Result<()> {
+        self.screens.show(id, name, path)
     }
 
     #[cfg(windows)]

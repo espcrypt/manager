@@ -50,13 +50,16 @@ fn options() -> eframe::NativeOptions {
         .with_resizable(false)
         .with_maximize_button(false)
         .with_drag_and_drop(true);
-    // The pages draw the title bar.
-    let viewport = if cfg!(target_os = "macos") {
+    eframe::NativeOptions { viewport: bare(viewport), centered: true, ..Default::default() }
+}
+
+/// Without the title bar of the system: the pages draw their own.
+pub fn bare(viewport: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    if cfg!(target_os = "macos") {
         viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false).with_titlebar_buttons_shown(false)
     } else {
         viewport.with_decorations(false)
-    };
-    eframe::NativeOptions { viewport, centered: true, ..Default::default() }
+    }
 }
 
 /// Shows the window whenever it is wanted, until the program ends.

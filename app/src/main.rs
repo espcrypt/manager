@@ -6,6 +6,7 @@
 mod drag;
 mod front;
 mod one;
+mod screen;
 mod tray;
 mod window;
 #[cfg(windows)]
@@ -20,6 +21,9 @@ fn main() {
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if let Some(code) = apart::run(&args) {
         std::process::exit(code);
+    }
+    if args.first().is_some_and(|a| a == screen::ARG) {
+        std::process::exit(screen::run());
     }
     if let Some(origin) = app::browser_origin(&args) {
         return app::run_host(&origin);
