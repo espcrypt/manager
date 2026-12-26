@@ -452,6 +452,43 @@ impl App {
         }
     }
 
+    /// Goes on with dragging files of a server outside the window. The second of
+    /// each is whether it is a folder. False: they were not let go anywhere.
+    pub fn drag_out(&self, place: &str, files: &[(String, bool)]) -> Result<bool> {
+        use crate::server::{LOCAL, Policy, State, TransferRequest, What};
+        let root = std::env::temp_dir().join("espcrypt-drag");
+        std::fs::create_dir_all(&root)?;
+        // What was dropped earlier: the other program had its time to copy it.
+        for e in std::fs::read_dir(&root)?.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|t| t > secs(2 * 3600)));
+            if old {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        let dir = tempfile::Builder::new().tempdir_in(&root)?;
+        let mut here = Vec::new();
+        for (path, folder) in files {
+            let at = dir.path().join(crate::util::safe_name_on(path.rsplit('/').next().unwrap_or(path), cfg!(windows)));
+            if *folder { std::fs::create_dir(&at)? } else { std::fs::write(&at, [])? }
+            here.push(at);
+        }
+        let done = self.front.drag_out(&here, &|| {
+            let paths = files.iter().map(|f| f.0.clone()).collect();
+            let to = dir.path().to_string_lossy().into_owned();
+            let t = self.servers.start_transfer(TransferRequest { kind: What::Copy, from: place.into(), paths, to: LOCAL.into(), dir: to, policy: Policy::Replace })?;
+            let t = self.servers.wait_transfer(&self.ctx, &t.id)?;
+            match t.state {
+                State::Done => Ok(()),
+                State::Cancelled => Err(Cancelled.into()),
+                _ => bail!("{}", t.errors.first().map_or("the files could not be fetched", String::as_str)),
+            }
+        })?;
+        if done {
+            let _ = dir.keep();
+        }
+        Ok(done)
+    }
+
     /// Shows the screen of a machine that runs.
     pub fn show_machine(&self, id: &str) -> Result<()> {
         let (name, path) = self.machines.screen(id)?;

@@ -75,16 +75,25 @@ pub fn command_key() -> &'static str {
     if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" }
 }
 
+fn enter(desk: &Desk, ctx: &Context) {
+    apply(ctx);
+    if desk.web {
+        ctx.data_mut(|d| d.insert_temp(Id::unique("bar"), 0f32));
+    }
+    if desk.still() {
+        ctx.data_mut(|d| d.insert_temp(Id::unique("still"), true));
+    }
+    desk.attach(ctx);
+}
+
 impl Screens {
+    /// Goes on in a new window, where the last one was.
+    pub fn enter(&mut self, ctx: &Context) {
+        enter(&self.desk, ctx);
+    }
+
     pub fn new(desk: Desk, ctx: &Context) -> Screens {
-        apply(ctx);
-        desk.attach(ctx);
-        if desk.web {
-            ctx.data_mut(|d| d.insert_temp(Id::unique("bar"), 0f32));
-        }
-        if desk.still() {
-            ctx.data_mut(|d| d.insert_temp(Id::unique("still"), true));
-        }
+        enter(&desk, ctx);
         let me = Screens {
             pages: Pages::default(),
             meters: Meters::default(),
@@ -570,7 +579,7 @@ impl Screens {
             _ => q.ask.confirm.clone(),
         };
         let mut foot = |f: &mut Foot| {
-            if f.show(button(t!("Cancel")).on(!q.waiting)) {
+            if f.show(button(q.ask.careful.as_deref().unwrap_or(t!("Cancel"))).on(!q.waiting)) {
                 press = Some(false);
             }
             let look = if q.ask.danger { Look::Alarm } else { Look::Primary };
@@ -622,7 +631,7 @@ impl Screens {
         }, |_| {}, Some(&mut foot));
         if shown.close {
             press = Some(false);
-        } else if shown.enter && !q.waiting {
+        } else if shown.enter && !q.waiting && q.ask.careful.is_none() {
             press = Some(true);
         }
         match press {

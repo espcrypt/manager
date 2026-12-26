@@ -164,20 +164,15 @@ impl App {
     /// Opens a file or folder in the program for it, or a page in the browser.
     pub fn open_path(&self, path: &str) {
         #[cfg(windows)]
-        let cmd = {
-            // The root of a drive, "V:".
-            let path = if path.len() <= 3 { format!("{}:\\", &path[..1.min(path.len())]) } else { path.into() };
-            let mut c = std::process::Command::new("explorer.exe");
-            c.arg(path);
-            c
-        };
+        if let Err(e) = crate::elevate::open(path) {
+            say!(self, "warn", "Could not open {path}: {e:#}");
+        }
         #[cfg(not(windows))]
-        let cmd = {
+        {
             let mut c = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
             c.arg(path);
-            c
-        };
-        self.launch(cmd);
+            self.launch(c);
+        }
     }
 
     /// Shows a file in the file manager.

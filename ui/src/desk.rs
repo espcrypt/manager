@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
@@ -111,6 +111,9 @@ pub struct Ask {
     pub confirm: String,
     pub danger: bool,
     pub board: OnBoard,
+    /// Something from outside asks this. Enter does not agree, and it is
+    /// refused when the window closes. The text is on the button that refuses.
+    pub careful: Option<String>,
 }
 
 pub enum Kind {
@@ -203,7 +206,8 @@ pub struct Setup {
 
 pub struct Inner {
     pub app: Arc<App>,
-    ctx: OnceLock<egui::Context>,
+    /// The window, while there is one.
+    ctx: Mutex<Option<egui::Context>>,
     state: Mutex<State>,
     pub jobs: Mutex<Jobs>,
     prefs: Mutex<BTreeMap<String, String>>,
@@ -279,7 +283,7 @@ impl Desk {
         let jobs = if still { Jobs::default() } else { Jobs::load() };
         Desk(Arc::new(Inner {
             app,
-            ctx: OnceLock::new(),
+            ctx: Mutex::default(),
             state: Mutex::default(),
             jobs: Mutex::new(jobs),
             prefs: Mutex::new(std::fs::read(prefs_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
@@ -293,17 +297,25 @@ impl Desk {
 
     /// Where to say that something has to be drawn again.
     pub fn attach(&self, ctx: &egui::Context) {
-        let _ = self.ctx.set(ctx.clone());
+        *self.ctx.lock() = Some(ctx.clone());
+    }
+
+    /// The window is gone; the rest goes on without it.
+    pub fn detach(&self) {
+        *self.ctx.lock() = None;
     }
 
     pub fn wake(&self) {
-        if let Some(c) = self.ctx.get() {
+        if let Some(c) = &*self.ctx.lock() {
             c.request_repaint();
         }
     }
 
     pub fn open_url(&self, url: &str) {
-        if let Some(c) = self.ctx.get() {
+        if !self.web {
+            return self.app.open_path(url);
+        }
+        if let Some(c) = &*self.ctx.lock() {
             c.open_url(egui::OpenUrl::new_tab(url));
         }
     }
@@ -686,6 +698,11 @@ impl Desk {
         rx.recv().ok().flatten()
     }
 
+    /// Says no to what is asked from outside: nobody sees it any more.
+    pub fn refuse(&self) {
+        self.hold(|s| s.questions.retain(|q| q.ask.careful.is_none()));
+    }
+
     pub fn ask(&self, ask: Ask) -> bool {
         self.question(ask, Kind::Yes, String::new()).is_some()
     }
@@ -714,6 +731,10 @@ pub fn ask(title: impl Into<String>, message: impl Into<String>, confirm: impl I
 impl Ask {
     pub fn danger(self) -> Ask {
         Ask { danger: true, ..self }
+    }
+
+    pub fn careful(self, no: &str) -> Ask {
+        Ask { careful: Some(no.into()), ..self }
     }
 
     pub fn board(self, board: OnBoard) -> Ask {
@@ -893,7 +914,7 @@ impl<T: Send + Sync + 'static> Res<T> {
             });
         }
         if old < OLD {
-            if let Some(ctx) = d.ctx.get() {
+            if let Some(ctx) = &*d.ctx.lock() {
                 ctx.request_repaint_after(old);
             }
         }

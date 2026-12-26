@@ -784,6 +784,20 @@ impl Browser {
         if ui.input(|i| i.key_pressed(Key::Escape)) {
             self.dragged.clear();
         } else if down {
+            // Outside the window the system goes on with it.
+            if cfg!(windows) && !d.web && at.is_some_and(|p| !ui.ctx().content_rect().contains(p)) {
+                let (place, paths) = (self.place.clone(), std::mem::take(&mut self.dragged));
+                let folder = self.folder.clone();
+                d.flow(move |d| {
+                    let l: Vec<(String, bool)> = {
+                        let f = folder.lock();
+                        let is = |p: &str| f.list.iter().any(|e| e.dir && p.rsplit('/').next() == Some(&*e.name));
+                        paths.into_iter().map(|p| (is(&p), p)).map(|(dir, p)| (p, dir)).collect()
+                    };
+                    d.run("", |a| a.drag_out(&place, &l));
+                });
+                return;
+            }
             if let Some(at) = at {
                 let text = match &self.dragged[..] {
                     [one] => one.rsplit('/').next().unwrap_or(one).to_string(),

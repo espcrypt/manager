@@ -6,4 +6,28 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow = "1"
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "glow", "wayland", "x11"] }
 espcrypt-core = { path = "../core" }
+espcrypt-ui = { path = "../ui" }
+hex = "0.4"
+parking_lot = "0.12"
+raw-window-handle = "0.6"
+rfd = { version = "0.18", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Com_StructuredStorage", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Memory",
+    "Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

@@ -1,13 +1,33 @@
-//! Starting a program with the rights of an administrator. Windows asks.
+//! Letting Windows open something, or start a program with the rights of an
+//! administrator. Windows asks for that.
 
 use crate::util::wide;
 use anyhow::{Result, bail};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError};
 use windows_sys::Win32::System::Threading::GetExitCodeProcess;
-use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
 pub struct Running(usize);
+
+/// A file, a folder, a drive or a page, in the program for it.
+pub fn open(path: &str) -> Result<()> {
+    // The root of a drive, "V:".
+    let path = if path.len() == 2 && path.ends_with(':') { format!("{path}\\") } else { path.into() };
+    let file = wide(&path);
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: file.as_ptr(),
+        nShow: 1,
+        ..Default::default()
+    };
+    // SAFETY: the string lives until after the call and ends with a zero.
+    if unsafe { ShellExecuteExW(&mut i) } == 0 {
+        bail!("{}", std::io::Error::last_os_error());
+    }
+    Ok(())
+}
 
 /// None when it was refused. The arguments have no quotes in them.
 pub fn start(program: &str, args: &[&str]) -> Result<Option<Running>> {

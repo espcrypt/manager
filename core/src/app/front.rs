@@ -107,7 +107,8 @@ pub trait Front: Send + Sync {
     fn ask(&self, title: &str, message: &str, buttons: &[&str]) -> usize;
 
     fn clipboard(&self) -> Result<String>;
-    fn set_clipboard(&self, text: &str) -> Result<()>;
+    /// secret: it stays out of the history of the clipboard, and on this computer.
+    fn set_clipboard(&self, text: &str, secret: bool) -> Result<()>;
 
     /// Whether the window is in front of the user.
     fn in_view(&self) -> bool;
@@ -124,6 +125,13 @@ pub trait Front: Send + Sync {
     /// Shows the screen of a machine that is on this socket, in a window of its own.
     fn screen(&self, _id: &str, _name: &str, _path: &str) -> Result<()> {
         anyhow::bail!("the screen of a machine cannot be shown here")
+    }
+
+    /// Goes on with a drag outside the window, while the mouse button is down.
+    /// The files are still empty; fetch fills them when they are let go over
+    /// another program. False when that did not happen.
+    fn drag_out(&self, _files: &[std::path::PathBuf], _fetch: &(dyn Fn() -> Result<()> + Sync)) -> Result<bool> {
+        Ok(false)
     }
 
     /// How long ago somebody used the app from another place than the keyboard
@@ -196,18 +204,18 @@ impl App {
     }
 
     pub fn copy(&self, text: &str) -> Result<()> {
-        self.front.set_clipboard(text)
+        self.front.set_clipboard(text, false)
     }
 
     /// Copies something secret, and takes it off the clipboard again after half a
     /// minute when it is still there.
     pub fn copy_secret(&self, text: &str) -> Result<()> {
-        self.front.set_clipboard(text)?;
+        self.front.set_clipboard(text, true)?;
         let text = zeroize::Zeroizing::new(text.to_string());
         self.go(move |a| {
             std::thread::sleep(super::secs(30));
             if a.front.clipboard().is_ok_and(|now| now == *text) {
-                let _ = a.front.set_clipboard("");
+                let _ = a.front.set_clipboard("", false);
             }
         });
         Ok(())
