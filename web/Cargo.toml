@@ -5,8 +5,21 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# espcrypt --web. The pages are drawn here, without a window, and a small page
+# in the browser shows them.
 [dependencies]
 anyhow = "1"
+base64 = "0.23"
 egui = { version = "0.38.1", default-features = false }
 espcrypt-core = { path = "../core" }
 espcrypt-ui = { path = "../ui" }
+flate2 = "1"
+if-addrs = "0.15"
+socket2 = "0.6"
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8", "pem"] }
+parking_lot = "0.12"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = "1"
+sha1 = "0.11"
+sha2 = "0.11"
+subtle = "2"

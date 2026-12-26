@@ -1,0 +1,35 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+body { background: #131318; color: #d0d0d8; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+#pages { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: 0 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* Takes the keys. It cannot be hidden, or it would get none. */
+#keys { position: fixed; left: 0; top: 0; width: 1px; height: 18px; padding: 0; border: 0; outline: 0; resize: none; opacity: 0; pointer-events: none; font-size: 16px; }
+#state { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 8px 16px; border: 1px solid #ffffff24; border-radius: 8px; background: #26262f; color: #f4f4f7; box-shadow: 0 16px 40px #0008; }
+[hidden] { display: none !important; }
+.over { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; background: #0009; }
+.sheet { display: flex; flex-direction: column; gap: 12px; width: 440px; max-width: 100%; max-height: 100%; padding: 20px; border: 1px solid #ffffff24; border-radius: 16px; background: #1b1b22; box-shadow: 0 24px 64px #000a; }
+.sheet h1 { margin: 0; color: #f4f4f7; font-size: 16px; font-weight: 600; }
+.hint { color: #9696a3; font-size: 12.5px; }
+.bad { color: #ee6262; }
+button, input { height: 32px; padding: 0 12px; border: 1px solid #ffffff24; border-radius: 8px; background: #26262f; color: #f4f4f7; font: inherit; }
+button { cursor: pointer; }
+button:hover { background: #31313b; }
+button:disabled { opacity: 0.5; cursor: default; }
+button:focus-visible, input:focus { outline: 2px solid #b4a0ff; outline-offset: 1px; }
+input { width: 100%; background: #0f0f13; }
+.main { border-color: transparent; background: #b4a0ff; color: #1c1336; font-weight: 600; }
+.main:hover { background: #c6b7ff; }
+.path { display: flex; align-items: center; gap: 8px; }
+.path span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list { flex: 1 1 260px; min-height: 90px; overflow-y: auto; padding: 4px; border: 1px solid #ffffff12; border-radius: 8px; background: #131318; }
+.list button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 5px; background: none; color: #d0d0d8; text-align: left; }
+.list button:hover { background: #ffffff0a; }
+.list button[aria-selected=true] { background: #b4a0ff33; color: #f4f4f7; }
+.list i { flex: none; width: 14px; height: 11px; border: 1.5px solid #9696a3; border-radius: 2px; }
+.list i.folder { border-color: #b4a0ff; border-top-width: 3px; }
+.list i.file { width: 11px; height: 14px; margin: 0 1.5px; }
+.list b { flex: 1; min-width: 0; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.list small { color: #6b6b78; }
+.list p { margin: 12px; text-align: center; }
+.foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.foot button { height: 36px; }
