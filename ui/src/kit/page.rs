@@ -282,6 +282,20 @@ pub fn busy(ui: &mut Ui, text: &str, rows: usize) {
 }
 
 /// A line that opens more below it.
+/// The name of a part that has a number.
+pub fn step(ui: &mut Ui, n: usize, name: &str, done: bool) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let mark = Rect::from_min_size(rect.min, Vec2::splat(24.0));
+    let color = if done { FAST } else { ACCENT };
+    ui.painter().circle_filled(mark.center(), 12.0, part(color, 14));
+    if done {
+        icon::CHECK.paint(ui, mark.shrink(5.0), color);
+    } else {
+        words(n.to_string()).size(12.0).bold().color(color).center().one().paint(ui, mark);
+    }
+    words(name).size(14.0).bold().color(INK).one().paint(ui, rect.with_min_x(mark.right() + 10.0));
+}
+
 /// A small line that says what goes on.
 pub fn working(ui: &mut Ui, text: &str) {
     ui.horizontal(|ui| {

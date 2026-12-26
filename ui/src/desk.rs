@@ -78,6 +78,13 @@ pub enum Phase {
     Unlocked,
 }
 
+impl Phase {
+    /// There is a board that answers.
+    pub fn connected(self) -> bool {
+        matches!(self, Phase::Reading | Phase::Storage | Phase::Setup | Phase::Locked | Phase::Unlocked)
+    }
+}
+
 pub struct Toast {
     pub id: u64,
     pub text: String,

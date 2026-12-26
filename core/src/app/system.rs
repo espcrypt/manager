@@ -25,6 +25,10 @@ impl App {
         if self.settings().run_in_background { self.front.close() } else { self.front.quit() }
     }
 
+    pub fn quit(&self) {
+        self.front.quit();
+    }
+
     /// Escape on the first page: the window goes away when the app stays.
     pub fn hide_window(&self) {
         if self.settings().run_in_background {

@@ -15,7 +15,7 @@ use crate::time::stamp_now;
 use crate::util::{self, cut, hidden, same_path, unix_now};
 use crate::vault::{self, CreateRequest, KeyfileChoice, View};
 use crate::http;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -707,9 +707,15 @@ impl Manager {
         self.find(id).is_some()
     }
 
-    /// The socket of the screen of a machine that runs.
-    pub fn screen(self: &Arc<Self>, id: &str) -> Option<String> {
-        self.find(id).map(|p| p.sockets.screen.clone()).filter(|s| !s.is_empty())
+    /// The name of a machine that runs, and the socket of its screen.
+    pub fn screen(self: &Arc<Self>, id: &str) -> Result<(String, String)> {
+        if let Some(r) = super::runner::find_run(id).filter(|r| !r.screen.is_empty()) {
+            return Ok((r.name, r.screen));
+        }
+        let vm = self.store.get(id).ok().context("this machine is not running")?;
+        let p = self.find(id).context("this machine is not running")?;
+        ensure!(!p.sockets.screen.is_empty(), "{} has no screen to show here", vm.name);
+        Ok((vm.name, p.sockets.screen.clone()))
     }
 
     pub fn stop(self: &Arc<Self>, id: &str, force: bool) -> Result<()> {

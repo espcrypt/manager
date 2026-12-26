@@ -452,6 +452,12 @@ impl App {
         }
     }
 
+    /// Shows the screen of a machine that runs.
+    pub fn show_machine(&self, id: &str) -> Result<()> {
+        let (name, path) = self.machines.screen(id)?;
+        self.front.screen(id, &name, &path)
+    }
+
     pub fn open_machine_file(&self, path: &str, keyfile: Option<i64>) -> Result<Opened> {
         self.machines.open_file(&self.ctx, path, keyfile)
     }

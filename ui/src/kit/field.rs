@@ -129,7 +129,8 @@ impl<'a> Input<'a> {
         if let Some(i) = self.start {
             i.paint(ui, Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(16.0)), FAINT);
         }
-        let inside = Rect::from_min_max(rect.min + vec2(left, 1.0), rect.max - vec2(pad, 1.0));
+        let high = if many { 8.0 } else { 1.0 };
+        let inside = Rect::from_min_max(rect.min + vec2(left, high), rect.max - vec2(pad, high));
         let on = ui.is_enabled();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inside).layout(egui::Layout::top_down(Align::Min)));
         child.shrink_clip_rect(inside.expand2(vec2(2.0, 0.0)));
@@ -139,7 +140,7 @@ impl<'a> Input<'a> {
         let mut edit = edit
             .id(id)
             .frame(egui::Frame::NONE)
-            .margin(egui::Margin::symmetric(0, if many { 7 } else { 0 }))
+            .margin(egui::Margin::ZERO)
             .font(face.at(self.size))
             .text_color(if on { INK } else { part(INK, 50) })
             .hint_text(egui::RichText::new(&self.hint).color(FAINT).font(face.at(self.size)))
@@ -387,9 +388,11 @@ pub fn size_slider(ui: &mut Ui, gb: &mut i64, min: i64, max: i64, name: &str) {
     *gb = clamp(*gb);
     field(ui, name, |ui| {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let unit = words("GB").color(MUTE).one();
             let far = (max as f64 / min as f64).ln();
             let at = if max > min { (*gb as f64 / min as f64).ln() / far } else { 0.0 };
-            let (new, _) = slider(ui, at as f32, ui.available_width() - 96.0 - 36.0, 0.01);
+            let (new, _) = slider(ui, at as f32, ui.available_width() - 96.0 - 24.0 - unit.width(ui).ceil(), 0.01);
             if let Some(t) = new {
                 *gb = clamp((min as f64 * (far * t as f64).exp()).round() as i64);
             }
@@ -408,7 +411,7 @@ pub fn size_slider(ui: &mut Ui, gb: &mut i64, min: i64, max: i64, name: &str) {
                 ui.data_mut(|d| d.remove::<String>(id));
             }
             ui.add_space(12.0);
-            words("GB").color(MUTE).show(ui);
+            unit.show(ui);
         });
     });
 }

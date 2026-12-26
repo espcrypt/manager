@@ -1,8 +1,12 @@
 //! The pages.
 
+pub mod codesign;
 pub mod lists;
+pub mod machines;
 pub mod remote;
+pub mod send;
 pub mod servers;
+pub mod settings;
 
 use crate::desk::{Desk, Tab};
 use crate::flows;
@@ -15,6 +19,10 @@ pub struct Pages {
     pub lists: lists::Lists,
     pub remote: remote::Remote,
     pub servers: servers::ServersPage,
+    pub machines: machines::Machines,
+    pub send: send::Send,
+    pub codesign: codesign::CodeSign,
+    pub settings: settings::SettingsPage,
 }
 
 /// What the firmware on a board is called.
@@ -31,7 +39,11 @@ impl Pages {
         self.remote.look(d);
         match tab {
             Tab::Servers => self.servers.show(ui, d, m, &self.remote),
-            Tab::Machines | Tab::Send | Tab::CodeSign | Tab::Device | Tab::Settings => {}
+            Tab::Machines => self.machines.show(ui, d, m, &self.remote),
+            Tab::Send => self.send.show(ui, d),
+            Tab::CodeSign => self.codesign.show(ui, d),
+            Tab::Settings => self.settings.show(ui, d),
+            Tab::Device => {}
             tab => self.lists.show(ui, d, m, &self.remote, tab),
         }
     }
@@ -46,6 +58,7 @@ impl Pages {
         match d.see(|s| s.tab) {
             Tab::Vaults => flows::files::dropped(d, paths),
             Tab::Servers => self.servers.files(d, paths),
+            Tab::Send => self.send.files(d, paths),
             _ => {}
         }
     }

@@ -121,6 +121,11 @@ pub trait Front: Send + Sync {
     /// page is where a click on it leads.
     fn notify(&self, title: &str, body: &str, page: &'static str) -> Result<()>;
 
+    /// Shows the screen of a machine that is on this socket, in a window of its own.
+    fn screen(&self, _id: &str, _name: &str, _path: &str) -> Result<()> {
+        anyhow::bail!("the screen of a machine cannot be shown here")
+    }
+
     /// How long ago somebody used the app from another place than the keyboard
     /// of this computer.
     fn last_used(&self) -> Option<std::time::Duration> {
