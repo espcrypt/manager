@@ -5,6 +5,8 @@
 #[cfg(windows)]
 mod drag;
 mod front;
+#[cfg(target_os = "macos")]
+mod mac;
 mod one;
 mod screen;
 mod tray;
@@ -41,9 +43,11 @@ fn main() {
     if let Err(e) = server::guard() {
         app.log("warn", format!("Open vaults stay open when espcrypt stops by accident: {e:#}"));
     }
+    let background = args.iter().any(|a| a == BACKGROUND);
+    #[cfg(target_os = "macos")]
+    mac::start(&front, &app, background);
     let icon = tray::start(&front, &app);
     front.icon(icon);
-    let background = args.iter().any(|a| a == BACKGROUND);
     if !background {
         front.wish();
     }

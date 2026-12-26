@@ -4,7 +4,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../build/windows/icon.ico");
     println!("cargo:rerun-if-env-changed=ESPCRYPT_VERSION");
     #[cfg(windows)]
-    {
+    if std::env::var("CARGO_CFG_WINDOWS").is_ok() {
         let version = std::env::var("ESPCRYPT_VERSION").unwrap_or_else(|_| "0.0.0".into());
         let mut parts = version.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
         let number = (0..4).fold(0, |n, _| n << 16 | parts.next().unwrap_or(0));

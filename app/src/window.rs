@@ -65,13 +65,25 @@ pub fn bare(viewport: egui::ViewportBuilder) -> egui::ViewportBuilder {
 /// Shows the window whenever it is wanted, until the program ends.
 pub fn run(front: &Arc<Window>, desk: &Desk) {
     let kept = Arc::new(Mutex::new(None));
-    while front.wait() {
+    #[cfg(target_os = "macos")]
+    let mut had = false;
+    loop {
+        #[cfg(not(target_os = "macos"))]
+        let wanted = front.wait();
+        // There the menu bar and the Finder want an answer without a window too.
+        #[cfg(target_os = "macos")]
+        let wanted = crate::mac::wait(front, std::mem::replace(&mut had, true));
+        if !wanted {
+            return;
+        }
         let (f, d, k) = (front.clone(), desk.clone(), kept.clone());
-        let r = eframe::run_native("espcrypt", options(), Box::new(move |c| {
+        let made: eframe::AppCreator<'_> = Box::new(move |c| {
             #[cfg(windows)]
             f.opened(&c.egui_ctx, crate::win::dress(c));
             #[cfg(not(windows))]
             f.opened(&c.egui_ctx, 0);
+            #[cfg(target_os = "macos")]
+            crate::mac::to_front();
             let screens = match k.lock().take() {
                 Some(mut s) => {
                     Screens::enter(&mut s, &c.egui_ctx);
@@ -80,7 +92,11 @@ pub fn run(front: &Arc<Window>, desk: &Desk) {
                 None => Screens::new(d, &c.egui_ctx),
             };
             Ok(Box::new(Shown { front: f, screens: Some(screens), kept: k }))
-        }));
+        });
+        #[cfg(target_os = "macos")]
+        let r = crate::mac::run(options(), made);
+        #[cfg(not(target_os = "macos"))]
+        let r = eframe::run_native("espcrypt", options(), made);
         if let Err(e) = r {
             front.closed();
             let text = espcrypt_core::t!("The window could not be opened: {0}\n\nespcrypt needs a graphics driver with OpenGL.", e);

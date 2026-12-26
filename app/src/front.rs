@@ -50,9 +50,19 @@ impl Window {
     pub fn wish(&self) {
         self.want.lock().window = true;
         self.changed.notify_all();
+        #[cfg(target_os = "macos")]
+        crate::mac::wake();
+    }
+
+    /// Whether there has to be a window now, without waiting. False: the program ends.
+    #[cfg(target_os = "macos")]
+    pub fn wanted(&self) -> Option<bool> {
+        let mut w = self.want.lock();
+        (std::mem::take(&mut w.window) || w.end).then_some(!w.end)
     }
 
     /// Waits until there has to be a window. False: the program ends.
+    #[cfg(not(target_os = "macos"))]
     pub fn wait(&self) -> bool {
         let mut w = self.want.lock();
         while !w.window && !w.end {
@@ -189,6 +199,10 @@ impl Front for Window {
     fn in_view(&self) -> bool {
         #[cfg(windows)]
         return crate::win::in_view(self.handle.load(SeqCst));
+        #[cfg(target_os = "macos")]
+        if crate::mac::hidden() {
+            return false;
+        }
         #[cfg(not(windows))]
         return self.now.lock().is_some() && !self.minimized.load(SeqCst);
     }
@@ -197,6 +211,8 @@ impl Front for Window {
         if self.now.lock().is_none() {
             return self.wish();
         }
+        #[cfg(target_os = "macos")]
+        crate::mac::to_front();
         #[cfg(windows)]
         crate::win::to_front(self.handle.load(SeqCst));
         #[cfg(not(windows))]
@@ -213,6 +229,8 @@ impl Front for Window {
     fn quit(&self) {
         self.want.lock().end = true;
         self.changed.notify_all();
+        #[cfg(target_os = "macos")]
+        crate::mac::wake();
         self.command(egui::ViewportCommand::Close);
     }
 
