@@ -46,3 +46,19 @@ pub fn rfc3339(at: i64) -> String {
 pub fn from_rfc3339(s: &str) -> Option<i64> {
     OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok().map(|t| t.unix_timestamp())
 }
+
+/// 2006-01-02-150405, for file names.
+pub fn stamp_dashed(at: i64) -> String {
+    local(at).format(fmt!("[year]-[month]-[day]-[hour][minute][second]")).unwrap_or_default()
+}
+
+pub fn rfc3339_local(at: i64) -> String {
+    local(at).format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
+}
+
+/// Reads 2006-01-02 15:04:05 in the time of this computer.
+pub fn from_second(s: &str) -> Option<i64> {
+    let t = time::PrimitiveDateTime::parse(s, fmt!("[year]-[month]-[day] [hour]:[minute]:[second]")).ok()?;
+    let guess = t.assume_utc().unix_timestamp();
+    Some(t.assume_offset(offset(guess - i64::from(offset(guess).whole_seconds()))).unix_timestamp())
+}

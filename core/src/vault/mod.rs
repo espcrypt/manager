@@ -1,0 +1,304 @@
+//! The vaults of this computer: VeraCrypt files whose keyfile is on an
+//! espvault, so that they open only with that espvault unlocked.
+
+mod drive;
+mod expand;
+mod keyfile;
+mod manager;
+
+pub use drive::{free_drive_letters, free_space};
+pub use expand::copy_tree;
+pub use keyfile::{Home, KEYFILE_SIZES};
+pub use manager::{Manager, still_mounted};
+
+use crate::board::{DataObject, Device};
+use crate::proc::Ctx;
+use crate::util;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+pub const EXT: &str = ".hc32";
+pub const MACHINE_EXT: &str = ".vm32";
+const LABEL: &str = "Vault: ";
+
+/// Items of the board that are no keyfile: the secret of a server, the key for
+/// loose files (see sealfile), and the secret to receive files with.
+pub const SERVER_APP: &str = "SERVER";
+pub const FILES_APP: &str = "FILE";
+pub const SEND_APP: &str = "SEND";
+
+/// How errors start that the screens do something with.
+pub const DEVICE_MISSING: &str = "VAULT_DEVICE_MISSING";
+pub const VAULT_LOCKED: &str = "VAULT_LOCKED";
+pub const PASSWORD_REQUIRED: &str = "PASSWORD_REQUIRED";
+pub const DEVICE_MISMATCH: &str = "VAULT_DEVICE_MISMATCH";
+pub const DEVICE_LOCKED: &str = "VAULT_DEVICE_LOCKED";
+
+/// Something still has files of the vault open.
+#[derive(Debug, thiserror::Error)]
+#[error("could not lock {0}: something still uses it (close open files and try again)")]
+pub struct InUse(String);
+
+pub fn in_use(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<InUse>())
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Vault {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub keyfile_id: i64,
+    pub keyfile_fid: String,
+    pub has_password: bool,
+    pub created: String,
+    pub device_serial: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hash: String,
+    #[serde(skip_serializing_if = "util::zero")]
+    pub pim: i64,
+    /// Empty for a vault that was not made here, or by an older espcrypt.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub encryption: String,
+    /// The keyfile that a change that was cut off was giving this vault.
+    #[serde(skip_serializing_if = "util::zero")]
+    pub next_keyfile_id: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub next_keyfile_fid: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub letter: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub mount_dir: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key_label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server_item: String,
+}
+
+impl Vault {
+    /// The name its keyfile was made with.
+    pub fn label(&self) -> String {
+        if self.key_label.is_empty() { format!("{LABEL}{}", self.name) } else { self.key_label.clone() }
+    }
+
+    pub fn uses_device(&self, serial: &str) -> bool {
+        !serial.is_empty() && self.device_serial == serial
+    }
+
+    /// What of it still counts on another computer.
+    pub fn portable(&self) -> Vault {
+        let mut v = Vault { key_label: self.label(), ..self.clone() };
+        for s in [&mut v.id, &mut v.path, &mut v.letter, &mut v.mount_dir, &mut v.server, &mut v.server_item] {
+            s.clear();
+        }
+        v
+    }
+
+    pub fn same_keyfile(&self, o: &Vault) -> bool {
+        o.device_serial == self.device_serial
+            && o.label() == self.label()
+            && (o.keyfile_id == self.keyfile_id || !o.keyfile_fid.is_empty() && o.keyfile_fid == self.keyfile_fid)
+    }
+
+    /// The vault with its new keyfile in use.
+    fn with_next(mut self, d: &Store) -> Vault {
+        self.keyfile_id = std::mem::take(&mut self.next_keyfile_id);
+        self.keyfile_fid = std::mem::take(&mut self.next_keyfile_fid);
+        self.device_serial = d.serial();
+        self
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    #[serde(flatten)]
+    pub vault: Vault,
+    pub exists: bool,
+    pub mounted: bool,
+    pub mount_point: String,
+    pub keyfile_on_device: bool,
+    pub keyfile_checked: bool,
+    pub key_ready: bool,
+    pub own: bool,
+    pub board: String,
+    /// An espvault is connected, but not the one of this vault.
+    pub other_board: bool,
+    pub size: i64,
+}
+
+impl std::ops::Deref for View {
+    type Target = Vault;
+
+    fn deref(&self) -> &Vault {
+        &self.vault
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct CreateRequest {
+    pub name: String,
+    pub path: String,
+    pub size_mb: i64,
+    pub password: Zeroizing<String>,
+    pub encryption: String,
+    pub hash: String,
+    pub filesystem: String,
+    pub pim: i64,
+    pub full_format: bool,
+    /// The id of a vault whose keyfile this one uses too.
+    pub keyfile_of: String,
+    /// One of KEYFILE_SIZES; 0 for the usual one.
+    pub keyfile_size: usize,
+    /// For a file that only stays here until it is on a server: its empty part
+    /// takes no room on this disk, and it is not opened.
+    pub passing: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyfileChoice {
+    pub id: i64,
+    pub label: String,
+}
+
+pub enum Opened {
+    Vault(Box<View>),
+    /// More keyfiles could fit; somebody has to say which one.
+    Choose(Vec<KeyfileChoice>),
+}
+
+/// Where keyfiles are: a board, or something that stands in for one.
+pub trait KeyStore: Send + Sync {
+    fn pin_verified(&self) -> bool;
+    fn serial(&self) -> String;
+    fn legacy_serial(&self) -> String {
+        String::new()
+    }
+    fn new_keyfile_bytes(&self, size: usize) -> Result<Vec<u8>>;
+    fn list(&self) -> Result<Vec<DataObject>>;
+    fn create(&self, label: &str, app: &str, private: bool, content: &[u8]) -> Result<i64>;
+    fn read(&self, id: i64) -> Result<Vec<u8>>;
+    /// Reads only to show it, so the usage log of the board does not count it.
+    fn peek(&self, id: i64) -> Result<Vec<u8>> {
+        self.read(id)
+    }
+    fn delete(&self, id: i64) -> Result<()>;
+    fn rename(&self, id: i64, label: &str) -> Result<()>;
+}
+
+pub type Store = Arc<dyn KeyStore>;
+
+impl KeyStore for Arc<Device> {
+    fn pin_verified(&self) -> bool {
+        Device::pin_verified(self)
+    }
+    fn serial(&self) -> String {
+        Device::serial(self)
+    }
+    fn legacy_serial(&self) -> String {
+        Device::legacy_serial(self)
+    }
+    fn new_keyfile_bytes(&self, size: usize) -> Result<Vec<u8>> {
+        Device::new_keyfile_bytes(self, size)
+    }
+    fn list(&self) -> Result<Vec<DataObject>> {
+        self.list_data_objects()
+    }
+    fn create(&self, label: &str, app: &str, private: bool, content: &[u8]) -> Result<i64> {
+        self.create_data_object(label, app, private, content)
+    }
+    fn read(&self, id: i64) -> Result<Vec<u8>> {
+        self.read_data_object(id)
+    }
+    fn peek(&self, id: i64) -> Result<Vec<u8>> {
+        self.peek_data_object(id)
+    }
+    fn delete(&self, id: i64) -> Result<()> {
+        self.delete_data_object(id)
+    }
+    fn rename(&self, id: i64, label: &str) -> Result<()> {
+        self.rename_data_object(id, label)
+    }
+}
+
+pub fn store(d: &Arc<Device>) -> Store {
+    Arc::new(d.clone())
+}
+
+/// What the vaults need from the program around them.
+pub trait Hooks: Send + Sync {
+    /// The espvault that is chosen.
+    fn device(&self) -> Option<Store>;
+    fn devices(&self) -> Vec<Store> {
+        Vec::new()
+    }
+    fn progress(&self, _text: &str) {}
+    /// Progress with a known total.
+    fn step(&self, _done: i64, _total: i64, text: &str) {
+        self.progress(text);
+    }
+    fn log(&self, _level: &str, _text: String) {}
+    /// Whether two boards are kept the same.
+    fn same_data(&self, _a: &str, _b: &str) -> bool {
+        false
+    }
+    fn changed(&self) {}
+    fn before_lock(&self, _ctx: &Ctx, _id: &str) -> Result<()> {
+        Ok(())
+    }
+    fn after_lock(&self, _ctx: &Ctx, _v: &Vault) -> Result<()> {
+        Ok(())
+    }
+    fn after_open(&self, _v: &Vault) {}
+    /// Why the keyfile of v must stay: a vault on a server uses it too.
+    fn used_elsewhere(&self, _v: &Vault) -> Option<String> {
+        None
+    }
+}
+
+/// For when there is no board at all.
+pub struct NoBoard;
+
+impl Hooks for NoBoard {
+    fn device(&self) -> Option<Store> {
+        None
+    }
+}
+
+pub fn default_dir() -> PathBuf {
+    dirs::home_dir().unwrap_or_default().join("Documents").join("Vaults")
+}
+
+/// A name that every file system takes.
+pub fn safe_name(s: &str) -> String {
+    match s.trim().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_") {
+        s if s.is_empty() => "Vault".into(),
+        s => s,
+    }
+}
+
+pub fn default_path(name: &str) -> String {
+    default_dir().join(safe_name(name) + EXT).to_string_lossy().into()
+}
+
+/// How a board is called: its chip and the end of its number.
+pub fn chip_label(serial: &str) -> String {
+    match serial.trim().split_once(' ') {
+        Some((chip, id)) => format!("{chip} · {}", id.get(id.len().saturating_sub(6)..).unwrap_or(id)),
+        None => serial.into(),
+    }
+}
+
+pub fn has_serial(d: &Store, serial: &str) -> bool {
+    serial == d.serial() || !serial.is_empty() && serial == d.legacy_serial()
+}
+
+fn object_at(d: &Store, id: i64) -> Option<DataObject> {
+    d.list().ok()?.into_iter().find(|o| o.id == id)
+}

@@ -17,7 +17,10 @@ getrandom = "0.4"
 zeroize = { version = "1", features = ["derive"] }
 subtle = "2"
 memchr = "2"
-regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
+roxmltree = "0.21"
+tempfile = "3"
+blake2 = "0.11"
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 dirs = "7"
 flate2 = "1"
 time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
@@ -58,7 +61,11 @@ ureq = { version = "3", default-features = false, features = ["rustls", "gzip", 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Registry",
     "Win32_System_Time",
     "Win32_System_SystemInformation",
 ] }

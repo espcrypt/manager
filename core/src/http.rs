@@ -26,6 +26,20 @@ pub fn get(url: &str, timeout: Duration, max: u64) -> Result<Vec<u8>> {
     Ok(r.body_mut().with_config().limit(max).read_to_vec()?)
 }
 
+/// Gets a page whatever its status is, and gives that status.
+pub fn with_headers(url: &str, headers: &[(&str, &str)], timeout: Duration, max: u64) -> Result<(u16, Vec<u8>)> {
+    let mut r = headers.iter().fold(agent(timeout, 10).get(url), |r, (k, v)| r.header(*k, *v)).call()?;
+    Ok((r.status().as_u16(), r.body_mut().with_config().limit(max).read_to_vec()?))
+}
+
+pub fn post(url: &str, kind: &str, body: &[u8], timeout: Duration, max: u64) -> Result<Vec<u8>> {
+    let mut r = agent(timeout, 10).post(url).content_type(kind).send(body)?;
+    if r.status() != 200 {
+        bail!("{url}: {}", r.status());
+    }
+    Ok(r.body_mut().with_config().limit(max).read_to_vec()?)
+}
+
 pub fn get_json<T: serde::de::DeserializeOwned>(url: &str, timeout: Duration) -> Result<T> {
     crate::util::from_json(&get(url, timeout, 16 << 20)?)
 }

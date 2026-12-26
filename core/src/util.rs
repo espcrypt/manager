@@ -179,3 +179,175 @@ pub fn write_file(path: &std::path::Path, data: &[u8]) -> Result<()> {
     }
     Ok(done?)
 }
+
+/// A path without links in it, as people write it.
+pub fn real_path(p: &std::path::Path) -> std::path::PathBuf {
+    let Ok(r) = std::fs::canonicalize(p) else { return p.to_path_buf() };
+    #[cfg(windows)]
+    {
+        let s = r.to_string_lossy();
+        if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}").into();
+        }
+        if let Some(plain) = s.strip_prefix(r"\\?\") {
+            return plain.into();
+        }
+    }
+    r
+}
+
+pub fn read_exact_at(f: &std::fs::File, mut b: &mut [u8], mut at: u64) -> std::io::Result<()> {
+    while !b.is_empty() {
+        let n = read_at(f, b, at)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        b = &mut b[n..];
+        at += n as u64;
+    }
+    Ok(())
+}
+
+pub fn read_at(f: &std::fs::File, b: &mut [u8], at: u64) -> std::io::Result<usize> {
+    #[cfg(windows)]
+    return std::os::windows::fs::FileExt::seek_read(f, b, at);
+    #[cfg(unix)]
+    std::os::unix::fs::FileExt::read_at(f, b, at)
+}
+
+pub fn write_all_at(f: &std::fs::File, mut b: &[u8], mut at: u64) -> std::io::Result<()> {
+    while !b.is_empty() {
+        #[cfg(windows)]
+        let n = std::os::windows::fs::FileExt::seek_write(f, b, at)?;
+        #[cfg(unix)]
+        let n = std::os::unix::fs::FileExt::write_at(f, b, at)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        b = &b[n..];
+        at += n as u64;
+    }
+    Ok(())
+}
+
+/// Writes a path in one way, so that the same path is the same text.
+pub fn clean_path(p: &str) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    let p = if cfg!(windows) { p.replace('/', "\\") } else { p.to_string() };
+    let mut at = 0;
+    if cfg!(windows) {
+        if p.as_bytes().get(1) == Some(&b':') {
+            at = 2;
+        } else if p.starts_with(r"\\") {
+            // \\server\share
+            at = p.char_indices().skip(2).filter(|(_, c)| *c == '\\').nth(1).map_or(p.len(), |(i, _)| i);
+        }
+    }
+    let (volume, rest) = p.split_at(at);
+    let rooted = rest.starts_with(sep);
+    let mut parts: Vec<&str> = Vec::new();
+    for c in rest.split(sep) {
+        match c {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|l| *l != "..") => drop(parts.pop()),
+            ".." if rooted => {}
+            c => parts.push(c),
+        }
+    }
+    let root = if rooted { sep.to_string() } else { String::new() };
+    match parts.join(&sep.to_string()) {
+        s if s.is_empty() && !rooted && at < 3 => format!("{volume}."),
+        s => format!("{volume}{root}{s}"),
+    }
+}
+
+pub fn same_path(a: &str, b: &str) -> bool {
+    clean_path(a) == clean_path(b)
+}
+
+/// The last part of a path.
+pub fn base(p: &str) -> &str {
+    let p = p.trim_end_matches(std::path::is_separator);
+    p.rsplit(std::path::is_separator).next().unwrap_or(p)
+}
+
+/// The end of a file name from its last dot on, or nothing.
+pub fn ext(p: &str) -> &str {
+    let b = base(p);
+    b.rfind('.').map_or("", |i| &b[i..])
+}
+
+/// A file name without its ext.
+pub fn stem(p: &str) -> &str {
+    let b = base(p);
+    &b[..b.len() - ext(b).len()]
+}
+
+/// Writes a number of bytes in the unit that fits it best.
+pub fn size_text(n: i64) -> String {
+    if n < 1024 {
+        return format!("{n} B");
+    }
+    let mut v = n as f64;
+    for unit in ["KB", "MB", "GB", "TB", "PB", "EB"] {
+        v /= 1024.0;
+        if v < 1023.995 || unit == "EB" {
+            return format!("{v:.2} {unit}");
+        }
+    }
+    unreachable!()
+}
+
+/// At most n bytes of a text, without cutting a character in two.
+pub fn cut(s: &str, n: usize) -> &str {
+    &s[..s.floor_char_boundary(n)]
+}
+
+const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/// Reads Base32 without padding, in capitals.
+pub fn unb32(s: &str) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+    let mut out = zeroize::Zeroizing::new(Vec::with_capacity(s.len() * 5 / 8));
+    let (mut n, mut bits) = (0u32, 0);
+    for c in s.bytes() {
+        n = n << 5 | BASE32.iter().position(|b| *b == c)? as u32;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((n >> bits) as u8);
+            n &= (1 << bits) - 1;
+        }
+    }
+    // Only as many letters as a whole number of bytes needs.
+    (bits < 5 && n == 0).then_some(out)
+}
+
+pub fn b32(b: &[u8]) -> String {
+    let (mut out, mut n, mut bits) = (String::new(), 0u32, 0);
+    for x in b {
+        n = n << 8 | u32::from(*x);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(BASE32[(n >> bits) as usize & 31].into());
+        }
+    }
+    if bits > 0 {
+        out.push(BASE32[(n << (5 - bits)) as usize & 31].into());
+    }
+    out
+}
+
+/// The files in a folder whose name starts and ends like this, by name.
+pub fn files_like(dir: &std::path::Path, start: &str, end: &str) -> Vec<std::path::PathBuf> {
+    let fits = |n: &str| n.len() >= start.len() + end.len() && n.starts_with(start) && n.ends_with(end);
+    let list = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut out: Vec<_> = list.filter(|e| fits(&e.file_name().to_string_lossy())).map(|e| e.path()).collect();
+    out.sort();
+    out
+}
+
+/// An older file goes last.
+pub fn newest_first(files: &mut Vec<std::path::PathBuf>) {
+    files.sort_by_key(|f| std::cmp::Reverse(std::fs::metadata(f).and_then(|m| m.modified()).ok()));
+}
