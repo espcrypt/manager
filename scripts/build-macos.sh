@@ -1,6 +1,7 @@
 #!/bin/sh
 # build-macos.sh <version>: makes out/espcrypt.app and out/espcrypt, the command.
-# Both run on Apple Silicon and on Intel.
+# Both run on Apple Silicon and on Intel. With --compiled after the version it
+# takes the programs that compile-macos.sh made before.
 #
 # Needs Xcode, and Rust with the targets aarch64-apple-darwin and
 # x86_64-apple-darwin.
@@ -13,9 +14,7 @@ work=$(mktemp -d)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-for target in aarch64-apple-darwin x86_64-apple-darwin; do
-  cargo build --release --locked --target $target -p espcrypt -p espcrypt-app
-done
+[ "$2" = --compiled ] || sh scripts/compile-macos.sh "$version" aarch64-apple-darwin x86_64-apple-darwin
 both() { # <program> <where>
   lipo -create -output "$2" "target/aarch64-apple-darwin/release/$1" "target/x86_64-apple-darwin/release/$1"
 }

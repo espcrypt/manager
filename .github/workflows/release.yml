@@ -27,21 +27,25 @@ jobs:
           echo "version=0.0.$next" >> "$GITHUB_OUTPUT"
           echo "Next version: 0.0.$next"
 
-  macos:
+  mac-programs:
     needs: version
-    # The Apple silicon runners (macos-latest) are often all taken; GitHub then
-    # drops the job after 15 minutes. The build is universal on either.
+    uses: ./.github/workflows/mac-programs.yml
+    with: { version: "${{ needs.version.outputs.version }}" }
+
+  macos:
+    needs: [version, mac-programs]
+    # Not on macos-latest: see mac-programs.yml.
     runs-on: macos-15-intel
     env:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-darwin,x86_64-apple-darwin
-          rustup default stable
+      - uses: actions/download-artifact@v4
+        with: { pattern: programs-*, path: programs }
+      - name: Unpack the programs
+        run: for f in programs/*/programs.tar; do tar -xf "$f"; done
       - name: Build the app and the command (universal)
-        run: sh scripts/build-macos.sh "${{ needs.version.outputs.version }}"
+        run: sh scripts/build-macos.sh "${{ needs.version.outputs.version }}" --compiled
       - name: Apple Silicon and Intel apps
         run: |
           for a in arm64 x86_64; do
@@ -80,7 +84,7 @@ jobs:
           ditto -c -k --keepParent "out/arm64/espcrypt.app" "dist/espcrypt-mac-apple-silicon.zip"
           ditto -c -k --keepParent "out/x86_64/espcrypt.app" "dist/espcrypt-mac-intel.zip"
       - uses: actions/upload-artifact@v4
-        with: { name: macos, path: dist/* }
+        with: { name: dist-macos, path: dist/* }
 
   linux:
     needs: version
@@ -89,10 +93,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Rust and zig
         run: bash scripts/linux-tools.sh
+      - uses: ./.github/actions/packages
+        with: { name: linux }
       - name: Build the command
         run: bash scripts/build-linux.sh "${{ needs.version.outputs.version }}"
       - uses: actions/upload-artifact@v4
-        with: { name: linux, path: out/* }
+        with: { name: dist-linux, path: out/* }
+      - run: sh scripts/only-packages.sh x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf
 
   windows:
     needs: version
@@ -102,11 +109,15 @@ jobs:
       - name: Rust and NSIS
         shell: pwsh
         run: ./scripts/windows-tools.ps1
+      - uses: ./.github/actions/packages
+        with: { name: windows }
       - name: Build the app, its installer and the command
         shell: pwsh
         run: ./scripts/build-windows.ps1 "${{ needs.version.outputs.version }}"
       - uses: actions/upload-artifact@v4
-        with: { name: windows, path: out/* }
+        with: { name: dist-windows, path: out/* }
+      - run: sh scripts/only-packages.sh x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+        shell: bash
 
   release:
     needs: [version, macos, windows, linux]
@@ -114,7 +125,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { pattern: dist-*, path: dist, merge-multiple: true }
       - name: Browser extension
         run: |
           v="${{ needs.version.outputs.version }}"

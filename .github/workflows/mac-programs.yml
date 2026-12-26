@@ -1,0 +1,36 @@
+name: mac-programs
+
+# The programs for Apple Silicon and for Intel, each on a computer of its own at
+# the same time. ci.yml and release.yml put them together.
+on:
+  workflow_call:
+    inputs:
+      version: { required: true, type: string }
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    # The Apple silicon runners (macos-latest) are often all taken; GitHub then
+    # drops the job after 15 minutes. This one makes both.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target ${{ matrix.target }}
+          rustup default stable
+      - uses: ./.github/actions/packages
+        with: { name: "${{ matrix.target }}" }
+      - name: Compile
+        run: sh scripts/compile-macos.sh "${{ inputs.version }}" ${{ matrix.target }}
+      # In a tar, because an artifact forgets that a file is a program.
+      - name: Package
+        run: tar -cf programs.tar target/${{ matrix.target }}/release/espcrypt target/${{ matrix.target }}/release/espcrypt-app
+      - uses: actions/upload-artifact@v4
+        with: { name: "programs-${{ matrix.target }}", path: programs.tar, retention-days: 1 }
+      - run: sh scripts/only-packages.sh ${{ matrix.target }}

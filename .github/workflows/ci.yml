@@ -15,6 +15,8 @@ jobs:
         with: { node-version: "22" }
       - name: Rust and zig
         run: bash scripts/linux-tools.sh
+      - uses: ./.github/actions/packages
+        with: { name: linux-ci }
       - name: Check everything
         run: cargo check --workspace --locked
       - name: Build the command
@@ -30,18 +32,24 @@ jobs:
       - name: Tell what went wrong
         if: failure()
         run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
+      - run: sh scripts/only-packages.sh x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf
+
+  mac-programs:
+    uses: ./.github/workflows/mac-programs.yml
+    with: { version: 0.0.1 }
 
   macos:
-    # As in release.yml: the Apple silicon runners are often all taken.
+    needs: mac-programs
+    # Not on macos-latest: see mac-programs.yml.
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
-      - name: Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-darwin,x86_64-apple-darwin
-          rustup default stable
+      - uses: actions/download-artifact@v4
+        with: { pattern: programs-*, path: programs }
+      - name: Unpack the programs
+        run: for f in programs/*/programs.tar; do tar -xf "$f"; done
       - name: Build the app and the command (universal)
-        run: sh scripts/build-macos.sh 0.0.1
+        run: sh scripts/build-macos.sh 0.0.1 --compiled
       - name: Check the app bundle
         run: |
           lipo -info out/espcrypt.app/Contents/MacOS/*
@@ -60,6 +68,10 @@ jobs:
       - name: Rust and NSIS
         shell: pwsh
         run: ./scripts/windows-tools.ps1
+      - uses: ./.github/actions/packages
+        with: { name: windows }
       - name: Build the app, its installer and the command
         shell: pwsh
         run: ./scripts/build-windows.ps1 0.0.1
+      - run: sh scripts/only-packages.sh x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+        shell: bash

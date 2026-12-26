@@ -1,0 +1,19 @@
+name: Packages
+description: Keeps the compiled packages of others, so that they are compiled again only when one of them, Rust or how we build changes.
+inputs:
+  name:
+    description: What is built
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: rust
+      shell: bash
+      run: echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          target
+        key: packages-${{ inputs.name }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}
