@@ -234,7 +234,7 @@ impl<'a> Line<'a> {
                 first + &c.map(|c| size(c.item.size)).unwrap_or_default()
             }
             None if !v.exists => t!("File missing").into(),
-            None if v.mounted => t!("Open").to_string() + &size(v.size),
+            None if v.mounted => t!("Unlocked").to_string() + &size(v.size),
             None => {
                 let opened = last.filter(|_| cx.st.usage).map(|at| t!("opened {0}", ago(at))).unwrap_or_default();
                 join([bytes(v.size).as_str(), if v.has_password { t!("password") } else { "" }, &opened])
@@ -260,7 +260,7 @@ impl<'a> Line<'a> {
         let elsewhere = vaults::elsewhere(c);
         let owner = if elsewhere { t!("open on {0}", vaults::owner(c)) } else { String::new() };
         let place = if cx.on_servers { String::new() } else { t!("On {0}", s.name) };
-        let state = if c.mounted { t!("Open") } else { "" };
+        let state = if c.mounted { t!("Unlocked") } else { "" };
         let name = if c.mounted { t!("Lock") } else if elsewhere { t!("Take over") } else { t!("Unlock") };
         Line {
             sub: if busy { t!("Working on the server…").into() } else { join([place, state.into(), bytes(c.item.size), owner, tr(&c.item.error).into_owned()]) },

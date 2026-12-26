@@ -19,7 +19,7 @@ pub struct Transfers {
 
 fn file_text(s: WorkState) -> &'static str {
     match s {
-        WorkState::Open | WorkState::Closed => t!("Open"),
+        WorkState::Open | WorkState::Closed => t!("Opened"),
         WorkState::Saving => t!("Saving to the server…"),
         WorkState::Saved => t!("Saved on the server"),
         WorkState::Conflict => t!("Also changed elsewhere: saved as a copy"),

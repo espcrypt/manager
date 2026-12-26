@@ -1475,7 +1475,6 @@ dependencies = [
  "blake2",
  "camellia",
  "cbc",
- "ctr",
  "der",
  "des",
  "dirs",

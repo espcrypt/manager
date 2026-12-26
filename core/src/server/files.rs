@@ -89,7 +89,7 @@ impl Remote {
         if m.dir {
             bail!("this is a folder");
         }
-        Ok((Box::new(f.stream(usize::MAX.min(m.size.clamp(1, 128 << 10) as usize + 1))), m))
+        Ok((Box::new(f.stream(m.size.clamp(1, 128 << 10) as usize + 1)), m))
     }
 
     #[allow(clippy::too_many_arguments)]
