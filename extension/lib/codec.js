@@ -111,14 +111,14 @@ export function encode(db) {
   const first = new Map()
   let order = 0
   const see = (s) => {
-    if (!s) return
     if (!first.has(s)) first.set(s, order++)
     count.set(s, (count.get(s) ?? 0) + 1)
   }
   for (const a of accounts) {
-    for (const s of [a.title, a.username, a.email, a.password, a.notes, a.folder]) see(s)
+    for (const s of [a.title, a.username, a.email, a.password, a.notes, a.folder]) if (s) see(s)
     a.urls.forEach(see)
     if (a.totp) see(a.totp.secret)
+    // Also when it is empty: a field has no flag that says so.
     for (const f of a.fields) { see(f.name); see(f.value) }
   }
   const table = [...count.keys()].sort((x, y) => count.get(y) - count.get(x) || first.get(x) - first.get(y))

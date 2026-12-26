@@ -166,9 +166,6 @@ func buildTable(db *DB) *stringTable {
 	first := map[string]int{}
 	order := 0
 	see := func(s string) {
-		if s == "" {
-			return
-		}
 		if _, ok := first[s]; !ok {
 			first[s] = order
 			order++
@@ -178,7 +175,9 @@ func buildTable(db *DB) *stringTable {
 	for i := range db.Accounts {
 		a := &db.Accounts[i]
 		for _, s := range []string{a.Title, a.Username, a.Email, a.Password, a.Notes, a.Folder} {
-			see(s)
+			if s != "" {
+				see(s)
+			}
 		}
 		for _, u := range a.URLs {
 			see(u)
@@ -187,6 +186,7 @@ func buildTable(db *DB) *stringTable {
 			see(a.TOTP.Secret)
 		}
 		for _, f := range a.Fields {
+			// Also when it is empty: a field has no flag that says so.
 			see(f.Name)
 			see(f.Value)
 		}
