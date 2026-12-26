@@ -706,7 +706,8 @@ impl Connected {
 
     /// Makes it a drive.
     fn show(&mut self, letters: &str, format: &str, label: &str) -> Result<()> {
-        let disk = wait(30, "Windows did not show the vault as a disk", || disks(self.session).first().copied())?;
+        // Windows can wait a minute for another disk that lost its connection.
+        let disk = wait(75, "Windows did not show the vault as a disk", || disks(self.session).first().copied())?;
         wait(10, "Windows did not turn the disk on", || set_offline(disk, false).ok())?;
         self.disk = Some(disk);
         self.volume = wait(30, "Windows did not find the vault on the disk", || volume_on(disk))?;
@@ -799,9 +800,12 @@ fn make(letter: char, kind: &str, label: &str) -> Result<()> {
     let mut said = String::new();
     for kind in kinds {
         let mut cmd = hidden(&tool);
-        cmd.args([format!("{letter}:"), format!("/FS:{kind}"), "/Q".into(), "/X".into(), "/Y".into(), format!("/V:{}", label.trim())]);
+        cmd.args([format!("{letter}:"), format!("/FS:{kind}"), "/Q".into(), "/X".into(), "/Y".into(), "/V:Vault".into()]);
         let o = proc::run(&Ctx::new().within(Duration::from_secs(600)), &mut cmd, None)?;
         if o.ok() {
+            // The tool above does not take a name with a space in it.
+            // SAFETY: both texts end with a zero.
+            unsafe { SetVolumeLabelW(root(letter).as_ptr(), wide(label.trim()).as_ptr()) };
             return Ok(());
         }
         said = o.both();

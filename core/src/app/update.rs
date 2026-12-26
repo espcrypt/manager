@@ -80,8 +80,10 @@ impl App {
     }
 
     pub(super) fn report_update(&self) {
-        let Ok(left) = std::fs::read_to_string(result_file()) else { return };
+        // Version 0.0.135 and before wrote it in the letters of the computer.
+        let Ok(left) = std::fs::read(result_file()) else { return };
         let _ = std::fs::remove_file(result_file());
+        let left = String::from_utf8_lossy(&left);
         let left = left.trim_start_matches('\u{feff}').trim();
         let words: Vec<&str> = left.split_whitespace().collect();
         let (level, text) = match &words[..] {
@@ -110,9 +112,9 @@ fn install(_: &Ctx, setup: &Path, version: &str) -> Result<()> {
 Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue
 try {{
   $p = Start-Process -FilePath {setup_} -ArgumentList '/S' -Wait -PassThru
-  Set-Content -Path {result} -Value ('exit ' + $p.ExitCode + ' {version}')
+  Set-Content -Encoding UTF8 -Path {result} -Value ('exit ' + $p.ExitCode + ' {version}')
 }} catch {{
-  Set-Content -Path {result} -Value ('error ' + $_.Exception.Message)
+  Set-Content -Encoding UTF8 -Path {result} -Value ('error ' + $_.Exception.Message)
 }}
 Start-Process -FilePath {exe}
 "
