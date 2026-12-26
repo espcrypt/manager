@@ -1,17 +1,14 @@
 use super::{Attached, folder};
+use crate::elevate;
 use crate::iscsi::Target;
 use crate::proc::Ctx;
 use crate::server::live::LiveDisk;
 use crate::server::new_session;
-use crate::util::wide;
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, GetLastError};
-use windows_sys::Win32::System::Threading::GetExitCodeProcess;
-use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 
 /// Runs with administrator rights, once per vault: the iSCSI initiator of
 /// Windows needs those. It signs in to our target, says which disk came, and
@@ -31,48 +28,6 @@ pub fn mounted(device: &str, letter: &str) {
 
 pub fn drop_folder(_: &Path) {}
 
-/// Starts PowerShell with administrator rights. None when it was refused.
-fn run_as_admin(args: &[&str]) -> Result<Option<Running>> {
-    let line = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(" ");
-    let (verb, file, line) = (wide("runas"), wide("powershell.exe"), wide(line));
-    let mut i = SHELLEXECUTEINFOW {
-        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        lpVerb: verb.as_ptr(),
-        lpFile: file.as_ptr(),
-        lpParameters: line.as_ptr(),
-        nShow: 0,
-        ..Default::default()
-    };
-    // SAFETY: the strings live until after the call and end with a zero.
-    if unsafe { ShellExecuteExW(&mut i) } != 0 {
-        return Ok(Some(Running(i.hProcess as usize)));
-    }
-    match unsafe { GetLastError() } {
-        ERROR_CANCELLED => Ok(None),
-        n => bail!("Windows could not connect the vault: {}", std::io::Error::from_raw_os_error(n as i32)),
-    }
-}
-
-struct Running(usize);
-
-impl Running {
-    fn ended(&self) -> bool {
-        let mut code = 0;
-        // SAFETY: the handle is ours until drop.
-        self.0 != 0 && unsafe { GetExitCodeProcess(self.0 as _, &mut code) } != 0 && code != 259
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        if self.0 != 0 {
-            // SAFETY: the handle is ours.
-            unsafe { CloseHandle(self.0 as _) };
-        }
-    }
-}
-
 /// Offers the disk to Windows and connects it.
 pub fn attach(ctx: &Ctx, id: &str, _name: &str, disk: &Arc<LiveDisk>, log: impl Fn(String) + Send + Sync + 'static) -> Result<Attached> {
     let mut serial = format!("ESPV{}", id.to_uppercase());
@@ -91,13 +46,13 @@ pub fn attach(ctx: &Ctx, id: &str, _name: &str, disk: &Arc<LiveDisk>, log: impl 
             "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", &script, "-Dir", &folder,
             "-Port", &port, "-Iqn", &iqn, "-Serial", &serial, "-Owner", &owner,
         ];
-        let Some(run) = run_as_admin(&args)? else {
+        let Some(run) = elevate::start("powershell.exe", &args).context("Windows could not connect the vault")? else {
             bail!("opening a vault live needs administrator rights once per opening (the Windows iSCSI connection); the request was declined");
         };
         let start = Instant::now();
         loop {
             // Asked first, so that its last words are read after it ended.
-            let ended = run.ended();
+            let ended = run.code().is_some();
             let (device, error) = (get("device"), get("error"));
             if !device.is_empty() {
                 return Ok(device);

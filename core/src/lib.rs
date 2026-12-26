@@ -7,18 +7,22 @@ pub mod board;
 pub mod certs;
 pub mod config;
 pub mod csv;
+#[cfg(windows)]
+pub mod elevate;
 pub mod errors;
 pub mod esp;
 pub mod firmware;
 pub mod gocrypt;
 pub mod health;
 pub mod http;
+pub mod httpd;
 pub mod i18n;
 #[cfg(windows)]
 pub mod iscsi;
 pub mod keys;
 pub mod link;
 pub mod linuxsys;
+pub mod machine;
 #[cfg(target_os = "macos")]
 pub mod nfs;
 pub mod pam;
@@ -27,6 +31,8 @@ pub mod passwords;
 pub mod pipe;
 pub mod proc;
 pub mod quick_unlock;
+#[cfg(windows)]
+pub mod registry;
 pub mod sealed;
 pub mod serial;
 pub mod server;

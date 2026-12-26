@@ -1,8 +1,12 @@
 //! Web requests.
 
+use crate::proc::Ctx;
 use anyhow::{Result, anyhow, bail};
-use std::io::Read;
-use std::time::Duration;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::time::{Duration, Instant};
 
 fn agent(timeout: Duration, redirects: u32) -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -69,4 +73,56 @@ pub fn redirect(url: &str, timeout: Duration) -> Result<String> {
     let r = agent(timeout, 0).head(url).call()?;
     let to = r.headers().get("location").and_then(|l| l.to_str().ok()).map(str::to_string);
     to.ok_or_else(|| anyhow!("unexpected answer {} from {url}", r.status()))
+}
+
+/// Gets a large file. When nothing comes in for a minute it gives up: a
+/// connection could wait forever.
+pub fn download(ctx: &Ctx, url: &str, to: &Path, mut progress: impl FnMut(i64, i64)) -> Result<()> {
+    const QUIET: Duration = Duration::from_secs(60);
+    let seen = Arc::new((AtomicU64::new(0), AtomicU64::new(0), AtomicBool::new(false)));
+    let (tell, told) = std::sync::mpsc::channel();
+    let (there, url, mut file) = (seen.clone(), url.to_string(), std::fs::File::create(to)?);
+    std::thread::spawn(move || {
+        let mut get = || -> Result<()> {
+            let r = agent(Duration::from_secs(24 * 3600), 10).get(&url).call()?;
+            if r.status() != 200 {
+                bail!("download failed: {}", r.status());
+            }
+            there.1.store(r.body().content_length().unwrap_or(0), SeqCst);
+            let mut body = r.into_body().into_with_config().limit(u64::MAX).reader();
+            let mut buf = vec![0u8; 256 << 10];
+            while !there.2.load(SeqCst) {
+                let n = body.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                file.write_all(&buf[..n])?;
+                there.0.fetch_add(n as u64, SeqCst);
+            }
+            Ok(())
+        };
+        let r = get();
+        drop(file);
+        let _ = tell.send(r);
+    });
+    let (mut last, mut moved, mut shown) = (0, Instant::now(), Instant::now());
+    let r = loop {
+        match told.recv_timeout(Duration::from_millis(100)) {
+            Ok(r) => break r,
+            Err(_) if ctx.done() => break ctx.check(),
+            Err(_) => {}
+        }
+        let now = seen.0.load(SeqCst);
+        if now != last {
+            (last, moved) = (now, Instant::now());
+            if shown.elapsed() > Duration::from_millis(300) {
+                shown = Instant::now();
+                progress(now as i64, seen.1.load(SeqCst) as i64);
+            }
+        } else if moved.elapsed() > QUIET {
+            break Err(anyhow!("the download stopped halfway: nothing came in for a minute. Check the internet connection and try again"));
+        }
+    };
+    seen.2.store(true, SeqCst);
+    r.inspect_err(|_| drop(std::fs::remove_file(to)))
 }

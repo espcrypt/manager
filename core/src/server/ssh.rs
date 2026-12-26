@@ -17,7 +17,7 @@ use std::borrow::Cow;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, OnceLock};
-use std::task::{Context as TaskContext, Poll, Waker};
+use std::task::{Context as TaskContext, Poll, Waker, ready};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
@@ -66,6 +66,8 @@ pub enum Auth {
     Board(Arc<dyn Signer>),
     Key(Arc<PrivateKey>),
     Password(Zeroizing<String>),
+    /// Some let you in without anything.
+    Nothing,
 }
 
 impl Auth {
@@ -211,7 +213,28 @@ fn settings(keys: Vec<Algorithm>, no_aes: bool) -> client::Config {
 
 /// A connection that can be cut at once: shutting a socket down does not wake
 /// a task that waits for it everywhere.
-struct Cuttable(TcpStream, Arc<Scissors>);
+///
+/// Writing never waits. The SSH library reads nothing while it writes, so with
+/// a server that does the same both would wait for each other. What the network
+/// cannot take yet is kept here and goes out while reading; the windows of SSH
+/// keep that small.
+struct Cuttable {
+    tcp: TcpStream,
+    cut: Arc<Scissors>,
+    later: Vec<u8>,
+    /// How much of later is gone already.
+    sent: usize,
+}
+
+impl Cuttable {
+    fn catch_up(&mut self, cx: &mut TaskContext) -> Poll<std::io::Result<()>> {
+        while self.sent < self.later.len() {
+            self.sent += ready!(Pin::new(&mut self.tcp).poll_write(cx, &self.later[self.sent..]))?;
+        }
+        (self.later, self.sent) = (Vec::new(), 0);
+        Poll::Ready(Ok(()))
+    }
+}
 
 #[derive(Default)]
 struct Scissors {
@@ -235,23 +258,39 @@ impl Scissors {
 
 impl AsyncRead for Cuttable {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut TaskContext, b: &mut ReadBuf) -> Poll<std::io::Result<()>> {
-        self.1.whole(0, cx)?;
-        Pin::new(&mut self.0).poll_read(cx, b)
+        self.cut.whole(0, cx)?;
+        if let Poll::Ready(Err(e)) = self.catch_up(cx) {
+            return Poll::Ready(Err(e));
+        }
+        Pin::new(&mut self.tcp).poll_read(cx, b)
     }
 }
 
 impl AsyncWrite for Cuttable {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut TaskContext, b: &[u8]) -> Poll<std::io::Result<usize>> {
-        self.1.whole(1, cx)?;
-        Pin::new(&mut self.0).poll_write(cx, b)
+        self.cut.whole(1, cx)?;
+        if let Poll::Ready(r) = self.catch_up(cx) {
+            r?;
+            if let Poll::Ready(r) = Pin::new(&mut self.tcp).poll_write(cx, b) {
+                return Poll::Ready(r);
+            }
+        }
+        if self.sent > 1 << 20 {
+            let sent = std::mem::take(&mut self.sent);
+            self.later.drain(..sent);
+        }
+        self.later.extend_from_slice(b);
+        Poll::Ready(Ok(b.len()))
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.0).poll_flush(cx)
+    fn poll_flush(self: Pin<&mut Self>, _: &mut TaskContext) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Ok(()))
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.0).poll_shutdown(cx)
+        self.cut.whole(1, cx)?;
+        ready!(self.catch_up(cx))?;
+        Pin::new(&mut self.tcp).poll_shutdown(cx)
     }
 }
 
@@ -280,7 +319,7 @@ impl Target {
         let tcp = self.connect().await?;
         let cut = Arc::<Scissors>::default();
         let config = Arc::new(settings(keys, self.no_aes));
-        match client::connect_stream(config, Cuttable(tcp, cut.clone()), door).await {
+        match client::connect_stream(config, Cuttable { tcp, cut: cut.clone(), later: Vec::new(), sent: 0 }, door).await {
             Ok(handle) => Ok(Knock { handle, here, cut }),
             Err(e) => {
                 let e = self.explain(e);
@@ -343,6 +382,7 @@ impl Target {
                 let hash = hash(h, key.algorithm().is_rsa()).await;
                 h.authenticate_publickey_with(user, key, hash, &mut OnBoard(s)).await?
             }
+            Auth::Nothing => h.authenticate_none(user).await?,
             Auth::Password(p) => {
                 let r = h.authenticate_password(user, p.as_str()).await?;
                 if let AuthResult::Failure { remaining_methods, .. } = &r

@@ -11,7 +11,8 @@ core/src:
 - [t] vault, slots, pwdb, veracrypt, sealfile, backup, sshagent, sshcert, statickeys
 - [t] certs, pgpkey, gitsign, espsign, pwimport, pwcheck, health, i18n, quickunlock
 - [t] server, iscsi, nfs
-- [ ] vmachine, away, web, app logic (internal/app)
+- [t] machine (internal/vmachine); moving between a drive here and a server not tried, and nothing on macOS/Linux
+- [ ] away, web, app logic (internal/app)
 - [ ] app: egui screens (frontend/src)
 - [ ] cli + terminal UI
 - [ ] installer, updater, workflows, native mac parts

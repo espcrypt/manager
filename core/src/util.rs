@@ -369,6 +369,19 @@ pub fn b32(b: &[u8]) -> String {
     out
 }
 
+/// The SHA-256 of a file, in hex.
+pub fn sha256_file(path: &std::path::Path) -> Result<String> {
+    use sha2::Digest;
+    use std::io::Read;
+    let (mut f, mut h, mut buf) = (std::fs::File::open(path)?, sha2::Sha256::new(), vec![0; 1 << 20]);
+    loop {
+        match f.read(&mut buf)? {
+            0 => return Ok(hex::encode(h.finalize())),
+            n => h.update(&buf[..n]),
+        }
+    }
+}
+
 /// The files in a folder whose name starts and ends like this, by name.
 pub fn files_like(dir: &std::path::Path, start: &str, end: &str) -> Vec<std::path::PathBuf> {
     let fits = |n: &str| n.len() >= start.len() + end.len() && n.starts_with(start) && n.ends_with(end);
