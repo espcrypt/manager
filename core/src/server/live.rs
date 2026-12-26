@@ -1,0 +1,451 @@
+//! A VeraCrypt vault that stays on the server: every read and write goes to it
+//! block by block through qemu-nbd over SSH, so nothing is downloaded or
+//! uploaded as a whole. The data is encrypted by VeraCrypt on this computer;
+//! the server only sees encrypted blocks.
+
+use super::cache::ReadCache;
+use super::containers::ContainerConfig;
+use super::fail::{Common, Fail, is};
+use super::lease::{CONTAINERS, Lease, new_session};
+use super::nbd::{Nbd, refused};
+use super::record::Record;
+use super::session::{Later, new_key};
+use super::ssh::{Stream, runtime, wait};
+use super::traffic::{Counted, Moved};
+use super::write_back::WriteBack;
+use super::{Conn, Servers};
+use crate::proc::Ctx;
+use crate::util;
+use anyhow::{Context, Result, anyhow, bail};
+use parking_lot::Mutex;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst};
+use std::time::{Duration, Instant};
+
+/// The server saves this long after a write, or when so much is waiting for its
+/// disk. Windows asks for a save a few times for every small file; a wait for
+/// the disk of the server each time made those take for ever.
+const SAVE_SOON: Duration = Duration::from_secs(1);
+const SAVE_AHEAD: u64 = 8 << 20;
+/// No more than this is kept to send again; then the writes wait.
+const KEEP_MOST: usize = 64 << 20;
+/// A laptop that slept or changed networks needs a while to get back.
+const RETRY: Duration = Duration::from_secs(300);
+/// Closing waits less long: the user is waiting for it.
+const RETRY_CLOSING: Duration = Duration::from_secs(30);
+
+/// Makes a connection to the disk service; true when there was one before.
+pub type Redial = Box<dyn Fn(bool) -> Later<Result<Stream>> + Send + Sync>;
+pub type Log = Arc<dyn Fn(&str, String) + Send + Sync>;
+
+enum Ask {
+    Read(u64, usize),
+    Write(u64, Arc<Vec<u8>>),
+    Save,
+}
+
+struct Kept {
+    data: Arc<Vec<u8>>,
+    at: u64,
+    /// The server answered.
+    done: AtomicBool,
+}
+
+#[derive(Default)]
+struct Loose {
+    /// What the server may not have on its disk yet, oldest first. When it was
+    /// gone, it gets these again: its power may have failed.
+    list: Vec<Arc<Kept>>,
+    bytes: usize,
+    /// What a save said, for the next flush.
+    lost: Option<Common>,
+}
+
+impl Loose {
+    fn drop_if(&mut self, f: impl Fn(&Arc<Kept>) -> bool) {
+        self.list.retain(|k| !f(k));
+        self.bytes = self.list.iter().map(|k| k.data.len()).sum();
+    }
+}
+
+/// The connection to the disk, which comes back by itself.
+struct Wire {
+    name: String,
+    export: String,
+    dial: Redial,
+    log: Log,
+    moved: Arc<Moved>,
+    link: tokio::sync::Mutex<Option<Arc<Nbd>>>,
+    /// Failed since the last request that worked.
+    tries: AtomicU64,
+    closed: AtomicBool,
+    loose: Mutex<Loose>,
+    /// Bytes the server has, but maybe not on its disk yet.
+    unsaved: AtomicU64,
+    /// A save is going to run soon.
+    due: AtomicBool,
+    /// Held while a save runs.
+    saving: Arc<tokio::sync::Mutex<()>>,
+    saves: AtomicU64,
+    save_ms: AtomicU64,
+    /// When closing began, in Unix seconds; 0 before that.
+    closing: AtomicI64,
+    /// How long closing keeps trying to reach the server, in milliseconds.
+    patience: AtomicU64,
+}
+
+impl Wire {
+    fn give_up(&self, start: Instant) -> bool {
+        let since = self.closing.load(SeqCst);
+        if since > 0 && (util::unix_now() - since) * 1000 > self.patience.load(SeqCst) as i64 {
+            return true;
+        }
+        // Time spent asleep counts too, so also ask for a few real tries.
+        self.tries.load(SeqCst) >= 8 && start.elapsed() > RETRY
+    }
+
+    async fn connect(&self, again: bool) -> Result<Nbd> {
+        let pipe = (self.dial)(again).await?;
+        let c = Nbd::open(Box::new(Counted(pipe, self.moved.clone())), &self.export).await?;
+        if again {
+            // Every write that the server may not have saved, in order.
+            let kept = self.loose.lock().list.clone();
+            for k in kept {
+                c.write(k.at, &k.data).await?;
+            }
+            (self.log)("info", format!("[Server] {} is connected again", self.name));
+        }
+        Ok(c)
+    }
+
+    /// Gives the connection to the disk, making it again when it is gone. One
+    /// caller does that; the others wait for it.
+    async fn client(&self, start: Instant) -> Result<Arc<Nbd>> {
+        let mut link = self.link.lock().await;
+        let mut pause = Duration::from_millis(250);
+        loop {
+            if self.closed.load(SeqCst) {
+                return Err(Fail::Closed.into());
+            }
+            if let Some(c) = &*link {
+                return Ok(c.clone());
+            }
+            let made = tokio::time::timeout(Duration::from_secs(20), self.connect(true)).await;
+            match made.unwrap_or_else(|_| Err(Fail::Offline.into())) {
+                Ok(c) => {
+                    let c = Arc::new(c);
+                    *link = Some(c.clone());
+                    return Ok(c);
+                }
+                Err(e) => {
+                    self.tries.fetch_add(1, SeqCst);
+                    if is(&e, Fail::Lost) || self.give_up(start) {
+                        return Err(e);
+                    }
+                }
+            }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_secs(4));
+        }
+    }
+
+    /// Runs one block request, reconnecting while the server is briefly gone.
+    /// Block reads and writes are safe to repeat.
+    async fn ask(&self, what: Ask) -> Result<Vec<u8>> {
+        let start = Instant::now();
+        loop {
+            let c = self.client(start).await?;
+            let r = match &what {
+                Ask::Read(at, len) => c.read(*at, *len).await,
+                Ask::Write(at, data) => c.write(*at, data).await.map(|()| vec![]),
+                Ask::Save => c.flush().await.map(|()| vec![]),
+            };
+            let e = match r {
+                Err(e) if refused(&e).is_none() => e,
+                r => {
+                    self.tries.store(0, SeqCst);
+                    return r;
+                }
+            };
+            let mut link = self.link.lock().await;
+            let first = link.as_ref().is_some_and(|l| Arc::ptr_eq(l, &c));
+            if first {
+                c.break_now();
+                *link = None;
+                self.tries.fetch_add(1, SeqCst);
+            }
+            drop(link);
+            if first {
+                (self.log)("warn", format!("[Server] The connection to {} broke: {e:#}", self.name));
+            }
+            if self.give_up(start) {
+                return Err(e);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn send(self: Arc<Self>, data: Arc<Vec<u8>>, at: u64) -> Result<()> {
+        if self.loose.lock().bytes >= KEEP_MOST {
+            let _ = self.save().await;
+        }
+        let k = Arc::new(Kept { data: data.clone(), at, done: AtomicBool::new(false) });
+        {
+            let mut l = self.loose.lock();
+            l.bytes += data.len();
+            l.list.push(k.clone());
+        }
+        if let Err(e) = self.ask(Ask::Write(at, data.clone())).await {
+            self.loose.lock().drop_if(|x| Arc::ptr_eq(x, &k));
+            return Err(e);
+        }
+        k.done.store(true, SeqCst);
+        let n = data.len() as u64;
+        if self.unsaved.fetch_add(n, SeqCst) + n >= SAVE_AHEAD
+            && let Ok(one) = self.saving.clone().try_lock_owned()
+        {
+            let me = self.clone();
+            runtime().spawn(async move {
+                let _one = one;
+                me.save_now().await
+            });
+        }
+        if !self.due.swap(true, SeqCst) {
+            runtime().spawn(async move {
+                tokio::time::sleep(SAVE_SOON).await;
+                self.due.store(false, SeqCst);
+                self.save().await
+            });
+        }
+        Ok(())
+    }
+
+    /// Makes the server put on its disk what it has got.
+    async fn save(&self) -> Result<()> {
+        let _one = self.saving.lock().await;
+        self.save_now().await
+    }
+
+    async fn save_now(&self) -> Result<()> {
+        let there: Vec<_> = self.loose.lock().list.iter().filter(|k| k.done.load(SeqCst)).cloned().collect();
+        if there.is_empty() {
+            return Ok(());
+        }
+        self.unsaved.store(0, SeqCst);
+        let start = Instant::now();
+        let r = self.ask(Ask::Save).await;
+        self.saves.fetch_add(1, SeqCst);
+        self.save_ms.fetch_add(start.elapsed().as_millis() as u64, SeqCst);
+        let Err(e) = r else {
+            self.loose.lock().drop_if(|k| there.iter().any(|t| Arc::ptr_eq(t, k)));
+            return Ok(());
+        };
+        let bad = refused(&e).is_some();
+        let e = Common::new(e);
+        if bad {
+            // The server tells only once that saving failed.
+            let mut l = self.loose.lock();
+            l.drop_if(|k| there.iter().any(|t| Arc::ptr_eq(t, k)));
+            l.lost = Some(e.clone());
+        }
+        Err(e.into())
+    }
+}
+
+pub struct LiveDisk {
+    size: u64,
+    wire: Arc<Wire>,
+    writes: Arc<WriteBack>,
+    reads: Arc<ReadCache>,
+    /// Writes reach the list for the server and the cache in one order.
+    order: Mutex<()>,
+}
+
+impl LiveDisk {
+    /// Connects to the disk service of a vault.
+    pub fn open(ctx: &Ctx, name: &str, export: &str, size: i64, dial: Redial, log: Log) -> Result<Arc<LiveDisk>> {
+        let wire = Arc::new(Wire {
+            name: name.into(),
+            export: export.into(),
+            dial,
+            log,
+            moved: Arc::default(),
+            link: tokio::sync::Mutex::default(),
+            tries: AtomicU64::default(),
+            closed: AtomicBool::default(),
+            loose: Mutex::default(),
+            unsaved: AtomicU64::default(),
+            due: AtomicBool::default(),
+            saving: Arc::default(),
+            saves: AtomicU64::default(),
+            save_ms: AtomicU64::default(),
+            closing: AtomicI64::default(),
+            patience: AtomicU64::new(RETRY_CLOSING.as_millis() as u64),
+        });
+        let c = wait(ctx, wire.connect(false))?;
+        // The size is in the sealed settings; the server does not get to say it.
+        let size = u64::try_from(size).ok().filter(|s| *s > 0 && c.size >= *s);
+        let size = size.ok_or_else(|| anyhow!("the vault file on the server is not complete"))?;
+        *wire.link.blocking_lock() = Some(Arc::new(c));
+        let w = wire.clone();
+        let writes = WriteBack::new(Box::new(move |data, at| Box::pin(w.clone().send(data, at))));
+        let (w, q) = (wire.clone(), writes.clone());
+        let fetch = move |at, len| -> Later<Result<Vec<u8>>> {
+            let w = w.clone();
+            Box::pin(async move { w.ask(Ask::Read(at, len)).await })
+        };
+        let reads = ReadCache::new(size, Box::new(fetch), Box::new(move |at, len| q.waiting(at, len)));
+        Ok(Arc::new(LiveDisk { size, wire, writes, reads, order: Mutex::new(()) }))
+    }
+
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    pub fn moved(&self) -> &Moved {
+        &self.wire.moved
+    }
+
+    /// How long closing may take when the server does not answer.
+    pub fn be_patient(&self, d: Duration) {
+        self.wire.patience.store(d.as_millis() as u64, SeqCst);
+    }
+
+    fn check(&self, at: u64, len: usize) -> Result<()> {
+        if at.checked_add(len as u64).is_none_or(|end| end > self.size) {
+            bail!("outside the vault");
+        }
+        Ok(())
+    }
+
+    pub fn read_at(&self, out: &mut [u8], at: u64) -> Result<()> {
+        self.check(at, out.len())?;
+        self.reads.read(out, at)
+    }
+
+    /// Returns before the server has the data; closing waits for it.
+    pub fn write_at(&self, data: &[u8], at: u64) -> Result<()> {
+        self.check(at, data.len())?;
+        if data.is_empty() {
+            return Ok(());
+        }
+        let _order = self.order.lock();
+        self.writes.write(data, at)?;
+        self.reads.wrote(data, at);
+        Ok(())
+    }
+
+    /// Keeps what is written after it behind what was written before it, and
+    /// tells when saving went wrong. It does not wait: the server saves within
+    /// about a second. Closing does wait.
+    pub fn flush(&self) -> Result<()> {
+        if let Some(e) = self.wire.loose.lock().lost.take() {
+            return Err(e.into());
+        }
+        self.writes.barrier()
+    }
+
+    /// Waits until everything is on the disk of the server.
+    fn finish(&self) -> Result<()> {
+        self.writes.flush()?;
+        let r = runtime().block_on(self.wire.save());
+        let lost = self.wire.loose.lock().lost.take();
+        r.and(lost.map_or(Ok(()), |e| Err(e.into())))
+    }
+
+    /// Saves every write on the server and disconnects.
+    pub fn close(&self) -> Result<()> {
+        let w = &self.wire;
+        w.closing.store(util::unix_now(), SeqCst);
+        self.writes.end();
+        let r = self.finish();
+        w.closed.store(true, SeqCst);
+        runtime().block_on(async {
+            if let Some(c) = w.link.lock().await.take() {
+                c.close().await;
+            }
+        });
+        let n = w.saves.load(SeqCst);
+        if n > 0 {
+            (w.log)("info", format!("[Server] {}: saved {n} times, {} ms each", w.name, w.save_ms.load(SeqCst) / n));
+        }
+        r
+    }
+}
+
+/// A server vault that this computer holds, so nobody else opens it.
+pub struct Grip {
+    pub m: Arc<Servers>,
+    pub r: Record,
+    pub conn: Arc<Conn>,
+    pub lease: Arc<Lease>,
+    pub server: String,
+    pub id: String,
+    pub config: ContainerConfig,
+    /// The key of a keeper, when there is one.
+    pub seed: Option<Vec<u8>>,
+}
+
+impl Servers {
+    /// Takes a vault on the server. With own it also gets a key of its own,
+    /// with which a keeper reaches this vault and nothing else.
+    pub(super) fn grab(&self, ctx: &Ctx, server: &str, id: &str, take: bool, own: bool) -> Result<Arc<Grip>> {
+        let (r, conn) = self.open(server)?;
+        self.end_old_copy(ctx, &r, &conn, id)?;
+        let config = self.container_settings(ctx, &r, &conn, id)?;
+        let session = new_session();
+        let get = |public: &str| self.acquire_here(ctx, &r, &conn, CONTAINERS, id, &session, public, take);
+        let mut seed = None;
+        let lease = if own {
+            let (s, public) = new_key()?;
+            match get(&public) {
+                // Its sign-in file cannot be written: this vault goes without a
+                // keeper.
+                Err(e) if format!("{e:#}").contains("session key") => get(""),
+                l => {
+                    seed = Some(s);
+                    l
+                }
+            }
+        } else {
+            get("")
+        };
+        let m = self.me.upgrade().ok_or(Fail::Closed)?;
+        Ok(Arc::new(Grip { m, r, conn, lease: Arc::new(lease?), server: server.into(), id: id.into(), config, seed }))
+    }
+}
+
+impl Grip {
+    /// Gives the vault free on the server.
+    pub fn free(&self, ctx: &Ctx) -> Result<()> {
+        self.m.stop_lease(&self.r.id, &self.id);
+        let r = self.lease.release(ctx);
+        self.m.hooks.changed();
+        r
+    }
+
+    /// Connects to the vault from this process.
+    pub fn open(self: &Arc<Self>, ctx: &Ctx) -> Result<Arc<LiveDisk>> {
+        let me = self.clone();
+        let dial = move |_| -> Later<Result<Stream>> {
+            let me = me.clone();
+            Box::pin(async move {
+                let ask = move || {
+                    let ctx = Ctx::new().within(Duration::from_secs(20));
+                    let (_, conn) = me.m.open(&me.server)?;
+                    *me.lease.conn.lock() = conn.clone();
+                    let disk = me.lease.serve(&ctx)?.into_iter().find(|d| d.name == "disk");
+                    Ok::<_, anyhow::Error>((conn.client(&ctx)?, disk.context("the server did not open the vault")?))
+                };
+                let (client, disk) = tokio::task::spawn_blocking(ask).await??;
+                client.socket(&disk.socket).await.map_err(|e| Fail::NoForward.with(format_args!(" ({e:#})")))
+            })
+        };
+        let m = self.m.clone();
+        let log = Arc::new(move |level: &str, text| m.log(level, text));
+        let d = LiveDisk::open(ctx, &self.config.name, &self.lease.session, self.config.size, Box::new(dial), log)?;
+        self.m.keep_lease(&self.r, &self.lease);
+        self.m.hooks.changed();
+        Ok(d)
+    }
+}

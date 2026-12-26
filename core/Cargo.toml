@@ -55,9 +55,9 @@ sec1 = { version = "0.8", features = ["alloc", "der", "pem"] }
 ssh-key = { version = "0.7", features = ["encryption", "ed25519", "p256", "p384", "rsa", "std"] }
 ml-kem = { version = "0.3", features = ["getrandom"] }
 
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
-russh = { version = "0.67", default-features = false, features = ["ring", "rsa"] }
-russh-sftp = "4"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "signal", "macros"] }
+russh = { version = "0.67", default-features = false, features = ["ring", "key-rsa", "key-ecdsa", "key-encryption", "kex-ecdh", "kex-dh", "kex-mlkem", "kex-sntrup", "cipher-aes-gcm", "cipher-aes-ctr"] }
+russh-sftp = { version = "4", features = ["raw-string"] }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "platform-verifier"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -70,7 +70,13 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Registry",
     "Win32_System_Time",
     "Win32_System_SystemInformation",
+    "Win32_Networking_WinSock",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { version = "0.18", default-features = false }

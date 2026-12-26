@@ -148,7 +148,7 @@ impl Crypt {
         Ok(Crypt::new(&Zeroizing::new(master.map_err(|_| Bad::Password)?)))
     }
 
-    fn new(master: &[u8]) -> Crypt {
+    pub fn new(master: &[u8]) -> Crypt {
         let names = Aes256::new(&(*derive(master, "EME filename encryption")).into());
         Crypt { content: content_cipher(master), names }
     }

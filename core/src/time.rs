@@ -67,3 +67,8 @@ pub fn from_second(s: &str) -> Option<i64> {
 pub fn minute_dotted(at: i64) -> String {
     local(at).format(fmt!("[year]-[month]-[day] [hour].[minute]")).unwrap_or_default()
 }
+
+/// 2006-01-02 15.04.05, for the name of a file.
+pub fn second_dotted(at: i64) -> String {
+    local(at).format(fmt!("[year]-[month]-[day] [hour].[minute].[second]")).unwrap_or_default()
+}

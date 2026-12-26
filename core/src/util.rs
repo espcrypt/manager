@@ -35,6 +35,24 @@ pub fn fill_random(b: &mut [u8]) {
     getrandom::fill(b).expect("the system gives no random numbers");
 }
 
+/// How this computer is called in its network; empty when it does not say.
+pub fn computer_name() -> String {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW};
+        let mut b = [0u16; 256];
+        let mut n = b.len() as u32;
+        let ok = unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, b.as_mut_ptr(), &mut n) } != 0;
+        if ok { String::from_utf16_lossy(&b[..n as usize]) } else { String::new() }
+    }
+    #[cfg(unix)]
+    {
+        let mut b = [0u8; 256];
+        let ok = unsafe { libc::gethostname(b.as_mut_ptr().cast(), b.len() - 1) } == 0;
+        if ok { String::from_utf8_lossy(b.split(|c| *c == 0).next().unwrap_or_default()).into() } else { String::new() }
+    }
+}
+
 pub fn unix_now() -> i64 {
     unix(SystemTime::now())
 }

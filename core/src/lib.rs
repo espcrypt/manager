@@ -14,9 +14,13 @@ pub mod gocrypt;
 pub mod health;
 pub mod http;
 pub mod i18n;
+#[cfg(windows)]
+pub mod iscsi;
 pub mod keys;
 pub mod link;
 pub mod linuxsys;
+#[cfg(target_os = "macos")]
+pub mod nfs;
 pub mod pam;
 pub mod passkey;
 pub mod passwords;
@@ -25,6 +29,7 @@ pub mod proc;
 pub mod quick_unlock;
 pub mod sealed;
 pub mod serial;
+pub mod server;
 pub mod sign;
 pub mod slots;
 pub mod ssh;
