@@ -351,3 +351,50 @@ pub fn files_like(dir: &std::path::Path, start: &str, end: &str) -> Vec<std::pat
 pub fn newest_first(files: &mut Vec<std::path::PathBuf>) {
     files.sort_by_key(|f| std::cmp::Reverse(std::fs::metadata(f).and_then(|m| m.modified()).ok()));
 }
+
+/// A name that can be a file on this computer.
+pub fn safe_file_name(name: &str) -> String {
+    safe_name_on(name, cfg!(windows))
+}
+
+pub fn safe_name_on(name: &str, windows: bool) -> String {
+    let bad = |c: char| c < ' ' || c == '/' || windows && "\\<>:\"|?*".contains(c);
+    let mut out: String = name.chars().map(|c| if bad(c) { '_' } else { c }).collect();
+    if windows {
+        out.truncate(out.trim_end_matches(['.', ' ']).len());
+        let first = out.split('.').next().unwrap_or("").trim().to_uppercase();
+        let numbered = first.len() == 4 && (first.starts_with("COM") || first.starts_with("LPT")) && first.as_bytes()[3].is_ascii_digit();
+        if numbered || ["CON", "PRN", "AUX", "NUL"].contains(&first.as_str()) {
+            out.insert(0, '_');
+        }
+    }
+    if matches!(out.as_str(), "" | "." | "..") { "_".into() } else { out }
+}
+
+/// Sets when a file or folder was changed, when that works.
+pub fn set_modified(path: &std::path::Path, at: i64) {
+    let mut open = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // To change its times only, and also of a folder.
+        open.access_mode(0x100).custom_flags(0x0200_0000);
+    }
+    #[cfg(unix)]
+    open.read(true);
+    let times = std::fs::FileTimes::new().set_modified(from_unix(at)).set_accessed(SystemTime::now());
+    let _ = open.open(path).and_then(|f| f.set_times(times));
+}
+
+/// Bytes in JSON as Base64, as Go writes them.
+pub mod base64_text {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(b: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&super::b64(b))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        super::unb64(&String::deserialize(d)?).map_err(D::Error::custom)
+    }
+}

@@ -62,3 +62,8 @@ pub fn from_second(s: &str) -> Option<i64> {
     let guess = t.assume_utc().unix_timestamp();
     Some(t.assume_offset(offset(guess - i64::from(offset(guess).whole_seconds()))).unix_timestamp())
 }
+
+/// 2006-01-02 15.04, for the name of a copy.
+pub fn minute_dotted(at: i64) -> String {
+    local(at).format(fmt!("[year]-[month]-[day] [hour].[minute]")).unwrap_or_default()
+}

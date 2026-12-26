@@ -144,6 +144,35 @@ pub fn run(ctx: &Ctx, cmd: &mut Command, stdin: Option<&[u8]>) -> Result<Output>
     Ok(Output { status, out: all(&mut out), err: all(&mut err) })
 }
 
+/// Like run, for a program that says a secret: nothing of it touches the disk.
+pub fn run_secret(ctx: &Ctx, cmd: &mut Command, stdin: &[u8]) -> Result<Output> {
+    fn all(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut b = zeroize::Zeroizing::new(Vec::new());
+            let _ = r.read_to_end(&mut b);
+            String::from_utf8_lossy(&b).into_owned()
+        })
+    }
+    ctx.check()?;
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (Some(mut to), Some(out), Some(err)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+        bail!("the program cannot be reached")
+    };
+    let (out, err) = (all(out), all(err));
+    let _ = to.write_all(stdin);
+    drop(to);
+    while child.try_wait()?.is_none() {
+        if let Err(e) = ctx.check() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let said = |t: std::thread::JoinHandle<String>| t.join().unwrap_or_default();
+    Ok(Output { status: child.wait()?, out: said(out), err: said(err) })
+}
+
 /// Where a program is, or None.
 pub fn find(name: &str) -> Option<std::path::PathBuf> {
     let mut dirs: Vec<_> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();

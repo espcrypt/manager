@@ -269,12 +269,34 @@ impl PublicKey {
         self.rsa().is_ok_and(|k| k.pss_verify_prehash::<Sha256>(digest, sig).is_ok())
     }
 
+    /// Checks a signature as SSH writes it.
+    pub fn verify_ssh(&self, data: &[u8], signature: &[u8]) -> bool {
+        let mut r = SshReader(signature);
+        let (Ok(kind), Ok(sig)) = (r.text(), r.bytes()) else { return false };
+        match (self.alg(), kind.as_str()) {
+            (Alg::Ed25519, "ssh-ed25519") => self.verify_message(data, sig),
+            (Alg::Rsa, "rsa-sha2-256") => self.verify_digest(Hash::Sha256, &Hash::Sha256.of(data), sig),
+            (Alg::Rsa, "rsa-sha2-512") => self.verify_digest(Hash::Sha512, &Hash::Sha512.of(data), sig),
+            (alg @ (Alg::P256 | Alg::P384), k) if k == self.ssh_type() => {
+                let hash = if alg == Alg::P256 { Hash::Sha256 } else { Hash::Sha384 };
+                ecdsa_der(sig).is_ok_and(|der| self.verify_digest(hash, &hash.of(data), &der))
+            }
+            _ => false,
+        }
+    }
+
     pub fn verify_message(&self, message: &[u8], sig: &[u8]) -> bool {
         let PublicKey::Ed25519(k) = self else { return false };
         use ed25519_dalek::Verifier;
         ed25519_dalek::VerifyingKey::from_bytes(k)
             .is_ok_and(|k| ed25519_dalek::Signature::from_slice(sig).is_ok_and(|s| k.verify(message, &s).is_ok()))
     }
+}
+
+/// The bytes of a DER signature for the r and s in an SSH one.
+fn ecdsa_der(rs: &[u8]) -> Result<Vec<u8>> {
+    let mut r = SshReader(rs);
+    Ok(asn1::seq(&[&asn1::uint(r.bytes()?), &asn1::uint(r.bytes()?)]))
 }
 
 /// Something that signs with a private key it does not give away.

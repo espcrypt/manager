@@ -17,8 +17,11 @@ getrandom = "0.4"
 zeroize = { version = "1", features = ["derive"] }
 subtle = "2"
 memchr = "2"
+include_dir = "0.7"
 roxmltree = "0.21"
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
+walkdir = "2"
 blake2 = "0.11"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 dirs = "7"
@@ -49,9 +52,8 @@ spki = { version = "0.8", features = ["alloc", "pem", "std"] }
 pkcs8 = { version = "0.11", features = ["alloc", "pem", "std", "encryption"] }
 des = "0.9"
 sec1 = { version = "0.8", features = ["alloc", "der", "pem"] }
-x509-cert = { version = "0.3", features = ["pem"] }
 ssh-key = { version = "0.7", features = ["encryption", "ed25519", "p256", "p384", "rsa", "std"] }
-ml-kem = "0.3"
+ml-kem = { version = "0.3", features = ["getrandom"] }
 
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
 russh = { version = "0.67", default-features = false, features = ["ring", "rsa"] }
@@ -60,7 +62,7 @@ ureq = { version = "3", default-features = false, features = ["rustls", "gzip", 
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
-    "Win32_Foundation",
+    "Win32_Foundation", "Win32_Globalization", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
