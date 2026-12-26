@@ -77,3 +77,105 @@ pub fn zero(v: &i64) -> bool {
 pub fn no(v: &bool) -> bool {
     !v
 }
+
+/// A link to a folder: a symbolic link, or a junction on Windows.
+pub fn is_link(p: &std::path::Path) -> bool {
+    let Ok(m) = std::fs::symlink_metadata(p) else { return false };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        m.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    m.file_type().is_symlink()
+}
+
+pub fn link_folder(to: &std::path::Path, at: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        // A junction needs no rights, a symbolic link does.
+        use std::os::windows::process::CommandExt;
+        let line = format!("/d /c mklink /J \"{}\" \"{}\"", at.display(), to.display());
+        if hidden("cmd.exe").raw_arg(line).status().is_ok_and(|s| s.success()) {
+            hide_file(at);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = std::os::unix::fs::symlink(to, at);
+}
+
+#[cfg(windows)]
+pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.as_ref().encode_wide().chain([0]).collect()
+}
+
+/// Files that start with a dot are hidden elsewhere by themselves.
+pub fn hide_file(path: &std::path::Path) {
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::Storage::FileSystem::SetFileAttributesW(wide(path).as_ptr(), 2);
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
+/// A program that shows no console window on Windows.
+pub fn hidden(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    c
+}
+
+/// How many seconds the local time is ahead of UTC at a moment.
+pub fn local_offset(at: i64) -> Option<i32> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
+        let ticks = (at + 11_644_473_600) as u64 * 10_000_000;
+        let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        let (mut utc, mut here) = (unsafe { std::mem::zeroed::<SYSTEMTIME>() }, unsafe { std::mem::zeroed::<SYSTEMTIME>() });
+        let mut out = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let ok = unsafe {
+            FileTimeToSystemTime(&ft, &mut utc) != 0
+                && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut here) != 0
+                && SystemTimeToFileTime(&here, &mut out) != 0
+        };
+        let local = u64::from(out.dwHighDateTime) << 32 | u64::from(out.dwLowDateTime);
+        ok.then(|| ((local as i64 - ticks as i64) / 10_000_000) as i32)
+    }
+    #[cfg(unix)]
+    {
+        let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
+        let t = at as libc::time_t;
+        (!unsafe { libc::localtime_r(&t, &mut tm) }.is_null()).then_some(tm.tm_gmtoff as i32)
+    }
+}
+
+/// Writes a file at once: a power cut leaves the old one or the new one.
+pub fn write_file(path: &std::path::Path, data: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", hex::encode(random::<4>())));
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let done = (|| {
+        let mut f = open.open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(done?)
+}

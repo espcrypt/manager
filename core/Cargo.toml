@@ -16,6 +16,7 @@ hex = "0.4"
 getrandom = "0.4"
 zeroize = { version = "1", features = ["derive"] }
 subtle = "2"
+memchr = "2"
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl"] }
 dirs = "7"
 flate2 = "1"
@@ -53,3 +54,14 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time"
 russh = { version = "0.67", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "4"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip", "platform-verifier"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Time",
+    "Win32_System_SystemInformation",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
