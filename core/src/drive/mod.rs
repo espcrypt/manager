@@ -17,6 +17,8 @@ mod service;
 mod system;
 
 pub use held::{Held, Open, all, find};
+#[cfg(windows)]
+pub use system::get_ready;
 pub use system::{is_helper, remove_helper, run_helper, there};
 
 use crate::proc::Ctx;
@@ -26,6 +28,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub type Log = Arc<dyn Fn(String) + Send + Sync>;
+
+/// Only Windows has a part that takes time to start.
+#[cfg(unix)]
+pub fn get_ready() {}
 
 /// How the drive is to be.
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]

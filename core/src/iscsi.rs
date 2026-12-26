@@ -8,12 +8,13 @@ use crate::util::end_now;
 use crate::veracrypt::Disk;
 use anyhow::{Context, Result, bail};
 use md5::{Digest, Md5};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write, copy, sink};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::Duration;
 use subtle::ConstantTimeEq;
 
 const BLOCK: usize = 512;
@@ -35,6 +36,7 @@ mod op {
     pub const DATA_IN: u8 = 0x25;
     pub const LOGOUT_DONE: u8 = 0x26;
     pub const ASK_DATA: u8 = 0x31;
+    pub const NEWS: u8 = 0x32;
     pub const REJECT: u8 = 0x3f;
 }
 
@@ -48,7 +50,8 @@ pub struct Target {
     pub serial: String,
     /// In whole blocks.
     pub size: u64,
-    pub disk: Arc<dyn Disk>,
+    /// None once it was taken out.
+    pub disk: RwLock<Option<Arc<dyn Disk>>>,
     pub read_only: bool,
     pub log: Arc<dyn Fn(String) + Send + Sync>,
 }
@@ -56,6 +59,7 @@ pub struct Target {
 /// A target that is being served, until this is dropped.
 pub struct Served {
     pub port: u16,
+    target: Arc<Target>,
     open: Arc<Mutex<Open>>,
     accept: Option<JoinHandle<()>>,
 }
@@ -64,7 +68,7 @@ pub struct Served {
 struct Open {
     end: bool,
     last: u64,
-    conns: HashMap<u64, (TcpStream, Option<JoinHandle<()>>)>,
+    conns: HashMap<u64, (Arc<Wire>, Option<JoinHandle<()>>)>,
 }
 
 impl Target {
@@ -76,30 +80,47 @@ impl Target {
         let ln = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = ln.local_addr()?.port();
         let (t, open) = (Arc::new(self), Arc::<Mutex<Open>>::default());
-        let all = open.clone();
+        let (target, all) = (t.clone(), open.clone());
         let accept = std::thread::spawn(move || {
             for c in ln.incoming() {
                 let mut now = all.lock();
                 if now.end {
                     return;
                 }
-                let Ok((c, twin)) = c.and_then(|c| Ok((c.try_clone()?, c))) else { continue };
+                let Ok(c) = c else { continue };
                 now.last += 1;
-                let (n, t, all) = (now.last, t.clone(), all.clone());
+                let wire = Arc::new(Wire { c, now: Mutex::default() });
+                let (n, t, all, w) = (now.last, t.clone(), all.clone(), wire.clone());
                 let run = std::thread::spawn(move || {
-                    if let Err(e) = Conn::new(&t, &c).run() {
+                    if let Err(e) = Conn::new(&t, &w).run() {
                         let usual = [ErrorKind::UnexpectedEof, ErrorKind::ConnectionAborted, ErrorKind::ConnectionReset];
                         if !all.lock().end && !e.downcast_ref::<std::io::Error>().is_some_and(|e| usual.contains(&e.kind())) {
                             (t.log)(format!("iSCSI connection ended: {e:#}"));
                         }
                     }
-                    let _ = c.shutdown(Shutdown::Both);
+                    let _ = w.c.shutdown(Shutdown::Both);
                     all.lock().conns.remove(&n);
                 });
-                now.conns.insert(n, (twin, Some(run)));
+                now.conns.insert(n, (wire, Some(run)));
             }
         });
-        Ok(Served { port, open, accept: Some(accept) })
+        Ok(Served { port, target, open, accept: Some(accept) })
+    }
+}
+
+impl Served {
+    /// Takes the disk out. Windows lets go of it at once, also when a program
+    /// still looks at it, such as Task Manager. What is behind it is free
+    /// after this.
+    pub fn unplug(&self) {
+        // What is being read or written right now ends first.
+        let Some(mut disk) = self.target.disk.try_write_for(Duration::from_secs(10)) else { return };
+        *disk = None;
+        drop(disk);
+        let all: Vec<_> = self.open.lock().conns.values().map(|(w, _)| w.clone()).collect();
+        for w in all {
+            let _ = w.disks_changed();
+        }
     }
 }
 
@@ -111,7 +132,7 @@ impl Drop for Served {
         if let Some(a) = self.accept.take().filter(|_| woken) {
             let _ = a.join();
         }
-        let left: Vec<_> = self.open.lock().conns.values_mut().filter_map(|(c, run)| end_now(c).ok().and(run.take())).collect();
+        let left: Vec<_> = self.open.lock().conns.values_mut().filter_map(|(w, run)| end_now(&w.c).ok().and(run.take())).collect();
         for run in left {
             let _ = run.join();
         }
@@ -173,8 +194,61 @@ fn be(b: &[u8]) -> u64 {
     b.iter().fold(0, |n, b| n << 8 | u64::from(*b))
 }
 
+/// A connection, with the numbers that everything on it gets. Who sends holds
+/// them, so that they go up in the order in which it is sent.
+struct Wire {
+    c: TcpStream,
+    now: Mutex<Numbers>,
+}
+
+#[derive(Default)]
+struct Numbers {
+    status: u32,
+    command: u32,
+    signed_in: bool,
+}
+
+impl Wire {
+    /// Fills in the numbers that every PDU has, and sends it.
+    fn write(&self, p: Pdu, status: bool) -> Result<()> {
+        self.write_in(&mut self.now.lock(), p, status)
+    }
+
+    fn write_in(&self, now: &mut Numbers, mut p: Pdu, status: bool) -> Result<()> {
+        p.put(24, now.status);
+        now.status = now.status.wrapping_add(status.into());
+        p.put(28, now.command);
+        p.put(32, now.command.wrapping_add(31));
+        let n = p.data.len();
+        p.head[5..8].copy_from_slice(&(n as u32).to_be_bytes()[1..]);
+        let mut out = Vec::with_capacity(48 + n + 3);
+        out.extend(p.head);
+        out.append(&mut p.data);
+        out.resize(out.len().next_multiple_of(4), 0);
+        Ok((&self.c).write_all(&out)?)
+    }
+
+    /// Makes Windows ask again which disks there are.
+    fn disks_changed(&self) -> Result<()> {
+        let mut now = self.now.lock();
+        if !now.signed_in {
+            return Ok(());
+        }
+        let mut p = Pdu { head: [0; 48], data: OTHER_DISKS.data() };
+        p.head[..2].copy_from_slice(&[op::NEWS, 0x80]);
+        p.put(16, NO_TAG);
+        self.write_in(&mut now, p, true)
+    }
+}
+
 /// What went wrong with a command.
 struct Sense(u8, u8, u8);
+
+impl Sense {
+    fn data(&self) -> Vec<u8> {
+        vec![0, 18, 0x70, 0, self.0, 0, 0, 0, 0, 10, 0, 0, 0, 0, self.1, self.2, 0, 0, 0, 0]
+    }
+}
 
 const BAD_COMMAND: Sense = Sense(5, 0x20, 0);
 const BAD_FIELD: Sense = Sense(5, 0x24, 0);
@@ -183,12 +257,12 @@ const NO_DISK: Sense = Sense(5, 0x25, 0);
 const READ_FAILED: Sense = Sense(3, 0x11, 0);
 const WRITE_FAILED: Sense = Sense(3, 0x0c, 0);
 const PROTECTED: Sense = Sense(7, 0x27, 0);
+/// Not an error: the list of disks is another one now.
+const OTHER_DISKS: Sense = Sense(6, 0x3f, 0x0e);
 
 struct Conn<'a> {
     t: &'a Target,
-    c: &'a TcpStream,
-    stat_sn: u32,
-    command_sn: u32,
+    w: &'a Wire,
     their_max: usize,
     max_burst: usize,
     asked: u32,
@@ -206,12 +280,12 @@ fn text_of(kv: &[(String, String)]) -> Vec<u8> {
 }
 
 impl<'a> Conn<'a> {
-    fn new(t: &'a Target, c: &'a TcpStream) -> Self {
-        Conn { t, c, stat_sn: 0, command_sn: 0, their_max: 8192, max_burst: MAX_BURST, asked: 0, queued: VecDeque::new() }
+    fn new(t: &'a Target, w: &'a Wire) -> Self {
+        Conn { t, w, their_max: 8192, max_burst: MAX_BURST, asked: 0, queued: VecDeque::new() }
     }
 
     fn read(&mut self) -> Result<Pdu> {
-        let mut c = self.c;
+        let mut c = &self.w.c;
         let mut p = Pdu { head: [0; 48], data: vec![] };
         c.read_exact(&mut p.head)?;
         let n = be(&p.head[5..8]) as usize;
@@ -225,46 +299,33 @@ impl<'a> Conn<'a> {
         Ok(p)
     }
 
-    /// Fills in the numbers that every PDU has, and sends it.
-    fn write(&mut self, mut p: Pdu, status: bool) -> Result<()> {
-        p.put(24, self.stat_sn);
-        self.stat_sn = self.stat_sn.wrapping_add(status.into());
-        p.put(28, self.command_sn);
-        p.put(32, self.command_sn.wrapping_add(31));
-        let n = p.data.len();
-        p.head[5..8].copy_from_slice(&(n as u32).to_be_bytes()[1..]);
-        let mut out = Vec::with_capacity(48 + n + 3);
-        out.extend(p.head);
-        out.append(&mut p.data);
-        out.resize(out.len().next_multiple_of(4), 0);
-        Ok(self.c.write_all(&out)?)
-    }
-
     fn run(&mut self) -> Result<()> {
-        let _ = self.c.set_nodelay(true);
-        ack_at_once(self.c);
+        let _ = self.w.c.set_nodelay(true);
+        ack_at_once(&self.w.c);
         self.login()?;
+        self.w.now.lock().signed_in = true;
         loop {
             let p = match self.queued.pop_front() {
                 Some(p) => p,
                 None => self.read()?,
             };
             let urgent = p.head[0] & 0x40 != 0;
-            if !urgent && ![op::DATA_OUT, op::NOP_OUT].contains(&p.op()) && p.u32(24) == self.command_sn {
-                self.command_sn = self.command_sn.wrapping_add(1);
+            if !urgent && ![op::DATA_OUT, op::NOP_OUT].contains(&p.op()) {
+                let mut now = self.w.now.lock();
+                now.command = now.command.wrapping_add(u32::from(p.u32(24) == now.command));
             }
             match p.op() {
                 op::NOP_OUT => self.nop(p)?,
                 op::COMMAND => self.command(&p)?,
-                op::TASK => self.write(Pdu::to(&p, op::TASK_DONE, 0x80, vec![]), true)?,
-                op::LOGOUT => return self.write(Pdu::to(&p, op::LOGOUT_DONE, 0x80, vec![]), true),
+                op::TASK => self.w.write(Pdu::to(&p, op::TASK_DONE, 0x80, vec![]), true)?,
+                op::LOGOUT => return self.w.write(Pdu::to(&p, op::LOGOUT_DONE, 0x80, vec![]), true),
                 // Data outside a write that asked for it.
                 op::DATA_OUT => {}
                 _ => {
                     let mut r = Pdu { head: [0; 48], data: p.head.to_vec() };
                     r.head[..3].copy_from_slice(&[op::REJECT, 0x80, 0x04]);
                     r.put(16, NO_TAG);
-                    self.write(r, true)?;
+                    self.w.write(r, true)?;
                 }
             }
         }
@@ -276,13 +337,13 @@ impl<'a> Conn<'a> {
         }
         let mut r = Pdu::to(&p, op::NOP_IN, 0x80, p.data.clone()).with_lun(&p);
         r.put(20, NO_TAG);
-        self.write(r, true)
+        self.w.write(r, true)
     }
 
     /// Ends a login that may not go on.
     fn refuse(&mut self, mut r: Pdu, why: &str) -> Result<()> {
         (r.head[36], r.head[37]) = (2, 1);
-        self.write(r, true)?;
+        self.w.write(r, true)?;
         bail!("{why}")
     }
 
@@ -300,13 +361,16 @@ impl<'a> Conn<'a> {
             pending.append(&mut p.data);
             let flags = p.head[1];
             let mut r = Pdu::to(&p, op::LOGIN_DONE, flags & 0x0c, vec![]).with_lun(&p);
-            if self.stat_sn == 0 {
-                self.stat_sn = p.u32(28);
+            {
+                let mut now = self.w.now.lock();
+                if now.status == 0 {
+                    now.status = p.u32(28);
+                }
+                now.command = p.u32(24);
             }
-            self.command_sn = p.u32(24);
             if flags & 0x40 != 0 {
                 // More text follows.
-                self.write(r, true)?;
+                self.w.write(r, true)?;
                 continue;
             }
             let mut reply = Vec::new();
@@ -374,7 +438,7 @@ impl<'a> Conn<'a> {
                 r.head[15] = 1;
             }
             r.data = text_of(&reply);
-            self.write(r, true)?;
+            self.w.write(r, true)?;
             if done {
                 return Ok(());
             }
@@ -389,12 +453,12 @@ impl<'a> Conn<'a> {
                 p.head[1] |= 2;
                 p.put(44, short as u32);
             }
-            Err(Sense(key, asc, ascq)) => {
+            Err(sense) => {
                 p.head[3] = 2;
-                p.data = vec![0, 18, 0x70, 0, key, 0, 0, 0, 0, 10, 0, 0, 0, 0, asc, ascq, 0, 0, 0, 0];
+                p.data = sense.data();
             }
         }
-        self.write(p, true)
+        self.w.write(p, true)
     }
 
     /// Sends data for a command, ending with its status.
@@ -419,7 +483,7 @@ impl<'a> Conn<'a> {
             r.put(20, NO_TAG);
             r.put(36, i as u32);
             r.put(40, (i * size) as u32);
-            self.write(r, last)?;
+            self.w.write(r, last)?;
         }
         Ok(())
     }
@@ -439,7 +503,7 @@ impl<'a> Conn<'a> {
             r.put(40, got as u32);
             r.put(44, want as u32);
             round += 1;
-            self.write(r, false)?;
+            self.w.write(r, false)?;
             let end = got + want;
             while got < end {
                 let p = self.read()?;
@@ -467,8 +531,8 @@ impl<'a> Conn<'a> {
         Ok(b)
     }
 
-    fn flush(&self) -> std::result::Result<usize, Sense> {
-        self.t.disk.flush().map(|()| 0).map_err(|e| {
+    fn flush(&self, disk: &dyn Disk) -> std::result::Result<usize, Sense> {
+        disk.flush().map(|()| 0).map_err(|e| {
             (self.t.log)(format!("flush failed: {e:#}"));
             WRITE_FAILED
         })
@@ -477,9 +541,6 @@ impl<'a> Conn<'a> {
     fn command(&mut self, cmd: &Pdu) -> Result<()> {
         let c = &cmd.head[32..48];
         let lun = be(&cmd.head[8..16]);
-        if lun != 0 && c[0] != 0x12 && c[0] != 0xa0 {
-            return self.respond(cmd, Err(NO_DISK));
-        }
         let last = self.t.size / BLOCK as u64 - 1;
         // Whether it can be written, and that it can write at once when asked.
         let how = if self.t.read_only { 0x90 } else { 0x10 };
@@ -487,15 +548,26 @@ impl<'a> Conn<'a> {
             b.truncate(most as usize);
             b
         };
+        let t = self.t;
+        let inside = t.disk.read();
+        if c[0] == 0xa0 {
+            // The list of disks.
+            let all = if inside.is_some() { [&[0, 0, 0, 8][..], &[0; 12]].concat() } else { vec![0; 8] };
+            return self.data_in(cmd, cut(all, be(&c[6..10])));
+        }
+        let disk = inside.as_deref().filter(|_| lun == 0);
+        if c[0] == 0x12 {
+            return match self.inquiry(c, disk.is_some()) {
+                Some(b) => self.data_in(cmd, cut(b, be(&c[3..5]))),
+                None => self.respond(cmd, Err(BAD_FIELD)),
+            };
+        }
+        let Some(disk) = disk else { return self.respond(cmd, Err(NO_DISK)) };
         let data = match c[0] {
             // Ready, start and stop, prevent removal, verify.
             0x00 | 0x1b | 0x1e | 0x2f | 0x8f => return self.respond(cmd, Ok(0)),
             // What went wrong last.
             0x03 => vec![0x70, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            0x12 => match self.inquiry(c, lun) {
-                Some(b) => cut(b, be(&c[3..5])),
-                None => return self.respond(cmd, Err(BAD_FIELD)),
-            },
             // The size.
             0x25 => [u32::try_from(last).unwrap_or(!0).to_be_bytes(), (BLOCK as u32).to_be_bytes()].concat(),
             0x9e if c[1] & 0x1f == 0x10 => [&last.to_be_bytes()[..], &(BLOCK as u32).to_be_bytes(), &[0; 20]].concat(),
@@ -509,19 +581,17 @@ impl<'a> Conn<'a> {
                 let page = caching_page(c[2]);
                 cut([&[0, 6 + page.len() as u8, 0, how, 0, 0, 0, 0][..], &page].concat(), be(&c[7..9]))
             }
-            // The list of disks.
-            0xa0 => cut([&[0, 0, 0, 8][..], &[0; 12]].concat(), be(&c[6..10])),
             0x35 | 0x91 => {
-                let r = self.flush();
+                let r = self.flush(disk);
                 return self.respond(cmd, r);
             }
-            0x08 | 0x28 | 0x88 | 0x0a | 0x2a | 0x8a => return self.move_blocks(cmd),
+            0x08 | 0x28 | 0x88 | 0x0a | 0x2a | 0x8a => return self.move_blocks(cmd, disk),
             _ => return self.respond(cmd, Err(BAD_COMMAND)),
         };
         self.data_in(cmd, data)
     }
 
-    fn move_blocks(&mut self, cmd: &Pdu) -> Result<()> {
+    fn move_blocks(&mut self, cmd: &Pdu, disk: &dyn Disk) -> Result<()> {
         let c = &cmd.head[32..48];
         let (first, count) = match c[0] {
             0x08 | 0x0a => (be(&c[1..4]) & 0x1f_ffff, if c[4] == 0 { 256 } else { c[4].into() }),
@@ -540,7 +610,7 @@ impl<'a> Conn<'a> {
         let (at, len) = (first * BLOCK as u64, count as usize * BLOCK);
         if !write {
             let mut b = vec![0; len];
-            return match self.t.disk.read_at(&mut b, at) {
+            return match disk.read_at(&mut b, at) {
                 Ok(()) => self.data_in(cmd, b),
                 Err(e) => {
                     (self.t.log)(format!("read at block {first} failed: {e:#}"));
@@ -556,8 +626,8 @@ impl<'a> Conn<'a> {
             return self.respond(cmd, Err(PROTECTED));
         }
         let now = c[0] != 0x0a && c[1] & 8 != 0;
-        let r = match self.t.disk.write_at(&b, at) {
-            Ok(()) if now => self.flush(),
+        let r = match disk.write_at(&b, at) {
+            Ok(()) if now => self.flush(disk),
             Ok(()) => Ok(0),
             Err(e) => {
                 (self.t.log)(format!("write at block {first} failed: {e:#}"));
@@ -568,8 +638,8 @@ impl<'a> Conn<'a> {
     }
 
     /// Who this disk is.
-    fn inquiry(&self, c: &[u8], lun: u64) -> Option<Vec<u8>> {
-        let kind = if lun == 0 { 0 } else { 0x7f };
+    fn inquiry(&self, c: &[u8], there: bool) -> Option<Vec<u8>> {
+        let kind = if there { 0 } else { 0x7f };
         if c[1] & 1 == 0 {
             let name = format!("{VENDOR:<8}{:<16}{:<4}", "Vault", "1.0");
             return (c[2] == 0).then(|| [&[kind, 0, 5, 2, 31, 0, 0, 2][..], name.as_bytes()].concat());

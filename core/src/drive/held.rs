@@ -5,12 +5,11 @@ use crate::httpd::{self, Reply, Request, Served};
 use crate::util::{self, process_alive, same_path};
 use crate::{config, drive};
 use anyhow::{Context, Result, bail};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
 
 /// What the file about an open vault tells.
@@ -67,12 +66,16 @@ impl Open {
     }
 }
 
+type Last = Box<dyn FnOnce() + Send>;
+
 /// A drive of this process.
 pub struct Held {
     drive: Mutex<Drive>,
     target: String,
     file: PathBuf,
-    closed: AtomicBool,
+    closed: Mutex<bool>,
+    change: Condvar,
+    last: Mutex<Option<Last>>,
     door: Mutex<Option<Served>>,
 }
 
@@ -81,7 +84,8 @@ impl Held {
         let token = hex::encode(util::random::<24>());
         let file = folder().join(format!("{}-{}.json", std::process::id(), &token[..8]));
         let target = drive.target.clone();
-        let held = Arc::new(Held { drive: drive.into(), target, file, closed: AtomicBool::new(false), door: Mutex::default() });
+        let (closed, change, last, door) = Default::default();
+        let held = Arc::new(Held { drive: drive.into(), target, file, closed, change, last, door });
         let (me, bearer) = (Arc::downgrade(&held), format!("Bearer {token}"));
         let door = httpd::serve(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?, 0, move |q: Request| {
             if q.headers.get("authorization") != Some(&bearer) || q.method != "POST" || q.path != "/close" {
@@ -119,7 +123,19 @@ impl Held {
 
     /// Whether it was not closed yet.
     pub fn open(&self) -> bool {
-        !self.closed.load(SeqCst)
+        !*self.closed.lock()
+    }
+
+    /// Does this when it closes, before anybody hears that it is closed.
+    pub fn at_close(&self, f: impl FnOnce() + Send + 'static) {
+        *self.last.lock() = Some(Box::new(f));
+    }
+
+    pub fn wait_closed(&self) {
+        let mut closed = self.closed.lock();
+        while !*closed {
+            self.change.wait(&mut closed);
+        }
     }
 
     /// False when a program still uses it; nothing changed then.
@@ -128,11 +144,15 @@ impl Held {
         if !drive.close(force)? {
             return Ok(false);
         }
+        if let Some(f) = self.last.lock().take() {
+            f();
+        }
         #[cfg(unix)]
         // The empty folder where it was.
         let _ = std::fs::remove_dir(&self.target);
         let _ = std::fs::remove_file(&self.file);
-        self.closed.store(true, SeqCst);
+        *self.closed.lock() = true;
+        self.change.notify_all();
         Ok(true)
     }
 }

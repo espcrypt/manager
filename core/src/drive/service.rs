@@ -36,7 +36,12 @@ use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath}
 const NAME: &str = "espcrypt-disks";
 const PIPE: &str = r"\\.\pipe\espcrypt-disks";
 /// Goes up when an older service can no longer do what is asked.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+
+/// Every disk of espcrypt has a name that starts with this.
+const OURS: &str = "iqn.2026-12.nl.espcrypt:";
+/// What Windows says when a program still holds a disk.
+const HELD: u32 = 0xEFFF_0040;
 
 const SERVE: &str = "--espcrypt-disk-service";
 const PUT: &str = "--espcrypt-disk-install";
@@ -50,7 +55,10 @@ const MAY_ASK: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)";
 #[serde(tag = "do", rename_all = "lowercase")]
 pub enum Request {
     Open { port: u16, iqn: String, secret: String, letters: String, format: String, label: String },
+    /// Closes the drive. Its disk is not used any more after this.
     Close { force: bool },
+    /// Disconnects the disk, when it was taken out.
+    Leave,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -165,6 +173,12 @@ fn start(name: &str) -> std::result::Result<u32, Error> {
         }
         sleep_ms(50);
     }
+}
+
+/// Starts the service ahead of time when it is in place. That takes a moment,
+/// in which something else can go on.
+pub fn get_ready() {
+    std::thread::spawn(|| start(NAME));
 }
 
 /// Connects to the service, which is put in place first when that is needed.
@@ -344,7 +358,8 @@ unsafe extern "system" fn control(what: u32, _: u32, _: *mut std::ffi::c_void, _
         std::thread::spawn(|| {
             let all: Vec<_> = OPEN.lock().drain(..).collect();
             for c in all {
-                let _ = c.close(true);
+                c.close(true);
+                c.leave();
             }
             end();
         });
@@ -362,6 +377,8 @@ unsafe extern "system" fn main(_: u32, _: *mut windows_sys::core::PWSTR) {
     let h = unsafe { RegisterServiceCtrlHandlerExW(wide(NAME).as_ptr(), Some(control), null()) };
     STATUS.store(h as usize, SeqCst);
     say(SERVICE_START_PENDING);
+    std::thread::spawn(|| start("MSiSCSI"));
+    std::thread::spawn(sweep);
     std::thread::spawn(|| {
         let mut quiet = 0;
         while quiet < 60 {
@@ -407,12 +424,18 @@ fn listen() -> Result<()> {
             let _ = talk(Pipe(BufReader::new(File::from(pipe))), &mut mine);
             if let Some(c) = mine {
                 // Nobody offers that disk any more.
-                let _ = c.close(true);
-                OPEN.lock().retain(|o| !Arc::ptr_eq(o, &c));
+                c.take_letter();
+                c.close(true);
+                forget(&c);
             }
             CLIENTS.fetch_sub(1, SeqCst);
         });
     }
+}
+
+fn forget(c: &Arc<Connected>) {
+    OPEN.lock().retain(|o| !Arc::ptr_eq(o, c));
+    c.leave();
 }
 
 fn talk(mut p: Pipe, mine: &mut Option<Arc<Connected>>) -> Result<()> {
@@ -424,36 +447,46 @@ fn talk(mut p: Pipe, mine: &mut Option<Arc<Connected>>) -> Result<()> {
         let failed = |e: anyhow::Error| Reply::Failed { text: format!("{e:#}") };
         let reply = match r {
             Request::Open { .. } if mine.is_some() => failed(anyhow!("one disk at a time")),
-            Request::Open { port, iqn, secret, letters, format, label } => match Connected::new(who, port, &iqn, &secret, &letters, &format, &label) {
-                Ok(c) => {
-                    let c = Arc::new(c);
-                    let letter = c.letter.clone();
+            Request::Open { port, iqn, secret, letters, format, label } => match Connected::new(who, port, &iqn, &secret) {
+                Ok(mut c) => {
+                    let shown = c.show(&letters, &format, &label);
+                    let c = mine.insert(Arc::new(c));
                     OPEN.lock().push(c.clone());
-                    *mine = Some(c);
-                    Reply::Open { letter }
-                }
-                Err(e) => failed(e),
-            },
-            Request::Close { force } => match mine.as_ref().map_or(Ok(true), |c| c.close(force)) {
-                Ok(true) => {
-                    if let Some(c) = mine.take() {
-                        OPEN.lock().retain(|o| !Arc::ptr_eq(o, &c));
+                    match shown {
+                        Ok(()) => Reply::Open { letter: c.letter.clone() },
+                        Err(e) => {
+                            c.close(true);
+                            failed(e)
+                        }
                     }
-                    Reply::Closed
                 }
-                Ok(false) => Reply::Busy,
                 Err(e) => failed(e),
             },
+            Request::Close { force } => if mine.as_ref().is_none_or(|c| c.close(force)) { Reply::Closed } else { Reply::Busy },
+            Request::Leave => {
+                if let Some(c) = mine.take() {
+                    c.close(true);
+                    forget(&c);
+                }
+                Reply::Closed
+            }
         };
         p.write(&reply)?;
     }
     Ok(())
 }
 
+#[derive(PartialEq)]
+enum Stand {
+    Open,
+    Closed,
+    Left,
+}
+
 /// A disk that is connected.
 struct Connected {
-    /// Gone after closing.
-    session: Mutex<Option<ISCSI_UNIQUE_SESSION_ID>>,
+    session: ISCSI_UNIQUE_SESSION_ID,
+    stand: Mutex<Stand>,
     iqn: Vec<u16>,
     /// Its number, once Windows shows it.
     disk: Option<u32>,
@@ -528,7 +561,67 @@ fn wait<T>(most: u64, what: &str, mut f: impl FnMut() -> Option<T>) -> Result<T>
         if began.elapsed() > Duration::from_secs(most) {
             bail!("{what}");
         }
-        sleep_ms(50);
+        sleep_ms(10);
+    }
+}
+
+/// The disks that Windows has from a session.
+fn disks(mut session: ISCSI_UNIQUE_SESSION_ID) -> Vec<u32> {
+    let (mut n, mut all) = (4, [ISCSI_DEVICE_ON_SESSIONW::default(); 4]);
+    // SAFETY: there is room for n of them.
+    let n = if unsafe { GetDevicesForIScsiSessionW(&mut session, &mut n, all.as_mut_ptr()) } == 0 { n.min(4) } else { 0 };
+    let at = all[..n as usize].iter().map(|d| d.StorageDeviceNumber);
+    at.filter(|d| d.DeviceType == FILE_DEVICE_DISK).map(|d| d.DeviceNumber).collect()
+}
+
+/// Ends a session. Windows refuses that for as long as a program holds the
+/// disk, and takes seconds to say so. Without its target the disk is gone after
+/// a minute, whoever holds it.
+fn sign_out(mut session: ISCSI_UNIQUE_SESSION_ID, iqn: &[u16]) {
+    let began = Instant::now();
+    // SAFETY: session is one that Windows gave.
+    while unsafe { LogoutIScsiTarget(&mut session) } == HELD && began.elapsed() < Duration::from_secs(300) {
+        sleep_ms(1000);
+    }
+    // SAFETY: the name ends with a zero.
+    unsafe { RemoveIScsiStaticTargetW(iqn.as_ptr()) };
+}
+
+/// The disks of espcrypt that have no connection now.
+fn lost() -> Vec<(ISCSI_UNIQUE_SESSION_ID, Vec<u16>)> {
+    let (mut b, mut n) = (vec![0u64; 8 << 10], 0);
+    let mut size = size_of_val(&b[..]) as u32;
+    // SAFETY: b is size bytes and aligned for what comes in it, and the names
+    // in there end with a zero.
+    unsafe {
+        let all = b.as_mut_ptr().cast::<ISCSI_SESSION_INFOW>();
+        if GetIScsiSessionListW(&mut size, &mut n, all) != 0 {
+            return vec![];
+        }
+        let name = |p: *const u16| (0..).map(|i| *p.add(i)).take_while(|c| *c != 0).chain([0]).collect::<Vec<_>>();
+        let all = std::slice::from_raw_parts(all, n as usize).iter();
+        let lost = all.filter(|s| s.ConnectionCount == 0 && !s.TargetNodeName.is_null()).map(|s| (s.SessionId, name(s.TargetNodeName)));
+        lost.filter(|(_, n)| String::from_utf16_lossy(n).starts_with(OURS)).collect()
+    }
+}
+
+/// Ends the sessions of programs that were stopped by force, when this was not
+/// there to do it. Windows keeps calling them, and sets up the next disk as one
+/// that it has never seen, which takes a second or two.
+fn sweep() {
+    sleep_ms(2000);
+    let first = lost();
+    if first.is_empty() {
+        return;
+    }
+    // One that only lost its connection has it back by then.
+    sleep_ms(15_000);
+    for (id, name) in lost().into_iter().filter(|(_, n)| first.iter().any(|(_, f)| f == n)) {
+        CLIENTS.fetch_add(1, SeqCst);
+        std::thread::spawn(move || {
+            sign_out(id, &name);
+            CLIENTS.fetch_sub(1, SeqCst);
+        });
     }
 }
 
@@ -564,9 +657,19 @@ fn root(letter: char) -> Vec<u16> {
     wide(format!(r"{letter}:\"))
 }
 
+/// The letter that a volume has already: Windows remembers it when the drive
+/// went away by force.
+fn letter_of(volume: &[u16]) -> Option<char> {
+    let (mut b, mut n) = ([0u16; 512], 0);
+    // SAFETY: b has the room that is said, and the name ends with a zero.
+    let ok = unsafe { GetVolumePathNamesForVolumeNameW(volume.as_ptr(), b.as_mut_ptr(), b.len() as u32, &mut n) };
+    let all = String::from_utf16_lossy(&b);
+    all.split('\0').take_while(|p| ok != 0 && !p.is_empty()).find(|p| p.len() == 3)?.chars().next()
+}
+
 impl Connected {
-    fn new(process: u32, port: u16, iqn: &str, secret: &str, letters: &str, format: &str, label: &str) -> Result<Connected> {
-        if !iqn.starts_with("iqn.2026-12.nl.espcrypt:") || !listens(process, port) {
+    fn new(process: u32, port: u16, iqn: &str, secret: &str) -> Result<Connected> {
+        if !iqn.starts_with(OURS) || !listens(process, port) {
             bail!("only the disk of the program that asks can be connected");
         }
         start("MSiSCSI").context("the iSCSI service of Windows does not start")?;
@@ -598,32 +701,26 @@ impl Connected {
                 return Err(e.context("connecting the disk"));
             }
         }
-        let mut c = Connected { session: Mutex::new(Some(session)), iqn: name, disk: None, volume: vec![], letter: String::new() };
-        match c.use_it(session, letters, format, label) {
-            Ok(()) => Ok(c),
-            Err(e) => {
-                let _ = c.close(true);
-                Err(e)
-            }
-        }
+        Ok(Connected { session, stand: Mutex::new(Stand::Open), iqn: name, disk: None, volume: vec![], letter: String::new() })
     }
 
-    fn use_it(&mut self, mut session: ISCSI_UNIQUE_SESSION_ID, letters: &str, format: &str, label: &str) -> Result<()> {
-        let disk = wait(30, "Windows did not show the vault as a disk", || {
-            let (mut n, mut all) = (4, [ISCSI_DEVICE_ON_SESSIONW::default(); 4]);
-            // SAFETY: there is room for n of them.
-            let ok = unsafe { GetDevicesForIScsiSessionW(&mut session, &mut n, all.as_mut_ptr()) } == 0;
-            let disk = |d: &&ISCSI_DEVICE_ON_SESSIONW| d.StorageDeviceNumber.DeviceType == FILE_DEVICE_DISK;
-            all[..n.min(4) as usize].iter().filter(|_| ok).find(disk).map(|d| d.StorageDeviceNumber.DeviceNumber)
-        })?;
+    /// Makes it a drive.
+    fn show(&mut self, letters: &str, format: &str, label: &str) -> Result<()> {
+        let disk = wait(30, "Windows did not show the vault as a disk", || disks(self.session).first().copied())?;
         wait(10, "Windows did not turn the disk on", || set_offline(disk, false).ok())?;
         self.disk = Some(disk);
         self.volume = wait(30, "Windows did not find the vault on the disk", || volume_on(disk))?;
         let mut name = self.volume.clone();
         name.insert(name.len() - 1, u16::from(b'\\'));
         let free = |c: &char| c.is_ascii_uppercase();
+        let mut letter = letter_of(&name);
+        if let Some(l) = letter.take_if(|l| !letters.contains(*l)) {
+            // SAFETY: the text ends with a zero.
+            unsafe { DeleteVolumeMountPointW(root(l).as_ptr()) };
+        }
         // SAFETY: both texts end with a zero.
-        let letter = letters.chars().filter(free).find(|c| unsafe { SetVolumeMountPointW(root(*c).as_ptr(), name.as_ptr()) } != 0);
+        let give = |c: &char| unsafe { SetVolumeMountPointW(root(*c).as_ptr(), name.as_ptr()) } != 0;
+        let letter = letter.or_else(|| letters.chars().filter(free).find(give));
         let Some(letter) = letter else { bail!("no drive letter is free") };
         self.letter = letter.into();
         if !format.is_empty() {
@@ -632,39 +729,56 @@ impl Connected {
         Ok(())
     }
 
-    /// False when a program still uses it.
-    fn close(&self, force: bool) -> Result<bool> {
-        let mut session = self.session.lock();
-        let Some(mut id) = *session else { return Ok(true) };
+    /// Closes the drive, so that everything is on the disk and nothing uses it
+    /// any more. False when a program still does.
+    fn close(&self, force: bool) -> bool {
+        let mut stand = self.stand.lock();
+        if *stand != Stand::Open {
+            return true;
+        }
         if !self.volume.is_empty() {
-            let v = open(&self.volume, GENERIC_READ | GENERIC_WRITE);
-            if let Ok(v) = &v {
+            if let Ok(v) = open(&self.volume, GENERIC_READ | GENERIC_WRITE) {
                 // SAFETY: it is open.
                 unsafe { FlushFileBuffers(v.as_raw_handle()) };
-                let lock = || tell::<(), ()>(v, FSCTL_LOCK_VOLUME, None).ok();
+                let lock = || tell::<(), ()>(&v, FSCTL_LOCK_VOLUME, None).ok();
                 if wait(if force { 2 } else { 3 }, "in use", lock).is_err() && !force {
-                    return Ok(false);
+                    return false;
                 }
-                let _ = tell::<(), ()>(v, FSCTL_DISMOUNT_VOLUME, None);
+                let _ = tell::<(), ()>(&v, FSCTL_DISMOUNT_VOLUME, None);
             }
-            if let Some(l) = self.letter.chars().next() {
-                // SAFETY: the text ends with a zero.
-                unsafe { DeleteVolumeMountPointW(root(l).as_ptr()) };
-            }
+            self.take_letter();
         }
         if let Some(disk) = self.disk {
             let _ = set_offline(disk, true);
         }
-        let mut last = 0;
-        let out = wait(15, "Windows did not let go of the disk", || {
-            // SAFETY: id is of a session that is open.
-            last = unsafe { LogoutIScsiTarget(&mut id) };
-            (last == 0).then_some(())
+        *stand = Stand::Closed;
+        true
+    }
+
+    fn take_letter(&self) {
+        if let Some(l) = self.letter.chars().next() {
+            // SAFETY: the text ends with a zero.
+            unsafe { DeleteVolumeMountPointW(root(l).as_ptr()) };
+        }
+    }
+
+    /// Disconnects the disk. Nobody has to wait for that when a program still
+    /// holds it, such as Task Manager: the vault is closed already.
+    fn leave(&self) {
+        if std::mem::replace(&mut *self.stand.lock(), Stand::Left) == Stand::Left {
+            return;
+        }
+        let (tell, left) = std::sync::mpsc::channel();
+        let (session, name) = (self.session, self.iqn.clone());
+        CLIENTS.fetch_add(1, SeqCst);
+        std::thread::spawn(move || {
+            // Windows needs a moment to see that the disk was taken out.
+            let _ = wait(1, "still there", || disks(session).is_empty().then_some(()));
+            sign_out(session, &name);
+            let _ = tell.send(());
+            CLIENTS.fetch_sub(1, SeqCst);
         });
-        // SAFETY: the name ends with a zero.
-        unsafe { RemoveIScsiStaticTargetW(self.iqn.as_ptr()) };
-        *session = None;
-        out.with_context(|| format!("iSCSI error {last:#x}")).map(|()| true)
+        let _ = left.recv_timeout(Duration::from_secs(2));
     }
 }
 

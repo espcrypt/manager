@@ -450,6 +450,7 @@ impl Manager {
             bail!("{PASSWORD_REQUIRED}: this vault also has a password");
         }
         self.progress(&format!("Reading the keyfile of {}…", v.name));
+        drive::get_ready();
         let secret = |k| Secret { password: password.to_string().into(), keyfiles: vec![k], pim: v.pim };
         let mut secrets = vec![secret(self.read_keyfile(v)?)];
         if v.next_keyfile_id != 0 {
@@ -515,8 +516,9 @@ impl Manager {
     /// Closes a vault. With force also when something still has it open: what
     /// a program has not saved yet is lost, so only on the user's word.
     pub fn lock(&self, ctx: &Ctx, id: &str, force: bool) -> Result<()> {
-        let v = self.get(id)?;
-        if !v.mounted {
+        // Without asking the espvault, which can be busy or gone.
+        let v = self.find(id)?;
+        if !still_mounted(&v) {
             return Ok(());
         }
         self.hooks.before_lock(ctx, id)?;
@@ -530,13 +532,19 @@ impl Manager {
             let _ = self.update(id, |x| (x.letter, x.mount_dir) = Default::default());
         }
         log!(self, "info", "[Vault] {:?} locked", v.name);
-        self.hooks.after_lock(ctx, &v.vault)
+        self.hooks.after_lock(ctx, &v)
     }
 
-    /// Closes the open ones that which picks. Gives how many there were.
+    /// Closes the open ones that which picks, all at the same time. Gives how
+    /// many there were.
     fn lock_where(&self, ctx: &Ctx, which: impl Fn(&Vault) -> bool) -> (usize, Result<()>) {
-        let open: Vec<View> = self.list().into_iter().filter(|v| v.mounted && which(v)).collect();
-        let errs: Vec<String> = open.iter().filter_map(|v| self.lock(ctx, &v.id, false).err().map(|e| text(&e))).collect();
+        let now = drive::all();
+        let is_open = |v: &Vault| now.iter().any(|o| same_path(&o.path, &v.path));
+        let open: Vec<Vault> = self.registry().into_iter().filter(|v| is_open(v) && which(v)).collect();
+        let errs: Vec<String> = std::thread::scope(|s| {
+            let all: Vec<_> = open.iter().map(|v| s.spawn(|| self.lock(ctx, &v.id, false).err().map(|e| text(&e)))).collect();
+            all.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+        });
         (open.len(), if errs.is_empty() { Ok(()) } else { Err(anyhow!(errs.join("; "))) })
     }
 

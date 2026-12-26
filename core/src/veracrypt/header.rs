@@ -202,6 +202,13 @@ impl Header {
         }
         tries.sort_by_key(|t| t.hash == "argon2");
 
+        // What opens nearly always goes first: alone it takes half the time.
+        if tries.len() == raw.len() {
+            match tries.remove(0).run(size, s, &AtomicBool::new(false)) {
+                Err(e) if bad_header(&e) => {}
+                other => return other,
+            }
+        }
         let (next, stop, found) = (AtomicUsize::new(0), AtomicBool::new(false), OnceLock::new());
         let memory = Mutex::new(());
         let work = || {

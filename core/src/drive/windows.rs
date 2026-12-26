@@ -9,6 +9,7 @@ use crate::proc::Ctx;
 use crate::util::{random, wide};
 use crate::veracrypt::Volume;
 use anyhow::{Result, bail};
+use parking_lot::RwLock;
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
@@ -16,26 +17,29 @@ use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY};
 
-pub use super::service::{is_helper, remove as remove_helper, run as run_helper};
+pub use super::service::{get_ready, is_helper, remove as remove_helper, run as run_helper};
 
 pub struct Held {
     pipe: service::Pipe,
-    /// Goes away after the disk.
-    _target: Served,
+    target: Served,
 }
 
 pub fn open(ctx: &Ctx, v: Volume, ask: &Ask, log: Log) -> Result<(String, Held)> {
-    let mut pipe = service::connect(ctx)?;
+    let pipe = service::connect(ctx)?;
     let (id, len, read_only) = (hex::encode(v.id), v.size, v.read_only);
     let disk = Framed::new(Arc::new(v), len, id.as_bytes(), read_only);
     let (iqn, secret) = (format!("iqn.2026-12.nl.espcrypt:{id}-{}", hex::encode(random::<4>())), hex::encode(random::<8>()));
     let serial = format!("ESPV{}", id[..16].to_uppercase());
-    let target = Target { iqn: iqn.clone(), secret: secret.clone(), serial, size: disk.size(), read_only, disk: Arc::new(disk), log };
+    let target = Target { iqn: iqn.clone(), secret: secret.clone(), serial, size: disk.size(), read_only, disk: RwLock::new(Some(Arc::new(disk))), log };
     let target = target.serve()?;
     let ask = Request::Open { port: target.port, iqn, secret, letters: ask.target.clone(), format: ask.format.clone(), label: ask.name.clone() };
-    match pipe.ask(&ask)? {
-        Reply::Open { letter } => Ok((letter, Held { pipe, _target: target })),
-        Reply::Failed { text } => bail!("Windows could not open the vault as a drive: {text}"),
+    let mut held = Held { pipe, target };
+    match held.pipe.ask(&ask)? {
+        Reply::Open { letter } => Ok((letter, held)),
+        Reply::Failed { text } => {
+            held.leave();
+            bail!("Windows could not open the vault as a drive: {text}")
+        }
         _ => bail!("the drive service of espcrypt gave a strange answer"),
     }
 }
@@ -43,13 +47,22 @@ pub fn open(ctx: &Ctx, v: Volume, ask: &Ask, log: Log) -> Result<(String, Held)>
 impl Held {
     pub fn close(&mut self, _: &str, force: bool) -> Result<bool> {
         match self.pipe.ask(&Request::Close { force }) {
-            Ok(Reply::Closed) => Ok(true),
-            Ok(Reply::Busy) => Ok(false),
+            Ok(Reply::Closed) => {}
+            Ok(Reply::Busy) => return Ok(false),
             Ok(Reply::Failed { text }) => bail!("{text}"),
             Ok(_) => bail!("the drive service of espcrypt gave a strange answer"),
-            // The service is gone, and with it the drive.
-            Err(e) => if force { Ok(true) } else { Err(e) },
+            Err(e) if !force => return Err(e),
+            // The service is gone, and the drive goes with its disk.
+            Err(_) => {}
         }
+        self.leave();
+        Ok(true)
+    }
+
+    /// Takes the disk away, once nothing is on its way to it any more.
+    fn leave(&mut self) {
+        self.target.unplug();
+        let _ = self.pipe.ask(&Request::Leave);
     }
 }
 

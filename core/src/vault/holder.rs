@@ -160,9 +160,15 @@ pub fn run_holder() -> i32 {
         let f = Arc::new(take(&path, key.read_only)?);
         let size = f.metadata()?.len();
         let (held, ready) = key.open(&asked, f.clone(), size, &path, Arc::new(move |text| say(&News::Log { text })))?;
-        Ok((f, held, ready))
+        // Then the file is free for who hears that the vault is closed.
+        held.at_close(move || {
+            if !f.metadata().is_ok_and(|m| m.permissions().readonly()) {
+                let _ = f.sync_all();
+            }
+        });
+        Ok((held, ready))
     };
-    let (file, held, ready) = match open() {
+    let (held, ready) = match open() {
         Ok(x) => x,
         Err(e) => {
             say(&News::Failed { why: Why::of(&e), text: format!("{e:#}") });
@@ -173,12 +179,7 @@ pub fn run_holder() -> i32 {
     let h = held.clone();
     apart::on_stop(move || drop(h.close(true)));
     say(&News::Ready(ready));
-    while held.open() {
-        util::sleep_ms(200);
-    }
-    if !file.metadata().is_ok_and(|m| m.permissions().readonly()) {
-        let _ = file.sync_all();
-    }
+    held.wait_closed();
     // Who asked for it still has to hear that it is closed.
     util::sleep_ms(500);
     0
