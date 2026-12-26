@@ -4,6 +4,7 @@
 pub mod files;
 pub mod items;
 pub mod machines;
+pub mod servers;
 pub mod vaults;
 
 use crate::desk::Desk;

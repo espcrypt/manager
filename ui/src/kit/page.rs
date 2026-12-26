@@ -282,6 +282,15 @@ pub fn busy(ui: &mut Ui, text: &str, rows: usize) {
 }
 
 /// A line that opens more below it.
+/// A small line that says what goes on.
+pub fn working(ui: &mut Ui, text: &str) {
+    ui.horizontal(|ui| {
+        spinner(ui, 13.0, MUTE);
+        ui.add_space(8.0);
+        hint(text).show(ui);
+    });
+}
+
 pub fn disclosure(ui: &mut Ui, open: &mut bool, name: &str) {
     let w = words(name).size(12.0).color(MUTE).one();
     let pressed = super::press(ui, vec2(ui.available_width(), 28.0), "", |ui, rect, hover| {

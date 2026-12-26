@@ -38,7 +38,11 @@ fn unlock_now(d: &Desk, v: &View) {
 }
 
 pub fn lock(d: &Desk, v: &View) {
-    let (id, name) = (v.id.clone(), v.name.clone());
+    lock_id(d, &v.id, &v.name);
+}
+
+pub fn lock_id(d: &Desk, id: &str, name: &str) {
+    let (id, name) = (id.to_string(), name.to_string());
     d.flow(move |d| {
         let attempt = |force: bool| {
             let _busy = d.busy(&id);

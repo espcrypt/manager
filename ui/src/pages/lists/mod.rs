@@ -5,8 +5,8 @@ mod home;
 mod line;
 pub mod store;
 
-pub use line::{Copied, Cx};
-use line::Asked;
+pub use line::{Copied, Cx, Line};
+
 pub use store::{Kind, Store};
 
 use super::remote::{Host, Remote};
@@ -24,7 +24,7 @@ use check::Check;
 use egui::{Align, Id, Key, Layout, Modifiers, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use espcrypt_core::passwords::View as Login;
 use espcrypt_core::t;
-use line::{Line, Thing};
+use line::{Asked, Thing};
 use std::collections::HashSet;
 use store::Data;
 
@@ -414,7 +414,7 @@ impl Lists {
                     let at = At { id: s.id.clone(), name: s.name.clone() };
                     let shown = |c: &str| local.iter().any(|v| v.server == s.id && v.server_item == c && v.own && (v.mounted || cx.d.is_busy(&v.id)));
                     out.extend(there.drives.iter().filter(|c| !shown(&c.item.id)).map(|c| Line::remote(cx, &at, c)));
-                    out.extend(there.folders.iter().map(|f| Line::folder(&at, f)));
+                    out.extend(there.folders.iter().map(|f| Line::folder(cx, &at, f)));
                 }
                 None if *loading || error.is_empty() => out.push(look(format!("sl{}", s.id), &s.name, t!("Fetching vaults from the server…"))),
                 None => out.push(bad(format!("se{}", s.id), &s.name, t!("Could not get the vaults from this server: {0}", error))),

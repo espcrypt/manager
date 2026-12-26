@@ -48,7 +48,7 @@ pub use sftp::random_name;
 pub use speed::Speed;
 pub use ssh::{runtime, stoppable, wait};
 pub use traffic::{Moved, Traffic, now_ms};
-pub use transfer::{Policy, State, Transfer, TransferRequest, What};
+pub use transfer::{Policy, State as TransferState, State, Transfer, TransferRequest, What};
 pub use work::{OpenFile, WorkState};
 
 use crate::board::{DataObject, Device, SshKey};

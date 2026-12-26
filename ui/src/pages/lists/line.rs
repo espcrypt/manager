@@ -3,7 +3,7 @@
 use super::store::Timed;
 use crate::desk::Desk;
 use crate::flows::vaults::{self as vaults, At};
-use crate::flows::{self, browse, change_url, files, folder_of, items, site_url};
+use crate::flows::{self, browse, change_url, files, folder_of, items, servers, site_url};
 use crate::icon::{self, Icon};
 use crate::kit::*;
 use crate::live::{self, Meters};
@@ -64,6 +64,8 @@ pub struct Cx<'a> {
     /// The labels of the boards that are connected, with their id.
     pub boards: Vec<(String, String)>,
     pub copied: Copied,
+    /// The Servers page: no need to say where something is.
+    pub on_servers: bool,
     /// A row asked for what only the page can do.
     pub asked: Cell<Asked>,
 }
@@ -89,6 +91,7 @@ impl<'a> Cx<'a> {
             wifi: s.board().is_some_and(|b| b.wifi()),
             boards: s.boards.iter().map(|b| (b.board.label.clone(), b.board.id.clone())).collect(),
             copied: copied.clone(),
+            on_servers: false,
             asked: Cell::default(),
         })
     }
@@ -256,20 +259,26 @@ impl<'a> Line<'a> {
         let busy = vaults::server_busy(cx.d, s, c);
         let elsewhere = vaults::elsewhere(c);
         let owner = if elsewhere { t!("open on {0}", vaults::owner(c)) } else { String::new() };
+        let place = if cx.on_servers { String::new() } else { t!("On {0}", s.name) };
+        let state = if c.mounted { t!("Open") } else { "" };
+        let name = if c.mounted { t!("Lock") } else if elsewhere { t!("Take over") } else { t!("Unlock") };
         Line {
-            sub: if busy { t!("Working on the server…").into() } else { join([t!("On {0}", s.name), bytes(c.item.size), owner, tr(&c.item.error).into_owned()]) },
+            sub: if busy { t!("Working on the server…").into() } else { join([place, state.into(), bytes(c.item.size), owner, tr(&c.item.error).into_owned()]) },
             busy,
-            tone: if elsewhere || !c.item.error.is_empty() { WARN } else { MUTE },
-            button: Some(Do { name: if elsewhere { t!("Take over") } else { t!("Unlock") }.into(), first: !elsewhere, on: cx.connected && !cx.unlocking }),
-            press: cx.connected && !busy,
-            ..Line::new(format!("sv{}{}", s.id, c.item.id), Mark::Dim(icon::DISK), &c.item.name, Thing::Remote(s.clone(), c))
+            tone: if elsewhere || !c.item.error.is_empty() { WARN } else if c.mounted { ACCENT } else { MUTE },
+            button: Some(Do { name: name.into(), first: !elsewhere && !c.mounted, on: c.mounted || cx.connected && !cx.unlocking }),
+            press: (c.mounted || cx.connected) && !busy,
+            live: (c.mounted && !busy).then(|| (s.id.clone(), c.item.id.clone())),
+            ..Line::new(format!("sv{}{}", s.id, c.item.id), if c.mounted { Mark::Icon(icon::UNLOCK) } else { Mark::Dim(icon::DISK) }, &c.item.name, Thing::Remote(s.clone(), c))
         }
     }
 
-    pub fn folder(s: &At, f: &'a VaultInfo) -> Line<'a> {
+    pub fn folder(cx: &Cx, s: &At, f: &'a VaultInfo) -> Line<'a> {
+        let place = if cx.on_servers { t!("Shared folder vault").into() } else { t!("Shared folder vault on {0}", s.name) };
         Line {
-            sub: if f.error.is_empty() { t!("Shared folder vault on {0}", s.name) } else { tr(&f.error).into_owned() },
+            sub: if f.error.is_empty() { join([place.as_str(), if f.open { t!("open") } else { "" }]) } else { capital(&tr(&f.error)) },
             tone: if f.error.is_empty() { MUTE } else { WARN },
+            busy: cx.d.is_busy(&f.id),
             button: button_of(t!("Browse")),
             press: true,
             ..Line::new(format!("sf{}{}", s.id, f.id), Mark::Dim(icon::FOLDER), &f.name, Thing::Folder(s.clone(), f))
@@ -502,6 +511,7 @@ impl<'a> Line<'a> {
         match &self.what {
             _ if !self.press => {}
             Thing::Vault(v, _) if v.mounted => open_folder(d, &v.mount_point),
+            Thing::Remote(_, c) if c.mounted => open_folder(d, &c.mount_point),
             Thing::Vault(..) | Thing::Remote(..) | Thing::Folder(..) | Thing::Sealed(_) => self.push(cx),
             Thing::Login(a) => {
                 let field = if a.has_password { "password" } else if a.has_totp { "code" } else if a.username.is_empty() { "email" } else { "username" };
@@ -527,6 +537,7 @@ impl<'a> Line<'a> {
         match &self.what {
             Thing::Vault(v, _) if v.mounted => vaults::lock(d, v),
             Thing::Vault(v, _) => vaults::unlock(d, v),
+            Thing::Remote(_, c) if c.mounted => vaults::lock_id(d, &c.vault_id, &c.item.name),
             Thing::Remote(s, c) => vaults::open_on_server(d, s, c),
             Thing::Folder(s, f) => show_server(d, &s.id, Some(&f.id)),
             Thing::Sealed(f) if f.open.is_some() => files::close(d, f),
@@ -584,13 +595,25 @@ impl<'a> Line<'a> {
             }
             Thing::Remote(s, c) => {
                 server_menu(m, d, s, c);
-                if m.item(icon::SERVER, t!("Show on Servers page")) {
+                if !cx.on_servers && m.item(icon::SERVER, t!("Show on Servers page")) {
                     show_server(d, &s.id, None);
                 }
             }
-            Thing::Folder(s, _) => {
-                if m.item(icon::SERVER, t!("Show on Servers page")) {
+            Thing::Folder(s, f) => {
+                if !cx.on_servers && m.item(icon::SERVER, t!("Show on Servers page")) {
                     show_server(d, &s.id, None);
+                }
+                if f.open && m.item(icon::LOCK, t!("Close")) {
+                    servers::close_folder(d, s, f);
+                }
+                if m.item(icon::EDIT, t!("Rename")) {
+                    servers::rename_folder(d, s, f);
+                }
+                if m.item(icon::KEY, t!("Show key for gocryptfs")) {
+                    servers::show_key(d, s, f);
+                }
+                if m.danger(icon::TRASH, t!("Delete")) {
+                    servers::delete_folder(d, s, f);
                 }
             }
             Thing::Server => {

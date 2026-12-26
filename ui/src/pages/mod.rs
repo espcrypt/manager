@@ -2,6 +2,7 @@
 
 pub mod lists;
 pub mod remote;
+pub mod servers;
 
 use crate::desk::{Desk, Tab};
 use crate::flows;
@@ -13,6 +14,7 @@ use espcrypt_core::t;
 pub struct Pages {
     pub lists: lists::Lists,
     pub remote: remote::Remote,
+    pub servers: servers::ServersPage,
 }
 
 /// What the firmware on a board is called.
@@ -28,7 +30,8 @@ impl Pages {
     pub fn show(&mut self, ui: &mut Ui, d: &Desk, m: &mut Meters, tab: Tab) {
         self.remote.look(d);
         match tab {
-            Tab::Servers | Tab::Machines | Tab::Send | Tab::CodeSign | Tab::Device | Tab::Settings => {}
+            Tab::Servers => self.servers.show(ui, d, m, &self.remote),
+            Tab::Machines | Tab::Send | Tab::CodeSign | Tab::Device | Tab::Settings => {}
             tab => self.lists.show(ui, d, m, &self.remote, tab),
         }
     }
@@ -40,8 +43,10 @@ impl Pages {
 
     /// Files were dropped on the window.
     pub fn files(&mut self, d: &Desk, paths: Vec<String>) {
-        if d.see(|s| s.tab == Tab::Vaults) {
-            flows::files::dropped(d, paths);
+        match d.see(|s| s.tab) {
+            Tab::Vaults => flows::files::dropped(d, paths),
+            Tab::Servers => self.servers.files(d, paths),
+            _ => {}
         }
     }
 
