@@ -8,7 +8,7 @@ use super::manager::{Watch, log};
 use super::*;
 use crate::errors::text;
 use crate::util::{ext, real_path, size_text};
-use crate::veracrypt::{self, Header, Secret, bad_header};
+use crate::veracrypt::{Header, Secret, bad_header};
 use anyhow::{Context, anyhow, bail};
 use std::fs::{self, File};
 use std::io::Read;
@@ -18,15 +18,11 @@ use std::time::{Duration, Instant};
 impl Manager {
     pub fn expand(&self, ctx: &Ctx, id: &str, password: &str, size_mb: i64) -> Result<()> {
         let v = self.get(id)?;
-        let info = veracrypt::detect();
         if !v.server.is_empty() {
             bail!("a vault on a server cannot be made larger");
         }
         if !v.exists {
             bail!("vault file not found: {}", v.path);
-        }
-        if !info.installed {
-            bail!("VeraCrypt is not installed yet");
         }
         if v.has_password && password.is_empty() {
             bail!("{PASSWORD_REQUIRED}: this vault also has a password");
@@ -36,9 +32,6 @@ impl Manager {
         }
         if v.next_keyfile_id != 0 {
             bail!("an earlier new keyfile is not finished yet; unlock the vault once to finish it");
-        }
-        if v.pim > 0 && !info.can_create_pim {
-            bail!("this vault uses a PIM, and VeraCrypt cannot make a vault with one here");
         }
         self.key_device(&v)?;
         let path = real_path(Path::new(&v.path));
@@ -65,7 +58,7 @@ impl Manager {
     }
 
     fn grow(&self, ctx: &Ctx, v: &View, password: &str, size_mb: i64, path: &Path) -> Result<()> {
-        let cipher = self.cipher_of(v, password)?;
+        let (cipher, hash) = self.cipher_of(v, password)?;
         let old = self.open(ctx, &v.id, password, true)?;
         let kind = filesystem_of(&old.mount_point)?;
         let path = path.to_string_lossy();
@@ -78,8 +71,8 @@ impl Manager {
             size_mb,
             password: password.to_string().into(),
             pim: v.pim,
-            encryption: cipher.clone(),
-            hash: v.hash.clone(),
+            encryption: cipher.into(),
+            hash: hash.into(),
             filesystem: kind,
             keyfile_of: v.id.clone(),
             ..Default::default()
@@ -103,7 +96,7 @@ impl Manager {
                 return Err(e);
             }
         };
-        let noted = self.update(&v.id, |x| (x.hash, x.encryption) = (next.hash.clone(), cipher.clone()));
+        let noted = self.update(&v.id, |x| (x.hash, x.encryption) = (hash.into(), cipher.into()));
         let gone = self.forget(&next.id);
         log!(self, "info", "[Vault] {:?} is {size_mb} MB now, it was {} MB", v.name, v.size >> 20);
         noted.and(gone)
@@ -138,21 +131,14 @@ impl Manager {
         }
     }
 
-    /// What a locked vault is encrypted with. Of a vault that was made elsewhere
-    /// only AES can be recognised.
-    fn cipher_of(&self, v: &Vault, password: &str) -> Result<String> {
-        if !v.encryption.is_empty() {
-            return Ok(v.encryption.clone());
-        }
+    /// The encryption and the hash of a locked vault.
+    fn cipher_of(&self, v: &Vault, password: &str) -> Result<(&'static str, &'static str)> {
         let s = Secret { password: password.to_string().into(), keyfiles: vec![self.read_keyfile(v)?], pim: v.pim };
         let home = self.home_of(v)?;
-        match Header::open(&*home.disk, home.size, &s, &v.hash) {
-            Ok(_) => Ok("AES".into()),
-            Err(e) if !bad_header(&e) => Err(e),
-            Err(_) if v.has_password => {
-                bail!("could not unlock: wrong password? Otherwise this vault uses another encryption than AES and cannot be made larger")
-            }
-            Err(_) => bail!("this vault uses another encryption than AES and cannot be made larger"),
+        match Header::open(&*home.disk, home.size, &s, &v.hash, &v.encryption) {
+            Ok(h) => Ok((h.encryption, h.hash)),
+            Err(e) if bad_header(&e) && v.has_password => bail!("could not unlock: wrong password?"),
+            Err(e) => Err(e),
         }
     }
 

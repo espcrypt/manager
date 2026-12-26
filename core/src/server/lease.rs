@@ -323,7 +323,7 @@ impl Servers {
         }
         if let Ok(b) = std::fs::read_to_string(self.held_file(&o.session)) {
             let (pid, _) = held_by(&b);
-            return pid == std::process::id() || !process_alive(pid);
+            return pid == std::process::id() || !crate::util::process_alive(pid);
         }
         // No trace of it here: an older espcrypt, or another computer with the
         // same name. Only the first is silent for long.
@@ -342,7 +342,7 @@ impl Servers {
             return false;
         }
         let (pid, closing) = std::fs::read_to_string(self.held_file(session)).map(|b| held_by(&b)).unwrap_or_default();
-        closing && process_alive(pid)
+        closing && crate::util::process_alive(pid)
     }
 
     /// Waits until a keeper has closed this; false when it takes too long.
@@ -400,32 +400,8 @@ impl Servers {
         crate::util::files_like(&self.work_dir.join("sessions"), "", "").iter().any(|f| {
             let name = f.file_name().unwrap_or_default().to_string_lossy();
             let pid = std::fs::read_to_string(f).map(|b| held_by(&b).0).unwrap_or_default();
-            !holding(&name) && pid != std::process::id() && process_alive(pid)
+            !holding(&name) && pid != std::process::id() && crate::util::process_alive(pid)
         })
-    }
-}
-
-/// Whether a program with this id runs.
-pub fn process_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, STILL_ACTIVE};
-        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if h.is_null() {
-            return GetLastError() == ERROR_ACCESS_DENIED;
-        }
-        let mut code = 0;
-        let ok = GetExitCodeProcess(h, &mut code) != 0;
-        CloseHandle(h);
-        ok && code == STILL_ACTIVE as u32
-    }
-    #[cfg(unix)]
-    unsafe {
-        libc::kill(pid as i32, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 }
 

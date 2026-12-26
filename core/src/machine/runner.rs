@@ -220,10 +220,6 @@ struct Runner {
     nvme: bool,
 }
 
-pub fn is_runner(args: &[String]) -> bool {
-    args.first().is_some_and(|a| a == ARG)
-}
-
 fn say(a: &Answer) {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{}", serde_json::to_string(a).unwrap_or_default()).and_then(|()| out.flush());

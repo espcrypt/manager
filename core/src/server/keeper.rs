@@ -1,7 +1,7 @@
-//! A keeper is a small process that is the disk of one server vault. espcrypt
-//! itself may stop at any moment (force quit, a crash): the keeper then sends
-//! what is left to the server, locks the vault and gives it free. Without it
-//! the disk would be gone while the vault is still open.
+//! A keeper is a small process that holds one open server vault. espcrypt
+//! itself may stop at any moment (force quit, a crash): the keeper then locks
+//! the vault, sends what is left to the server and gives it free. Without it
+//! the drive would be gone while programs still write to it.
 //!
 //! It has a key of its own for this vault only, so it also finds its way back
 //! after a network change, without the espvault.
@@ -9,34 +9,31 @@
 //! The same process, started as a guard, locks the vaults on this computer when
 //! espcrypt stops without doing so.
 
-use super::attach::{self, attach};
+use super::Servers;
 use super::fail::Fail;
-use super::lease::{CONTAINERS, LastWords, process_alive};
+use super::lease::{CONTAINERS, LastWords};
 use super::live::{Grip, LiveDisk};
 use super::session::{Later, Link, Session};
-use super::ssh::{Stream, runtime};
+use super::ssh::Stream;
 use super::traffic::now_ms;
-use super::Servers;
+use crate::drive::Held;
 use crate::proc::Ctx;
-use crate::vault::{Manager, NoBoard, Vault, still_mounted};
-use crate::{util, veracrypt};
+use crate::util::{self, process_alive};
+use crate::vault::{self, Key, Manager, NoBoard, Ready, Vault, Why, still_mounted};
+use crate::apart;
 use anyhow::{Result, anyhow};
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-const KEEPER: &str = "--espcrypt-vault-keeper";
-/// Starts the keeper and ends at once. Windows ends all children of a program
-/// together with it; a grandchild is not one of them.
-const START: &str = "--espcrypt-vault-keeper-start";
+pub const KEEPER: &str = "--espcrypt-vault-keeper";
 /// How long a keeper without espcrypt tries to reach the server: nobody is
 /// waiting, and giving up loses changes.
 const ORPHAN: Duration = Duration::from_secs(12 * 3600);
@@ -51,27 +48,25 @@ struct Job {
     held: PathBuf,
     note: PathBuf,
     parent: u32,
+    key: Key,
+    /// Under what other processes find the drive.
+    path: String,
 }
 
-/// What espcrypt tells the keeper, one per line.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "do", rename_all = "lowercase")]
-enum Order {
-    Mounted { drive: String },
-    Close,
-}
+/// What espcrypt tells the keeper to make it close.
+const CLOSE: &str = "close";
 
 /// What the keeper tells espcrypt, one per line.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "lowercase")]
 enum News {
-    Ready { device: String, pid: u32 },
-    /// early: before the vault was a disk.
-    Failed { text: String, early: bool },
+    Ready { open: Ready, pid: u32 },
+    /// early: before it had the disk.
+    Failed { why: Why, text: String, early: bool },
     Log { level: String, text: String },
     Moved(Stand),
     Taken,
-    Closed { detach: Option<String>, error: Option<String> },
+    Closed { error: Option<String> },
 }
 
 /// What went over the network so far.
@@ -84,23 +79,14 @@ pub struct Stand {
     pub at: i64,
 }
 
-/// Whether this process was started to be a keeper.
-pub fn is_keeper(args: &[String]) -> bool {
-    args.first().is_some_and(|a| a == KEEPER || a == START)
-}
-
 /// The main function of a keeper.
-pub fn run_keeper(args: &[String]) -> i32 {
-    if args.first().is_some_and(|a| a == START) {
-        let run = || own_process(Command::new(std::env::current_exe()?).arg(KEEPER)).current_dir(std::env::temp_dir()).spawn();
-        return i32::from(run().is_err());
-    }
+pub fn run_keeper() -> i32 {
     let mut from = BufReader::new(std::io::stdin());
     let mut line = Zeroizing::new(String::new());
     let job = from.read_line(&mut line).ok().and_then(|_| serde_json::from_str::<Job>(&line).ok());
     let Some(job) = job else { return 1 };
     let (say, words) = channel();
-    let (tell, events) = channel();
+    let (tell, end) = channel();
     let k = Arc::new(Keeper {
         job,
         say,
@@ -122,66 +108,12 @@ pub fn run_keeper(args: &[String]) -> i32 {
         me.leave();
     });
     let me = k.clone();
-    runtime().spawn(async move {
-        asked_to_stop().await;
-        me.leave();
-    });
+    apart::on_stop(move || me.leave());
     if k.job.guard {
-        k.guard(&events);
+        k.guard(&end);
         return 0;
     }
-    k.run(&events)
-}
-
-#[cfg(unix)]
-async fn asked_to_stop() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let on = |k| signal(k);
-    let (Ok(mut a), Ok(mut b), Ok(mut c)) = (on(SignalKind::interrupt()), on(SignalKind::terminate()), on(SignalKind::hangup())) else {
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = a.recv() => {}
-        _ = b.recv() => {}
-        _ = c.recv() => {}
-    }
-}
-
-#[cfg(windows)]
-async fn asked_to_stop() {
-    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
-    let (Ok(mut a), Ok(mut b), Ok(mut c), Ok(mut d), Ok(mut e)) = (ctrl_c(), ctrl_break(), ctrl_close(), ctrl_logoff(), ctrl_shutdown()) else {
-        return std::future::pending().await;
-    };
-    tokio::select! {
-        _ = a.recv() => {}
-        _ = b.recv() => {}
-        _ = c.recv() => {}
-        _ = d.recv() => {}
-        _ = e.recv() => {}
-    }
-}
-
-/// Keeps Ctrl-C and the end of espcrypt away from the keeper. On Linux it stays
-/// in the same session, because sudo remembers a password for the terminal.
-fn own_process(cmd: &mut Command) -> &mut Command {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    }
-    #[cfg(target_os = "linux")]
-    std::os::unix::process::CommandExt::process_group(cmd, 0);
-    #[cfg(target_os = "macos")]
-    // SAFETY: setsid may be called between fork and exec.
-    unsafe {
-        std::os::unix::process::CommandExt::pre_exec(cmd, || {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    cmd
+    k.run(&end)
 }
 
 enum Word {
@@ -203,16 +135,11 @@ fn speak(words: Receiver<Word>) {
     }
 }
 
-enum Event {
-    Order(Order),
-    /// espcrypt is gone.
-    Alone,
-}
-
 struct Keeper {
     job: Job,
     say: Sender<Word>,
-    tell: Sender<Event>,
+    /// Hears when it is time to close.
+    tell: Sender<()>,
     gone: AtomicBool,
     /// Stops connecting the vault once nobody waits for it.
     connecting: Ctx,
@@ -239,8 +166,8 @@ impl Keeper {
     fn listen(&self, mut from: impl BufRead) {
         let mut line = String::new();
         while from.read_line(&mut line).is_ok_and(|n| n > 0) {
-            if let Ok(o) = serde_json::from_str::<Order>(&line) {
-                let _ = self.tell.send(Event::Order(o));
+            if line.trim() == CLOSE {
+                let _ = self.tell.send(());
             }
             line.clear();
         }
@@ -263,11 +190,11 @@ impl Keeper {
             d.be_patient(ORPHAN);
         }
         self.connecting.cancel();
-        let _ = self.tell.send(Event::Alone);
+        let _ = self.tell.send(());
     }
 
-    /// Connects the vault as a disk of this computer.
-    fn start(self: &Arc<Self>, link: &Arc<Link>) -> Result<(Arc<LiveDisk>, attach::Attached), (bool, anyhow::Error)> {
+    /// Opens the vault as a drive of this computer.
+    fn start(self: &Arc<Self>, link: &Arc<Link>) -> Result<(Arc<LiveDisk>, Arc<Held>, Ready), (bool, anyhow::Error)> {
         let (me, l) = (self.clone(), link.clone());
         let dial = move |again: bool| -> Later<Result<Stream>> {
             let (me, link) = (me.clone(), l.clone());
@@ -294,15 +221,17 @@ impl Keeper {
         let disk = LiveDisk::open(ctx, &job.name, &job.session.token, job.size, Box::new(dial), log).map_err(|e| (true, e))?;
         let _ = self.disk.set(disk.clone());
         let me = self.clone();
-        let a = attach(ctx, &job.session.id, &job.name, &disk, move |text| me.log("warn", format!("[Server] {text}")));
-        let a = a.map_err(|e| {
-            let _ = disk.close();
-            (false, e)
-        })?;
-        Ok((disk, a))
+        let log = Arc::new(move |text| me.log("warn", format!("[Server] {text}")));
+        match job.key.open(ctx, disk.clone(), disk.size(), &job.path, log) {
+            Ok((held, open)) => Ok((disk, held, open)),
+            Err(e) => {
+                let _ = disk.close();
+                Err((false, e))
+            }
+        }
     }
 
-    fn run(self: &Arc<Self>, events: &Receiver<Event>) -> i32 {
+    fn run(self: &Arc<Self>, end: &Receiver<()>) -> i32 {
         let me = self.clone();
         let link = Link::new(self.job.session.clone(), true, move |text| me.log("info", format!("[Server] {text}")));
         let keep = Ctx::new();
@@ -316,7 +245,7 @@ impl Keeper {
             });
             self.start(&link)
         });
-        let (disk, attached) = match connected {
+        let (disk, held, open) = match connected {
             Ok(x) => x,
             Err((early, e)) => {
                 keep.cancel();
@@ -324,13 +253,12 @@ impl Keeper {
                     let _ = std::fs::remove_file(&self.job.held);
                 }
                 link.close();
-                self.say(News::Failed { text: format!("{e:#}"), early });
+                self.say(News::Failed { why: Why::of(&e), text: format!("{e:#}"), early });
                 self.finish();
                 return 1;
             }
         };
-        let device = attached.device;
-        self.say(News::Ready { device: device.clone(), pid: std::process::id() });
+        self.say(News::Ready { open, pid: std::process::id() });
         let (me, l, d, more) = (self.clone(), link.clone(), disk.clone(), keep.clone());
         std::thread::spawn(move || {
             while more.sleep(Duration::from_secs(1)) {
@@ -339,27 +267,13 @@ impl Keeper {
             }
         });
 
-        let mut drive = String::new();
-        loop {
-            match events.recv() {
-                Ok(Event::Order(Order::Mounted { drive: d })) => {
-                    attach::mounted(&device, &d);
-                    drive = d;
-                }
-                Ok(Event::Order(Order::Close)) => break,
-                Ok(Event::Alone) | Err(_) => {
-                    // What espcrypt said just before it stopped still counts.
-                    for e in events.try_iter() {
-                        if let Event::Order(Order::Mounted { drive: d }) = e {
-                            drive = d;
-                        }
-                    }
-                    dismount(&device, &drive);
-                    break;
-                }
-            }
+        // Whether told to or alone. Programs get a moment to finish what they
+        // write, then it goes by force: nobody can lock it any more.
+        let _ = end.recv();
+        let late = Ctx::new().within(Duration::from_secs(8));
+        while !held.close(late.done()).unwrap_or(late.done()) {
+            util::sleep_ms(1000);
         }
-        let detach = (attached.detach)().err().map(|e| format!("{e:#}"));
         if self.gone() {
             disk.be_patient(ORPHAN);
         }
@@ -374,7 +288,7 @@ impl Keeper {
         }
         let error = closed.err().map(|e| format!("{e:#}"));
         let alone = self.gone();
-        self.say(News::Closed { detach, error: error.clone() });
+        self.say(News::Closed { error: error.clone() });
         if alone {
             let words = LastWords { name: self.job.name.clone(), error: error.unwrap_or_default() };
             let _ = self.job.note.parent().map(std::fs::create_dir_all);
@@ -391,10 +305,10 @@ impl Keeper {
 
     /// Locks the vaults on this computer once espcrypt is gone. Never by force:
     /// their files are here, so an open one loses nothing.
-    fn guard(&self, events: &Receiver<Event>) {
-        while !matches!(events.recv(), Ok(Event::Alone) | Err(_)) {}
+    fn guard(&self, end: &Receiver<()>) {
+        let _ = end.recv();
         let vaults = Manager::new(Arc::new(NoBoard));
-        let here = |v: &Vault| v.server.is_empty() && !(v.letter.is_empty() && v.mount_dir.is_empty()) && still_mounted(v);
+        let here = |v: &Vault| v.server.is_empty() && still_mounted(v);
         let mut left: Vec<String> = vaults.registry().into_iter().filter(here).map(|v| v.id).collect();
         let start = Instant::now();
         while !left.is_empty() && start.elapsed() < Duration::from_secs(60) {
@@ -403,35 +317,6 @@ impl Keeper {
                 util::sleep_ms(3000);
             }
         }
-    }
-}
-
-/// Makes VeraCrypt let go of the vault: first in the normal way, so that
-/// programs finish what they write, then by force, because without espcrypt
-/// nobody can lock it any more.
-fn dismount(device: &str, drive: &str) {
-    let at = Vault { letter: drive.into(), mount_dir: drive.into(), path: device.into(), ..Default::default() };
-    let there = || !drive.is_empty() && still_mounted(&at);
-    let info = veracrypt::detect();
-    let vaults = Manager::new(Arc::new(NoBoard));
-    for i in 0..8 {
-        let ctx = Ctx::new().within(Duration::from_secs(40));
-        let done = if drive.is_empty() {
-            vaults.release(&ctx, device).is_ok()
-        } else {
-            !there() || {
-                let _ = veracrypt::dismount(&ctx, &info, drive, i >= 4);
-                !there()
-            }
-        };
-        if done {
-            break;
-        }
-        util::sleep_ms(2000);
-    }
-    if drive.contains(std::path::MAIN_SEPARATOR) && !there() {
-        // The empty folder it was mounted on.
-        let _ = std::fs::remove_dir(drive);
     }
 }
 
@@ -446,8 +331,8 @@ pub(super) struct Watcher {
 
 #[derive(Default)]
 struct Known {
-    ready: Option<Result<(String, u32), (bool, String)>>,
-    closed: Option<(Option<String>, Option<String>)>,
+    ready: Option<Result<(Ready, u32), (bool, Why, String)>>,
+    closed: Option<Option<String>>,
     last: Option<Stand>,
     gone: bool,
 }
@@ -456,17 +341,7 @@ type Say = Box<dyn Fn(&str, String) + Send>;
 
 impl Watcher {
     fn start(job: &Job, log: Say, taken: Box<dyn Fn() + Send>) -> Result<Arc<Watcher>> {
-        let line = Zeroizing::new(serde_json::to_string(job)? + "\n");
-        let mut cmd = Command::new(std::env::current_exe()?);
-        cmd.arg(if cfg!(windows) { START } else { KEEPER }).current_dir(std::env::temp_dir());
-        let mut child = own_process(&mut cmd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-        let (Some(to), Some(from)) = (child.stdin.take(), child.stdout.take()) else { return Err(anyhow!("it has no pipes")) };
-        std::thread::spawn(move || child.wait());
-        #[cfg(windows)]
-        let mut to = File::from(std::os::windows::io::OwnedHandle::from(to));
-        #[cfg(unix)]
-        let mut to = File::from(std::os::fd::OwnedFd::from(to));
-        to.write_all(line.as_bytes())?;
+        let (to, from) = apart::start(KEEPER, job)?;
         let w = Arc::new(Watcher { to: Mutex::new(Some(to)), now: Mutex::default(), change: Condvar::new(), ended: AtomicBool::new(false) });
         let me = w.clone();
         std::thread::spawn(move || {
@@ -475,9 +350,9 @@ impl Watcher {
                 let Ok(n) = serde_json::from_str::<News>(&line) else { continue };
                 let mut now = me.now.lock();
                 match n {
-                    News::Ready { device, pid } => now.ready = Some(Ok((device, pid))),
-                    News::Failed { text, early } => now.ready = Some(Err((early, text))),
-                    News::Closed { detach, error } => now.closed = Some((detach, error)),
+                    News::Ready { open, pid } => now.ready = Some(Ok((open, pid))),
+                    News::Failed { why, text, early } => now.ready = Some(Err((early, why, text))),
+                    News::Closed { error } => now.closed = Some(error),
                     News::Moved(s) => now.last = Some(s),
                     News::Taken => {
                         drop(now);
@@ -494,16 +369,6 @@ impl Watcher {
             me.change.notify_all();
         });
         Ok(w)
-    }
-
-    fn tell(&self, o: &Order) {
-        if let Some(to) = &mut *self.to.lock() {
-            let _ = serde_json::to_string(o).map(|line| writeln!(to, "{line}"));
-        }
-    }
-
-    pub fn mounted(&self, drive: &str) {
-        self.tell(&Order::Mounted { drive: drive.into() });
     }
 
     /// Leaves the keeper alone, which makes it close what it has.
@@ -523,11 +388,12 @@ impl Watcher {
         }
     }
 
-    /// Asks the keeper to lock and waits until it did. Gives what went wrong
-    /// with the disk, and with closing.
-    pub fn close(&self) -> (Result<()>, Result<()>) {
+    /// Asks the keeper to lock and waits until it did.
+    pub fn close(&self) -> Result<()> {
         self.ended.store(true, SeqCst);
-        self.tell(&Order::Close);
+        if let Some(to) = &mut *self.to.lock() {
+            let _ = writeln!(to, "{CLOSE}");
+        }
         let mut now = self.now.lock();
         while now.closed.is_none() && !now.gone {
             self.change.wait(&mut now);
@@ -535,9 +401,11 @@ impl Watcher {
         let end = now.closed.clone();
         drop(now);
         self.drop_it();
-        let Some((detach, error)) = end else { return (Ok(()), Err(anyhow!("the part of espcrypt that holds this vault stopped"))) };
-        let said = |s: Option<String>| s.map_or(Ok(()), |s| Err(anyhow!(s)));
-        (said(detach), said(error))
+        match end {
+            None => Err(anyhow!("the part of espcrypt that holds this vault stopped")),
+            Some(Some(error)) => Err(anyhow!(error)),
+            Some(None) => Ok(()),
+        }
     }
 
     pub fn stand(&self) -> Stand {
@@ -546,9 +414,9 @@ impl Watcher {
 }
 
 impl Grip {
-    /// Starts a keeper for this vault, and gives its device. The error tells
-    /// whether the vault can still be opened without one.
-    pub(super) fn keep(&self, ctx: &Ctx) -> Result<(Arc<Watcher>, String), (bool, anyhow::Error)> {
+    /// Starts a keeper for this vault, which opens it. The error tells whether
+    /// the vault can still be opened without one.
+    pub(super) fn keep(&self, ctx: &Ctx, key: &Key) -> Result<(Arc<Watcher>, Ready), (bool, anyhow::Error)> {
         let (m, token) = (&self.m, &self.lease.session);
         let session = self.r.session(CONTAINERS, &self.id, token, self.seed.clone().unwrap_or_default());
         let job = Job {
@@ -559,6 +427,8 @@ impl Grip {
             held: m.held_file(token),
             note: m.note_file(token),
             parent: std::process::id(),
+            key: key.clone(),
+            path: vault::live_path(&self.r.id, &self.id),
         };
         let (a, b, server, id) = (m.clone(), m.clone(), self.r.id.clone(), self.id.clone());
         let log = Box::new(move |level: &str, text| a.log(level, text));
@@ -580,14 +450,15 @@ impl Grip {
         let ready = now.ready.clone();
         drop(now);
         match ready {
-            Some(Ok((device, pid))) => {
+            Some(Ok((open, pid))) => {
                 self.lease.lend(pid);
-                Ok((w, device))
+                Ok((w, open))
             }
             other => {
                 w.drop_it();
                 w.wait_gone();
-                Err(other.and_then(Result::err).map_or_else(|| (true, anyhow!("it stopped at once")), |(early, text)| (early, anyhow!(text))))
+                let said = other.and_then(Result::err);
+                Err(said.map_or_else(|| (true, anyhow!("it stopped at once")), |(early, why, text)| (early, why.error(text))))
             }
         }
     }

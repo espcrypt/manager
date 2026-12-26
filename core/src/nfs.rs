@@ -1,8 +1,10 @@
 //! A small NFS server (version 3) with one file in it, whose bytes are a disk.
 //! macOS can mount that without anything installed. It listens on 127.0.0.1
-//! only.
+//! only, and other users of this computer can reach it there too. So the folder
+//! has a name that nobody can guess, it can be mounted once, and the numbers
+//! that the client gets to read with are random as well.
 
-use crate::util::end_now;
+use crate::util::{end_now, random};
 use crate::veracrypt::Disk;
 use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
@@ -10,6 +12,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::thread::JoinHandle;
 
@@ -21,8 +24,8 @@ const MOST: u32 = 1 << 20;
 const NFS: u32 = 100_003;
 const MOUNT: u32 = 100_005;
 
-const ROOT: &[u8] = b"espcrypt-root";
-const FILE: &[u8] = b"espcrypt-disk";
+/// What the client calls the folder or the file by.
+type Handle = [u8; 32];
 
 /// What the client hears when something is wrong.
 #[derive(Clone, Copy)]
@@ -30,6 +33,7 @@ const FILE: &[u8] = b"espcrypt-disk";
 enum Status {
     NoEntry = 2,
     Io = 5,
+    Refused = 13,
     NotFolder = 20,
     IsFolder = 21,
     Invalid = 22,
@@ -42,6 +46,9 @@ enum Status {
 
 type Answer = std::result::Result<Vec<u8>, (Status, Vec<u8>)>;
 
+/// The error numbers of mounting are the same.
+const REFUSED: u32 = Status::Refused as u32;
+
 pub struct Share {
     pub name: String,
     pub size: u64,
@@ -51,11 +58,31 @@ pub struct Share {
     /// Never changes: a new time on every request makes macOS throw away what
     /// it has cached of the disk. It also tells this server from the next one.
     pub made: u32,
+    pub read_only: bool,
+}
+
+/// A share with what only its client may know.
+struct Shared {
+    s: Share,
+    path: String,
+    root: Handle,
+    file: Handle,
+    mounted: AtomicBool,
+}
+
+impl std::ops::Deref for Shared {
+    type Target = Share;
+
+    fn deref(&self) -> &Share {
+        &self.s
+    }
 }
 
 /// A share that is being served, until this is dropped.
 pub struct Served {
     pub port: u16,
+    /// The folder to mount.
+    pub path: String,
     open: Arc<Mutex<Open>>,
     accept: Option<JoinHandle<()>>,
 }
@@ -71,7 +98,9 @@ impl Share {
     pub fn serve(self) -> Result<Served> {
         let ln = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = ln.local_addr()?.port();
-        let (share, open) = (Arc::new(self), Arc::<Mutex<Open>>::default());
+        let path = format!("/{}", hex::encode(random::<16>()));
+        let share = Shared { s: self, path: path.clone(), root: random(), file: random(), mounted: AtomicBool::new(false) };
+        let (share, open) = (Arc::new(share), Arc::<Mutex<Open>>::default());
         let all = open.clone();
         let accept = std::thread::spawn(move || {
             for c in ln.incoming() {
@@ -90,9 +119,11 @@ impl Share {
                 now.conns.insert(n, (twin, Some(run)));
             }
         });
-        Ok(Served { port, open, accept: Some(accept) })
+        Ok(Served { port, path, open, accept: Some(accept) })
     }
+}
 
+impl Shared {
     /// Reads the requests of one connection, and answers many at a time.
     fn talk(&self, c: &TcpStream) -> Result<()> {
         let _ = c.set_nodelay(true);
@@ -152,7 +183,9 @@ impl Share {
         } else if program == MOUNT {
             match what {
                 0 | 3 | 4 => out.u32(0),
-                1 => out.u32(0).u32(0).bytes(ROOT).u32(1).u32(0),
+                // Compared before it is noted that somebody has it.
+                1 if a.bytes()? != self.path.as_bytes() || self.mounted.swap(true, SeqCst) => out.u32(0).u32(REFUSED),
+                1 => out.u32(0).u32(0).bytes(&self.root).u32(1).u32(0),
                 2 | 5 => out.u32(0).u32(0),
                 _ => out.u32(3),
             };
@@ -186,11 +219,11 @@ impl Share {
     /// The attributes after a request, that may be left out.
     fn after(&self, handle: &[u8]) -> Vec<u8> {
         let mut o = Vec::new();
-        if handle != ROOT && handle != FILE {
+        if handle != self.root && handle != self.file {
             o.u32(0);
         } else {
             o.u32(1);
-            self.attributes(&mut o, handle == FILE);
+            self.attributes(&mut o, handle == self.file);
         }
         o
     }
@@ -205,8 +238,8 @@ impl Share {
             return Ok(Ok(vec![]));
         }
         let h = a.bytes()?;
-        let file = h == FILE;
-        let known = file || h == ROOT;
+        let file = h == self.file;
+        let known = file || h == self.root;
         let after = || self.after(h);
         let mut o = Vec::new();
         Ok(match what {
@@ -224,8 +257,8 @@ impl Share {
             3 if file => Err((Status::NotFolder, after())),
             3 => {
                 let found = match a.bytes()? {
-                    n if n == self.name.as_bytes() => FILE,
-                    b"." | b".." => ROOT,
+                    n if n == self.name.as_bytes() => &self.file,
+                    b"." | b".." => &self.root,
                     _ => return Ok(Err((Status::NoEntry, after()))),
                 };
                 o.bytes(found).extend(self.after(found));
@@ -256,6 +289,7 @@ impl Share {
             }
             // WRITE
             7 if !file => Err((Status::IsFolder, self.change(h))),
+            7 if self.read_only => Err((Status::ReadOnly, self.change(h))),
             7 => {
                 let (at, len, how) = (a.u64()?, a.u32()?, a.u32()?);
                 let b = a.bytes()?;
@@ -274,8 +308,8 @@ impl Share {
             }
             // Everything that makes, removes or renames.
             8..=13 => Err((Status::ReadOnly, self.change(h))),
-            14 => Err((Status::ReadOnly, [self.change(h), self.change(ROOT)].concat())),
-            15 => Err((Status::ReadOnly, [after(), self.change(ROOT)].concat())),
+            14 => Err((Status::ReadOnly, [self.change(h), self.change(&self.root)].concat())),
+            15 => Err((Status::ReadOnly, [after(), self.change(&self.root)].concat())),
             // READDIR and READDIRPLUS
             16 | 17 if file => Err((Status::NotFolder, after())),
             16 | 17 => {
@@ -286,7 +320,7 @@ impl Share {
                 }
                 o.extend(after());
                 o.u64(self.made.into());
-                let all = [(1, ".", ROOT), (1, "..", ROOT), (2, &self.name, FILE)];
+                let all = [(1, ".", &self.root), (1, "..", &self.root), (2, &self.name, &self.file)];
                 for (i, (id, name, handle)) in all.iter().enumerate().skip(from as usize) {
                     o.u32(1).u64(*id).bytes(name.as_bytes()).u64(i as u64 + 1);
                     if what == 17 {

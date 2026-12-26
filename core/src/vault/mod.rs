@@ -3,11 +3,13 @@
 
 mod drive;
 mod expand;
+mod holder;
 mod keyfile;
 mod manager;
 
 pub use drive::{free_drive_letters, free_space};
 pub use expand::copy_tree;
+pub use holder::{HOLDER, Key, Ready, Why, run_holder};
 pub use keyfile::{Home, KEYFILE_SIZES};
 pub use manager::{Manager, still_mounted};
 
@@ -64,6 +66,9 @@ pub struct Vault {
     /// Empty for a vault that was not made here, or by an older espcrypt.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub encryption: String,
+    /// The file system that it gets when it opens for the first time.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub format: String,
     /// The keyfile that a change that was cut off was giving this vault.
     #[serde(skip_serializing_if = "util::zero")]
     pub next_keyfile_id: i64,
@@ -269,6 +274,19 @@ impl Hooks for NoBoard {
     fn device(&self) -> Option<Store> {
         None
     }
+}
+
+/// Where a vault of a server is, for one that is open here.
+pub fn live_path(server: &str, id: &str) -> String {
+    format!("{LIVE}{server}/{id}")
+}
+
+const LIVE: &str = "server:";
+
+/// Whether this is the path of a vault that has no file here. The last two are
+/// from versions that opened vaults with VeraCrypt.
+pub fn is_live(path: &str) -> bool {
+    path.starts_with(LIVE) || path.starts_with(r"\Device\") || path.contains("espcrypt-live-")
 }
 
 pub fn default_dir() -> PathBuf {

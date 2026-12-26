@@ -1,6 +1,7 @@
 //! Everything espcrypt does, without a screen: shared by the app and the
 //! command line.
 
+pub mod apart;
 pub mod asn1;
 pub mod away;
 pub mod backup;
@@ -8,6 +9,7 @@ pub mod board;
 pub mod certs;
 pub mod config;
 pub mod csv;
+pub mod drive;
 #[cfg(windows)]
 pub mod elevate;
 pub mod errors;

@@ -2,8 +2,9 @@ use super::drive::*;
 use super::*;
 use crate::errors::text;
 use crate::linuxsys::needs_password;
-use crate::util::{base, clean_path, ext, real_path, same_path, size_text, stem};
-use crate::veracrypt::{self, BadHeader, ChangeOptions, CreateOptions, MountOptions, MountedVolume, TempKeyfiles, bad_header};
+use crate::drive::{self, Ask, Open};
+use crate::util::{base, clean_path, ext, same_path, size_text, stem};
+use crate::veracrypt::{self, CreateOptions, FILESYSTEMS, Secret, bad_header};
 use crate::{config, time};
 use anyhow::{Context, anyhow, bail};
 use parking_lot::Mutex;
@@ -11,7 +12,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Manager {
     pub(super) hooks: Arc<dyn Hooks>,
@@ -60,15 +61,6 @@ impl Drop for Watch {
 fn id_for(path: &str) -> String {
     use sha1::Digest;
     hex::encode(&sha1::Sha1::digest(clean_path(path))[..6])
-}
-
-/// A vault of a server that is open live has no file here.
-fn live(path: &str) -> bool {
-    path.starts_with(r"\Device\")
-}
-
-pub(super) fn other_cipher() -> anyhow::Error {
-    anyhow!("this does not work for a vault with another encryption than AES, or with this hash; on a Mac or Linux computer it does")
 }
 
 macro_rules! log {
@@ -208,8 +200,8 @@ impl Manager {
         }
         let d = self.unlocked_device()?;
         // A board with a restored backup holds the same keyfile under the same
-        // id. VeraCrypt refuses a wrong one, so this only saves a false "wrong
-        // espvault".
+        // id. A wrong one does not open the vault, so this only saves a false
+        // "wrong espvault".
         let holds = || !v.keyfile_fid.is_empty() && object_at(&d, v.keyfile_id).is_some_and(|o| o.fid == v.keyfile_fid);
         if !v.device_serial.is_empty() && !self.matches(&d, &v.device_serial) && !holds() {
             bail!("{DEVICE_MISMATCH}: this vault belongs to {}; select that espvault", v.device_serial);
@@ -231,8 +223,8 @@ impl Manager {
 
     /// Finds the vault's keyfile on d. On another board (a mirror partner) the
     /// same id can hold another keyfile when the two were not in sync, and
-    /// VeraCrypt then only says "wrong keyfile". On its own board a sync can
-    /// have put another one there too. So look at the name it was made with.
+    /// then the vault only does not open. On its own board a sync can have put
+    /// another one there too. So look at the name it was made with.
     pub(super) fn keyfile_id_on(&self, d: &Store, v: &Vault) -> Result<i64> {
         let Ok(objs) = d.list() else { return Ok(v.keyfile_id) };
         let want = v.label();
@@ -271,11 +263,7 @@ impl Manager {
         if registered.is_empty() {
             return Vec::new();
         }
-        let mounted = if cfg!(windows) {
-            Vec::new()
-        } else {
-            veracrypt::list(&Ctx::new().within(Duration::from_secs(15)), &veracrypt::detect()).unwrap_or_default()
-        };
+        let open = drive::all();
         let active = self.hooks.device();
         let objs = active.as_ref().and_then(|d| d.list().ok());
         let view = |v: Vault| {
@@ -284,9 +272,9 @@ impl Manager {
                 v.device_serial.is_empty() || active.as_ref().is_some_and(|d| self.matches(d, &v.device_serial) || on_device);
             let own = self.own_board(&v);
             let meta = fs::metadata(&v.path).ok();
-            let mount_point = mount_point_of(&v, &mounted).unwrap_or_default();
+            let mount_point = open.iter().find(|o| same_path(&o.path, &v.path)).map(mount_point).unwrap_or_default();
             View {
-                exists: meta.is_some() || live(&v.path),
+                exists: meta.is_some() || is_live(&v.path),
                 size: meta.map_or(0, |m| m.len() as i64),
                 mounted: !mount_point.is_empty(),
                 mount_point,
@@ -309,10 +297,6 @@ impl Manager {
     // Making one.
 
     pub fn create(&self, ctx: &Ctx, mut r: CreateRequest) -> Result<View> {
-        let info = veracrypt::detect();
-        if !info.installed {
-            bail!("VeraCrypt is not installed yet");
-        }
         let source = if r.keyfile_of.is_empty() { None } else { Some(self.find(&r.keyfile_of)?) };
         let d = match &source {
             Some(v) => self.key_device(v)?,
@@ -341,29 +325,33 @@ impl Manager {
         r.encryption = or(r.encryption, "AES");
         r.hash = or(r.hash, "sha512");
         r.filesystem = or(r.filesystem, "exFAT");
-        veracrypt::can_format(&r.filesystem)?;
+        if !FILESYSTEMS.iter().any(|f| *f == r.filesystem) {
+            bail!("a vault cannot get the file system {:?} on this computer", r.filesystem);
+        }
         let key = self.keyfile_for(&d, &r.name, source.as_ref(), r.keyfile_size)?;
         let made = || -> Result<()> {
-            let keyfiles = TempKeyfiles::new(std::slice::from_ref(&key.data))?;
-            let what = format!("Creating the vault of {}…", size_text(r.size_mb << 20));
+            let size = (r.size_mb as u64) << 20;
+            let what = format!("Creating the vault of {}…", size_text(size as i64));
             self.progress(&what);
-            let _watch = self.watch_growth(path.clone(), r.size_mb, what);
-            veracrypt::create(ctx, &info, &CreateOptions {
-                path: r.path.clone(),
-                size: format!("{}M", r.size_mb),
-                password: r.password.clone(),
-                pim: r.pim,
+            let o = CreateOptions {
+                path: path.clone(),
+                name: r.name.clone(),
+                size,
+                secret: Secret { password: r.password.clone(), keyfiles: vec![key.data.clone()], pim: r.pim },
                 encryption: r.encryption.clone(),
                 hash: r.hash.clone(),
                 filesystem: r.filesystem.clone(),
-                quick: !r.full_format,
-                dynamic: r.passing && !r.full_format && can_sparse(dir),
-                keyfiles: keyfiles.paths.clone(),
+                // Windows would fill the file with zeros instead.
+                fill: r.full_format || cfg!(windows) && !(r.passing && can_sparse(dir)),
+            };
+            let mut told = Instant::now();
+            veracrypt::create(ctx, &o, |done| {
+                if told.elapsed() > Duration::from_millis(500) {
+                    told = Instant::now();
+                    self.hooks.step((done >> 20) as i64, r.size_mb, &what);
+                }
             })
-            .inspect_err(|e| {
-                let _ = fs::remove_file(&path);
-                log!(self, "error", "[Vault] Create failed: {}", text(e));
-            })
+            .inspect_err(|e| log!(self, "error", "[Vault] Create failed: {}", text(e)))
         };
         if let Err(e) = made() {
             if source.is_none() {
@@ -371,6 +359,7 @@ impl Manager {
             }
             return Err(e);
         }
+        let later = !["exFAT", "none"].contains(&r.filesystem.as_str());
         let v = Vault {
             id: self.fresh_id(&r.path),
             name: r.name,
@@ -381,6 +370,7 @@ impl Manager {
             hash: r.hash,
             pim: r.pim,
             encryption: r.encryption,
+            format: if later { r.filesystem } else { String::new() },
             has_password: !r.password.is_empty(),
             created: time::minute(util::unix_now()),
             device_serial: key.serial,
@@ -388,24 +378,19 @@ impl Manager {
         };
         self.put(&v)?;
         log!(self, "info", "[Vault] {:?} created at {} (keyfile {} on the espvault)", v.name, v.path, v.keyfile_fid);
-        if r.passing { self.get(&v.id) } else { self.unlock(ctx, &v.id, &r.password) }
-    }
-
-    /// Tells how far VeraCrypt has written the new file. After the last write
-    /// it still makes the file system, which nobody can count.
-    fn watch_growth(&self, path: PathBuf, size_mb: i64, text: String) -> Watch {
-        let hooks = self.hooks.clone();
-        let mut last = -1;
-        Watch::new(move || {
-            let Some(mb) = written(&path).map(|n| n >> 20).filter(|n| *n != last) else { return true };
-            last = mb;
-            if mb >= size_mb - 1 {
-                hooks.progress("Making the file system of the vault…");
-                return false;
+        if r.passing {
+            return self.get(&v.id);
+        }
+        let open = self.unlock(ctx, &v.id, &r.password);
+        if open.is_err() && later {
+            // Without its file system it is of no use.
+            let _ = fs::remove_file(&v.path);
+            if source.is_none() {
+                let _ = self.drop_keyfile(&v);
             }
-            hooks.step(mb, size_mb, &text);
-            true
-        })
+            let _ = self.forget(&v.id);
+        }
+        open
     }
 
     fn keyfile_for(&self, d: &Store, name: &str, source: Option<&Vault>, size: usize) -> Result<Keyfile> {
@@ -434,11 +419,12 @@ impl Manager {
         if v.has_password && password.is_empty() {
             bail!("{PASSWORD_REQUIRED}: this vault also has a password");
         }
-        let info = veracrypt::detect();
-        if !info.installed {
-            bail!("VeraCrypt is not installed yet");
+        if let Some(o) = drive::find(&v.path) {
+            log!(self, "info", "[Vault] {:?} was already unlocked at {}", v.name, o.target);
+            let _ = self.update(id, |x| note_target(x, &o.target));
+            return self.get(id);
         }
-        if !Path::new(&v.path).exists() && !live(&v.path) {
+        if !Path::new(&v.path).exists() {
             bail!("vault file not found: {}", v.path);
         }
         if v.next_keyfile_id != 0 && v.server.is_empty() {
@@ -450,99 +436,71 @@ impl Manager {
                 Err(_) => {}
             }
         }
-        self.progress(&format!("Reading the keyfile of {}…", v.name));
-        let keyfiles = TempKeyfiles::new(&[self.read_keyfile(&v)?])?;
-        let at = |place: &str| {
-            log!(self, "info", "[Vault] {:?} was already unlocked at {place}", v.name);
-            let place = place.trim_end_matches(':').to_string();
-            let _ = self.update(id, |x| *(if cfg!(windows) { &mut x.letter } else { &mut x.mount_dir }) = place.clone());
-            self.get(id)
-        };
-        let ghosts = || {
-            let n = veracrypt::reap_ghosts(ctx, &info, &v.path);
-            if n > 0 {
-                log!(self, "info", "[Vault] Cleaned up {n} leftover mount(s) of {:?}", v.name);
-            }
-            n > 0
-        };
-        if let Some(letter) = veracrypt::drive_of(&v.path, &v.letter) {
-            return at(&format!("{letter}:"));
-        }
+        let key = self.key(&v, password, read_only)?;
         self.progress(&format!("Unlocking {}…", v.name));
-        if let Some(point) = veracrypt::mounted_at(ctx, &info, &v.path) {
-            return at(&point);
-        }
-        ghosts();
-        let mut o = MountOptions {
-            path: v.path.clone(),
-            target: if cfg!(windows) { free_drive_letters().into_iter().next().unwrap_or_default() } else { free_mount_dir(&v.name) },
-            password: password.to_string().into(),
-            keyfiles: keyfiles.paths.clone(),
-            hash: v.hash.clone(),
-            pim: v.pim,
-            read_only,
-        };
-        let mut out = veracrypt::mount(ctx, &info, &o);
-        for _ in 0..3 {
-            // Another program can have taken this letter in the meantime.
-            let free = free_drive_letters();
-            if out.is_ok() || !cfg!(windows) || o.target.is_empty() || free.is_empty() || free.contains(&o.target) {
-                break;
-            }
-            o.target = free[0].clone();
-            out = veracrypt::mount(ctx, &info, &o);
-        }
-        if !cfg!(windows) && out.as_ref().is_err_and(|e| text(e).to_lowercase().contains("already")) && ghosts() {
-            out = veracrypt::mount(ctx, &info, &o);
-        }
-        if out.is_err() && v.next_keyfile_id != 0 {
-            let n = Vault { keyfile_id: v.next_keyfile_id, keyfile_fid: v.next_keyfile_fid.clone(), ..v.clone() };
-            if let Ok(more) = self.read_keyfile(&n).and_then(|k| TempKeyfiles::new(&[k])) {
-                o.keyfiles = more.paths.clone();
-                if veracrypt::mount(ctx, &info, &o).is_ok() {
-                    out = self.update(id, |x| {
-                        (x.keyfile_id, x.keyfile_fid) = (n.keyfile_id, n.keyfile_fid.clone());
-                        (x.next_keyfile_id, x.next_keyfile_fid) = (0, String::new());
-                    });
-                }
-            }
-        }
-        drop(keyfiles);
-        let other = self.not_its_board(&v);
-        if let Err(e) = out {
-            log!(self, "error", "[Vault] Unlock of {:?} failed: {}", v.name, text(&e));
-            if needs_password(&e) {
-                return Err(e);
-            }
-            if v.has_password && text(&e).contains("Incorrect password") {
-                bail!("could not unlock: wrong password?");
-            }
-            if other.is_some() {
-                bail!("{DEVICE_MISMATCH}: {:?} belongs to {}; connect that espvault", v.name, chip_label(&v.device_serial));
-            }
-            return Err(e.context("could not unlock"));
-        }
-        if let Some(d) = other {
-            self.move_to(&d, &v);
-        }
-        let _ = self.update(id, |x| *(if cfg!(windows) { &mut x.letter } else { &mut x.mount_dir }) = o.target.clone());
-        let view = self.opened(id, &o.target)?;
-        log!(self, "info", "[Vault] {:?} unlocked at {}", v.name, view.mount_point);
-        Ok(view)
+        let (hooks, name) = (self.hooks.clone(), v.name.clone());
+        let log = move |t| hooks.log("warn", format!("[Vault] {name:?}: {t}"));
+        let ready = holder::start(ctx, &v.path, &key, log).map_err(|e| self.explain(&v, e))?;
+        self.opened(id, &ready)
     }
 
-    /// Describes a vault that was just mounted on target. Asking VeraCrypt and
-    /// the espvault for everything again would only keep people waiting.
-    fn opened(&self, id: &str, target: &str) -> Result<View> {
+    /// What opens a vault, with the keyfile from its espvault.
+    pub fn key(&self, v: &Vault, password: &str, read_only: bool) -> Result<Key> {
+        if v.has_password && password.is_empty() {
+            bail!("{PASSWORD_REQUIRED}: this vault also has a password");
+        }
+        self.progress(&format!("Reading the keyfile of {}…", v.name));
+        let secret = |k| Secret { password: password.to_string().into(), keyfiles: vec![k], pim: v.pim };
+        let mut secrets = vec![secret(self.read_keyfile(v)?)];
+        if v.next_keyfile_id != 0 {
+            let next = Vault { keyfile_id: v.next_keyfile_id, keyfile_fid: v.next_keyfile_fid.clone(), ..v.clone() };
+            secrets.extend(self.read_keyfile(&next).ok().map(secret));
+        }
+        let target = if cfg!(windows) { free_drive_letters().concat() } else { free_mount_dir(&v.name) };
+        if target.is_empty() {
+            bail!("no drive letter is free");
+        }
+        let ask = Ask { name: v.name.clone(), target, format: v.format.clone() };
+        Ok(Key { secrets, hash: v.hash.clone(), encryption: v.encryption.clone(), read_only, ask })
+    }
+
+    /// Says why a vault did not open.
+    pub fn explain(&self, v: &Vault, e: anyhow::Error) -> anyhow::Error {
+        log!(self, "error", "[Vault] Unlock of {:?} failed: {}", v.name, text(&e));
+        if needs_password(&e) {
+            return e;
+        }
+        if v.has_password && bad_header(&e) {
+            return anyhow!("could not unlock: wrong password?");
+        }
+        if self.not_its_board(v).is_some() {
+            return anyhow!("{DEVICE_MISMATCH}: {:?} belongs to {}; connect that espvault", v.name, chip_label(&v.device_serial));
+        }
+        e.context("could not unlock")
+    }
+
+    /// Notes that a vault is open now, and describes it. Asking the espvault for
+    /// everything again would only keep people waiting.
+    pub fn opened(&self, id: &str, r: &Ready) -> Result<View> {
+        let v = self.find(id)?;
+        if let Some(d) = self.not_its_board(&v) {
+            self.move_to(&d, &v);
+        }
+        self.update(id, |x| {
+            note_target(x, &r.target);
+            x.format.clear();
+            if r.which > 0 {
+                (x.keyfile_id, x.keyfile_fid) = (v.next_keyfile_id, v.next_keyfile_fid.clone());
+                (x.next_keyfile_id, x.next_keyfile_fid) = (0, String::new());
+            }
+        })?;
         let v = self.find(id)?;
         self.hooks.after_open(&v);
-        if cfg!(windows) || !veracrypt::is_mount_point(target) {
-            return self.get(id);
-        }
+        log!(self, "info", "[Vault] {:?} unlocked at {}", v.name, r.target);
         Ok(View {
             exists: true,
             mounted: true,
-            mount_point: real_path(Path::new(target)).to_string_lossy().into(),
+            mount_point: shown(&r.target),
             keyfile_on_device: true,
             keyfile_checked: true,
             key_ready: true,
@@ -562,23 +520,11 @@ impl Manager {
             return Ok(());
         }
         self.hooks.before_lock(ctx, id)?;
-        let info = veracrypt::detect();
-        let mut out = veracrypt::dismount(ctx, &info, &v.mount_point, force);
-        for _ in 0..3 {
-            if out.is_ok() {
-                break;
-            }
-            util::sleep_ms(1000);
-            out = veracrypt::dismount(ctx, &info, &v.mount_point, force);
-        }
-        if let Err(e) = out {
-            if info.installed && !force {
+        if let Some(o) = drive::find(&v.path) {
+            self.progress(&format!("Locking {}…", v.name));
+            if !o.close(force).with_context(|| format!("could not lock {}", v.name))? {
                 return Err(InUse(v.name.clone()).into());
             }
-            return Err(e.context(format!("could not lock {}", v.name)));
-        }
-        if cfg!(unix) && Path::new(&v.mount_point).starts_with(mount_root()) {
-            let _ = fs::remove_dir(&v.mount_point);
         }
         if !v.letter.is_empty() || !v.mount_dir.is_empty() {
             let _ = self.update(id, |x| (x.letter, x.mount_dir) = Default::default());
@@ -660,35 +606,11 @@ impl Manager {
 
     // The password.
 
-    /// Changes the password of a vault that is not mounted.
-    pub fn change_on(&self, ctx: &Ctx, v: &Vault, old: &str, new: &str) -> Result<()> {
-        match self.home_of(v).and_then(|home| self.change_header(v, &home, old, new)) {
-            Err(e) if bad_header(&e) || !cfg!(windows) => {}
-            other => return other,
-        }
-        if cfg!(windows) {
-            return Err(other_cipher().context("wrong current password? Otherwise"));
-        }
-        let keyfiles = TempKeyfiles::new(&[self.read_keyfile(v)?])?;
-        self.progress("Changing the vault password…");
-        let o = ChangeOptions {
-            path: &v.path,
-            old_password: old,
-            new_password: new,
-            pim: v.pim,
-            old_keyfiles: &keyfiles.paths,
-            new_keyfiles: &keyfiles.paths,
-        };
-        veracrypt::change(ctx, &veracrypt::detect(), &o).context("could not change the password (wrong current password?)")?;
-        log!(self, "info", "[Vault] Password of {:?} changed", v.name);
-        Ok(())
-    }
-
     pub fn change_password(&self, ctx: &Ctx, id: &str, old: &str, new: &str) -> Result<()> {
         let v = self.get(id)?;
         self.key_device(&v)?;
         self.lock(ctx, id, false)?;
-        if let Err(e) = self.change_on(ctx, &v, old, new) {
+        if let Err(e) = self.home_of(&v).and_then(|home| self.change_header(&v, &home, old, new)) {
             if v.mounted {
                 let _ = self.unlock(ctx, id, old);
             }
@@ -697,39 +619,6 @@ impl Manager {
         self.update(id, |x| x.has_password = !new.is_empty())?;
         if v.mounted {
             self.unlock(ctx, id, new)?;
-        }
-        Ok(())
-    }
-
-    // Letting go.
-
-    /// Makes VeraCrypt let go of a container file, mounted or not.
-    pub fn release(&self, ctx: &Ctx, path: &str) -> Result<()> {
-        let info = veracrypt::detect();
-        if !info.installed || cfg!(windows) {
-            return Ok(());
-        }
-        let ctx = ctx.within(Duration::from_secs(40));
-        let plain = |p: &str| p.strip_prefix("/private").unwrap_or(p).to_string();
-        let mut out = Ok(());
-        for m in veracrypt::list(&ctx, &info)?.iter().filter(|m| same_path(&plain(&m.path), &plain(path))) {
-            let target = Some(m.target.trim()).filter(|t| !t.is_empty() && *t != "-").unwrap_or(&m.path);
-            if let Err(e) = veracrypt::dismount(&ctx, &info, target, true) {
-                out = Err(e);
-            }
-        }
-        out
-    }
-
-    /// Makes VeraCrypt let go of the drive a vault was mounted on.
-    pub fn release_drive(&self, ctx: &Ctx, v: &Vault) -> Result<()> {
-        let target = if cfg!(windows) { &v.letter } else { &v.mount_dir };
-        if target.is_empty() {
-            return Ok(());
-        }
-        let info = veracrypt::detect();
-        if veracrypt::list(ctx, &info)?.iter().any(|m| m.target.trim_end_matches(':') == target) {
-            veracrypt::dismount(ctx, &info, target, true)?;
         }
         Ok(())
     }
@@ -861,30 +750,22 @@ impl Manager {
     }
 }
 
-fn mount_point_of(v: &Vault, mounted: &[MountedVolume]) -> Option<String> {
-    if cfg!(windows) {
-        // Its own file, not just any drive: another vault can have this letter now.
-        return veracrypt::drive_of(&v.path, &v.letter).map(|l| l + ":");
-    }
-    let real = real_path(Path::new(&v.path)).to_string_lossy().into_owned();
-    let file = mounted.iter().find(|m| (m.path == real || m.path == v.path) && !veracrypt::is_ghost(m));
-    let dir = || mounted.iter().find(|m| !v.mount_dir.is_empty() && m.path.is_empty() && m.target == v.mount_dir);
-    file.or_else(dir).map(|m| m.target.clone())
+/// How the place of a drive is shown.
+fn shown(target: &str) -> String {
+    if cfg!(windows) { format!("{target}:") } else { target.into() }
 }
 
-/// A quick look whether the drive of an open vault is there, without asking
-/// VeraCrypt. When it cannot tell, it says yes.
+fn mount_point(o: &Open) -> String {
+    shown(&o.target)
+}
+
+fn note_target(v: &mut Vault, target: &str) {
+    *(if cfg!(windows) { &mut v.letter } else { &mut v.mount_dir }) = target.into();
+}
+
+/// Whether the drive of an open vault is there.
 pub fn still_mounted(v: &Vault) -> bool {
-    if cfg!(windows) {
-        return veracrypt::drive_of(&v.path, &v.letter).is_some();
-    }
-    if v.mount_dir.is_empty() {
-        return true;
-    }
-    let (tx, rx) = std::sync::mpsc::channel();
-    let dir = v.mount_dir.clone();
-    std::thread::spawn(move || tx.send(veracrypt::is_mount_point(&dir)));
-    rx.recv_timeout(Duration::from_secs(5)).unwrap_or(true)
+    drive::find(&v.path).is_some()
 }
 
 fn maybe_keyfile(o: &DataObject) -> bool {
@@ -925,7 +806,7 @@ fn mount_root() -> PathBuf {
     if crate::linuxsys::is_root() && cfg!(target_os = "linux") {
         return "/mnt/espcrypt".into();
     }
-    real_path(&dirs::home_dir().unwrap_or_default()).join("Vaults")
+    util::real_path(&dirs::home_dir().unwrap_or_default()).join("Vaults")
 }
 
 fn free_mount_dir(name: &str) -> String {
@@ -943,9 +824,4 @@ fn free_mount_dir(name: &str) -> String {
         }
     }
     String::new()
-}
-
-/// Says that this needs the header, which only AES vaults show here.
-pub(super) fn is_bad_header<T>(r: &Result<T>) -> bool {
-    r.as_ref().is_err_and(|e| e.is::<BadHeader>() || bad_header(e))
 }

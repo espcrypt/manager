@@ -1,8 +1,8 @@
 //! Giving a vault another password or another keyfile.
 
-use super::manager::{is_bad_header, log, other_cipher};
+use super::manager::log;
 use super::*;
-use crate::veracrypt::{self, ChangeOptions, Disk, Header, Secret, TempKeyfiles, bad_header, raw_headers};
+use crate::veracrypt::{Disk, Header, Secret, bad_header};
 use anyhow::{Context, anyhow, bail};
 use std::fs::OpenOptions;
 
@@ -22,7 +22,7 @@ type Save<'a> = Box<dyn Fn(&Vault) -> Result<()> + 'a>;
 
 /// Where a locked vault is: its file, and where its settings are kept.
 pub struct Home<'a> {
-    pub disk: Box<dyn Disk>,
+    pub disk: Arc<dyn Disk>,
     pub size: u64,
     pub save: Save<'a>,
 }
@@ -46,7 +46,7 @@ impl Manager {
                 (x.next_keyfile_id, x.next_keyfile_fid) = (n.next_keyfile_id, n.next_keyfile_fid.clone());
             })
         };
-        Ok(Home { size: f.metadata()?.len(), disk: Box::new(f), save: Box::new(save) })
+        Ok(Home { size: f.metadata()?.len(), disk: Arc::new(f), save: Box::new(save) })
     }
 
     /// Changes the password of a locked vault.
@@ -54,7 +54,8 @@ impl Manager {
         let keyfile = self.read_keyfile(v)?;
         let with = |p: &str| Secret { password: p.to_string().into(), keyfiles: vec![keyfile.clone()], pim: v.pim };
         self.progress("Changing the vault password…");
-        Header::open(&*home.disk, home.size, &with(old), &v.hash)?.write(&*home.disk, home.size, &with(new))?;
+        let header = Header::open(&*home.disk, home.size, &with(old), &v.hash, &v.encryption);
+        header.map_err(|e| if bad_header(&e) { anyhow!("could not change the password: wrong current password?") } else { e })?.write(&*home.disk, home.size, &with(new))?;
         log!(self, "info", "[Vault] Password of {:?} changed", v.name);
         Ok(())
     }
@@ -113,12 +114,15 @@ impl Manager {
         self.progress("Checking the vault…");
         let mut found = Err(anyhow!("no keyfile"));
         for s in &secrets {
-            found = Header::open(&*home.disk, home.size, s, &v.hash);
-            if !is_bad_header(&found) {
+            found = Header::open(&*home.disk, home.size, s, &v.hash, &v.encryption);
+            if !found.as_ref().is_err_and(bad_header) {
                 break;
             }
         }
-        let header = found?;
+        let header = match found {
+            Err(e) if bad_header(&e) && v.has_password => bail!("could not unlock: wrong password?"),
+            h => h?,
+        };
         let (v, next) = match next {
             Some(n) => (v.clone(), n),
             None => {
@@ -155,7 +159,7 @@ impl Manager {
         }
         self.rekey_board(&v)?;
         self.lock(ctx, id, false)?;
-        let out = self.rekey_file(ctx, &v, password, size);
+        let out = self.home_of(&v).and_then(|home| self.rekey(&v, &home, password, size)).map(|(_, left)| left);
         if v.mounted {
             let again = self.unlock(ctx, id, password);
             if out.is_ok() {
@@ -163,54 +167,5 @@ impl Manager {
             }
         }
         out
-    }
-
-    fn rekey_file(&self, ctx: &Ctx, v: &Vault, password: &str, size: usize) -> Result<Option<String>> {
-        let home = self.home_of(v)?;
-        match self.rekey(v, &home, password, size) {
-            Err(e) if bad_header(&e) => {}
-            other => return other.map(|(_, left)| left),
-        }
-        if cfg!(windows) {
-            return Err(if v.has_password { other_cipher().context("could not unlock: wrong password? Otherwise") } else { other_cipher() });
-        }
-        self.rekey_with_veracrypt(ctx, v, &home, password, size)
-    }
-
-    /// The same for the ciphers and hashes that only VeraCrypt has.
-    fn rekey_with_veracrypt(&self, ctx: &Ctx, v: &Vault, home: &Home, password: &str, keyfile_size: usize) -> Result<Option<String>> {
-        if v.next_keyfile_id != 0 {
-            bail!("an earlier new keyfile is not finished yet; unlock the vault once to finish it");
-        }
-        let d = self.rekey_board(v)?;
-        let old_id = self.keyfile_id_on(&d, v)?;
-        let old = Zeroizing::new(d.read(old_id)?);
-        let info = veracrypt::detect();
-        if !info.installed {
-            bail!("could not unlock: wrong password? Otherwise this vault needs VeraCrypt for this, which is not installed");
-        }
-        let before = raw_headers(&*home.disk, home.size)?;
-        let (noted, next) = self.next_keyfile(&d, v, home, size(keyfile_size)?)?;
-        let id = noted.next_keyfile_id;
-        let paths = TempKeyfiles::new(&[old, next])?;
-        self.progress("Giving the vault its new keyfile…");
-        let o = ChangeOptions {
-            path: &v.path,
-            old_password: password,
-            new_password: password,
-            pim: v.pim,
-            old_keyfiles: &paths.paths[..1],
-            new_keyfiles: &paths.paths[1..],
-        };
-        if let Err(e) = veracrypt::change(ctx, &info, &o) {
-            // Nothing was written, so the vault is as it was. Otherwise both
-            // keyfiles stay: the next unlock finds out which one it is.
-            if raw_headers(&*home.disk, home.size).is_ok_and(|after| after == before) && (home.save)(v).is_ok() {
-                let _ = d.delete(id);
-            }
-            return Err(e.context("could not give the vault a new keyfile (wrong password?)"));
-        }
-        (home.save)(&noted.with_next(&d))?;
-        Ok(self.drop_old(&d, &Vault { keyfile_id: old_id, ..v.clone() }, id))
     }
 }

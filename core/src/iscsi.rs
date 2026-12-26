@@ -1,17 +1,20 @@
 //! A small iSCSI target that offers one disk to the initiator that is in
-//! Windows. It listens on 127.0.0.1 only, has no sign-in of its own, and does
+//! Windows. It listens on 127.0.0.1 only and asks for a secret (CHAP), because
+//! other programs and users of this computer can reach it there too. It does
 //! one connection per session, error recovery level 0, and the SCSI commands
 //! that Windows uses for a data disk.
 
 use crate::util::end_now;
 use crate::veracrypt::Disk;
 use anyhow::{Context, Result, bail};
+use md5::{Digest, Md5};
 use parking_lot::Mutex;
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write, copy, sink};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use subtle::ConstantTimeEq;
 
 const BLOCK: usize = 512;
 const MAX_RECV: usize = 256 << 10;
@@ -23,27 +26,31 @@ mod op {
     pub const COMMAND: u8 = 0x01;
     pub const TASK: u8 = 0x02;
     pub const LOGIN: u8 = 0x03;
-    pub const TEXT: u8 = 0x04;
     pub const DATA_OUT: u8 = 0x05;
     pub const LOGOUT: u8 = 0x06;
     pub const NOP_IN: u8 = 0x20;
     pub const RESPONSE: u8 = 0x21;
     pub const TASK_DONE: u8 = 0x22;
     pub const LOGIN_DONE: u8 = 0x23;
-    pub const TEXT_DONE: u8 = 0x24;
     pub const DATA_IN: u8 = 0x25;
     pub const LOGOUT_DONE: u8 = 0x26;
     pub const ASK_DATA: u8 = 0x31;
     pub const REJECT: u8 = 0x3f;
 }
 
+/// Who made the disk, as Windows shows it.
+pub const VENDOR: &str = "ESPCRYPT";
+
 pub struct Target {
     pub iqn: String,
+    /// 12 to 16 characters.
+    pub secret: String,
     pub serial: String,
     /// In whole blocks.
     pub size: u64,
     pub disk: Arc<dyn Disk>,
-    pub log: Box<dyn Fn(String) + Send + Sync>,
+    pub read_only: bool,
+    pub log: Arc<dyn Fn(String) + Send + Sync>,
 }
 
 /// A target that is being served, until this is dropped.
@@ -175,13 +182,13 @@ const BAD_PLACE: Sense = Sense(5, 0x21, 0);
 const NO_DISK: Sense = Sense(5, 0x25, 0);
 const READ_FAILED: Sense = Sense(3, 0x11, 0);
 const WRITE_FAILED: Sense = Sense(3, 0x0c, 0);
+const PROTECTED: Sense = Sense(7, 0x27, 0);
 
 struct Conn<'a> {
     t: &'a Target,
     c: &'a TcpStream,
     stat_sn: u32,
     command_sn: u32,
-    discovery: bool,
     their_max: usize,
     max_burst: usize,
     asked: u32,
@@ -200,7 +207,7 @@ fn text_of(kv: &[(String, String)]) -> Vec<u8> {
 
 impl<'a> Conn<'a> {
     fn new(t: &'a Target, c: &'a TcpStream) -> Self {
-        Conn { t, c, stat_sn: 0, command_sn: 0, discovery: false, their_max: 8192, max_burst: MAX_BURST, asked: 0, queued: VecDeque::new() }
+        Conn { t, c, stat_sn: 0, command_sn: 0, their_max: 8192, max_burst: MAX_BURST, asked: 0, queued: VecDeque::new() }
     }
 
     fn read(&mut self) -> Result<Pdu> {
@@ -248,10 +255,8 @@ impl<'a> Conn<'a> {
             }
             match p.op() {
                 op::NOP_OUT => self.nop(p)?,
-                op::COMMAND if self.discovery => bail!("a discovery session sent a SCSI command"),
                 op::COMMAND => self.command(&p)?,
                 op::TASK => self.write(Pdu::to(&p, op::TASK_DONE, 0x80, vec![]), true)?,
-                op::TEXT => self.text(&p)?,
                 op::LOGOUT => return self.write(Pdu::to(&p, op::LOGOUT_DONE, 0x80, vec![]), true),
                 // Data outside a write that asked for it.
                 op::DATA_OUT => {}
@@ -274,7 +279,17 @@ impl<'a> Conn<'a> {
         self.write(r, true)
     }
 
+    /// Ends a login that may not go on.
+    fn refuse(&mut self, mut r: Pdu, why: &str) -> Result<()> {
+        (r.head[36], r.head[37]) = (2, 1);
+        self.write(r, true)?;
+        bail!("{why}")
+    }
+
     fn login(&mut self) -> Result<()> {
+        let question = crate::util::random::<17>();
+        let answer = Md5::new().chain_update(&question[..1]).chain_update(&self.t.secret).chain_update(&question[1..]).finalize();
+        let mut proved = false;
         let mut told = false;
         let mut pending = Vec::new();
         loop {
@@ -295,13 +310,13 @@ impl<'a> Conn<'a> {
                 continue;
             }
             let mut reply = Vec::new();
-            let mut wants_auth = false;
+            let mut wrong = false;
             for (k, v) in pairs(&std::mem::take(&mut pending)) {
                 let n = v.parse::<usize>().ok();
                 let say = match k.as_str() {
-                    "InitiatorName" | "InitiatorAlias" | "TargetName" => continue,
+                    "InitiatorName" | "InitiatorAlias" | "TargetName" | "CHAP_N" => continue,
                     "SessionType" => {
-                        self.discovery = v == "Discovery";
+                        wrong |= v != "Normal";
                         continue;
                     }
                     "MaxRecvDataSegmentLength" => {
@@ -309,8 +324,21 @@ impl<'a> Conn<'a> {
                         continue;
                     }
                     "AuthMethod" => {
-                        wants_auth = !v.split(',').any(|m| m == "None");
-                        "None".into()
+                        wrong |= !v.split(',').any(|m| m == "CHAP");
+                        "CHAP".into()
+                    }
+                    "CHAP_A" => {
+                        // 5 is MD5, the only one that Windows always has.
+                        wrong |= !v.split(',').any(|m| m == "5");
+                        reply.push(("CHAP_I".into(), question[0].to_string()));
+                        reply.push(("CHAP_C".into(), format!("0x{}", hex::encode(&question[1..]))));
+                        "5".into()
+                    }
+                    "CHAP_R" => {
+                        let said = v.get(2..).and_then(|v| hex::decode(v).ok()).unwrap_or_default();
+                        proved = said.ct_eq(&answer).into();
+                        wrong |= !proved;
+                        continue;
                     }
                     "HeaderDigest" | "DataDigest" => "None".into(),
                     "MaxConnections" | "MaxOutstandingR2T" => "1".into(),
@@ -330,17 +358,14 @@ impl<'a> Conn<'a> {
                 reply.push((k, say));
             }
             if !std::mem::replace(&mut told, true) {
-                if !self.discovery {
-                    reply.push(("TargetPortalGroupTag".into(), "1".into()));
-                }
+                reply.push(("TargetPortalGroupTag".into(), "1".into()));
                 reply.push(("MaxRecvDataSegmentLength".into(), MAX_RECV.to_string()));
             }
-            if wants_auth {
-                (r.head[36], r.head[37]) = (2, 1);
-                self.write(r, true)?;
-                bail!("the initiator wants authentication");
+            // The first stage is signing in; nothing goes on without that.
+            if wrong || flags & 0x0c != 0 && !proved {
+                return self.refuse(r, "a sign-in without the right secret");
             }
-            let (go, next) = (flags & 0x80 != 0, flags & 3);
+            let (go, next) = (flags & 0x80 != 0 && proved, flags & 3);
             let done = go && next == 3;
             if go {
                 r.head[1] |= 0x80 | next;
@@ -354,17 +379,6 @@ impl<'a> Conn<'a> {
                 return Ok(());
             }
         }
-    }
-
-    fn text(&mut self, p: &Pdu) -> Result<()> {
-        let mut reply = Vec::new();
-        if pairs(&p.data).iter().any(|(k, _)| k == "SendTargets") {
-            reply.push(("TargetName".into(), self.t.iqn.clone()));
-            reply.push(("TargetAddress".into(), format!("{},1", self.c.local_addr()?)));
-        }
-        let mut r = Pdu::to(p, op::TEXT_DONE, 0x80, text_of(&reply)).with_lun(p);
-        r.put(20, NO_TAG);
-        self.write(r, true)
     }
 
     fn respond(&mut self, cmd: &Pdu, r: std::result::Result<usize, Sense>) -> Result<()> {
@@ -435,7 +449,7 @@ impl<'a> Conn<'a> {
                         self.nop(p)?;
                         continue;
                     }
-                    op::COMMAND | op::TASK | op::TEXT | op::LOGOUT => {
+                    op::COMMAND | op::TASK | op::LOGOUT => {
                         self.queued.push_back(p);
                         continue;
                     }
@@ -467,6 +481,8 @@ impl<'a> Conn<'a> {
             return self.respond(cmd, Err(NO_DISK));
         }
         let last = self.t.size / BLOCK as u64 - 1;
+        // Whether it can be written, and that it can write at once when asked.
+        let how = if self.t.read_only { 0x90 } else { 0x10 };
         let cut = |mut b: Vec<u8>, most: u64| {
             b.truncate(most as usize);
             b
@@ -487,11 +503,11 @@ impl<'a> Conn<'a> {
             // flush when data must be safe.
             0x1a => {
                 let page = caching_page(c[2]);
-                cut([&[3 + page.len() as u8, 0, 0x10, 0][..], &page].concat(), c[4].into())
+                cut([&[3 + page.len() as u8, 0, how, 0][..], &page].concat(), c[4].into())
             }
             0x5a => {
                 let page = caching_page(c[2]);
-                cut([&[0, 6 + page.len() as u8, 0, 0x10, 0, 0, 0, 0][..], &page].concat(), be(&c[7..9]))
+                cut([&[0, 6 + page.len() as u8, 0, how, 0, 0, 0, 0][..], &page].concat(), be(&c[7..9]))
             }
             // The list of disks.
             0xa0 => cut([&[0, 0, 0, 8][..], &[0; 12]].concat(), be(&c[6..10])),
@@ -536,6 +552,9 @@ impl<'a> Conn<'a> {
         if b.len() < len {
             return self.respond(cmd, Err(BAD_FIELD));
         }
+        if self.t.read_only {
+            return self.respond(cmd, Err(PROTECTED));
+        }
         let now = c[0] != 0x0a && c[1] & 8 != 0;
         let r = match self.t.disk.write_at(&b, at) {
             Ok(()) if now => self.flush(),
@@ -552,14 +571,14 @@ impl<'a> Conn<'a> {
     fn inquiry(&self, c: &[u8], lun: u64) -> Option<Vec<u8>> {
         let kind = if lun == 0 { 0 } else { 0x7f };
         if c[1] & 1 == 0 {
-            let name = format!("{:<8}{:<16}{:<4}", "ESPCRYPT", "Live vault", "1.0");
+            let name = format!("{VENDOR:<8}{:<16}{:<4}", "Vault", "1.0");
             return (c[2] == 0).then(|| [&[kind, 0, 5, 2, 31, 0, 0, 2][..], name.as_bytes()].concat());
         }
         let page = match c[2] {
             0x00 => vec![0x00, 0x80, 0x83, 0xb0],
             0x80 => self.t.serial.clone().into_bytes(),
             0x83 => {
-                let id = format!("ESPCRYPT{}", self.t.serial);
+                let id = format!("{VENDOR}{}", self.t.serial);
                 [&[2, 1, 0, id.len() as u8], id.as_bytes()].concat()
             }
             0xb0 => {

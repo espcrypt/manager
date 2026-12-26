@@ -1,18 +1,17 @@
-//! Vaults of a server, opened on this computer: VeraCrypt mounts a disk whose
-//! blocks are read and written on the server as they are used.
+//! Vaults of a server, opened on this computer: a drive whose blocks are read
+//! and written on the server as they are used.
 
-use super::attach::{self, Attached, PREFIX, attach};
 use super::containers::{ContainerConfig, ContainerView};
 use super::fail::Fail;
 use super::keeper::{Stand, Watcher};
-use super::lease::process_alive;
 use super::live::{Grip, LiveDisk};
 use super::traffic::{Traffic, now_ms};
 use super::{Servers, vault_meta};
+use crate::drive::{self, Held};
 use crate::proc::Ctx;
 use crate::util;
-use crate::vault::{self, CreateRequest, EXT, Home, Manager, PASSWORD_REQUIRED, Vault, still_mounted};
-use crate::veracrypt::{Disk, bad_header};
+use crate::vault::{self, CreateRequest, EXT, Home, Manager, PASSWORD_REQUIRED, Ready, Vault, is_live, live_path, still_mounted};
+use crate::veracrypt::Disk;
 use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::{Condvar, Mutex};
 use serde::Serialize;
@@ -28,48 +27,38 @@ const READ_WAIT: Duration = Duration::from_secs(45);
 
 /// What holds a live vault: this process, or a keeper.
 enum Holder {
-    Here { disk: Arc<LiveDisk>, detach: Mutex<Option<Attached>> },
+    /// Without a drive only its header is changed.
+    Here { disk: Arc<LiveDisk>, held: Option<Arc<Held>> },
     Keeper(Arc<Watcher>),
 }
 
 /// A server vault that is open live on this computer.
 pub(super) struct LiveVault {
     name: Mutex<String>,
-    device: String,
     grip: Arc<Grip>,
     holder: Holder,
-    /// Set once it is mounted; from then on a mount that is gone (ejected in
-    /// Finder or Explorer) means the vault was closed.
+    /// Set once it is in the list; from then on a drive that is gone (ejected
+    /// in Finder or Explorer) means the vault was closed.
     ready: AtomicBool,
     gone: AtomicUsize,
 }
 
 impl LiveVault {
-    fn new(grip: Arc<Grip>, device: String, holder: Holder) -> Arc<LiveVault> {
+    fn new(grip: Arc<Grip>, holder: Holder) -> Arc<LiveVault> {
         let name = Mutex::new(grip.config.name.clone());
-        Arc::new(LiveVault { name, device, grip, holder, ready: AtomicBool::new(false), gone: AtomicUsize::new(0) })
+        Arc::new(LiveVault { name, grip, holder, ready: AtomicBool::new(false), gone: AtomicUsize::new(0) })
     }
 
-    fn mounted(&self, drive: &str) {
-        match &self.holder {
-            Holder::Here { .. } => attach::mounted(&self.device, drive),
-            Holder::Keeper(w) => w.mounted(drive),
-        }
-        self.ready.store(true, SeqCst);
-    }
-
-    /// Gives everything free. Tells what went wrong with the disk, and with
-    /// saving.
-    fn close(&self) -> (Result<()>, Result<()>) {
+    /// Gives everything free. Tells what went wrong with saving.
+    fn close(&self) -> Result<()> {
         let g = &self.grip;
         match &self.holder {
-            Holder::Here { disk, detach } => {
-                let detached = detach.lock().take().map_or(Ok(()), |a| (a.detach)());
-                let closed = disk.close();
-                (detached, closed.and(g.free(&Ctx::new())))
+            Holder::Here { disk, held } => {
+                let drive = held.as_ref().map_or(Ok(true), |h| h.close(true)).map(drop);
+                disk.close().and(g.free(&Ctx::new())).and(drive)
             }
             Holder::Keeper(w) => {
-                let (detached, closed) = w.close();
+                let closed = w.close();
                 if closed.is_ok() {
                     g.m.unhold(&g.lease.session, true);
                     g.m.hooks.changed();
@@ -78,7 +67,7 @@ impl LiveVault {
                     // known as one that this computer left behind.
                     let _ = g.free(&Ctx::new());
                 }
-                (detached, closed)
+                closed
             }
         }
     }
@@ -190,36 +179,6 @@ pub struct Drives {
     /// Opens live vaults in a process of their own (see keeper), for programs
     /// whose main function knows run_keeper.
     pub apart: bool,
-}
-
-/// Whether this is the path of a live vault, which is only of use while the
-/// process that offers it runs.
-fn is_live_path(p: &str) -> bool {
-    p.starts_with(r"\Device\") || p.contains(PREFIX)
-}
-
-/// The process that made this folder, 0 for an older espcrypt.
-fn live_pid(p: &str) -> u32 {
-    let rest = p.split_once(PREFIX).and_then(|(_, r)| r.split_once('-'));
-    rest.and_then(|(pid, _)| pid.parse().ok()).unwrap_or_default()
-}
-
-fn wrong_password(e: &anyhow::Error) -> bool {
-    format!("{e:#}").contains("wrong password?")
-}
-
-impl Disk for Arc<LiveDisk> {
-    fn read_at(&self, b: &mut [u8], at: u64) -> Result<()> {
-        LiveDisk::read_at(self, b, at)
-    }
-
-    fn write_at(&self, b: &[u8], at: u64) -> Result<()> {
-        LiveDisk::write_at(self, b, at)
-    }
-
-    fn flush(&self) -> Result<()> {
-        LiveDisk::flush(self)
-    }
 }
 
 impl Disk for LiveDisk {
@@ -334,52 +293,45 @@ impl Drives {
             self.rekey(ctx, &v, server, id, password, 0, take)?;
             v = self.meta(ctx, server, id)?;
         }
-        let open = self.attach(ctx, &v, server, id, take)?;
+        let first = !v.format.is_empty();
+        let (open, ready) = self.start(ctx, &v, server, id, take, password)?;
         // Entries of an earlier time that this vault was open are of no use now.
         self.forget(server, id);
-        let mount = || {
-            let v = self.vaults.adopt(Vault { path: open.device.clone(), ..v.clone() })?;
-            match self.vaults.unlock(ctx, &v.id, password) {
-                Err(e) if !ctx.done() && !(v.has_password && wrong_password(&e)) => {
-                    // A disk that the system has only just added is not always
-                    // ready yet.
-                    ctx.sleep(Duration::from_secs(2));
-                    self.vaults.unlock(ctx, &v.id, password)
-                }
-                r => r,
-            }
-        };
-        let view = mount().inspect_err(|_| {
+        let listed = self.vaults.adopt(Vault { path: live_path(server, id), ..v.clone() }).and_then(|e| self.vaults.opened(&e.id, &ready));
+        let view = listed.inspect_err(|_| {
             self.close_live(server, id, false);
             self.forget(server, id);
         })?;
-        open.mounted(if cfg!(windows) { &view.letter } else { &view.mount_point });
+        open.ready.store(true, SeqCst);
+        if first {
+            let v = Vault { format: String::new(), ..v };
+            if let Err(e) = self.servers.save_meta(ctx, server, id, serde_json::to_value(v.portable())?) {
+                // It has one now, and that is seen the next time as well.
+                self.log("warn", format!("Noting that {} has a file system: {e:#}", v.name));
+            }
+        }
         Ok(view)
     }
 
-    /// Connects a server vault as a disk without mounting it.
-    fn attach(&self, ctx: &Ctx, v: &Vault, server: &str, id: &str, take: bool) -> Result<Arc<LiveVault>> {
+    /// Opens a server vault as a drive, without the list.
+    fn start(&self, ctx: &Ctx, v: &Vault, server: &str, id: &str, take: bool, password: &str) -> Result<(Arc<LiveVault>, Ready)> {
         let k = key(server, id);
-        if let Some(open) = self.live().get(&k) {
-            return Ok(open);
-        }
+        let keys = self.vaults.key(v, password, false)?;
         self.step(&format!("Connecting {} live on the server…", v.name));
         let g = self.servers.grab(ctx, server, id, take, self.apart)?;
-        let failed = |e: anyhow::Error| {
-            let _ = g.free(&Ctx::new());
-            self.log("warn", format!("Opening {} live failed: {e:#}", v.name));
-            e.context(format!("could not open {} live", v.name))
-        };
         if g.seed.is_some() {
-            match g.keep(ctx) {
-                Ok((w, device)) => {
-                    let open = LiveVault::new(g, device, Holder::Keeper(w.clone()));
+            match g.keep(ctx, &keys) {
+                Ok((w, ready)) => {
+                    let open = LiveVault::new(g, Holder::Keeper(w.clone()));
                     self.live().put(k.clone(), &open);
                     self.servers.hooks.changed();
                     self.watch_keeper(k, &open, w);
-                    return Ok(open);
+                    return Ok((open, ready));
                 }
-                Err((false, e)) => return Err(failed(e)),
+                Err((false, e)) => {
+                    let _ = g.free(&Ctx::new());
+                    return Err(self.vaults.explain(v, e));
+                }
                 Err((true, e)) => {
                     let text = "opens without a process of its own, so do not stop espcrypt by force while it is open";
                     self.log("warn", format!("{} {text}: {e:#}", v.name));
@@ -388,14 +340,19 @@ impl Drives {
         }
         let disk = g.open(ctx).inspect_err(|_| drop(g.free(&Ctx::new())))?;
         let m = self.servers.clone();
-        let mut a = attach(ctx, id, &v.name, &disk, move |text| m.log("warn", format!("[Server] {text}"))).map_err(|e| {
-            let _ = disk.close();
-            failed(e)
-        })?;
-        let device = std::mem::take(&mut a.device);
-        let open = LiveVault::new(g, device, Holder::Here { disk, detach: Mutex::new(Some(a)) });
-        self.live().put(k, &open);
-        Ok(open)
+        let log = Arc::new(move |text| m.log("warn", format!("[Server] {text}")));
+        match keys.open(ctx, disk.clone(), disk.size(), &live_path(server, id), log) {
+            Ok((held, ready)) => {
+                let open = LiveVault::new(g, Holder::Here { disk, held: Some(held) });
+                self.live().put(k, &open);
+                Ok((open, ready))
+            }
+            Err(e) => {
+                let _ = disk.close();
+                let _ = g.free(&Ctx::new());
+                Err(self.vaults.explain(v, e))
+            }
+        }
     }
 
     /// Takes a vault away whose keeper was ended by something else.
@@ -419,14 +376,7 @@ impl Drives {
             w.drop_it();
             let name = open.name.lock().clone();
             d.log("error", format!("The process that holds {name} was stopped, so its drive is taken away"));
-            for v in d.entries(server, id) {
-                let _ = d.vaults.release_drive(&ctx, &v);
-            }
-            let _ = d.vaults.release(&ctx, &open.device);
-            if let Some(dir) = Path::new(&open.device).parent().filter(|_| open.device.contains(PREFIX)) {
-                attach::drop_folder(dir);
-                let _ = std::fs::remove_dir_all(dir);
-            }
+            drive::clean_up();
             let _ = open.grip.free(&ctx);
             d.forget(server, id);
             d.notice(format!("{name} was closed"), "Something stopped the part of espcrypt that holds it. Open it again to go on.");
@@ -440,7 +390,7 @@ impl Drives {
     pub fn close(&self, ctx: &Ctx, server: &str, id: &str, force: bool) -> Result<()> {
         let _turn = self.soon(ctx, server, id)?;
         self.close_now(ctx, server, id, force)?;
-        for v in self.entries(server, id).iter().filter(|v| is_live_path(&v.path)) {
+        for v in self.entries(server, id).iter().filter(|v| is_live(&v.path)) {
             let _ = self.vaults.forget(&v.id);
         }
         Ok(())
@@ -464,11 +414,8 @@ impl Drives {
         let Some(open) = now.open.remove(&k) else { return false };
         now.closing.insert(k.clone());
         drop(now);
-        let (detached, closed) = open.close();
+        let closed = open.close();
         let name = open.name.lock().clone();
-        if let Err(e) = detached {
-            self.log("warn", format!("The disk of {name} did not disconnect cleanly: {e:#}"));
-        }
         match closed {
             Err(e) => {
                 self.log("warn", format!("Closing {name} on the server: {e:#}"));
@@ -530,9 +477,6 @@ impl Drives {
         }
         let name = open.name.lock().clone();
         self.log("info", format!("The drive of {name} was ejected; giving it free on the server"));
-        if let Err(e) = self.vaults.release(ctx, &open.device) {
-            self.log("warn", format!("VeraCrypt still held {name}: {e:#}"));
-        }
         self.close_live(server, id, true);
         self.forget(server, id);
         self.servers.hooks.changed();
@@ -543,7 +487,7 @@ impl Drives {
         if v.server.is_empty() {
             return;
         }
-        if self.close_live(&v.server, &v.server_item, false) || is_live_path(&v.path) {
+        if self.close_live(&v.server, &v.server_item, false) || is_live(&v.path) {
             return self.forget(&v.server, &v.server_item);
         }
         let _ = self.check_in(ctx, &v.server, &v.server_item, &v.name, &v.path);
@@ -559,28 +503,13 @@ impl Drives {
             m.wait_closed(ctx, &f.file_name().unwrap_or_default().to_string_lossy(), Duration::from_secs(180));
         }
         m.last_time();
-        let alive = |p: &str| process_alive(live_pid(p));
-        for dir in util::files_like(&std::env::temp_dir(), PREFIX, "").iter().filter(|d| !alive(&d.to_string_lossy())) {
-            attach::drop_folder(dir);
-            if let Err(e) = self.vaults.release(ctx, &dir.join(attach::FILE).to_string_lossy()) {
-                self.log("warn", format!("A drive of last time could not be removed: {e:#}"));
-            }
-            let _ = std::fs::remove_dir_all(dir);
-        }
-        // Another espcrypt (the command line) that has something open now.
-        let others = m.others_hold();
+        drive::clean_up();
         for v in self.vaults.registry() {
-            let folder = v.path.contains(PREFIX);
-            if v.server.is_empty() || !is_live_path(&v.path) || others && !folder || folder && alive(&v.path) {
-                continue;
+            // Another espcrypt (the command line) can have it open now.
+            let here = || self.live().get(&key(&v.server, &v.server_item)).is_some();
+            if !v.server.is_empty() && is_live(&v.path) && !here() && !still_mounted(&v) {
+                let _ = self.vaults.forget(&v.id);
             }
-            if self.live().get(&key(&v.server, &v.server_item)).is_some() {
-                continue;
-            }
-            if !self.any_live() && still_mounted(&v) {
-                let _ = self.vaults.release_drive(ctx, &v);
-            }
-            let _ = self.vaults.forget(&v.id);
         }
     }
 
@@ -726,17 +655,7 @@ impl Drives {
     pub fn change_password(&self, ctx: &Ctx, server: &str, id: &str, old: &str, new: &str) -> Result<()> {
         let _turn = self.soon(ctx, server, id)?;
         let (v, was_open) = self.lock_for(ctx, server, id)?;
-        let mut r = self.vaults.change_header(&v, &self.home(ctx, server, id, false)?, old, new);
-        if r.as_ref().is_err_and(bad_header) {
-            r = if cfg!(windows) {
-                Err(anyhow!("wrong current password? Otherwise this vault uses another encryption than AES, and then it only works on a Mac or Linux computer"))
-            } else {
-                // Another cipher than AES: VeraCrypt itself has to do it.
-                self.close_live(server, id, false);
-                let open = self.attach(ctx, &v, server, id, false);
-                open.and_then(|o| self.vaults.change_on(ctx, &Vault { path: o.device.clone(), ..v.clone() }, old, new))
-            };
-        }
+        let r = self.vaults.change_header(&v, &self.home(ctx, server, id, false)?, old, new);
         let password = if r.is_ok() { new } else { old };
         let r = r.and_then(|()| {
             let v = Vault { has_password: !new.is_empty(), ..v };
@@ -763,8 +682,8 @@ impl Drives {
     fn home(&self, ctx: &Ctx, server: &str, id: &str, take: bool) -> Result<Home<'_>> {
         let g = self.servers.grab(ctx, server, id, take, false)?;
         let disk = g.open(ctx).inspect_err(|_| drop(g.free(&Ctx::new())))?;
-        let (size, there) = (disk.size(), Box::new(disk.clone()));
-        self.live().put(key(server, id), &LiveVault::new(g, String::new(), Holder::Here { disk, detach: Mutex::new(None) }));
+        let (size, there) = (disk.size(), disk.clone());
+        self.live().put(key(server, id), &LiveVault::new(g, Holder::Here { disk, held: None }));
         let (ctx, server, id) = (ctx.clone(), server.to_string(), id.to_string());
         let save = move |v: &Vault| self.servers.save_meta(&ctx, &server, &id, serde_json::to_value(v.portable())?);
         Ok(Home { disk: there, size, save: Box::new(save) })
@@ -796,13 +715,7 @@ impl Drives {
         let r = self.vaults.rekey(v, &home, password, size);
         drop(home);
         self.close_live(server, id, false);
-        match r {
-            Err(e) if bad_header(&e) && v.has_password => bail!("could not unlock: wrong password?"),
-            Err(e) if bad_header(&e) => {
-                bail!("this vault uses another encryption than AES. Bring it to a Mac or Linux computer to give it a new keyfile")
-            }
-            r => r.map(|(_, left)| left),
-        }
+        r.map(|(_, left)| left)
     }
 
     /// Why the keyfile of v must stay: another vault on a server uses it, or a

@@ -29,9 +29,7 @@ mod sys {
     use super::*;
     use crate::util::wide;
     use std::ptr::{null, null_mut};
-    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, GetLastError, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::*;
-    use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Registry::*;
 
     /// How many bytes this user can still write in dir.
@@ -39,50 +37,6 @@ mod sys {
         let mut free = 0;
         let ok = unsafe { GetDiskFreeSpaceExW(wide(dir).as_ptr(), &mut free, null_mut(), null_mut()) };
         (ok != 0).then_some(free as i64)
-    }
-
-    /// How much of a file that is being made has been written. VeraCrypt gives
-    /// the file its full size at once and Windows then fills it with zeros, so
-    /// the size says nothing; this asks up to where there is data.
-    pub fn written(path: &Path) -> Option<i64> {
-        const QUERY_FILE_REGIONS: u32 = 0x9_0284;
-        const VALID_CACHED: u32 = 1;
-        #[repr(C)]
-        #[derive(Default)]
-        struct Region {
-            offset: i64,
-            length: i64,
-            usage: u32,
-            reserved: u32,
-        }
-        #[repr(C)]
-        #[derive(Default)]
-        struct Answer {
-            flags: u32,
-            total: u32,
-            count: u32,
-            reserved: u32,
-            first: Region,
-        }
-        let ask = Region { length: 1 << 62, usage: VALID_CACHED, ..Default::default() };
-        let (mut out, mut n) = (Answer::default(), 0);
-        unsafe {
-            let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-            let h = CreateFileW(wide(path).as_ptr(), FILE_READ_ATTRIBUTES, share, null(), OPEN_EXISTING, 0, null_mut());
-            if h == INVALID_HANDLE_VALUE {
-                return None;
-            }
-            let (a, b) = (size_of::<Region>() as u32, size_of::<Answer>() as u32);
-            let ok = DeviceIoControl(h, QUERY_FILE_REGIONS, (&raw const ask).cast(), a, (&raw mut out).cast(), b, &mut n, null_mut());
-            // Not every file system can tell.
-            let fine = ok != 0 || GetLastError() == ERROR_MORE_DATA;
-            CloseHandle(h);
-            if !fine {
-                return None;
-            }
-        }
-        let there = out.count > 0 && out.first.offset == 0 && out.first.usage & VALID_CACHED != 0;
-        Some(if there { out.first.length } else { 0 })
     }
 
     fn volume(root: &[u16]) -> Option<(String, u32)> {
@@ -102,7 +56,7 @@ mod sys {
         ok != 0 && volume(&root).is_some_and(|(_, f)| f & SUPPORTS_SPARSE != 0)
     }
 
-    /// The file system of a drive the way VeraCrypt calls it.
+    /// The file system of a drive the way it is called when a vault is made.
     pub fn filesystem_of(mount: &str) -> Result<String> {
         let v = volume(&wide(drive_root(mount)));
         known(&v.ok_or_else(std::io::Error::last_os_error)?.0)
@@ -133,7 +87,7 @@ mod sys {
 
     /// The free letters, the last one first. Looking at the path alone is not
     /// enough: a network drive that is offline does not answer but still owns its
-    /// letter, and VeraCrypt then says that the password is wrong.
+    /// letter.
     pub fn free_drive_letters() -> Vec<String> {
         let used = used_letters();
         let free = |c: &char| used >> (*c as u32 - 'A' as u32) & 1 == 0 && !Path::new(&format!("{c}:\\")).exists();
@@ -157,15 +111,11 @@ mod sys {
         stat(dir).map(|s| s.f_bavail as i64 * s.f_bsize as i64)
     }
 
-    pub fn written(path: &Path) -> Option<i64> {
-        std::fs::metadata(path).ok().map(|m| m.len() as i64)
-    }
-
     pub fn can_sparse(_: &Path) -> bool {
         false
     }
 
-    /// The file system of a drive the way VeraCrypt calls it.
+    /// The file system of a drive the way it is called when a vault is made.
     pub fn filesystem_of(mount: &str) -> Result<String> {
         let s = stat(Path::new(mount)).ok_or_else(std::io::Error::last_os_error)?;
         #[cfg(target_os = "macos")]

@@ -29,7 +29,7 @@ pub use guest::{KEY, KEY_PREFIX, OFF, OPEN, PASSWORD, SshSetup, key_name, public
 pub use manager::{Hooks, Manager, Opened, Status, free_gb, share_key};
 pub use qemu::{Info, PciDevice, detect, install_hint, list_pci, locate};
 pub use remote::{Remote, ServerMachine};
-pub use runner::{RunState, RunStatus, any_running, is_runner, run_runner, running, runs_here, stop_running};
+pub use runner::{ARG as RUNNER, RunState, RunStatus, any_running, run_runner, running, runs_here, stop_running};
 pub use screen::picture_of;
 pub use usb::{UsbDevice, list_usb, share_usb};
 #[cfg(windows)]
