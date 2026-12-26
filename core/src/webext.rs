@@ -33,12 +33,24 @@ pub const MANIFEST: &str = "manifest.json";
 /// would ask Mozilla, which does not have this extension.
 const UPDATES: &str = "https://github.com/espcrypt/manager/releases/latest/download/espcrypt-firefox-updates.json";
 
+fn all() -> BTreeMap<String, Vec<u8>> {
+    crate::packed::folder(&crate::packed::packed!("extension"))
+}
+
+/// The marks of sites, the names of their domains and other names for them.
+/// The app shows the same ones as the extension.
+pub fn brands() -> [Value; 3] {
+    let js = all().remove("lib/brands.js").unwrap_or_default();
+    let mut tables = std::str::from_utf8(&js).unwrap_or("").lines().filter_map(|l| serde_json::from_str(l.split_once(" = ")?.1).ok());
+    std::array::from_fn(|_| tables.next().unwrap_or_default())
+}
+
 /// Every file of the extension for a browser by its name. An empty version keeps
 /// the one in the manifest. For Chrome the manifest also has a mark of all
 /// files: with it the extension that runs in the browser sees that the app wrote
 /// a newer one.
 pub fn files(b: Browser, version: &str) -> Result<BTreeMap<String, Vec<u8>>> {
-    let mut out = crate::packed::packed!("extension");
+    let mut out = all();
     let mut sum = sha2::Sha256::new();
     for (name, data) in &out {
         sum.update(format!("{name} {}\n", data.len()));

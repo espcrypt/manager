@@ -2,7 +2,7 @@
 
 use super::Vm;
 use anyhow::{Result, bail};
-use regex::Regex;
+use regex_lite::Regex;
 use std::sync::LazyLock;
 
 fn re(p: &str) -> Regex {

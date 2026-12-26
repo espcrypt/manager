@@ -3,7 +3,7 @@
 use crate::http;
 use crate::proc::Ctx;
 use anyhow::{Context, Result, bail};
-use regex::Regex;
+use regex_lite::Regex;
 use serde::Serialize;
 use std::time::Duration;
 

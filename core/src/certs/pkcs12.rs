@@ -31,7 +31,7 @@ fn inside(b: &[u8]) -> Vec<u8> {
 fn seal(plain: &[u8], password: &str) -> (Vec<u8>, Vec<u8>) {
     let (salt, iv) = (random::<16>(), random::<16>());
     let mut key = Zeroizing::new([0; 32]);
-    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, ROUNDS, &mut *key);
+    espcrypt_ciphers::pbkdf2_sha256(password.as_bytes(), &salt, ROUNDS, &mut *key);
     let sealed = cbc::Encryptor::<aes::Aes256>::new((&*key).into(), &iv.into()).encrypt_padded_vec::<Pkcs7>(plain);
     let kdf = seq(&[&oid(PBKDF2), &seq(&[&octets(&salt), &small(ROUNDS.into()), &seq(&[&oid(HMAC_SHA256), &null()])])]);
     (seq(&[&oid(PBES2), &seq(&[&kdf, &seq(&[&oid(AES256_CBC), &octets(&iv)])])]), sealed)

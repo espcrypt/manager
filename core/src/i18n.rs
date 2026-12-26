@@ -121,9 +121,16 @@ fn fill(text: &str, arg: impl Fn(usize) -> String) -> String {
 
 impl Texts {
     fn load(language: &str) -> Texts {
-        let all = crate::packed::packed!("i18n");
-        let map = |kind| all.get(&format!("{kind}.{language}.json")).and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
-        let mut t = Texts { app: map("app"), screen: map("screen"), ..Default::default() };
+        let mut t = Texts::default();
+        let at = LANGUAGES.iter().position(|(k, _)| *k == language).unwrap_or(0);
+        // English is not in the table: that is what the texts are in.
+        let all: Vec<((String, String), [String; 3])> = serde_json::from_slice(&crate::packed::packed!("i18n")).unwrap_or_default();
+        for ((kind, key), mut texts) in all {
+            let text = at.checked_sub(1).map(|i| std::mem::take(&mut texts[i])).unwrap_or_default();
+            if !text.is_empty() {
+                if kind == "app" { &mut t.app } else { &mut t.screen }.insert(key, text);
+            }
+        }
         t.patterns = t.app.keys().filter_map(|k| Pattern::new(k)).collect();
         // The text with the most words of its own first.
         t.patterns.sort_by(|a, b| b.size().cmp(&a.size()).then_with(|| a.key.cmp(&b.key)));

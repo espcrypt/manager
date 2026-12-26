@@ -8,7 +8,7 @@ use crate::server::record::line_of;
 use crate::server::ssh::{self, Auth, Client, Target};
 use crate::util::{b64, random, unb64};
 use anyhow::{Context, Result, anyhow, bail};
-use regex::Regex;
+use regex_lite::Regex;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "ui", "web", "cli", "app"]
+members = ["ciphers", "core", "ui", "web", "cli", "app", "disks"]
 
 [workspace.package]
 version = "0.0.0"
@@ -20,22 +20,48 @@ strip = true
 [profile.release.package."*"]
 opt-level = 3
 
-# These are large and have no work that anybody waits for.
+# These are large and are not slower to use this way: that was measured.
 [profile.release.package]
+arboard.opt-level = "s"
 eframe.opt-level = "s"
 egui.opt-level = "s"
 egui-winit.opt-level = "s"
+epaint.opt-level = "s"
+glow.opt-level = "s"
+glutin.opt-level = "s"
 harfrust.opt-level = "s"
+http.opt-level = "s"
+image.opt-level = "s"
+kurbo.opt-level = "s"
+mio.opt-level = "s"
+pkcs5.opt-level = "s"
+png.opt-level = "s"
+primeorder.opt-level = "s"
 read-fonts.opt-level = "s"
-regex-automata.opt-level = "s"
-regex-syntax.opt-level = "s"
+roxmltree.opt-level = "s"
+russh.opt-level = "s"
+russh-util.opt-level = "s"
 rustls.opt-level = "s"
+rustls-webpki.opt-level = "s"
+serde_json.opt-level = "s"
+serialport.opt-level = "s"
 skrifa.opt-level = "s"
+smallvec.opt-level = "s"
+ssh-cipher.opt-level = "s"
+ssh-key.opt-level = "s"
+tar.opt-level = "s"
+time.opt-level = "s"
+tokio.opt-level = "s"
 ureq.opt-level = "s"
 ureq-proto.opt-level = "s"
 vello_common.opt-level = "s"
 vello_cpu.opt-level = "s"
+walkdir.opt-level = "s"
 winit.opt-level = "s"
+yoke.opt-level = "s"
+espcrypt-app.opt-level = "z"
+espcrypt-ciphers.opt-level = 3
+espcrypt-core.opt-level = "z"
 espcrypt-ui.opt-level = "z"
 
 [profile.dev]

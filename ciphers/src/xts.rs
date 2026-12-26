@@ -1,6 +1,6 @@
 //! The ciphers of VeraCrypt, alone and one after the other, in XTS mode.
 
-use super::twofish::Twofish;
+use crate::twofish::Twofish;
 use aes::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use anyhow::{Result, bail};
 use std::array::from_fn;
@@ -128,10 +128,9 @@ impl Xts {
         names.iter().enumerate().map(one).collect::<Result<_>>().map(Xts)
     }
 
-    /// For a vault that stays open.
-    pub fn keep(self) -> Xts {
-        crate::util::keep_in_memory(&self.0);
-        self
+    /// The memory with the keys in it.
+    pub fn keys(&self) -> &[impl Sized] {
+        &self.0
     }
 
     fn slow(&self) -> bool {
@@ -139,6 +138,7 @@ impl Xts {
     }
 
     /// data is whole units, the first one is number unit.
+    #[inline(never)]
     pub fn encrypt(&self, unit: u64, data: &mut [u8]) {
         divide(self.slow(), unit, data, |unit, data| {
             for (k, tweak) in &self.0 {
@@ -147,6 +147,7 @@ impl Xts {
         });
     }
 
+    #[inline(never)]
     pub fn decrypt(&self, unit: u64, data: &mut [u8]) {
         divide(self.slow(), unit, data, |unit, data| {
             for (k, tweak) in self.0.iter().rev() {
@@ -156,6 +157,7 @@ impl Xts {
     }
 }
 
+#[inline(always)]
 fn apply(tweak: &One, unit: u64, data: &mut [u8], cipher: impl Fn(&mut [B])) {
     let mut masks = [[0u8; 16]; TOGETHER * BLOCKS];
     for (i, part) in data.chunks_mut(TOGETHER * UNIT).enumerate() {

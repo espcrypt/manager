@@ -1,0 +1,22 @@
+[package]
+name = "espcrypt-ciphers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aes = { version = "0.9", features = ["zeroize"] }
+aes-gcm = "0.11"
+anyhow = "1"
+argon2 = { version = "0.6", features = ["zeroize"] }
+blake2 = "0.11"
+camellia = { version = "0.2", features = ["zeroize"] }
+hmac = "0.13"
+kuznyechik = { version = "0.9", features = ["zeroize"] }
+pbkdf2 = "0.13"
+serpent = { version = "0.6", features = ["zeroize"] }
+sha2 = "0.11"
+streebog = "0.11"
+whirlpool = "0.11"
+zeroize = { version = "1", features = ["derive"] }

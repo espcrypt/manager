@@ -1,12 +1,12 @@
 //! What is in a vault, as a disk of its own: everything is decrypted as it is
 //! read and encrypted as it is written.
 
-use super::cipher::{UNIT, Xts};
 use super::header::{Disk, Header, ROOM};
 use super::{CreateOptions, exfat};
 use crate::proc::Ctx;
-use crate::util::fill_random;
+use crate::util::{fill_random, keep_in_memory};
 use anyhow::{Result, bail};
+use espcrypt_ciphers::{UNIT, Xts};
 use parking_lot::RwLock;
 use std::fs::{File, OpenOptions};
 use std::sync::Arc;
@@ -35,7 +35,9 @@ fn whole(at: u64, len: usize) -> bool {
 
 impl Volume {
     pub fn new(disk: Arc<dyn Disk>, h: &Header, read_only: bool) -> Result<Volume> {
-        Ok(Volume { disk, cipher: h.cipher()?.keep(), start: h.start(), size: h.size(), read_only, id: h.id(), half: RwLock::new(()) })
+        let cipher = h.cipher()?;
+        keep_in_memory(cipher.keys());
+        Ok(Volume { disk, cipher, start: h.start(), size: h.size(), read_only, id: h.id(), half: RwLock::new(()) })
     }
 
     fn inside(&self, at: u64, len: usize) -> Result<()> {

@@ -72,7 +72,7 @@ type Key = Zeroizing<[u8; 32]>;
 
 fn key_of(passphrase: &str, salt: &[u8]) -> Key {
     let mut k = Key::default();
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(passphrase.as_bytes(), salt, 200_000, &mut *k);
+    espcrypt_ciphers::pbkdf2_sha256(passphrase.as_bytes(), salt, 200_000, &mut *k);
     k
 }
 

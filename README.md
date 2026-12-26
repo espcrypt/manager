@@ -192,6 +192,8 @@ cargo build --release              # espcrypt-app and espcrypt, in target/releas
 | Folder | What is in it |
 | --- | --- |
 | `core` | everything except how it looks: boards, vaults, machines, servers, keys |
+| `ciphers` | the encryption that gigabytes go through, built to be fast |
+| `disks` | the small service that shows vaults as drives on Windows |
 | `ui` | the pages of the app, drawn with egui |
 | `app` | the window and the icon next to the clock |
 | `web` | the same pages in a browser, for `espcrypt --web` |

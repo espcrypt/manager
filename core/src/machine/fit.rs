@@ -3,7 +3,7 @@
 use super::qemu::{Info, list_pci};
 use super::{Vm, base_name};
 use anyhow::Result;
-use regex::Regex;
+use regex_lite::Regex;
 use std::sync::LazyLock;
 
 pub struct Host {

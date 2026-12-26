@@ -18,9 +18,8 @@ pub use send::*;
 
 use crate::util::{from_json, random};
 use crate::vault::{FILES_APP, Store};
-use aes_gcm::Aes256Gcm;
-use aes_gcm::aead::{Aead, AeadInOut, KeyInit, Payload};
 use anyhow::{Result, anyhow, bail};
+use espcrypt_ciphers::Gcm;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
@@ -112,11 +111,11 @@ pub fn key_to_encrypt(store: &Store) -> Result<Key> {
     all.into_iter().next().ok_or_else(|| anyhow!("your espvault did not keep the key for files"))
 }
 
-fn nonce(n: u64, last: bool) -> aes_gcm::Nonce<aes_gcm::aead::consts::U12> {
+fn nonce(n: u64, last: bool) -> [u8; 12] {
     let mut b = [0; 12];
     b[3..11].copy_from_slice(&n.to_be_bytes());
     b[11] = last.into();
-    b.into()
+    b
 }
 
 impl Key {
@@ -129,23 +128,23 @@ impl Key {
         Ok(Key { raw, id, prefix: Vec::new() })
     }
 
-    fn cipher(&self, salt: &[u8], purpose: &str) -> Aes256Gcm {
-        Aes256Gcm::new(&(*hkdf(&self.raw, salt, &format!("espcrypt file v1|{purpose}"))).into())
+    fn cipher(&self, salt: &[u8], purpose: &str) -> Gcm {
+        Gcm::new(&hkdf(&self.raw, salt, &format!("espcrypt file v1|{purpose}")))
     }
 
     /// Writes the start of a file and gives where its contents go. Without
     /// finish it is not a whole file.
     fn seal<W: Write>(&self, mut to: W, about: &About) -> Result<Sealer<W>> {
-        let text = serde_json::to_vec(about)?;
+        let mut text = serde_json::to_vec(about)?;
         if text.len() > MAX_ABOUT {
             bail!("the name is too long");
         }
         let salt = random::<SALT>();
         let header = [&MAGIC[..], &hex::decode(&self.id)?, &salt, &((text.len() + TAG) as u32).to_be_bytes()].concat();
-        let sealed = self.cipher(&salt, "about").encrypt(&nonce(0, true), Payload { msg: &text, aad: &header });
+        self.cipher(&salt, "about").seal_vec(&nonce(0, true), &header, &mut text);
         to.write_all(&self.prefix)?;
         to.write_all(&header)?;
-        to.write_all(&sealed.map_err(|_| anyhow!("the name is too long"))?)?;
+        to.write_all(&text)?;
         Ok(Sealer { to, aead: self.cipher(&salt, "contents"), header, buf: Vec::with_capacity(CHUNK + TAG), n: 0 })
     }
 
@@ -156,10 +155,10 @@ impl Key {
         if h.id() != self.id {
             bail!(Bad::Other);
         }
-        let mut sealed = vec![0; h.about];
-        from.read_exact(&mut sealed).map_err(|_| Bad::Damaged)?;
-        let text = self.cipher(h.salt(), "about").decrypt(&nonce(0, true), Payload { msg: &sealed, aad: &h.raw });
-        let about = text.ok().and_then(|t| from_json(&Zeroizing::new(t)).ok()).ok_or(Bad::Damaged)?;
+        let mut text = Zeroizing::new(vec![0; h.about]);
+        from.read_exact(&mut text).map_err(|_| Bad::Damaged)?;
+        self.cipher(h.salt(), "about").open_vec(&nonce(0, true), &h.raw, &mut text).map_err(|_| Bad::Damaged)?;
+        let about = from_json(&text).map_err(|_| Bad::Damaged)?;
         let aead = self.cipher(h.salt(), "contents");
         let from = BufReader::with_capacity(2 * CHUNK, from);
         Ok((about, Opener { from, aead, header: h.raw, buf: Vec::new(), at: 0, n: 0, last: false }))
@@ -173,7 +172,7 @@ impl Key {
 
 struct Sealer<W: Write> {
     to: W,
-    aead: Aes256Gcm,
+    aead: Gcm,
     header: Vec<u8>,
     buf: Vec<u8>,
     n: u64,
@@ -181,7 +180,7 @@ struct Sealer<W: Write> {
 
 impl<W: Write> Sealer<W> {
     fn piece(&mut self, last: bool) -> io::Result<()> {
-        self.aead.encrypt_in_place(&nonce(self.n, last), &self.header, &mut self.buf).map_err(io::Error::other)?;
+        self.aead.seal_vec(&nonce(self.n, last), &self.header, &mut self.buf);
         self.n += 1;
         self.to.write_all(&self.buf)?;
         self.buf.clear();
@@ -212,7 +211,7 @@ impl<W: Write> Write for Sealer<W> {
 
 struct Opener<R> {
     from: BufReader<R>,
-    aead: Aes256Gcm,
+    aead: Gcm,
     header: Vec<u8>,
     buf: Vec<u8>,
     at: usize,
@@ -231,7 +230,7 @@ impl<R: Read> Read for Opener<R> {
             self.at = 0;
             let n = (&mut self.from).take((CHUNK + TAG) as u64).read_to_end(&mut self.buf)?;
             self.last = n < CHUNK + TAG || self.from.fill_buf()?.is_empty();
-            let good = self.aead.decrypt_in_place(&nonce(self.n, self.last), &self.header, &mut self.buf);
+            let good = self.aead.open_vec(&nonce(self.n, self.last), &self.header, &mut self.buf);
             if good.is_err() {
                 self.buf.clear();
                 return Err(Bad::Damaged.into());

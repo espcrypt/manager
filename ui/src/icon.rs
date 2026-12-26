@@ -90,7 +90,8 @@ pub fn logo(ui: &mut Ui, height: f32, color: Color32) {
     draw(ui, ("logo", ""), include_str!("../data/logo.txt"), view, Pen::EvenOdd, 0, rect, color);
 }
 
-/// The marks of sites, from Simple Icons, and which site has which.
+/// The marks of sites and of kinds of Linux, from Simple Icons, and which site
+/// has which.
 struct Brands {
     marks: HashMap<String, Option<(String, u32)>>,
     domains: HashMap<String, String>,
@@ -98,13 +99,14 @@ struct Brands {
 }
 
 static BRANDS: LazyLock<Brands> = LazyLock::new(|| {
-    let v: serde_json::Value = serde_json::from_str(include_str!("../data/brands.json")).unwrap_or_default();
-    let texts = |k: &str| -> HashMap<String, String> { serde_json::from_value(v[k].clone()).unwrap_or_default() };
-    let marks = v["brands"].as_object().into_iter().flatten().map(|(name, m)| {
-        let path = m[0].as_str().map(|p| (p.to_string(), u32::from_str_radix(m[1].as_str().unwrap_or("b4a0ff"), 16).unwrap_or(0xb4a0ff)));
+    let [brands, domains, names] = espcrypt_core::webext::brands();
+    let texts = |v| serde_json::from_value(v).unwrap_or_default();
+    let linux: serde_json::Value = serde_json::from_str(include_str!("../data/linux.json")).unwrap_or_default();
+    let marks = [&brands, &linux].into_iter().flat_map(|v| v.as_object()).flatten().map(|(name, m)| {
+        let path = m["p"].as_str().map(|p| (p.to_string(), u32::from_str_radix(m["c"].as_str().unwrap_or("b4a0ff"), 16).unwrap_or(0xb4a0ff)));
         (name.clone(), path)
     });
-    Brands { marks: marks.collect(), domains: texts("domains"), names: texts("names") }
+    Brands { marks: marks.collect(), domains: texts(domains), names: texts(names) }
 });
 
 /// These have more than one colour: 64 by 64 each, next to each other.

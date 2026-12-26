@@ -2,9 +2,9 @@
 //! the data, encrypted with the password and the keyfile. Changing those means
 //! writing only the header again; the data stays as it is.
 
-use super::cipher::{ENCRYPTIONS, KEY, Xts, key_size};
-use super::kdf::{HASHES, crc};
+use super::kdf::crc;
 use anyhow::{Context, Result, bail};
+use espcrypt_ciphers::{ENCRYPTIONS, HASHES, KEY, Xts, key_size};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

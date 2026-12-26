@@ -1464,21 +1464,39 @@ dependencies = [
 ]
 
 [[package]]
-name = "espcrypt-core"
+name = "espcrypt-ciphers"
 version = "0.0.0"
 dependencies = [
  "aes",
  "aes-gcm",
  "anyhow",
  "argon2",
- "base64 0.23.1",
  "blake2",
  "camellia",
+ "hmac",
+ "kuznyechik",
+ "pbkdf2",
+ "serpent",
+ "sha2 0.11.3",
+ "streebog",
+ "whirlpool",
+ "zeroize",
+]
+
+[[package]]
+name = "espcrypt-core"
+version = "0.0.0"
+dependencies = [
+ "aes",
+ "aes-gcm",
+ "anyhow",
+ "base64 0.23.1",
  "cbc",
  "der",
  "des",
  "dirs",
  "ed25519-dalek",
+ "espcrypt-ciphers",
  "flate2",
  "fuser",
  "getrandom 0.4.4",
@@ -1486,7 +1504,6 @@ dependencies = [
  "hkdf",
  "hmac",
  "if-addrs",
- "kuznyechik",
  "libc",
  "md-5",
  "memchr",
@@ -1494,9 +1511,8 @@ dependencies = [
  "p256",
  "p384",
  "parking_lot",
- "pbkdf2",
  "pkcs8",
- "regex",
+ "regex-lite",
  "roxmltree",
  "rsa",
  "russh",
@@ -1507,13 +1523,11 @@ dependencies = [
  "serde",
  "serde_json",
  "serialport",
- "serpent",
  "sha1",
  "sha2 0.11.3",
  "socket2",
  "spki",
  "ssh-key",
- "streebog",
  "subtle",
  "tar",
  "tempfile",
@@ -1522,11 +1536,17 @@ dependencies = [
  "tokio",
  "ureq",
  "walkdir",
- "whirlpool",
  "windows-sys 0.61.2",
  "x25519-dalek",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "espcrypt-disks"
+version = "0.0.0"
+dependencies = [
+ "espcrypt-core",
 ]
 
 [[package]]
@@ -4285,6 +4305,12 @@ dependencies = [
  "memchr",
  "regex-syntax",
 ]
+
+[[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "regex-syntax"

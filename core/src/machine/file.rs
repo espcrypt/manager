@@ -5,7 +5,7 @@ use super::guest::{KEY, OFF, OPEN, PASSWORD, public_key};
 use super::{CONTROL, Vm, base_name, cache_dir, clean_name, in_drive, re};
 use crate::util;
 use anyhow::{Context, Result, bail};
-use regex::Regex;
+use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::Path;

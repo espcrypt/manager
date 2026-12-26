@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+espcrypt-ciphers = { path = "../ciphers" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
@@ -21,8 +22,7 @@ roxmltree = "0.21"
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 walkdir = "2"
-blake2 = "0.11"
-regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+regex-lite = "0.1"
 dirs = "7"
 flate2 = "1"
 time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
@@ -35,15 +35,8 @@ sha1 = "0.11"
 md-5 = "0.11"
 hmac = "0.13"
 hkdf = "0.13"
-pbkdf2 = "0.13"
 scrypt = "0.12"
 aes = { version = "0.9", features = ["zeroize"] }
-serpent = { version = "0.6", features = ["zeroize"] }
-camellia = { version = "0.2", features = ["zeroize"] }
-kuznyechik = { version = "0.9", features = ["zeroize"] }
-whirlpool = "0.11"
-streebog = "0.11"
-argon2 = { version = "0.6", features = ["zeroize"] }
 aes-gcm = "0.11"
 cbc = { version = "0.2", features = ["alloc", "block-padding"] }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
@@ -68,6 +61,7 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 
 [build-dependencies]
 flate2 = "1"
+serde_json = "1"
 tar = { version = "0.4", default-features = false }
 walkdir = "2"
 

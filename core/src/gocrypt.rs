@@ -4,9 +4,8 @@
 use crate::util::{b64_url, base64_text, from_json, random, unb64_url};
 use aes::Aes256;
 use aes::cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
-use aes_gcm::AesGcm;
-use aes_gcm::aead::{Aead, AeadInOut, Payload, consts::U16};
 use anyhow::{Context, Result, anyhow, bail};
+use espcrypt_ciphers::LongGcm;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -68,16 +67,14 @@ struct Scrypt {
     key_len: usize,
 }
 
-type Gcm = AesGcm<Aes256, U16>;
-
 fn derive(key: &[u8], info: &str) -> Zeroizing<[u8; 32]> {
     let mut out = Zeroizing::new([0; 32]);
     hkdf::Hkdf::<Sha256>::new(None, key).expand(info.as_bytes(), &mut *out).expect("a short key");
     out
 }
 
-fn content_cipher(key: &[u8]) -> Gcm {
-    Gcm::new(&(*derive(key, "AES-GCM file content encryption")).into())
+fn content_cipher(key: &[u8]) -> LongGcm {
+    LongGcm::new(&derive(key, "AES-GCM file content encryption"))
 }
 
 fn aad(block: u64, file: &[u8]) -> Vec<u8> {
@@ -98,10 +95,11 @@ pub fn create(password: &[u8]) -> Result<Vec<u8>> {
     let how = Scrypt { salt: random::<32>().to_vec(), n: 1 << 16, r: 8, p: 1, key_len: 32 };
     let master = Zeroizing::new(random::<32>());
     let nonce = random::<IV>();
-    let sealed = content_cipher(&*how.key(password)?).encrypt(&nonce.into(), Payload { msg: &*master, aad: &aad(0, &[]) });
+    let mut sealed = master.to_vec();
+    content_cipher(&*how.key(password)?).seal_vec(&nonce, &aad(0, &[]), &mut sealed);
     let c = Config {
         creator: "espcrypt".into(),
-        encrypted_key: [&nonce[..], &sealed.expect("a small message")].concat(),
+        encrypted_key: [&nonce[..], &sealed].concat(),
         scrypt_object: how,
         version: VERSION,
         feature_flags: FLAGS.map(String::from).to_vec(),
@@ -115,7 +113,7 @@ pub fn create(password: &[u8]) -> Result<Vec<u8>> {
 
 /// Encrypts and decrypts what is in one vault.
 pub struct Crypt {
-    content: Gcm,
+    content: LongGcm,
     names: Aes256,
 }
 
@@ -144,8 +142,9 @@ impl Crypt {
             bail!("the settings of this vault are damaged");
         }
         let (nonce, sealed) = c.encrypted_key.split_first_chunk::<IV>().expect("checked");
-        let master = content_cipher(&*s.key(password)?).decrypt(&(*nonce).into(), Payload { msg: sealed, aad: &aad(0, &[]) });
-        Ok(Crypt::new(&Zeroizing::new(master.map_err(|_| Bad::Password)?)))
+        let mut master = Zeroizing::new(sealed.to_vec());
+        content_cipher(&*s.key(password)?).open_vec(nonce, &aad(0, &[]), &mut master).map_err(|_| Bad::Password)?;
+        Ok(Crypt::new(&master))
     }
 
     pub fn new(master: &[u8]) -> Crypt {
@@ -342,8 +341,7 @@ impl Crypt {
             return if rest.iter().all(|b| *b == 0) { Ok(()) } else { Err(Bad::Damaged) };
         }
         let (body, tag) = rest.split_last_chunk_mut::<16>().ok_or(Bad::Damaged)?;
-        let good = self.content.decrypt_inout_detached(&(*nonce).into(), &aad(block, file), body.into(), &(*tag).into());
-        good.map_err(|_| Bad::Damaged)
+        self.content.open(nonce, &aad(block, file), body, tag).map_err(|_| Bad::Damaged)
     }
 }
 
@@ -373,9 +371,8 @@ impl<R: Read> Read for Encrypter<'_, R> {
                 self.buf.extend(nonce);
                 let start = self.buf.len();
                 self.buf.extend(b);
-                let body = (&mut self.buf[start..]).into();
-                let tag = self.c.content.encrypt_inout_detached(&nonce.into(), &aad(self.block, &self.file), body);
-                self.buf.extend(tag.map_err(io::Error::other)?);
+                let tag = self.c.content.seal(&nonce, &aad(self.block, &self.file), &mut self.buf[start..]);
+                self.buf.extend(tag);
                 self.block += 1;
             }
         }

@@ -42,7 +42,7 @@ use crate::util::hidden;
 use crate::{config, util};
 use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
-use regex::Regex;
+use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::sync::LazyLock;

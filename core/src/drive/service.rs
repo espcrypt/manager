@@ -278,6 +278,9 @@ fn stop(s: &Handle) -> Result<()> {
     Ok(())
 }
 
+/// The program of the service, or nothing in a build without it.
+static PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/disks"));
+
 fn put() -> Result<()> {
     let old = service(NAME, SERVICE_ALL_ACCESS);
     if let Ok(s) = &old {
@@ -286,7 +289,11 @@ fn put() -> Result<()> {
     let dir = home()?;
     std::fs::create_dir_all(&dir)?;
     let (exe, new) = (dir.join("espcrypt-disks.exe"), dir.join("espcrypt-disks.new"));
-    std::fs::copy(std::env::current_exe()?, &new)?;
+    if PROGRAM.is_empty() {
+        std::fs::copy(std::env::current_exe()?, &new)?;
+    } else {
+        std::fs::write(&new, crate::packed::open(PROGRAM))?;
+    }
     std::fs::rename(&new, &exe)?;
     let (name, shown, line) = (wide(NAME), wide("espcrypt vault drives"), wide(format!("\"{}\" {SERVE}", exe.display())));
     // SAFETY: the texts end with a zero, and the handles are open.

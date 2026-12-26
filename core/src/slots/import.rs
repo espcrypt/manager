@@ -5,7 +5,7 @@ use super::*;
 use crate::csv;
 use crate::link::Link;
 use crate::util::cut;
-use regex::Regex;
+use regex_lite::Regex;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 

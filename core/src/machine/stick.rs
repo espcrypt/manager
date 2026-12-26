@@ -66,7 +66,7 @@ pub fn windows_stick(vm: &Vm, disc_first: bool) -> Files {
             passes += WITHOUT_INTERNET;
         }
         // The network driver for Windows on ARM, which has none of its own for QEMU.
-        files.extend(crate::packed::packed!("netkvm").into_iter().map(|(name, data)| (format!("netkvm/{name}"), data)));
+        files.extend(crate::packed::folder(&crate::packed::packed!("netkvm")).into_iter().map(|(name, data)| (format!("netkvm/{name}"), data)));
         files.insert("Internet.cmd".into(), dos(NETWORK_BY_HAND));
     }
     if disc_first && !passes.is_empty() {

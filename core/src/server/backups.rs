@@ -7,7 +7,7 @@ use super::record::DEFAULT_FOLDER;
 use super::{Fail, Servers, is, path};
 use crate::proc::Ctx;
 use anyhow::{Result, bail};
-use regex::Regex;
+use regex_lite::Regex;
 use std::cmp::Reverse;
 use std::sync::LazyLock;
 

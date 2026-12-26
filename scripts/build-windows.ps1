@@ -15,6 +15,14 @@ function Build($target, $crate) {
     if ($LASTEXITCODE) { throw "building $crate for $target failed" }
 }
 
+# The app and the command have the drive service packed in them.
+function BuildService($target) {
+    $env:ESPCRYPT_DISKS = $null
+    Build $target espcrypt-disks
+    $env:ESPCRYPT_DISKS = (Resolve-Path "target\$target\release\espcrypt-disks.exe").Path
+}
+
+BuildService x86_64-pc-windows-msvc
 Build x86_64-pc-windows-msvc espcrypt-app
 $app = Join-Path $out "espcrypt-$Version-windows-x64.exe"
 Copy-Item target\x86_64-pc-windows-msvc\release\espcrypt-app.exe $app
@@ -24,6 +32,7 @@ if ($LASTEXITCODE) { throw 'making the installer failed' }
 
 foreach ($t in @(@('x86_64', 'x64'), @('aarch64', 'arm64'))) {
     $target = "$($t[0])-pc-windows-msvc"
+    if ($t[0] -eq 'aarch64') { BuildService $target }
     Build $target espcrypt
     Compress-Archive "target\$target\release\espcrypt.exe" "$out\espcrypt-cli-$Version-windows-$($t[1]).zip" -Force
 }

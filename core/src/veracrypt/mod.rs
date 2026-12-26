@@ -1,18 +1,15 @@
 //! VeraCrypt vaults, without VeraCrypt: reading and writing them, and making
 //! new ones. They stay ordinary VeraCrypt files, which that program opens too.
 
-mod cipher;
 mod exfat;
 mod header;
 mod kdf;
-mod twofish;
 mod volume;
 
-pub use cipher::ENCRYPTIONS;
+pub use espcrypt_ciphers::{ENCRYPTIONS, HASHES};
 pub use header::{BadHeader, Disk, Header, ROOM, Secret, bad_header};
 #[cfg(windows)]
 pub use kdf::crc;
-pub use kdf::HASHES;
 pub use volume::{Volume, create};
 
 use std::path::PathBuf;

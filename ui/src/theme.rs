@@ -172,15 +172,28 @@ impl Opened {
     }
 }
 
+/// A computer without any font can still show the pages.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn last(_: &mut Opened, face: Face) -> FontData {
+    FontData::from_static(if face == Face::Mono { epaint_default_fonts::HACK_REGULAR } else { epaint_default_fonts::UBUNTU_LIGHT })
+}
+
+/// Windows and macOS always have a font, if not one of those that are asked for.
+#[cfg(any(windows, target_os = "macos"))]
+fn last(opened: &mut Opened, _: Face) -> FontData {
+    let dir = if cfg!(windows) { std::env::var("SystemRoot").unwrap_or("C:\\Windows".into()) + "\\Fonts" } else { "/System/Library/Fonts".into() };
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path().to_string_lossy().into_owned());
+    let mut fonts = all.filter(|p| [".ttf", ".ttc", ".otf"].iter().any(|e| p.to_lowercase().ends_with(e)));
+    fonts.find_map(|p| opened.data(&source(p))).expect("a font on this computer")
+}
+
 fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     let mut opened = Opened::default();
     let faces = [Face::Regular, Face::Medium, Face::Bold, Face::Mono];
     for (face, sources) in faces.into_iter().zip(sources()) {
         let family = face.at(1.0).family;
-        let spare = if face == Face::Mono { epaint_default_fonts::HACK_REGULAR } else { epaint_default_fonts::UBUNTU_LIGHT };
-        // A computer without any font can still show the pages.
-        let data = sources.iter().find_map(|s| opened.data(s)).unwrap_or_else(|| FontData::from_static(spare));
+        let data = sources.iter().find_map(|s| opened.data(s)).unwrap_or_else(|| last(&mut opened, face));
         let name = format!("{face:?}");
         fonts.font_data.insert(name.clone(), Arc::new(data));
         fonts.families.insert(family, vec![name]);

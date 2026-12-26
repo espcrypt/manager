@@ -13,7 +13,7 @@ use crate::proc::Ctx;
 use crate::util::{self, b64};
 use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::Mutex;
-use regex::Regex;
+use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;

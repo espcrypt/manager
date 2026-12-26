@@ -77,7 +77,7 @@ impl Code {
     pub fn check(&self) -> String {
         let mut sum = [0; 8];
         let both = [&self.id[..], &self.public].concat();
-        pbkdf2::pbkdf2_hmac::<Sha256>(&both, b"espcrypt send v2|check", 600_000, &mut sum);
+        espcrypt_ciphers::pbkdf2_sha256(&both, b"espcrypt send v2|check", 600_000, &mut sum);
         let n = format!("{:012}", u64::from_be_bytes(sum) % 1_000_000_000_000);
         format!("{} {} {}", &n[..4], &n[4..8], &n[8..])
     }

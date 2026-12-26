@@ -9,7 +9,7 @@ use super::{CONTROL, ID, folder, re, socket};
 use crate::util::{self, unix_now};
 use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
-use regex::Regex;
+use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

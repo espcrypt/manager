@@ -782,8 +782,8 @@ fn maybe_keyfile(o: &DataObject) -> bool {
 
 /// The keyfiles that fit a file by their name, and all that could.
 fn keyfiles_for(boards: &[Store], path: &str) -> (Vec<(Store, i64)>, Vec<KeyfileChoice>) {
-    static COPY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)([ _-]*\(\d+\)|[ _-]+(copy|kopie)([ _-]*\(?\d+\)?)?|[ _-]+\d+)$").expect("a good pattern")
+    static COPY: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(r"(?i)([ _-]*\(\d+\)|[ _-]+(copy|kopie)([ _-]*\(?\d+\)?)?|[ _-]+\d+)$").expect("a good pattern")
     });
     let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
     let machine = same(ext(path), MACHINE_EXT);
