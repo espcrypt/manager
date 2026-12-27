@@ -438,6 +438,7 @@ fn vault_command(l: &Link, ctx: &Ctx, f: &Flags) -> Result<()> {
             if f.has("password") && r.password.is_empty() {
                 r.password = new_secret("Password for the vault: ", "ESPCRYPT_VAULT_PASSWORD")?;
             }
+            vaults::sure_of(&r.password, r.pim, &r.hash)?;
             after(l.drives.create(ctx, &s.id, r))?;
             out!("{name} is ready; open it with: espcrypt server vault open {:?} {name:?}", s.name);
         }
@@ -502,6 +503,7 @@ fn vault_command(l: &Link, ctx: &Ctx, f: &Flags) -> Result<()> {
             let v = file_vault(l, ctx, &s, &name)?;
             let old = password_for(&v, f, "Current password")?;
             let new = new_secret("New password (empty: keyfile only): ", "")?;
+            vaults::sure_of(&new, 0, "")?;
             after(l.drives.change_password(ctx, &s.id, &v.item.id, &old, &new))?;
             out!("Password changed");
         }

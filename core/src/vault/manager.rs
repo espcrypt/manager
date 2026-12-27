@@ -328,6 +328,10 @@ impl Manager {
         if !FILESYSTEMS.iter().any(|f| *f == r.filesystem) {
             bail!("a vault cannot get the file system {:?} on this computer", r.filesystem);
         }
+        // A larger copy keeps what the vault has.
+        if source.is_none() {
+            veracrypt::allowed(&r.password, r.pim, &r.hash)?;
+        }
         let key = self.keyfile_for(&d, &r.name, source.as_ref(), r.keyfile_size)?;
         let made = || -> Result<()> {
             let size = (r.size_mb as u64) << 20;

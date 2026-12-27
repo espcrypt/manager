@@ -7,6 +7,7 @@ use crate::wireless::{all_boards, unlocked_board};
 use anyhow::{Result, anyhow, bail};
 use espcrypt_core::proc::Ctx;
 use espcrypt_core::util::{self, ext, size_text};
+use espcrypt_core::veracrypt::{self, Doubt};
 use espcrypt_core::{sealed, vault};
 use std::sync::Arc;
 use zeroize::Zeroizing;
@@ -97,6 +98,23 @@ pub fn request(name: &str, f: &Flags) -> Result<vault::CreateRequest> {
     })
 }
 
+/// Asks what VeraCrypt asks about a short password and a small PIM. Without
+/// somebody to ask it only says so.
+pub fn sure_of(password: &str, pim: i64, hash: &str) -> Result<()> {
+    veracrypt::allowed(password, pim, hash)?;
+    let why = match veracrypt::doubt(password, pim, hash) {
+        None => return Ok(()),
+        Some(Doubt::Short) => "This password is short, so it is easy to guess; 20 characters or more is better.",
+        Some(Doubt::SmallPim) => "This PIM is smaller than usual, which makes guessing faster.",
+    };
+    if !interactive() {
+        say!("{why}");
+    } else if !yes(&format!("{why} Use it anyway? [y/N] ")) {
+        bail!("nothing was changed");
+    }
+    Ok(())
+}
+
 /// Asks for the password of a new vault, when --password is there.
 pub fn ask_password(f: &Flags, r: &mut vault::CreateRequest) -> Result<()> {
     if f.has("password") {
@@ -119,6 +137,7 @@ fn new(ctx: &Ctx, f: &Flags, bs: &Boards) -> Result<()> {
         r.path = whole_path(f.val("path"));
     }
     ask_password(f, &mut r)?;
+    sure_of(&r.password, r.pim, &r.hash)?;
     let v = manager(&[b]).create(ctx, r);
     end_report();
     let v = v?;
@@ -168,6 +187,7 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
             let m = manager(&unlock_for(&v, bs)?);
             let old = if v.has_password { secret("Current password: ")? } else { Zeroizing::default() };
             let new = new_secret("New password (empty: keyfile only): ", "")?;
+            sure_of(&new, v.pim, &v.hash)?;
             m.change_password(&ctx, &v.id, &old, &new)?;
             out!("Password changed");
         }
