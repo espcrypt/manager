@@ -186,7 +186,7 @@ early, under **Device → Backup and sync**.
 espcrypt is written in Rust. With [Rust](https://rustup.rs) and a C compiler:
 
 ```bash
-cargo build --release              # espcrypt-app and espcrypt, in target/release
+cargo build --release              # espcrypt-app, espcrypt and espcrypt-disks, in target/release
 ```
 
 | Folder | What is in it |
