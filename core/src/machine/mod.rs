@@ -21,6 +21,7 @@ mod secrets;
 mod seed;
 pub mod socket;
 mod stick;
+mod typing;
 mod uefi;
 mod usb;
 
