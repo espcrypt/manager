@@ -1,7 +1,7 @@
 //! Installing and updating the firmware of boards.
 
 use super::*;
-use crate::board::Status;
+use crate::board::{Device, Status};
 use crate::errors::{Known, is, text};
 use crate::esp::{self, Reset};
 use anyhow::{Context, bail};
@@ -30,6 +30,27 @@ pub struct ChipInfo {
 }
 
 const UPLOAD: &str = "Uploading signed firmware…";
+
+/// A board that waits in its recovery, until it runs its firmware again.
+#[derive(Clone, Debug)]
+pub struct Rescue {
+    pub id: String,
+    pub chip: String,
+    pub step: RescueStep,
+    /// Somebody chose to leave it for now.
+    later: bool,
+    seen: Instant,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RescueStep {
+    Waiting,
+    /// How much of the firmware is on it, from 0 to 1.
+    Busy(f32),
+    /// It has its firmware and starts.
+    Starting,
+    Failed(String),
+}
 
 impl App {
     /// The board on this port is let go of first; one with the old passkey
@@ -125,6 +146,111 @@ impl App {
             say!(self, "info", "[ESP32] Firmware restarted and enumerated over USB");
         }
         Ok(())
+    }
+
+    /// The board that needs its firmware back, to show over the pages.
+    pub fn rescue(&self) -> Option<Rescue> {
+        self.rescue.lock().clone().filter(|r| !r.later)
+    }
+
+    pub fn rescue_later(&self) {
+        if let Some(r) = self.rescue.lock().as_mut() {
+            r.later = true;
+        }
+    }
+
+    /// A board answered from its recovery.
+    pub(super) fn needs_rescue(&self, st: &Status) {
+        let mut now = self.rescue.lock();
+        match now.as_mut().filter(|r| r.id == st.device_id) {
+            // After its firmware was put back it leaves in a moment.
+            Some(r) if r.step == RescueStep::Starting => return,
+            Some(r) => {
+                r.seen = Instant::now();
+                return;
+            }
+            None => *now = Some(Rescue { id: st.device_id.clone(), chip: st.chip.clone(), step: RescueStep::Waiting, later: false, seen: Instant::now() }),
+        }
+        drop(now);
+        self.emit(Event::Boards);
+    }
+
+    /// Forgets the board when it runs its firmware again, or was taken out.
+    pub(super) fn end_rescue(&self, running: &str) {
+        let mut now = self.rescue.lock();
+        let Some(r) = now.as_mut() else { return };
+        let quiet = r.seen.elapsed();
+        if r.step == RescueStep::Starting && running != r.id {
+            if quiet > secs(75) {
+                *r = Rescue { step: RescueStep::Failed("the board did not come back after the update; unplug and reconnect it".into()), later: false, seen: Instant::now(), ..r.clone() };
+            } else {
+                return;
+            }
+        } else if running == r.id || quiet > secs(12) {
+            *now = None;
+        } else {
+            return;
+        }
+        drop(now);
+        self.emit(Event::Boards);
+    }
+
+    fn rescue_step(&self, step: RescueStep) {
+        if let Some(r) = self.rescue.lock().as_mut() {
+            r.later &= !matches!(step, RescueStep::Failed(_));
+            (r.step, r.seen) = (step, Instant::now());
+        }
+        self.emit(Event::Boards);
+    }
+
+    /// Puts the firmware back on the board in its recovery, now.
+    pub fn restore_board(&self) -> Result<()> {
+        // It is being done already.
+        let Some(_one) = self.rescuing.try_lock() else { return Ok(()) };
+        let id = self.rescue.lock().as_ref().map(|r| r.id.clone()).context("no espvault is in its recovery")?;
+        let _rom = self.use_rom();
+        self.rescue_step(RescueStep::Busy(0.0));
+        match fw::find_recovery(&id, secs(15)) {
+            Ok((d, st)) => {
+                let done = self.put_back(&d, &st);
+                d.close();
+                done
+            }
+            Err(e) => {
+                self.rescue_step(RescueStep::Failed(text(&e)));
+                Err(e)
+            }
+        }
+    }
+
+    /// The same by itself, when nobody asked for it.
+    pub(super) fn restore_firmware(&self, d: &Device, st: &Status) {
+        let Some(_one) = self.rescuing.try_lock() else { return };
+        let _rom = self.use_rom();
+        let _ = self.put_back(d, st);
+    }
+
+    fn put_back(&self, d: &Device, st: &Status) -> Result<()> {
+        say!(self, "warn", "[ESP32] {} is in its recovery; putting the firmware back (its data stays)", st.device_id);
+        self.rescue_step(RescueStep::Busy(0.0));
+        let done = fw::restore(d, st, |n, total| {
+            if let Some(r) = self.rescue.lock().as_mut() {
+                r.step = RescueStep::Busy(n as f32 / total.max(1) as f32);
+            }
+            self.progress("vaultupdate", n as i64, total as i64, "Putting the firmware back…");
+        });
+        match done {
+            Err(e) if !is(&e, Known::NoUpdateReply) => {
+                say!(self, "error", "[ESP32] Could not put the firmware back on {}: {e:#}", st.device_id);
+                self.rescue_step(RescueStep::Failed(text(&e)));
+                Err(e)
+            }
+            _ => {
+                say!(self, "info", "[ESP32] Firmware put back on {}; it restarts", st.device_id);
+                self.rescue_step(RescueStep::Starting);
+                Ok(())
+            }
+        }
     }
 
     /// Sends signed firmware to the chosen board, which checks and installs it

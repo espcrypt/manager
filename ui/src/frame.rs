@@ -472,7 +472,7 @@ impl Screens {
 
     fn shortcuts(&mut self, ctx: &Context) {
         let d = self.desk.clone();
-        if d.see(|s| s.sheet.is_some() || s.unlock.is_some() || !s.questions.is_empty() || s.setup.running) || ctx.any_popup_open() {
+        if d.see(|s| s.sheet.is_some() || s.unlock.is_some() || !s.questions.is_empty() || s.setup.running) || d.app.rescue().is_some() || ctx.any_popup_open() {
             return;
         }
         let pressed = |k| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
@@ -505,6 +505,9 @@ impl Screens {
 
     fn setup(&mut self, ctx: &Context) {
         let d = self.desk.clone();
+        if let Some(r) = d.app.rescue() {
+            return self.pages.rescue.show(ctx, &d, &r);
+        }
         let (running, round) = d.see(|s| (s.setup.running && !s.setup.done, s.setup.round));
         if running {
             self.pages.first(ctx, &d, round);

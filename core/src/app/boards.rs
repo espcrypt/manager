@@ -4,7 +4,6 @@
 use super::settings::Settings;
 use super::*;
 use crate::board::{Device, PinStatus, Status, supported_chip};
-use crate::errors::{Known, is};
 use crate::slots::Side;
 use crate::{board, esp, vault};
 use anyhow::{Context, anyhow, bail};
@@ -576,7 +575,11 @@ impl App {
             let d = Device::usb(&p.name);
             match d.status() {
                 Ok(st) if st.recovery => {
-                    self.restore_firmware(&d, &st, &mut w.recovery);
+                    self.needs_rescue(&st);
+                    if Self::long_in_recovery(&st, &mut w.recovery) {
+                        self.restore_firmware(&d, &st);
+                        w.recovery.remove(&st.device_id);
+                    }
                     d.close();
                     w.failed.insert(port, Instant::now());
                 }
@@ -605,7 +608,9 @@ impl App {
             if let Err(e) = self.register(d.clone(), &st) {
                 say!(self, "warn", "Auto-connect on {} failed: {e:#}", d.port);
             }
+            self.end_rescue(&st.device_id);
         }
+        self.end_rescue("");
     }
 
     /// Restarts a board that is plugged in but says nothing, so that nobody has
@@ -624,26 +629,16 @@ impl App {
         }
     }
 
-    /// Puts the firmware back on a board that stays in its recovery: an update
-    /// broke off, or its firmware is damaged. The first sight of it is left
-    /// alone, since another program may be updating it.
-    fn restore_firmware(&self, d: &Device, st: &Status, seen: &mut HashMap<String, Instant>) {
-        match seen.get(&st.device_id) {
-            Some(first) if first.elapsed() < secs(20) => return,
-            Some(first) if first.elapsed() <= secs(600) => {}
-            _ => {
-                seen.insert(st.device_id.clone(), Instant::now());
-                return;
-            }
+    /// Whether a board has been in its recovery long enough to put its firmware
+    /// back without being asked: an update broke off, or its firmware is
+    /// damaged. The first sight of it is left alone, since another program may
+    /// be updating it.
+    fn long_in_recovery(st: &Status, seen: &mut HashMap<String, Instant>) -> bool {
+        let first = seen.get(&st.device_id).map(Instant::elapsed).filter(|t| *t <= secs(600));
+        if first.is_none() {
+            seen.insert(st.device_id.clone(), Instant::now());
         }
-        let _rom = self.use_rom();
-        say!(self, "warn", "[ESP32] {} is in its recovery; putting the firmware back (its data stays)", st.device_id);
-        let done = fw::restore(d, st, |n, total| self.progress("vaultupdate", n as i64, total as i64, "Putting the firmware back…"));
-        seen.remove(&st.device_id);
-        match done {
-            Err(e) if !is(&e, Known::NoUpdateReply) => say!(self, "error", "[ESP32] Could not put the firmware back on {}: {e:#}", st.device_id),
-            _ => say!(self, "info", "[ESP32] Firmware put back on {}; it restarts", st.device_id),
-        }
+        first.is_some_and(|t| t >= secs(20))
     }
 
     /// A port has to be missing twice in a row: a board that restarts drops off
