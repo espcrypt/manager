@@ -10,8 +10,13 @@ $env:ESPCRYPT_VERSION = $Version
 Set-Location (Split-Path $PSScriptRoot)
 $out = (New-Item -ItemType Directory -Force out).FullName
 
+# An error names the file it was in. Without the folder of the packages in front
+# of every name the programs are smaller, and say nothing about this computer.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
+$packages = "$cargoHome\registry\src\index.crates.io-1949cf8c6b5b557f\"
+
 function Build($target, $crate) {
-    cargo build --release --locked --target $target -p $crate
+    cargo build --release --locked --target $target -p $crate --config "target.$target.rustflags=['--remap-path-prefix', '$packages=']"
     if ($LASTEXITCODE) { throw "building $crate for $target failed" }
 }
 

@@ -1,16 +1,27 @@
 //! Packs what goes along in the program, which makes it smaller.
 
-use flate2::{Compression, write::GzEncoder};
+use lzma_rust2::{LzmaOptions, LzmaWriter};
 use std::collections::BTreeMap;
-use std::{env, fs, fs::File, io::Write, path::PathBuf};
+use std::{env, fs, io::Write, path::PathBuf};
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo says where"));
-    let pack = |name: &str| GzEncoder::new(File::create(out.join(name)).expect("a new file"), Compression::best());
+    let write = |name: &str, b: &[u8]| fs::write(out.join(name), b).expect("room on the disk");
+    let pack = |name: &str, b: &[u8]| {
+        // Texts and programs each have a way that suits them: the smallest wins.
+        let ways = [(3, 0, 2), (3, 0, 0), (4, 0, 0), (2, 2, 2)].map(|(lc, lp, pb)| {
+            let how = LzmaOptions { lc, lp, pb, dict_size: 1 << 20, nice_len: 273, depth_limit: 1000, ..LzmaOptions::with_preset(9) };
+            let mut w = LzmaWriter::new_use_header(Vec::new(), &how, Some(b.len() as u64)).expect("a good way to pack");
+            w.write_all(b).and_then(|_| w.finish()).expect("room in the memory")
+        });
+        write(name, ways.iter().min_by_key(|w| w.len()).expect("there are four"));
+    };
 
-    for (name, dir) in [("extension", "../extension"), ("netkvm", "src/machine/netkvm-arm64")] {
+    let folders =
+        [("extension", "../extension"), ("netkvm", "src/machine/netkvm-arm64"), ("marks", "../ui/data"), ("page", "../web/src/page")];
+    for (name, dir) in folders {
         println!("cargo::rerun-if-changed={dir}");
-        let mut w = tar::Builder::new(pack(name));
+        let mut w = tar::Builder::new(Vec::new());
         w.mode(tar::HeaderMode::Deterministic);
         for f in walkdir::WalkDir::new(dir).sort_by_file_name() {
             let f = f.expect("a folder that can be read");
@@ -19,7 +30,7 @@ fn main() {
                 w.append_path_with_name(f.path(), inside).expect("a file that can be read");
             }
         }
-        w.into_inner().and_then(GzEncoder::finish).expect("room on the disk");
+        pack(name, &w.into_inner().expect("room in the memory"));
     }
 
     // One table, so that every English text is in it only once.
@@ -34,7 +45,7 @@ fn main() {
         }
     }
     let table = serde_json::to_vec(&texts.into_iter().collect::<Vec<_>>()).expect("only texts");
-    pack("i18n").write_all(&table).expect("room on the disk");
+    pack("i18n", &table);
 
     // The service for Windows is built first. Without it, as in a build to try
     // something, the program puts a copy of itself in place.
@@ -42,8 +53,8 @@ fn main() {
     match env::var_os("ESPCRYPT_DISKS") {
         Some(p) => {
             println!("cargo::rerun-if-changed={}", p.display());
-            pack("disks").write_all(&fs::read(p).expect("the drive service")).expect("room on the disk");
+            pack("disks", &fs::read(p).expect("the drive service"));
         }
-        None => drop(File::create(out.join("disks")).expect("a new file")),
+        None => write("disks", &[]),
     }
 }

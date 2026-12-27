@@ -12,8 +12,18 @@ pub(crate) use packed;
 
 pub fn open(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    flate2::read::GzDecoder::new(b).read_to_end(&mut out).expect("packed in the build");
+    lzma_rust2::LzmaReader::new_mem_limit(b, u32::MAX, None).and_then(|mut r| r.read_to_end(&mut out)).expect("packed in the build");
     out
+}
+
+/// The drawings of the app.
+pub fn marks() -> BTreeMap<String, Vec<u8>> {
+    folder(&packed!("marks"))
+}
+
+/// The page of espcrypt --web.
+pub fn page() -> BTreeMap<String, Vec<u8>> {
+    folder(&packed!("page"))
 }
 
 /// All files of a folder by their names, with / between the parts.

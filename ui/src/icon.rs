@@ -3,7 +3,7 @@
 use crate::shapes::{Pen, draw, picture};
 use crate::theme;
 use egui::{Color32, Rect, Ui, Vec2, pos2, vec2};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 /// A drawing of 24 by 24, all lines.
@@ -83,11 +83,13 @@ impl Icon {
     }
 }
 
+static MARKS: LazyLock<BTreeMap<String, Vec<u8>>> = LazyLock::new(espcrypt_core::packed::marks);
+
 /// The mark of espcrypt: a card with a padlock.
 pub fn logo(ui: &mut Ui, height: f32, color: Color32) {
     let view = Rect::from_min_size(pos2(94.0, 58.0), vec2(353.0, 244.0));
     let (rect, _) = ui.allocate_exact_size(vec2(height * view.aspect_ratio(), height), egui::Sense::hover());
-    draw(ui, ("logo", ""), include_str!("../data/logo.txt"), view, Pen::EvenOdd, 0, rect, color);
+    draw(ui, ("logo", ""), std::str::from_utf8(&MARKS["logo.txt"]).unwrap_or(""), view, Pen::EvenOdd, 0, rect, color);
 }
 
 /// The marks of sites and of kinds of Linux, from Simple Icons, and which site
@@ -101,7 +103,7 @@ struct Brands {
 static BRANDS: LazyLock<Brands> = LazyLock::new(|| {
     let [brands, domains, names] = espcrypt_core::webext::brands();
     let texts = |v| serde_json::from_value(v).unwrap_or_default();
-    let linux: serde_json::Value = serde_json::from_str(include_str!("../data/linux.json")).unwrap_or_default();
+    let linux: serde_json::Value = serde_json::from_slice(&MARKS["linux.json"]).unwrap_or_default();
     let marks = [&brands, &linux].into_iter().flat_map(|v| v.as_object()).flatten().map(|(name, m)| {
         let path = m["p"].as_str().map(|p| (p.to_string(), u32::from_str_radix(m["c"].as_str().unwrap_or("b4a0ff"), 16).unwrap_or(0xb4a0ff)));
         (name.clone(), path)
@@ -150,7 +152,7 @@ pub fn brand(ui: &Ui, name: &str, rect: Rect) {
         let color = if light < 0.38 { Color32::from_rgb(0xe9, 0xe7, 0xf2) } else { Color32::from_rgb(r, g, b) };
         draw(ui, ("brand", name), path, Rect::from_min_size(pos2(0.0, 0.0), vec2(24.0, 24.0)), Pen::Fill, 0, rect, color);
     } else if let Some(i) = PICTURES.iter().position(|p| p == name) {
-        let Some(t) = picture(ui, "brands", || crate::png_image(include_bytes!("../data/brands.png"))) else { return };
+        let Some(t) = picture(ui, "brands", || crate::png_image(&MARKS["brands.png"])) else { return };
         let part = |n: usize| n as f32 / PICTURES.len() as f32;
         ui.painter().image(t.id(), rect, Rect::from_min_max(pos2(part(i), 0.0), pos2(part(i + 1), whole.max.y)), Color32::WHITE);
     }

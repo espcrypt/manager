@@ -25,6 +25,7 @@ walkdir = "2"
 regex-lite = "0.1"
 dirs = "7"
 flate2 = "1"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std"] }
 time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
 socket2 = "0.6"
 if-addrs = "0.15"
@@ -58,9 +59,12 @@ russh-sftp = { version = "4", features = ["raw-string"] }
 # ring is here already for SSH: a second set of ciphers would make every build ask for CMake.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "gzip", "platform-verifier"] }
+# Not used here: this takes the messages of other packages out of the programs. Nothing ever showed them.
+log = { version = "0.4", features = ["release_max_level_off"] }
+tracing = { version = "0.1", default-features = false, features = ["release_max_level_off"] }
 
 [build-dependencies]
-flate2 = "1"
+lzma-rust2 = { version = "0.26", default-features = false, features = ["encoder", "std"] }
 serde_json = "1"
 tar = { version = "0.4", default-features = false }
 walkdir = "2"

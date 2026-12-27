@@ -1505,6 +1505,8 @@ dependencies = [
  "hmac",
  "if-addrs",
  "libc",
+ "log",
+ "lzma-rust2",
  "md-5",
  "memchr",
  "ml-kem",
@@ -1534,6 +1536,7 @@ dependencies = [
  "thiserror 2.0.24",
  "time",
  "tokio",
+ "tracing",
  "ureq",
  "walkdir",
  "windows-sys 0.61.2",
@@ -2633,6 +2636,12 @@ checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
 dependencies = [
  "hashbrown 0.17.2",
 ]
+
+[[package]]
+name = "lzma-rust2"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
 
 [[package]]
 name = "mac_address"

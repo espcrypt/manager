@@ -43,6 +43,8 @@ const VARS_MARK: &str = "@espcrypt-vars";
 
 #[derive(Serialize, Deserialize)]
 pub struct Job {
+    /// Read the way the store reads it, or that code would be in here twice.
+    #[serde(deserialize_with = "vm")]
     pub vm: Vm,
     pub server: String,
     pub server_name: String,
@@ -55,6 +57,10 @@ pub struct Job {
     pub shares: Vec<Share>,
     pub board: String,
     pub in_app: bool,
+}
+
+fn vm<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vm, D::Error> {
+    serde_json::from_value(serde_json::Value::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
 /// How to reach the process of a machine.

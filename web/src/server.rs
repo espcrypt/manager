@@ -13,10 +13,10 @@ use anyhow::Result;
 use parking_lot::Mutex;
 use rustls::ServerConfig;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
@@ -50,17 +50,18 @@ fn same(a: &str, b: &str) -> bool {
 
 /// The files of the page itself, by name.
 fn own(at: &str) -> Option<Reply> {
-    let (kind, body): (_, &[u8]) = match at {
-        "/" => ("text/html; charset=utf-8", include_bytes!("page/index.html")),
-        "/web.js" => ("text/javascript; charset=utf-8", include_bytes!("page/web.js")),
-        "/web.css" => ("text/css; charset=utf-8", include_bytes!("page/web.css")),
-        "/login" => ("text/html; charset=utf-8", include_bytes!("page/login.html")),
-        "/login.js" => ("text/javascript; charset=utf-8", include_bytes!("page/login.js")),
-        "/login.css" => ("text/css; charset=utf-8", include_bytes!("page/login.css")),
-        "/icon.svg" => ("image/svg+xml", include_bytes!("page/icon.svg")),
+    static PAGE: LazyLock<BTreeMap<String, Vec<u8>>> = LazyLock::new(espcrypt_core::packed::page);
+    let (kind, name) = match at {
+        "/" => ("text/html; charset=utf-8", "index.html"),
+        "/web.js" => ("text/javascript; charset=utf-8", "web.js"),
+        "/web.css" => ("text/css; charset=utf-8", "web.css"),
+        "/login" => ("text/html; charset=utf-8", "login.html"),
+        "/login.js" => ("text/javascript; charset=utf-8", "login.js"),
+        "/login.css" => ("text/css; charset=utf-8", "login.css"),
+        "/icon.svg" => ("image/svg+xml", "icon.svg"),
         _ => return None,
     };
-    Some(Reply { kind, body: body.into(), ..Default::default() })
+    Some(Reply { kind, body: PAGE.get(name)?.clone(), ..Default::default() })
 }
 
 struct Counted<'a>(&'a AtomicUsize);

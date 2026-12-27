@@ -29,7 +29,7 @@ pub mod linuxsys;
 pub mod machine;
 #[cfg(target_os = "macos")]
 pub mod nfs;
-mod packed;
+pub mod packed;
 pub mod pam;
 pub mod passkey;
 pub mod passwords;
@@ -53,6 +53,9 @@ pub mod vault;
 pub mod veracrypt;
 pub mod webext;
 pub mod zip;
+
+// Only for what Cargo.toml says about them.
+use {log as _, tracing as _};
 
 pub use anyhow::{Context, Result, anyhow, bail};
 pub use errors::Known;

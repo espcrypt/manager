@@ -6,6 +6,10 @@ set -e
 cd "$(dirname "$0")/.."
 export ESPCRYPT_VERSION="$1" MACOSX_DEPLOYMENT_TARGET=11.0
 shift
+# An error names the file it was in. Without the folder of the packages in front
+# of every name the programs are smaller, and say nothing about this computer.
+packages=${CARGO_HOME:-$HOME/.cargo}/registry/src/index.crates.io-1949cf8c6b5b557f/
 for target; do
-  cargo build --release --locked --target "$target" -p espcrypt -p espcrypt-app
+  cargo build --release --locked --target "$target" -p espcrypt -p espcrypt-app \
+    --config "target.$target.rustflags=['--remap-path-prefix', '$packages=']"
 done

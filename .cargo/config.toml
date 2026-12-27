@@ -1,3 +1,8 @@
 # The programs for Windows need nothing that is not in Windows itself.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# The letters of the app are drawn for every kind of processor apart: four times
+# the same code. The kind that every one of them has is fast enough for a letter.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["--cfg", "disable_dispatch_avx512", "--cfg", "disable_dispatch_avx2", "--cfg", "disable_dispatch_sse4_2"]
