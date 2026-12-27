@@ -152,6 +152,10 @@ pub struct Radio {
     pub wifi_active: bool,
     pub ble_active: bool,
     pub ble_connected: bool,
+    /// Counters of the board, for the log: advertised, failed to advertise,
+    /// connected, failed to connect, lost, why the last was lost, stopped,
+    /// packets that had to wait, sessions that ended.
+    pub ble_stats: Vec<u32>,
     pub passkey_supported: bool,
     pub rssi: i64,
     pub tx_power: i64,

@@ -179,6 +179,11 @@ enum Failed {
     Other(anyhow::Error),
 }
 
+/// These only read, so they can be sent again when their answer got lost.
+fn only_reads(command: &str) -> bool {
+    matches!(command, "status" | "read" | "slot_list" | "radio_get" | "led_get" | "pw_read")
+}
+
 fn reply_timeout(command: &str) -> Duration {
     match command {
         "status" => secs(3),
@@ -456,8 +461,9 @@ impl Device {
                         self.close_line(line);
                         // The board ends a session that was quiet for
                         // long; the write into it still "succeeds". Nothing
-                        // was read on its side, so send it once more.
-                        if retry && sent.elapsed() < secs(2) {
+                        // was read on its side, so send it once more. What
+                        // only reads can always go again.
+                        if retry && (sent.elapsed() < secs(2) || only_reads(q.command)) {
                             continue 'again;
                         }
                         if link.broken() || text(&e) == "EOF" {
