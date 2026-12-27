@@ -1,9 +1,10 @@
 //! Before 0.0.136 espcrypt opened vaults on a Mac with VeraCrypt, which does
 //! that through a share on this computer: a FUSE-T server called go-nfsv4 gives
-//! it, under the name "fuse-t". VeraCrypt 1.26.29 does not stop that server
-//! when the vault is closed (CVE-2026-108982): the closed vault can then still
-//! be read through it. And when a server is gone but its share is not, macOS
-//! keeps saying that there is a problem with the server "fuse-t".
+//! it, under the name "fuse-t" or as 127.0.0.1. VeraCrypt 1.26.29 does not stop
+//! that server when the vault is closed (CVE-2026-108982): the closed vault can
+//! then still be read through it. And when a server is gone but its share is
+//! not, macOS keeps saying that there is a problem with that server. It also
+//! says so when a server that still runs takes nobody else.
 
 use crate::proc::{Ctx, run};
 use anyhow::{Result, bail};
@@ -33,7 +34,7 @@ fn re(s: &str) -> Regex {
 // Up to 1.26.29 the shares are called mnt1, mnt2 and so on, later mnt-a8Xk2...
 static NAME: LazyLock<Regex> = LazyLock::new(|| re(r"\.veracrypt_aux_mnt(?:\d+|-\w+)"));
 static SERVER: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|/)go-nfsv4\S*\s.*(/\S*/\.veracrypt_aux_mnt\S+)\s*$"));
-static MOUNT: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^\S*fuse-t\S* on (/\S*/\.veracrypt_aux_mnt\S+) \((?:smbfs|nfs)\b"));
+static MOUNT: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^.* on (/\S*/\.veracrypt_aux_mnt\S+) \((?:smbfs|nfs)\b"));
 static OPENER: LazyLock<Regex> = LazyLock::new(|| re(r"/VeraCrypt\.app/Contents/MacOS/VeraCrypt --text .*--mount "));
 
 fn name(s: &str) -> Option<&str> {
@@ -113,7 +114,23 @@ impl Scene {
             return Vec::new();
         }
         let served = |dir: &str| self.processes.iter().any(|p| p.share() == name(dir));
-        MOUNT.captures_iter(&self.mounts).filter_map(|c| Some(c.get(1)?.as_str())).filter(|d| !served(d)).collect()
+        self.shares().filter(|d| !served(d)).collect()
+    }
+
+    /// The folders where a share is mounted.
+    fn shares(&self) -> impl Iterator<Item = &str> {
+        MOUNT.captures_iter(&self.mounts).filter_map(|c| Some(c.get(1)?.as_str()))
+    }
+
+    /// The mounted shares that still have a server, but no open disk: their
+    /// vault is closed.
+    fn empty(&self, me: u32) -> Vec<&str> {
+        let open = |share: &str| NAME.find_iter(&self.images).any(|m| m.as_str() == share);
+        let settled = |share: &str| {
+            let mut servers = self.processes.iter().filter(|p| p.share() == Some(share)).peekable();
+            servers.peek().is_some() && servers.all(|p| p.user == me && p.age >= SETTLED)
+        };
+        self.shares().filter(|d| name(d).is_some_and(|s| !open(s) && settled(s))).collect()
     }
 
     /// The disk that macOS made of the file in a share.
@@ -181,6 +198,8 @@ fn answers(dir: &str) -> bool {
 /// FUSE-T here.
 pub fn clean_up(ctx: &Ctx) -> Result<Option<usize>> {
     let Some(s) = Scene::look(ctx)? else { return Ok(None) };
+    // SAFETY: this only tells who runs this.
+    let me = unsafe { libc::getuid() };
     let mut n = 0;
     for dir in s.orphans().into_iter().filter(|d| !answers(d)) {
         if let Some(disk) = s.disk(dir) {
@@ -188,9 +207,13 @@ pub fn clean_up(ctx: &Ctx) -> Result<Option<usize>> {
         }
         n += usize::from(ask(ctx, "/sbin/umount", &["-f", dir]).is_ok());
     }
+    for dir in s.empty(me) {
+        // Without force it stays when something uses it after all.
+        let args = if answers(dir) { vec![dir] } else { vec!["-f", dir] };
+        let _ = ask(ctx, "/sbin/umount", &args);
+    }
     let Some(s) = Scene::look(ctx)? else { return Ok(Some(n)) };
-    // SAFETY: this only tells who runs this.
-    let (mut servers, openers) = s.leftovers(unsafe { libc::getuid() });
+    let (mut servers, openers) = s.leftovers(me);
     if !s.idle() {
         // Another vault is open. macOS may have gone to this server for it.
         servers.retain(|p| !connected(ctx, p));
