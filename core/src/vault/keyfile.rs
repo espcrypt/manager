@@ -55,7 +55,9 @@ impl Manager {
         let with = |p: &str| Secret { password: p.to_string().into(), keyfiles: vec![keyfile.clone()], pim: v.pim };
         self.progress("Changing the vault password…");
         let header = Header::open(&*home.disk, home.size, &with(old), &v.hash, &v.encryption);
-        header.map_err(|e| if bad_header(&e) { anyhow!("could not change the password: wrong current password?") } else { e })?.write(&*home.disk, home.size, &with(new))?;
+        let header = header.map_err(|e| if bad_header(&e) { anyhow!("could not change the password: wrong current password?") } else { e })?;
+        crate::veracrypt::allowed(new, v.pim, header.hash)?;
+        header.write(&*home.disk, home.size, &with(new))?;
         log!(self, "info", "[Vault] Password of {:?} changed", v.name);
         Ok(())
     }

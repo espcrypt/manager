@@ -88,7 +88,7 @@ impl Device {
             progress(done, image.len());
         }
         let Err(e) = self.run(req("ota_end")) else { return Ok(()) };
-        let lost = ["reading ESP32 response", "sending command", "did not respond", "opening ESP32", "in use", "board does not read"];
+        let lost = ["reading ESP32 response", "sending command", "did not respond", "was lost", "opening ESP32", "in use", "board does not read"];
         if lost.iter().any(|t| crate::errors::says(&e, t)) {
             return Err(Known::NoUpdateReply.into());
         }

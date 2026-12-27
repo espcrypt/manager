@@ -4,9 +4,11 @@
 mod exfat;
 mod header;
 mod kdf;
+mod rules;
 mod volume;
 
 pub use espcrypt_ciphers::{ENCRYPTIONS, HASHES};
+pub use rules::{Doubt, allowed, doubt, usual_pim};
 pub use header::{BadHeader, Disk, Header, ROOM, Secret, bad_header};
 #[cfg(windows)]
 pub use kdf::crc;

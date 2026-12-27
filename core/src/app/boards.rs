@@ -184,7 +184,10 @@ impl App {
         // One missed status (the board busy with a long command) is no reason to
         // show it as locked for a moment.
         let last = || board.device.last_status(secs(600));
-        let st = if busy { last() } else { board.status(5).ok().or_else(last) };
+        // Over Bluetooth it is known at once that a board is gone; what it said
+        // before is then not how it is.
+        let lost = !busy && board.device.link_broken();
+        let st = if busy { last() } else if lost { None } else { board.status(5).ok().or_else(last) };
         let pin = PinStatus::from(st.as_ref());
         let answers = st.is_some();
         let status = st.unwrap_or_default();

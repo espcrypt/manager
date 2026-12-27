@@ -1,7 +1,7 @@
 //! New vaults, and what changes one.
 
 use crate::desk::{Desk, Flag, Res};
-use crate::flows::vaults::At;
+use crate::flows::vaults::{At, sure_of};
 use crate::flows::{folder_of, name_of, server_title};
 use crate::kit::*;
 use crate::pane::Pane;
@@ -106,6 +106,9 @@ impl NewVault {
         };
         let server = self.server.clone();
         self.busy.flow(d, move |d, sheet| {
+            if !sure_of(d, &r.password, r.pim, &r.hash) {
+                return;
+            }
             let there = Some(server.as_str()).filter(|s| !s.is_empty());
             let job = if there.is_some() { "MakeServerVault" } else { "MakeVault" };
             if d.open_and(job, t!("Unlock your espvault to continue."), |a| a.create_vault(there, r.clone())).is_some() {
@@ -213,6 +216,9 @@ impl Pane for NewVault {
                 });
             });
             self.pim.retain(|c| c.is_ascii_digit());
+            if self.pim.parse().is_ok_and(|p: i64| p > veracrypt::usual_pim(&self.hash)) {
+                hint(t!("This PIM is larger than usual, so the vault opens much slower.")).show(ui);
+            }
             check(ui, &mut self.full, t!("Full format (slower)"));
         }
     }

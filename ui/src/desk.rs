@@ -604,7 +604,7 @@ impl Desk {
         if text.starts_with("VAULT_LOCKED") {
             self.look();
         }
-        let gone = ["not configured", "reading ESP32", "unplugged", "did not respond", "no such device", "closed"];
+        let gone = ["not configured", "reading ESP32", "unplugged", "did not respond", "no such device", "closed", "was lost"];
         let restarting = self.see(|s| s.restarting.is_some_and(|t| Instant::now() < t)) && gone.iter().any(|g| text.contains(g));
         if !cancelled(e) && !restarting {
             self.warn(&text);
@@ -755,6 +755,11 @@ impl State {
         self.board().map(|b| b.serial.clone()).unwrap_or_default()
     }
 
+    /// Another number for every connection with the chosen board, 0 without one.
+    pub fn link(&self) -> usize {
+        self.chosen.as_ref().map_or(0, |c| Arc::as_ptr(&c.board) as usize)
+    }
+
     pub fn phase(&self) -> Phase {
         if !self.booted {
             return Phase::Boot;
@@ -840,6 +845,8 @@ struct Cell<T> {
     stamp: u64,
     at: Option<Instant>,
     turn: u64,
+    /// The connection it was read over.
+    link: usize,
 }
 
 /// Something a page shows, read again when it may have changed. A page that
@@ -854,7 +861,7 @@ impl<T> Clone for Res<T> {
 
 impl<T> Default for Res<T> {
     fn default() -> Self {
-        Res(Arc::new(Mutex::new(Cell { data: None, error: String::new(), loading: false, who: 0, stamp: 0, at: None, turn: 0 })))
+        Res(Arc::new(Mutex::new(Cell { data: None, error: String::new(), loading: false, who: 0, stamp: 0, at: None, turn: 0, link: 0 })))
     }
 }
 
@@ -882,6 +889,7 @@ impl<T: Send + Sync + 'static> Res<T> {
     }
 
     pub fn every(&self, d: &Desk, who: impl Hash, stamp: impl Hash, old: Duration, fetch: impl FnOnce(&App) -> Result<T> + Send + 'static) -> Seen<T> {
+        let link = d.see(|s| s.link());
         let mut c = self.0.lock();
         if d.still() {
             return Seen { data: c.data.clone(), error: c.error.clone(), loading: false };
@@ -889,11 +897,15 @@ impl<T: Send + Sync + 'static> Res<T> {
         let (who, stamp) = (self::stamp(who), self::stamp(stamp));
         if c.who != who {
             let turn = c.turn + 1;
-            *c = Cell { data: None, error: String::new(), loading: false, who, stamp, at: None, turn };
+            *c = Cell { data: None, error: String::new(), loading: false, who, stamp, at: None, turn, link };
         }
-        let due = c.at.is_none_or(|at| at.elapsed() >= old) || c.stamp != stamp;
+        // What went wrong over a connection that was lost may go well over the
+        // next one.
+        let old = if c.error.contains("was lost") { old.min(Duration::from_secs(5)) } else { old };
+        let better = !c.error.is_empty() && link != 0 && c.link != link;
+        let due = c.at.is_none_or(|at| at.elapsed() >= old) || c.stamp != stamp || better;
         if due && !c.loading {
-            (c.loading, c.stamp, c.turn) = (true, stamp, c.turn + 1);
+            (c.loading, c.stamp, c.turn, c.link) = (true, stamp, c.turn + 1, link);
             let (turn, me, d) = (c.turn, self.clone(), d.clone());
             std::thread::spawn(move || {
                 let r = fetch(&d.app);
@@ -938,7 +950,7 @@ impl<T: Send + Sync + 'static> Res<T> {
 
     pub fn forget(&self) {
         let turn = self.0.lock().turn + 1;
-        *self.0.lock() = Cell { data: None, error: String::new(), loading: false, who: 0, stamp: 0, at: None, turn };
+        *self.0.lock() = Cell { data: None, error: String::new(), loading: false, who: 0, stamp: 0, at: None, turn, link: 0 };
     }
 }
 

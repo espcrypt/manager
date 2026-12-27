@@ -89,6 +89,8 @@ struct Identity {
 struct Cache {
     last: Status,
     at: Option<Instant>,
+    /// For how many seconds the board ran, and when it said so.
+    ran: Option<(f64, Instant)>,
     who: Identity,
 }
 
@@ -118,6 +120,8 @@ pub struct Device {
     /// Set when the board is unplugged, so a command still waiting for its
     /// reply (an unlock can wait 95 s) stops at once.
     gone: AtomicBool,
+    /// It restarted since it was connected over the air.
+    restarted: AtomicBool,
     /// Ends the session over the air in use now.
     live: Mutex<Option<Closer>>,
     watch: Mutex<watch::Watch>,
@@ -225,6 +229,7 @@ impl Device {
             stats: Mutex::default(),
             asking: AtomicBool::new(false),
             gone: AtomicBool::new(false),
+            restarted: AtomicBool::new(false),
             live: Mutex::new(None),
             watch: Mutex::default(),
         })
@@ -455,6 +460,9 @@ impl Device {
                         if retry && sent.elapsed() < secs(2) {
                             continue 'again;
                         }
+                        if link.broken() || text(&e) == "EOF" {
+                            bail!("the connection over {} was lost", way(link.transport()));
+                        }
                         bail!("reading ESP32 response over {} failed: {e:#}", way(link.transport()));
                     }
                 };
@@ -471,7 +479,15 @@ impl Device {
     }
 
     pub fn status(&self) -> Result<Status> {
+        let sent = Instant::now();
         let mut st: Status = self.ask(req("status"))?;
+        // At once: the clock below may have to wait for another command.
+        if self.link.is_some() {
+            let was = self.cache.lock().ran.replace((st.uptime, Instant::now()));
+            if was.is_some_and(|was| Device::restarted_since(was, st.uptime, sent)) {
+                self.restarted.store(true, SeqCst);
+            }
+        }
         if (st.totp || st.usage) && !st.clock_set {
             st.clock_set = self.run(Request { time: crate::util::unix_now(), ..req("set_time") }).is_ok();
         }

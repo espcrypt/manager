@@ -9,6 +9,7 @@ use espcrypt_core::app::{App, Cancelled};
 use espcrypt_core::server::DriveView;
 use espcrypt_core::t;
 use espcrypt_core::vault::{Opened, View};
+use espcrypt_core::veracrypt::{self, Doubt};
 use espcrypt_core::{machine, util};
 
 /// A server, as far as its vaults need it.
@@ -139,10 +140,25 @@ pub fn forget(d: &Desk, v: &View) {
 
 pub fn change_password(d: &Desk, v: &View) {
     let v = v.clone();
-    d.flow(move |d| new_password(d, &v.id, &v.name, v.has_password, |a, old, new| a.change_vault_password(&v.id, old, new)));
+    d.flow(move |d| new_password(d, &v.id, &v.name, v.has_password, v.pim, &v.hash, |a, old, new| a.change_vault_password(&v.id, old, new)));
 }
 
-fn new_password(d: &Desk, id: &str, name: &str, has: bool, work: impl Fn(&App, &str, &str) -> Result<()>) {
+/// Asks what VeraCrypt asks about a short password and a small PIM.
+pub fn sure_of(d: &Desk, password: &str, pim: i64, hash: &str) -> bool {
+    if let Err(e) = veracrypt::allowed(password, pim, hash) {
+        d.failed(&e);
+        return false;
+    }
+    let (title, why) = match veracrypt::doubt(password, pim, hash) {
+        None => return true,
+        Some(Doubt::Short) => (t!("Use a short password?"), t!("A short password is easy to guess for somebody who has the keyfile too. 20 characters or more is better.")),
+        Some(Doubt::SmallPim) => (t!("Use a small PIM?"), t!("This PIM is smaller than usual, which makes guessing faster. Only do this with a strong password.")),
+    };
+    d.ask(ask(title, why, t!("Use it anyway")))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn new_password(d: &Desk, id: &str, name: &str, has: bool, pim: i64, hash: &str, work: impl Fn(&App, &str, &str) -> Result<()>) {
     let mut old = String::new();
     if has {
         let Some(p) = d.secret(t!("Current password"), &t!("Enter the current password of {0}.", name), t!("Next")) else { return };
@@ -152,6 +168,9 @@ fn new_password(d: &Desk, id: &str, name: &str, has: bool, work: impl Fn(&App, &
     let Some(new) = d.secret(title, t!("Leave empty to remove the password; the keyfile still protects the vault."), t!("Next")) else { return };
     if !new.is_empty() && d.secret(t!("Repeat new password"), "", t!("Change password")).as_ref() != Some(&new) {
         return d.failed(&anyhow!("The passwords do not match"));
+    }
+    if !sure_of(d, &new, pim, hash) {
+        return;
     }
     let _busy = d.busy(id);
     if d.open_and("PasswordVault", t!("Unlock your espvault to continue."), |a| work(a, &old, &new)).is_some() {
@@ -294,7 +313,7 @@ pub fn delete_on_server(d: &Desk, s: &At, c: &DriveView) {
 pub fn password_on_server(d: &Desk, s: &At, c: &DriveView) {
     let (s, c) = (s.clone(), c.clone());
     d.flow(move |d| {
-        new_password(d, &busy_key(&s, &c), &c.item.name, c.has_password, |a, old, new| a.change_server_vault_password(&s.id, &c.item.id, old, new));
+        new_password(d, &busy_key(&s, &c), &c.item.name, c.has_password, 0, "", |a, old, new| a.change_server_vault_password(&s.id, &c.item.id, old, new));
     });
 }
 
