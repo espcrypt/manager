@@ -101,6 +101,8 @@ pub struct WirelessPairing {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub last_ip: String,
     pub wifi: bool,
+    /// It uses Bluetooth instead of Wi-Fi.
+    pub ble: bool,
 }
 
 /// Two boards that are kept the same.

@@ -86,7 +86,7 @@ impl Tray {
             _ if !c.answers => (t!("espvault does not respond"), None),
             _ => (t!("espvault locked"), Some(false)),
         };
-        (if c.board.wifi() { format!("{text} · Wi-Fi") } else { text.into() }, open)
+        (if c.board.remote() { format!("{text} · {}", c.board.way()) } else { text.into() }, open)
     }
 
     fn menu(&self) -> Vec<Item> {

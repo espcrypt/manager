@@ -61,7 +61,7 @@ impl Half {
     }
 }
 
-/// Both boards of the mirror, reached over USB or Wi-Fi.
+/// Both boards of the mirror, reached over USB, Wi-Fi or Bluetooth.
 struct Mirror {
     cfg: MirrorConfig,
     main: Half,
@@ -104,8 +104,8 @@ fn reach(name: &'static str, id: &str, bs: &Boards) -> Result<Half> {
         bail!("the {name} board ({serial}) is not on USB and this computer is not paired with it");
     };
     let host = selection().host;
-    let board = wireless::dial(p, or(&host, &p.last_ip), "")
-        .with_context(|| format!("the {name} board ({serial}) is not on USB or reachable over Wi-Fi"))?;
+    let board = wireless::reach(p, &host)
+        .with_context(|| format!("the {name} board ({serial}) is not on USB or reachable over the air"))?;
     Ok(Half { name, via: board.port.clone(), board })
 }
 

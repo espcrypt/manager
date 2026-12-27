@@ -60,7 +60,8 @@ pub struct Cx<'a> {
     pub unlocked: bool,
     /// The board is being unlocked now.
     pub unlocking: bool,
-    pub wifi: bool,
+    /// How the board is connected.
+    pub way: &'static str,
     /// The labels of the boards that are connected, with their id.
     pub boards: Vec<(String, String)>,
     pub copied: Copied,
@@ -88,7 +89,7 @@ impl<'a> Cx<'a> {
             connected: s.chosen.is_some(),
             unlocked: s.phase() == crate::desk::Phase::Unlocked,
             unlocking: s.is_unlocking(""),
-            wifi: s.board().is_some_and(|b| b.wifi()),
+            way: s.board().map_or("USB", |b| b.way()),
             boards: s.boards.iter().map(|b| (b.board.label.clone(), b.board.id.clone())).collect(),
             copied: copied.clone(),
             on_servers: false,
@@ -113,9 +114,8 @@ impl<'a> Cx<'a> {
             s += &format!(" · {}", ago(u.last_used));
         }
         match u.last_via.as_str() {
-            "wifi" => s + " " + t!("over Wi-Fi"),
-            "usb" => s + " " + t!("over USB"),
-            _ => s,
+            "" => s,
+            v => s + " " + &t!("over {0}", espcrypt_core::i18n::tr(espcrypt_core::board::way(v))),
         }
     }
 }
@@ -226,7 +226,7 @@ impl<'a> Line<'a> {
         let size = |n: i64| format!(" · {}", bytes(n));
         let sub = match &at {
             _ if busy && v.mounted => t!("Locking…").into(),
-            _ if busy && cx.wifi => t!("Fetching the keyfile over Wi-Fi and opening…").into(),
+            _ if busy && cx.way != "USB" => t!("Fetching the keyfile over {0} and opening…", espcrypt_core::i18n::tr(cx.way)),
             _ if busy => t!("Fetching the keyfile and opening…").into(),
             Some((s, c)) => {
                 let name = if s.name.is_empty() { t!("the server") } else { &s.name };

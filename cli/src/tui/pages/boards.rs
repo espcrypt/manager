@@ -41,7 +41,7 @@ impl Model {
             };
             return vec![
                 Row::new("No board", detail).styled(warn()),
-                Row::action("Wireless…", "pair a board over Wi-Fi", |m| m.go(Page::Wireless)),
+                Row::action("Wireless…", "use a board over Wi-Fi or Bluetooth", |m| m.go(Page::Wireless)),
             ];
         }
         self.snap.boards.iter().map(|b| self.board_row(b)).collect()
@@ -67,7 +67,7 @@ impl Model {
             .with('i', &Rc::new(b.clone()), |m, b| m.info(b.label(), &details(&b.st, &b.port)))
             .with('p', &Rc::new(b.clone()), |m, b| m.change_passphrase(b))
             .with('u', &Rc::new(b.clone()), |m, b| {
-                if b.wifi { m.fail("Firmware updates go over USB: plug the board in") } else { m.update_board(&b.id) }
+                if b.air.is_some() { m.fail("Firmware updates go over USB: plug the board in") } else { m.update_board(&b.id) }
             })
             .with('l', &Rc::new(b.clone()), |m, b| m.lock_board(b))
             .with('h', &Rc::new(b.clone()), |m, b| m.board_health(b))

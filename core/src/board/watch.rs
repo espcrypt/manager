@@ -28,6 +28,13 @@ impl Watch {
 impl Device {
     /// The board answered something over the air a moment ago.
     pub fn link_alive(&self) -> bool {
+        if self.link.as_ref().is_some_and(|l| l.broken()) {
+            return false;
+        }
+        // Here the system says when it is gone.
+        if self.transport() == "ble" {
+            return true;
+        }
         let w = self.watch.lock();
         w.misses == 0 && w.heard.is_some_and(|h| h.elapsed() < secs(10))
     }
@@ -41,6 +48,11 @@ impl Device {
         let id = self.cache.lock().last.device_id.clone();
         if id.is_empty() {
             return false;
+        }
+        if link.transport() == "ble" {
+            // The system notices by itself that the connection is gone. The
+            // board may only have been out of reach for a moment.
+            return link.broken() && self.status().is_err();
         }
         let began = Instant::now();
         let mine = |b: &WifiBoard| b.id.eq_ignore_ascii_case(&id);

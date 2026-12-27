@@ -161,6 +161,7 @@ fn with_boards(bs: &Boards, words: &[String]) -> Result<()> {
         "encrypt" => files::encrypt,
         "decrypt" => files::decrypt,
         "wifi" => wireless::wifi,
+        "ble" => wireless::ble,
         "pair" => wireless::pair,
         "unpair" => wireless::unpair,
         "vm" => vm::command,

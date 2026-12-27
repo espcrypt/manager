@@ -101,13 +101,16 @@ You do not need VeraCrypt: espcrypt opens the vaults itself.
   chip. It changes the password of an account on the site itself in one go.
 - **Static keys:** API keys and tokens, encrypted on the board.
 - **Backup and sync:** keep a second board with the same vault keys, static keys
-  and SSH keys, over USB or Wi-Fi, or make an encrypted backup file.
+  and SSH keys, over USB, Wi-Fi or Bluetooth, or make an encrypted backup file.
+- **Wireless:** Off, Wi-Fi or Bluetooth, one at a time. Bluetooth keeps the board
+  cooler, uses less power and needs no network, but it is slower and only works
+  near the computer. Everything that works over Wi-Fi also works over Bluetooth.
 - **Command line:** everything the app does with a board, also without a
   window. `espcrypt` opens a full-screen version in the terminal; commands such
   as `espcrypt unlock`, `open`, `codes`, `keys`, `passkeys`, `mirror`, `backup`
   and `update` do one thing (`espcrypt help` lists them all). Most also work
-  over Wi-Fi: run `espcrypt pair` once with the board on USB
-  (press BOOT); after that the commands find it on the network by themselves.
+  over Wi-Fi or Bluetooth: run `espcrypt pair` once with the board on USB
+  (press BOOT); after that the commands find it by themselves.
   Each board answers as `espcrypt-<id>.local`; `espcrypt scan` lists them all,
   and `--host 6A34` (the end of the ID), `--host espcrypt-<id>.local` or
   `--host 192.168.1.50` picks one.
@@ -136,7 +139,7 @@ You can also use your own board; the firmware is the same.
 | ESP32-C6 SuperMini | `espcrypt lite` | ✓ | – |
 
 Both firmwares ask for a press of the BOOT button to confirm sensitive changes
-(Wi-Fi settings, pairing); the LED blinks white while it waits. The app restarts a board into its firmware
+(wireless settings, pairing); the LED blinks white while it waits. The app restarts a board into its firmware
 after every ROM action (Identify, install, update), and it refuses firmware
 images that the bootloader could not start.
 

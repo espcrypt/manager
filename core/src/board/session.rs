@@ -1,4 +1,4 @@
-//! The encrypted session with a board over Wi-Fi.
+//! The encrypted session with a board over the air.
 
 use super::LineConn;
 use crate::errors::Known;

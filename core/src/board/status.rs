@@ -134,6 +134,8 @@ pub struct Radio {
     pub ip: String,
     pub port: i64,
     pub wifi_active: bool,
+    pub ble_active: bool,
+    pub ble_connected: bool,
     pub passkey_supported: bool,
     pub rssi: i64,
     pub tx_power: i64,
@@ -141,6 +143,32 @@ pub struct Radio {
     /// Off until the chip has cooled down.
     pub too_warm: bool,
     pub clients: Vec<RadioClient>,
+}
+
+/// What the radio of a board can do for it. One at a time.
+pub const WIFI: &str = "wifiMirror";
+pub const BLUETOOTH: &str = "ble";
+
+impl Radio {
+    /// Whether this is turned on.
+    pub fn on(&self, feature: &str) -> bool {
+        self.features.get(feature).copied().unwrap_or_default()
+    }
+
+    /// Older firmware only has Wi-Fi.
+    pub fn has_bluetooth(&self) -> bool {
+        self.features.contains_key(BLUETOOTH)
+    }
+
+    /// WIFI, BLUETOOTH or nothing.
+    pub fn mode(&self) -> &'static str {
+        [WIFI, BLUETOOTH].into_iter().find(|f| self.on(f)).unwrap_or_default()
+    }
+
+    /// The settings with only this turned on, or with nothing everything off.
+    pub fn only(&self, on: &str) -> BTreeMap<String, bool> {
+        [WIFI, BLUETOOTH].into_iter().filter(|f| *f == WIFI || self.has_bluetooth()).map(|f| (f.into(), f == on)).collect()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

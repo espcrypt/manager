@@ -132,7 +132,7 @@ impl App {
     pub fn update_board(&self, file: Option<&str>) -> Result<()> {
         let rom = self.use_rom();
         let e = self.active().context("select a connected espvault first")?;
-        if e.wifi() {
+        if e.remote() {
             bail!("firmware updates only go over USB: plug the espvault in with a cable");
         }
         let st = e.device.status()?;

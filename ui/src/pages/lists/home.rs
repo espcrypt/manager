@@ -44,7 +44,10 @@ fn hero(me: &mut Lists, ui: &mut Ui, cx: &Cx) {
         Phase::Setup => (icon::SHIELD, t!("Choose a passphrase"), WARN),
         Phase::Storage => (icon::SHIELD, t!("Prepare the storage"), WARN),
         Phase::Reading => (icon::CHIP, t!("Reading your espvault"), MUTE),
-        Phase::Searching => (icon::WIFI, t!("Checking Wi-Fi"), MUTE),
+        Phase::Searching => {
+            let ble = d.see(|s| s.search.ble);
+            (if ble { icon::BLUETOOTH } else { icon::WIFI }, crate::frame::looking(ble), MUTE)
+        }
         Phase::Boot => (icon::CHIP, t!("Starting"), MUTE),
     };
     let about = d.see(|s| match &s.chosen {
@@ -52,8 +55,7 @@ fn hero(me: &mut Lists, ui: &mut Ui, cx: &Cx) {
             let b = &c.board;
             let tail = b.serial.get(b.serial.len().saturating_sub(6)..).unwrap_or(&b.serial);
             let firmware = [crate::pages::firmware_name(c.firmware), c.status.version.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
-            let way = if b.wifi() { "Wi-Fi" } else { "USB" };
-            [b.chip.as_str(), tail, way, &firmware].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+            [b.chip.as_str(), tail, b.way(), &firmware].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
         }
         None if phase == Phase::Searching => s.search.waiting.join(", "),
         None => t!("It connects by itself").into(),

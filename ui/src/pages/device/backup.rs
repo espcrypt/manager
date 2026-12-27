@@ -277,7 +277,7 @@ impl BackupPage {
             }));
             for (role, b) in [(t!("Main: {0}", m.main.label), &m.main), (t!("Backup: {0}", m.backup.label), &m.backup)] {
                 let state = match (&b.status, &b.board) {
-                    (Some(st), Some(e)) => format!("{} · {}", if e.wifi() { "Wi-Fi" } else { "USB" }, if st.unlocked { t!("unlocked") } else { t!("locked") }),
+                    (Some(st), Some(e)) => format!("{} · {}", e.way(), if st.unlocked { t!("unlocked") } else { t!("locked") }),
                     _ => t!("Not connected").into(),
                 };
                 let locked = m.state == MirrorState::Unlock && b.status.as_ref().is_some_and(|s| !s.unlocked);
@@ -386,7 +386,7 @@ impl BackupPage {
             }
             if others.is_empty() {
                 working(ui, t!("Waiting for the second espvault…"));
-                hint(t!("Plug it in by USB. Over Wi-Fi it only shows here after you paired it with this computer once, on its Wireless page.")).show(ui);
+                hint(t!("Plug it in by USB. Over the air it only shows here after you paired it with this computer once, on its Wireless page.")).show(ui);
             } else if others.len() > 1 {
                 let mut all = vec![(String::new(), t!("Choose it").to_string())];
                 all.extend(others.iter().cloned());

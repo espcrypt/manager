@@ -38,9 +38,9 @@ impl Fields {
     /// auto: it was asked for, so Windows Hello may come up by itself.
     /// Gives true when the board is open.
     pub fn show(&mut self, ui: &mut Ui, d: &Desk, board: &str, name: &str, auto: bool) -> bool {
-        let (here, wifi, serial, tries) = d.see(|s| {
+        let (here, way, serial, tries) = d.see(|s| {
             let b = s.boards.iter().find(|b| if board.is_empty() { b.active } else { b.board.id == board });
-            (b.is_some(), b.is_some_and(|b| b.board.wifi()), s.serial(), s.status())
+            (b.is_some(), b.map_or("USB", |b| b.board.way()), s.serial(), s.status())
         });
         let id = board.to_string();
         let quick = self.quick.see(d, (board, here), &serial, move |a| Ok(a.quick_unlock_status(&id))).data.unwrap_or_default();
@@ -108,7 +108,7 @@ impl Fields {
             meter(ui, None, 6.0, ACCENT);
             let seconds = since.map_or(0, |s| s.elapsed().as_secs());
             ui.horizontal(|ui| {
-                let text = if wifi { t!("Checking your passphrase on the espvault over Wi-Fi…") } else { t!("Checking your passphrase on the espvault…") };
+                let text = if way == "USB" { t!("Checking your passphrase on the espvault…").into() } else { t!("Checking your passphrase on the espvault over {0}…", espcrypt_core::i18n::tr(way)) };
                 let end = ui.max_rect().right();
                 hint(text).one().show(ui);
                 let left = format!("{seconds} s");
@@ -219,14 +219,18 @@ pub fn offline(ui: &mut Ui, d: &Desk, searching: bool) {
         _ if !searching => t!("Not connected"),
         Problem::Blocked => t!("Local network is blocked"),
         Problem::Silent => t!("No answer on Wi-Fi"),
+        Problem::Far => t!("Not within reach of Bluetooth"),
+        Problem::Said(_) if search.ble => t!("Bluetooth is not working well"),
         Problem::Said(_) => t!("Wi-Fi is not working well"),
         Problem::None if !joining.is_empty() => t!("Connecting…"),
+        Problem::None if search.ble => t!("Checking Bluetooth…"),
         Problem::None => t!("Checking Wi-Fi…"),
     };
     let text = match problem {
         _ if !searching => t!("Plug in your espvault by USB. It connects by itself.").to_string(),
         Problem::Blocked => t!("Allow espcrypt in System Settings → Privacy & Security → Local Network, then open the app again.").into(),
         Problem::Silent => t!("Still trying. Check that the espvault has power, Wi-Fi is on for it and this computer is on the same network.").into(),
+        Problem::Far => t!("Still trying. Check that the espvault has power and is near this computer.").into(),
         Problem::Said(s) => espcrypt_core::i18n::tr(&s).into_owned(),
         Problem::None if !joining.is_empty() => t!("Connecting to {0}…", joining),
         Problem::None => {

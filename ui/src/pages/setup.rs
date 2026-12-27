@@ -246,7 +246,7 @@ impl SetupPage {
             }
         }
         let st = d.status();
-        if !st.board_options || d.see(|s| s.board().is_none_or(|b| b.wifi())) {
+        if !st.board_options || d.see(|s| s.board().is_none_or(|b| b.remote())) {
             return;
         }
         gap(ui, 10.0);

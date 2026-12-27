@@ -272,7 +272,7 @@ impl App {
         if !self.settings().lock_on_remove || self.aside() {
             return;
         }
-        let partner = |o: &Arc<Entry>| !o.wifi() && o.id != e.id && self.mirror_partners(&o.id, &e.id) && o.status(2).is_ok_and(|s| s.unlocked);
+        let partner = |o: &Arc<Entry>| !o.remote() && o.id != e.id && self.mirror_partners(&o.id, &e.id) && o.status(2).is_ok_and(|s| s.unlocked);
         if let Some(p) = self.entries().iter().find(|o| partner(o)) {
             say!(self, "info", "{} is gone; vaults stay open because {} holds the same keys", e.label, p.label);
             return;

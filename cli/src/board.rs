@@ -19,7 +19,7 @@ pub fn status(a: &[String], bs: &Boards) -> Result<()> {
     let sel = selection();
     let all = if sel.host.is_empty() && sel.board.is_empty() && arg(a, 0).is_empty() {
         let ws = wireless_boards(bs, "").unwrap_or_else(|e| {
-            say!("Wi-Fi: {e:#}");
+            say!("Over the air: {e:#}");
             vec![]
         });
         bs.iter().cloned().chain(ws).collect()
@@ -27,8 +27,8 @@ pub fn status(a: &[String], bs: &Boards) -> Result<()> {
         vec![pick(bs, arg(a, 0))?]
     };
     if all.is_empty() {
-        let busy = "The boards on USB are in use by the app, and no paired board answers over Wi-Fi.";
-        out!("{}", if usb_busy() { busy } else { "No espvault on USB or over Wi-Fi." });
+        let busy = "The boards on USB are in use by the app, and no paired board answers over the air.";
+        out!("{}", if usb_busy() { busy } else { "No espvault on USB, Wi-Fi or Bluetooth." });
         return Ok(());
     }
     let row = |b: &Arc<Board>| {
@@ -326,8 +326,7 @@ pub fn health_of(b: &Board) -> Result<core_health::Health> {
     let mine = |id: &str| crate::mirror::serial_of(id).eq_ignore_ascii_case(&st.device_id);
     let sync = (mine(&mirror.main) || mine(&mirror.backup)).then_some(mirror.last_sync.as_str());
     let last = core_health::last_backup(&settings::last_backup(&settings::raw(), &st), sync);
-    let how = if b.remote() { "wifi" } else { "usb" };
-    Ok(core_health::of(&b.label(), &st, how, &b.dev.link_quality(), last))
+    Ok(core_health::of(&b.label(), &st, b.dev.transport(), &b.dev.link_quality(), last))
 }
 
 pub fn health(a: &[String], bs: &Boards) -> Result<()> {
@@ -348,9 +347,8 @@ pub fn health(a: &[String], bs: &Boards) -> Result<()> {
 
 fn via(v: &str) -> &'static str {
     match v {
-        "wifi" => "Wi-Fi",
-        "usb" => "USB",
-        _ => "-",
+        "" => "-",
+        v => espcrypt_core::board::way(v),
     }
 }
 
@@ -450,7 +448,7 @@ pub fn secure_boot(a: &[String], bs: &Boards) -> Result<()> {
         bail!("firmware {} cannot do this yet (espcrypt update)", st.version);
     }
     if b.remote() {
-        bail!("connect the board with USB: this is never done over Wi-Fi");
+        bail!("connect the board with USB: this is never done over the air");
     }
     ensure_unlocked(&b)?;
     let chip = cmd == "chip-key";
@@ -545,10 +543,11 @@ fn forget(b: &Board) -> Result<()> {
 
 /// The wireless settings of a board in one line.
 pub fn radio_line(r: &espcrypt_core::board::Radio) -> String {
-    let on = r.features.get("wifiMirror").copied().unwrap_or(false);
+    let on = r.on(espcrypt_core::board::WIFI);
     let mut parts = vec![match () {
         _ if on && r.wifi_connected => format!("Wi-Fi on {} ({})", r.ssid, r.ip),
         _ if on => "Wi-Fi on, not on the network".into(),
+        _ if r.on(espcrypt_core::board::BLUETOOTH) => if r.ble_connected { "Bluetooth on, connected" } else { "Bluetooth on" }.into(),
         _ => "wireless off".into(),
     }];
     if !r.name.is_empty() {

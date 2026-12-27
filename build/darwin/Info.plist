@@ -30,6 +30,8 @@
 	<string>© 2026 Jeffrey Reij</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>espcrypt finds and connects to your espvault on the local network to keep a mirrored espvault in sync over Wi-Fi.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>espcrypt finds and connects to your espvault over Bluetooth, when you chose Bluetooth for it.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

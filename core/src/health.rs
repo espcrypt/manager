@@ -140,14 +140,14 @@ fn wear(st: &Status) -> Item {
 /// Connection: the status calls the app makes anyway.
 fn connection(transport: &str, q: &LinkQuality) -> Item {
     let (via, slow, poor) = match transport {
-        "usb" => ("USB".into(), 300, 1000),
-        "wifi" => ("Wi-Fi".into(), 800, 2500),
-        other => (other.to_uppercase(), 1500, 4000),
+        "usb" => ("USB", 300, 1000),
+        "wifi" => ("Wi-Fi", 800, 2500),
+        _ => ("Bluetooth", 1000, 3000),
     };
     let mut i = Item {
         key: "link",
         title: "Connection",
-        value: via.clone(),
+        value: via.into(),
         detail: "measuring…".into(),
         level: Level::Unknown,
         percent: None,
@@ -168,8 +168,12 @@ fn connection(transport: &str, q: &LinkQuality) -> Item {
     if q.fails > 0 {
         i.detail += &format!(" · {} of {} checks failed", q.fails, q.calls);
     }
-    if level != Level::Ok && transport == "wifi" {
-        i.detail += " · move the board closer to the router, or use USB";
+    if level != Level::Ok {
+        i.detail += match transport {
+            "wifi" => " · move the board closer to the router, or use USB",
+            "ble" => " · move the board closer to this computer, or use USB",
+            _ => "",
+        };
     }
     i
 }

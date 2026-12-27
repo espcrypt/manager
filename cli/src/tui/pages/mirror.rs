@@ -25,7 +25,7 @@ impl Model {
         let last = if c.last_sync.is_empty() { "not yet" } else { &c.last_sync };
         let mut out = vec![
             Row::new("Mirror", format!("main {} · backup {} · last sync {last}", short(&c.main), short(&c.backup))).styled(dim()),
-            Row::action("Check", "compare the two boards (USB or Wi-Fi)", |m| {
+            Row::action("Check", "compare the two boards", |m| {
                 m.work("Checking the mirror…", |a| said(a.mirror()), |m, said| {
                     m.notify(said);
                     m.refresh(Read::Changed);
@@ -75,7 +75,7 @@ impl Model {
         }
         let boards = self.snap.boards.clone();
         if boards.len() < 2 {
-            return self.fail("Connect both boards first (USB or Wi-Fi)");
+            return self.fail("Connect both boards first (USB, Wi-Fi or Bluetooth)");
         }
         let names: Vec<&str> = boards.iter().map(|b| short(&b.id)).collect();
         let fields = vec![Field::choice("Main", names.clone()), Field::choice("Backup", names.clone()).at(names[1])];

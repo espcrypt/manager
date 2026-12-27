@@ -79,7 +79,7 @@ fn first_words(name: &str) -> &'static str {
         "OpenFile" => "Opening the file…",
         "CloseFile" => "Saving and closing…",
         "MakeCode" => "Making the code on your espvault…",
-        "Wireless" => "Saving the Wi-Fi settings…",
+        "Wireless" => "Saving the wireless settings…",
         "Pair" => "Pairing this computer…",
         "Unpair" => "Removing the computer…",
         "Flash" => "Installing the firmware…",
