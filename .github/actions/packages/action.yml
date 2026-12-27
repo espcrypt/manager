@@ -16,4 +16,5 @@ runs:
           ~/.cargo/registry/index
           ~/.cargo/registry/cache
           target
-        key: packages-${{ inputs.name }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}
+        # The PC has its own: its folders have other names.
+        key: packages-${{ inputs.name }}${{ runner.environment == 'self-hosted' && '-pc' || '' }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}

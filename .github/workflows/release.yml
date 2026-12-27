@@ -27,6 +27,10 @@ jobs:
           echo "version=0.0.$next" >> "$GITHUB_OUTPUT"
           echo "Next version: 0.0.$next"
 
+  where:
+    uses: ./.github/workflows/where.yml
+    permissions: { actions: write }
+
   mac-programs:
     needs: version
     uses: ./.github/workflows/mac-programs.yml
@@ -87,10 +91,13 @@ jobs:
         with: { name: dist-macos, path: dist/* }
 
   linux:
-    needs: version
-    runs-on: ubuntu-latest
+    needs: [version, where]
+    runs-on: ${{ needs.where.outputs.runner }}
+    timeout-minutes: 60
+    permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - name: Rust and zig
         run: bash scripts/linux-tools.sh
       - uses: ./.github/actions/packages
