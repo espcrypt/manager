@@ -494,6 +494,11 @@ impl App {
             self.save_pairing(now);
         }
         say!(self, "info", "[Wireless] Connected to {name} over {way}");
+        // Why a connection was lost before: a restart of the board, or the air.
+        let radio = st.radio.unwrap_or_default();
+        if !radio.ble_stats.is_empty() && way == "Bluetooth" {
+            say!(self, "info", "[Wireless] {name} runs for {}s (last start: {}), signal {}, Bluetooth {:?}", st.uptime.round(), st.reset_reason, radio.rssi, radio.ble_stats);
+        }
         Ok(())
     }
 }
