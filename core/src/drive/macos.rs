@@ -1,5 +1,11 @@
 //! The disk is one file on a local NFS share (see nfs), which macOS opens as a
 //! disk image.
+//!
+//! A program that remembers a file in a vault, such as a list of recent files,
+//! lets macOS write down how to get its disk back. For this disk that would be
+//! the share, and macOS would keep saying that there is a problem with the
+//! server 127.0.0.1 after the vault is closed. So once the disk is there, the
+//! folder around the share is shut: the file cannot be found by its path then.
 
 use super::{Ask, Log, folder, retry};
 use crate::nfs::{Served, Share};
@@ -13,12 +19,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const FILE: &str = "vault.img";
+/// Where the share is mounted, in a folder of its own.
+const SHARE: &str = "share";
 
 pub struct Held {
     /// The disk that macOS made of the file.
     disk: Option<String>,
     dir: PathBuf,
     share: Option<Served>,
+}
+
+/// Lets this user in the folder, or nobody.
+fn let_in(dir: &Path, yes: bool) {
+    let mode = if yes { 0o700 } else { 0 };
+    let _ = std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(mode));
 }
 
 fn unmount(dir: &Path, force: bool) -> Result<()> {
@@ -112,11 +126,12 @@ pub fn open(ctx: &Ctx, v: Volume, ask: &Ask, _: Log) -> Result<(String, Held)> {
     let read_only = v.read_only;
     let share = Share { name: FILE.into(), size: v.size, disk: Arc::new(v), user, group, made: util::unix_now() as u32, read_only };
     let (share, dir) = (share.serve()?, folder()?);
-    let mounted = mount(ctx, &share, &dir);
+    let inner = dir.join(SHARE);
+    let mounted = std::fs::create_dir(&inner).map_err(Into::into).and_then(|()| mount(ctx, &share, &inner));
     let mut held = Held { disk: None, dir, share: Some(share) };
     let start = || {
         mounted?;
-        let file = held.dir.join(FILE);
+        let file = inner.join(FILE);
         if !ask.format.is_empty() {
             let (disk, _) = attach(ctx, &file, false, None)?;
             held.disk = Some(disk.clone());
@@ -130,6 +145,7 @@ pub fn open(ctx: &Ctx, v: Volume, ask: &Ask, _: Log) -> Result<(String, Held)> {
         if at.is_empty() {
             bail!("macOS does not know the file system in this vault");
         }
+        let_in(&held.dir, false);
         Ok(at)
     };
     match start() {
@@ -153,9 +169,12 @@ impl Held {
             self.disk = None;
         }
         if self.share.is_some() {
-            let gone = retry(9, || Ok(unmount(&self.dir, false).is_ok()))? || unmount(&self.dir, true).is_ok();
+            let_in(&self.dir, true);
+            let inner = self.dir.join(SHARE);
+            let gone = retry(9, || Ok(unmount(&inner, false).is_ok()))? || unmount(&inner, true).is_ok();
             self.share = None;
             if gone {
+                let _ = std::fs::remove_dir(&inner);
                 let _ = std::fs::remove_dir(&self.dir);
             }
         }
@@ -177,6 +196,9 @@ pub fn drop_folder(dir: &Path) {
             ours = false;
         }
     }
+    let_in(dir, true);
+    let _ = unmount(&dir.join(SHARE), true);
+    // Up to 0.0.140 the share was on the folder itself.
     let _ = unmount(dir, true);
 }
 
