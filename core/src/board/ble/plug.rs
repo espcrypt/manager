@@ -151,7 +151,9 @@ async fn tie(a: &Adapter, p: &Peripheral, open: Open) -> Result<Link> {
         }
         // Whoever reads hears it now, and does not wait for the rest.
         drop(give);
-        let _ = timeout(CONNECT, it.disconnect()).await;
+        open.lost();
+        // Shorter than the next connection waits for this one.
+        let _ = timeout(Duration::from_secs(4), it.disconnect()).await;
         drop(open);
     });
     let (it, sizes) = (p.clone(), p.clone());

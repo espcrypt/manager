@@ -635,6 +635,7 @@
  "the chip key is already on": "la clé de puce est déjà activée",
  "the command on the server ended with code {0#}": "la commande sur le serveur s’est terminée avec le code {0}",
  "the connected board does not run espcrypt firmware": "la carte connectée n’a pas le micrologiciel espcrypt",
+ "the connection over {0} was lost": "la connexion via {0!} a été perdue",
  "the connection to the server is closed": "la connexion au serveur est fermée",
  "the connection was lost": "la connexion a été perdue",
  "the copy is not the same as the original: {0}": "la copie n’est pas identique à l’original : {0!}",

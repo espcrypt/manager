@@ -152,6 +152,7 @@ fn tie(bus: &Connection, path: &str, open: Open) -> Result<Link> {
         {}
         // Whoever reads hears it now, and does not wait for the rest.
         drop(give);
+        open.lost();
         hang_up(&line, &path);
         drop(open);
     });

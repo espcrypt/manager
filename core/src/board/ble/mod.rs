@@ -73,6 +73,12 @@ impl Open {
         OPEN.lock().push(id.into());
         Open(id.into(), broken.clone())
     }
+
+    /// The connection is gone. Said before the system has cleaned it up: that
+    /// can take seconds with a board that is no longer there.
+    fn lost(&self) {
+        self.1.store(true, SeqCst);
+    }
 }
 
 impl Drop for Open {

@@ -635,6 +635,7 @@
  "the chip key is already on": "der Chip-Schlüssel ist schon an",
  "the command on the server ended with code {0#}": "der Befehl auf dem Server endete mit Code {0}",
  "the connected board does not run espcrypt firmware": "auf dem verbundenen Board läuft keine espcrypt-Firmware",
+ "the connection over {0} was lost": "die Verbindung über {0!} ist abgebrochen",
  "the connection to the server is closed": "die Verbindung zum Server ist getrennt",
  "the connection was lost": "die Verbindung ist abgebrochen",
  "the copy is not the same as the original: {0}": "die Kopie stimmt nicht mit dem Original überein: {0!}",

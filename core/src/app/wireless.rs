@@ -244,9 +244,17 @@ impl App {
             std::thread::scope(|s| {
                 for e in self.entries().into_iter().filter(|e| e.transport() == transport) {
                     s.spawn(move || {
+                        let broken = e.device.link_broken();
+                        if broken {
+                            // Shown now: looking for it again takes a while.
+                            self.emit(Event::Boards);
+                        }
                         if e.device.link_lost() && !self.rom_busy() {
-                            say!(self, "warn", "[Wireless] {} is out of reach", e.label);
+                            let what = if e.device.restarted() { "has restarted" } else { "is out of reach" };
+                            say!(self, "warn", "[Wireless] {} {what}", e.label);
                             self.drop_board(&e);
+                        } else if broken {
+                            self.emit(Event::Boards);
                         }
                     });
                 }
