@@ -11,7 +11,7 @@ use crate::pane::Handed;
 use crate::theme::*;
 use crate::unlock::Fields;
 use egui::{Align, Color32, Context, CursorIcon, Frame, Id, Key, Layout, Modifiers, Order, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
-use espcrypt_core::app::Confirmed;
+use espcrypt_core::app::{Confirmed, Searching};
 use espcrypt_core::i18n::tr;
 use espcrypt_core::t;
 use std::collections::{HashMap, HashSet};
@@ -49,16 +49,16 @@ fn all() -> [(Tab, Icon, &'static str, &'static str); 13] {
 }
 
 /// What it is looking for the board on.
-pub fn looking(ble: bool) -> &'static str {
-    if ble { t!("Checking Bluetooth") } else { t!("Checking Wi-Fi") }
+pub fn looking(s: &Searching) -> &'static str {
+    if s.both { t!("Checking Wi-Fi and Bluetooth") } else if s.ble { t!("Checking Bluetooth") } else { t!("Checking Wi-Fi") }
 }
 
 impl Phase {
-    fn name(self, ble: bool) -> &'static str {
+    fn name(self, search: &Searching) -> &'static str {
         match self {
             Phase::Boot => t!("Starting"),
             Phase::Reading => t!("Reading"),
-            Phase::Searching => looking(ble),
+            Phase::Searching => looking(search),
             Phase::None => t!("Not connected"),
             Phase::Storage | Phase::Setup => t!("Set up"),
             Phase::Locked => t!("Locked"),
@@ -358,7 +358,7 @@ impl Screens {
         } else {
             ui.painter().circle_filled(dot, 4.0, phase.dot());
         }
-        let state = if unlocking { t!("Unlocking") } else { phase.name(search.ble) };
+        let state = if unlocking { t!("Unlocking") } else { phase.name(&search) };
         let text = Rect::from_min_max(pos2(whole.left() + 42.0, whole.top()), pos2(whole.right() - if any { 22.0 } else { 14.0 }, whole.bottom()));
         match active.filter(|_| phase != Phase::None) {
             Some(b) => line(ui, text, &if boards.len() > 1 { name(&b).replace("ESP32-", "") } else { b.board.chip.clone() }, &format!("{state} · {}", how(&b))),

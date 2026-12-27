@@ -69,7 +69,7 @@ impl WirelessPage {
             };
             let air = b.remote();
             let Some(r) = &w.radio else {
-                return note(ui, Tone::Warn, if air { t!("Plug the espvault in by USB to see these settings.") } else { t!("This firmware has no Wi-Fi.") });
+                return note(ui, Tone::Warn, if air { t!("Plug the espvault in by USB to see these settings.") } else { t!("This firmware has no Wi-Fi or Bluetooth.") });
             };
             // Not over what is being typed.
             let from = (b.id.clone(), r.mode(), r.ssid.clone());

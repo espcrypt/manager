@@ -76,6 +76,16 @@ pub struct Status {
     /// What the firmware did with the last BOOT pattern.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trigger: Option<Trigger>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diag: Option<Diag>,
+}
+
+/// What a board measures of itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Diag {
+    /// In degrees Celsius. Only an ESP32-S3 says it.
+    pub chip_temp: Option<f64>,
 }
 
 /// How the board keeps its secrets: "absent", "on" (sealed with a key only its
@@ -91,6 +101,12 @@ pub struct ChipKey {
 }
 
 impl Status {
+    /// How warm the chip is, in whole degrees Celsius.
+    pub fn temperature(&self) -> Option<i64> {
+        // Outside of this the sensor did not measure anything.
+        self.diag.as_ref()?.chip_temp.filter(|t| (5.0..125.0).contains(t)).map(|t| t.round() as i64)
+    }
+
     /// A board whose data is bound to its chip: its passphrase container only
     /// leaves it unlocked, it takes no older firmware, and it is never written
     /// over USB download mode by this app.

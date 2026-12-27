@@ -89,6 +89,9 @@ pub fn details(st: &Status, port: &str) -> String {
         format!("Free heap     {} bytes", st.heap_free),
         format!("Last unlock   {}", or(&st.kdf, "unknown")),
     ];
+    if let Some(t) = st.temperature() {
+        lines.push(format!("Chip temp.    {t} °C"));
+    }
     if !st.last_crash.is_empty() {
         lines.push(format!("Last crash    {}", st.last_crash));
     }

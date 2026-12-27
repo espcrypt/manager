@@ -130,8 +130,9 @@ impl Device {
         card(ui, |ui| {
             ui.allocate_ui(vec2(ui.available_width(), 44.0), |ui| {
                 let way = if b.transport() == "wifi" { format!("Wi-Fi {}", short_port(&b.port)) } else { b.way().into() };
+                let warm = st.temperature().map_or(String::new(), |t| format!(" · {t} °C"));
                 group_bare(ui, |g| {
-                    let row = Row::new(crate::frame::board_name(&b)).icon(icon::CHIP).sub(format!("{} {} · {way}", firmware_name(&st.firmware), st.version));
+                    let row = Row::new(crate::frame::board_name(&b)).icon(icon::CHIP).sub(format!("{} {} · {way}{warm}", firmware_name(&st.firmware), st.version));
                     g.row(row, |ui| {
                         if button(t!("Disconnect")).show(ui) {
                             let id = b.id.clone();

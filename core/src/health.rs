@@ -137,6 +137,19 @@ fn wear(st: &Status) -> Item {
     i
 }
 
+/// How warm the chip is. The firmware lets the radio rest more from 58 degrees
+/// on, and turns Wi-Fi off from 68.
+fn chip(st: &Status) -> Option<Item> {
+    let t = st.temperature()?;
+    let level = level(t, 58, 68);
+    let detail = match level {
+        Level::Bad => "too hot · give it some air; Wi-Fi goes off by itself until it has cooled down",
+        Level::Warn => "warm, but the chip can take it · the radio rests more to cool it",
+        _ => "measured inside the chip; the outside is cooler",
+    };
+    Some(Item { key: "chip", title: "Chip temperature", value: format!("{t} °C"), detail: detail.into(), level, percent: None, action: None })
+}
+
 /// Connection: the status calls the app makes anyway.
 fn connection(transport: &str, q: &LinkQuality) -> Item {
     let (via, slow, poor) = match transport {
@@ -206,7 +219,10 @@ fn backup(last: Option<(i64, &str)>) -> Item {
 
 /// The overview of one board.
 pub fn of(label: &str, st: &Status, transport: &str, link: &LinkQuality, last: Option<(i64, &str)>) -> Health {
-    let items = vec![storage(st), wear(st), connection(transport, link), backup(last)];
+    let mut items = vec![storage(st), wear(st), connection(transport, link), backup(last)];
+    if let Some(i) = chip(st) {
+        items.insert(2, i);
+    }
     let level = items.iter().map(|i| i.level).max().unwrap_or_default().max(Level::Ok);
     Health { label: label.into(), level, items }
 }

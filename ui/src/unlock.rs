@@ -218,11 +218,13 @@ pub fn offline(ui: &mut Ui, d: &Desk, searching: bool) {
     let title = match &problem {
         _ if !searching => t!("Not connected"),
         Problem::Blocked => t!("Local network is blocked"),
+        Problem::Silent | Problem::Far if search.both => t!("No answer on Wi-Fi or Bluetooth"),
         Problem::Silent => t!("No answer on Wi-Fi"),
         Problem::Far => t!("Not within reach of Bluetooth"),
-        Problem::Said(_) if search.ble => t!("Bluetooth is not working well"),
+        Problem::Said(_) if search.on_ble => t!("Bluetooth is not working well"),
         Problem::Said(_) => t!("Wi-Fi is not working well"),
         Problem::None if !joining.is_empty() => t!("Connecting…"),
+        Problem::None if search.both => t!("Checking Wi-Fi and Bluetooth…"),
         Problem::None if search.ble => t!("Checking Bluetooth…"),
         Problem::None => t!("Checking Wi-Fi…"),
     };
@@ -240,7 +242,8 @@ pub fn offline(ui: &mut Ui, d: &Desk, searching: bool) {
     };
     let high = ui.available_height();
     gap(ui, ((high - 230.0) / 2.0 - 20.0).max(16.0));
-    let at = big_mark(ui, icon::USB, 64.0);
+    let mark = if !searching { icon::USB } else if search.ble || search.both { icon::BLUETOOTH } else { icon::WIFI };
+    let at = big_mark(ui, mark, 64.0);
     if searching {
         let c = at.right_bottom() - egui::vec2(8.0, 8.0);
         ui.painter().circle_filled(c, 14.0, BG);

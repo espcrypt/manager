@@ -56,9 +56,13 @@ pub struct Searching {
     pub waiting: Vec<String>,
     /// All of those use Bluetooth.
     pub ble: bool,
+    /// Some use Bluetooth and some Wi-Fi.
+    pub both: bool,
     /// How many boards the app looks for by itself.
     pub paired: usize,
     pub problem: Problem,
+    /// That is about Bluetooth.
+    pub on_ble: bool,
 }
 
 #[derive(Default)]
@@ -66,6 +70,7 @@ pub(super) struct Search {
     now: bool,
     waiting: Vec<String>,
     ble: bool,
+    both: bool,
     /// Over Wi-Fi, and over Bluetooth.
     problem: Problem,
     ble_problem: Problem,
@@ -171,6 +176,17 @@ impl App {
         change.ssid = change.ssid.map(|s| s.trim().into());
         say!(self, "info", "[Wireless] Saving settings on {}", e.label);
         e.device.tell("radio_set", "", &serde_json::to_string(&change)?)?;
+        // Known at once: the board may not come back over USB to tell it, and
+        // then it would be looked for in the wrong place.
+        if let Some(p) = self.pairing(&e.serial) {
+            let on = |f, was| change.features.get(f).copied().unwrap_or(was);
+            let now = WirelessPairing { wifi: on(board::WIFI, p.wifi), ble: on(board::BLUETOOTH, p.ble), ..p.clone() };
+            if now != p {
+                self.save_pairing(now);
+            }
+            // What went wrong with the old settings says nothing about these.
+            self.search.lock().joins.retain(|id, j| j.busy || *id != up(&e.serial));
+        }
         say!(self, "info", "[Wireless] {} saved its wireless settings and restarts", e.label);
         self.drop_board(&e);
         Ok(())
@@ -327,7 +343,9 @@ impl App {
         let (pairings, missing) = self.missing();
         self.searching(|s| {
             s.waiting = missing.iter().map(|p| p.pairing.name.clone()).collect();
-            s.ble = !missing.is_empty() && missing.iter().all(|p| p.ble);
+            let ble = missing.iter().filter(|p| p.ble).count();
+            s.ble = ble > 0 && ble == missing.len();
+            s.both = ble > 0 && !s.ble;
         });
         if missing.is_empty() {
             return self.searching(|s| {
@@ -387,8 +405,16 @@ impl App {
         let s = self.search.lock();
         let mut connecting: Vec<String> = s.joins.values().filter(|j| j.busy).map(|j| j.name.clone()).collect();
         connecting.sort();
-        let problem = if s.problem == Problem::None { &s.ble_problem } else { &s.problem }.clone();
-        Searching { now: s.now, connecting, waiting: s.waiting.clone(), ble: s.ble, paired, problem }
+        // With boards on both, silence on Wi-Fi may not hide what is wrong with
+        // Bluetooth.
+        let on_ble = match (&s.problem, &s.ble_problem) {
+            _ if s.ble => true,
+            (Problem::None, _) | (_, Problem::Said(_)) => true,
+            (Problem::Silent, _) => s.both,
+            _ => false,
+        };
+        let problem = if on_ble { &s.ble_problem } else { &s.problem }.clone();
+        Searching { now: s.now, connecting, waiting: s.waiting.clone(), ble: s.ble, both: s.both, paired, problem, on_ble }
     }
 
     /// Connects to a paired board that was seen on the network, or without an

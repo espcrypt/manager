@@ -112,6 +112,7 @@ impl Model {
         let what = match st.connecting.first() {
             Some(name) => format!("connecting {name}…"),
             None if st.waiting.is_empty() => return None,
+            None if st.both => "searching Wi-Fi and Bluetooth…".into(),
             None if st.ble => "searching Bluetooth…".into(),
             None if st.now => "searching Wi-Fi…".into(),
             None => return Some(vec![Span::styled(format!("◌ {} paired not found", st.waiting.len()), dim())]),

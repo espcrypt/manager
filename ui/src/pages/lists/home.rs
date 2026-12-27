@@ -45,8 +45,8 @@ fn hero(me: &mut Lists, ui: &mut Ui, cx: &Cx) {
         Phase::Storage => (icon::SHIELD, t!("Prepare the storage"), WARN),
         Phase::Reading => (icon::CHIP, t!("Reading your espvault"), MUTE),
         Phase::Searching => {
-            let ble = d.see(|s| s.search.ble);
-            (if ble { icon::BLUETOOTH } else { icon::WIFI }, crate::frame::looking(ble), MUTE)
+            let s = d.see(|s| s.search.clone());
+            (if s.ble || s.both { icon::BLUETOOTH } else { icon::WIFI }, crate::frame::looking(&s), MUTE)
         }
         Phase::Boot => (icon::CHIP, t!("Starting"), MUTE),
     };

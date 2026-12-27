@@ -75,6 +75,8 @@ struct Line {
     port: Option<Port>,
     sess: Option<Session>,
     retired: bool,
+    /// When the last question went out, without the time to connect first.
+    asked: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -308,9 +310,9 @@ impl Device {
             }
             bail!("the espvault is still busy with an earlier command and does not answer; unplug it and plug it back in");
         };
-        let started = Instant::now();
         q.id = REQUEST.fetch_add(1, SeqCst) + 1;
         let out = self.call_line(&mut line, &q);
+        let took = line.asked.take().map(|t| t.elapsed());
         drop(line);
         if q.command == "status" {
             let mut s = self.stats.lock();
@@ -318,7 +320,7 @@ impl Device {
             if out.is_err() {
                 s.fails += 1;
             } else {
-                s.times.push(started.elapsed());
+                s.times.extend(took);
                 if s.times.len() > 12 {
                     s.times.remove(0);
                 }
@@ -351,7 +353,9 @@ impl Device {
         }
         let mut again = true;
         loop {
-            let port = self.open_line(line)?;
+            self.open_line(line)?;
+            line.asked = Some(Instant::now());
+            let port = line.port.as_mut().expect("just opened");
             match self.exchange(port, q) {
                 Ok(v) => return Ok(v),
                 Err(Failed::Board(e)) => return Err(e),
@@ -424,6 +428,7 @@ impl Device {
                 line.sess = Some(s);
             }
             let retry = std::mem::take(&mut first) && !fresh;
+            line.asked = Some(Instant::now());
             let sess = line.sess.as_mut().expect("just made");
             if let Err(e) = sess.write_line(&wire) {
                 self.close_line(line);
