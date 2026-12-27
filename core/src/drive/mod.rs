@@ -6,6 +6,8 @@
 //! Windows and Linux only let an administrator add a disk. A small helper with
 //! those rights does that part, and never sees a password or a key.
 
+#[cfg(target_os = "macos")]
+pub mod fuse_t;
 #[cfg(windows)]
 mod gpt;
 mod held;

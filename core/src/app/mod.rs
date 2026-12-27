@@ -189,6 +189,8 @@ impl App {
         }
         if !self.aside() {
             self.go(|_| drive::clean_up());
+            #[cfg(target_os = "macos")]
+            self.go(|a| a.clean_fuse_t());
             self.go(|a| a.sweep_files());
             self.go(|a| a.watch_servers());
         }
@@ -211,6 +213,21 @@ impl App {
             && let Err(e) = self.start_agent()
         {
             say!(self, "error", "SSH agent could not start: {e:#}");
+        }
+    }
+
+    /// Takes away what VeraCrypt left behind, for as long as there is any of it.
+    #[cfg(target_os = "macos")]
+    fn clean_fuse_t(&self) {
+        loop {
+            match drive::fuse_t::clean_up(&self.ctx) {
+                Ok(None) => return,
+                Ok(Some(n)) if n > 0 => say!(self, "info", "[Vault] Cleaned up {n} leftover FUSE-T share(s) of VeraCrypt"),
+                _ => {}
+            }
+            if !self.ctx.sleep(secs(60)) {
+                return;
+            }
         }
     }
 
