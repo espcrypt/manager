@@ -19,6 +19,9 @@ use std::process::Stdio;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+/// The total when only the part that is done is known, so not how many bytes.
+pub const ONLY_PART: i64 = 100_000 << 10;
+
 pub const OLD: i64 = 1;
 pub const SAFE: i64 = 2;
 
@@ -155,7 +158,7 @@ impl Images {
         }
         let status = loop {
             match told.recv_timeout(Duration::from_millis(50)) {
-                Ok(done) if !stage.is_empty() => self.hooks.progress(stage, ((done * 1000.) as i64) << 10, 100_000 << 10),
+                Ok(done) if !stage.is_empty() => self.hooks.progress(stage, (done / 100. * ONLY_PART as f64) as i64, ONLY_PART),
                 Ok(_) => {}
                 Err(e) => {
                     if e == mpsc::RecvTimeoutError::Disconnected {

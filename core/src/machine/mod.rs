@@ -27,6 +27,7 @@ mod usb;
 pub use catalog::{DISTROS, Distro, Source, resolve};
 pub use fit::{iso_arch, memory_mb};
 pub use guest::{KEY, KEY_PREFIX, OFF, OPEN, PASSWORD, SshSetup, key_name, public_key};
+pub use images::ONLY_PART;
 pub use manager::{Hooks, Manager, Opened, Status, free_gb, share_key};
 pub use install::{install, install_hint};
 pub use qemu::{Info, PciDevice, detect, list_pci, locate};

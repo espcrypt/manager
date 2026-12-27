@@ -1,6 +1,7 @@
 //! Work that takes a while, and the bar that shows it. Every call with a name
 //! below is a job; progress belongs to the job that causes it.
 
+use espcrypt_core::machine::ONLY_PART;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -312,8 +313,8 @@ impl Jobs {
             let (time, moved) = ((now - j.marks[0].0).as_secs_f64(), j.done - j.marks[0].1);
             if time > 2.0 && moved > 0 {
                 j.left = time * (j.total - j.done) as f64 / moved as f64;
-                // These count in KB, so their speed means something.
-                j.speed = if matches!(task, "server" | "vm") { moved as f64 * 1024.0 / time } else { 0.0 };
+                // These count in bytes, so their speed means something.
+                j.speed = if matches!(task, "server" | "vm") && total != ONLY_PART { moved as f64 / time } else { 0.0 };
             }
         } else {
             (j.done, j.total, j.left, j.speed) = (0, 0, 0.0, 0.0);
