@@ -31,7 +31,7 @@ pub use boards::{BoardView, Chosen, Entry};
 pub use browser::{BACKGROUND, browser_origin, run_host};
 pub use extension::{BrowserKind, Install};
 pub use files::*;
-pub use firmware::{ChipInfo, FlashPort};
+pub use firmware::{ChipInfo, FlashPort, Rescue, RescueStep};
 pub use front::{Cancelled, Event, Files, Front, Line};
 pub use harden::{Harden, HardenStep};
 pub use items::SlotSetup;
@@ -90,6 +90,9 @@ pub struct App {
     known: Mutex<Option<HashSet<String>>>,
     /// Something has the USB port of a board for itself.
     rom: AtomicUsize,
+    /// A board that only has its recovery now.
+    rescue: Mutex<Option<Rescue>>,
+    rescuing: Mutex<()>,
     search: Mutex<wireless::Search>,
     /// One copy between the boards of the mirror at a time.
     mirror: Mutex<()>,
@@ -147,6 +150,8 @@ impl App {
                 lock: lock::Lock::default(),
                 known: Mutex::default(),
                 rom: AtomicUsize::new(0),
+                rescue: Mutex::default(),
+                rescuing: Mutex::default(),
                 search: Mutex::default(),
                 mirror: Mutex::default(),
                 mirror_error: Mutex::default(),

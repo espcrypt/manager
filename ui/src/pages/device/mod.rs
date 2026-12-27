@@ -54,9 +54,9 @@ pub fn good_length(pass: &str) -> bool {
     (4..=64).contains(&pass.len())
 }
 
-/// The chosen board is on Wi-Fi.
+/// The chosen board is used over the air.
 fn over_air(d: &Desk) -> bool {
-    d.see(|s| s.board().is_some_and(|b| b.wifi()))
+    d.see(|s| s.board().is_some_and(|b| b.remote()))
 }
 
 impl Device {
@@ -84,7 +84,7 @@ impl Device {
                     d.hold(|s| s.screen = screen);
                 }
             };
-            let (wifi, chip) = d.see(|s| s.board().map_or((false, String::new()), |b| (b.wifi(), b.chip.clone())));
+            let (way, chip) = d.see(|s| s.board().map_or(("USB", String::new()), |b| (b.way(), b.chip.clone())));
             head(ui, t!("Manage"));
             group(ui, |g| {
                 let safety = match phase {
@@ -94,8 +94,8 @@ impl Device {
                 };
                 open(g, Row::new(t!("Passphrase & safety")).icon(icon::SHIELD).sub(safety), connected, "passphrase");
                 open(g, Row::new(t!("Firmware")).icon(icon::CHIP).sub(t!("Update, or set up a new board")), true, "firmware");
-                let air = if wifi { t!("Connected over Wi-Fi") } else { t!("Wi-Fi and paired computers") };
-                open(g, Row::new(t!("Wireless")).icon(icon::WIFI).sub(air), connected, "wireless");
+                let air = if way == "USB" { t!("Wi-Fi, Bluetooth and paired computers").into() } else { t!("Connected over {0}", espcrypt_core::i18n::tr(way)) };
+                open(g, Row::new(t!("Wireless")).icon(if way == "Bluetooth" { icon::BLUETOOTH } else { icon::WIFI }).sub(air), connected, "wireless");
                 open(g, Row::new(t!("Backup and sync")).icon(icon::SYNC).sub(t!("Backup file or a second espvault")), true, "backup");
                 if has_led(&chip) {
                     open(g, Row::new(t!("LED")).icon(icon::BOLT).sub(t!("On, off and brightness per state")), connected, "led");
@@ -129,9 +129,10 @@ impl Device {
         let st = d.status();
         card(ui, |ui| {
             ui.allocate_ui(vec2(ui.available_width(), 44.0), |ui| {
-                let way = if b.wifi() { format!("Wi-Fi {}", short_port(&b.port)) } else { "USB".into() };
+                let way = if b.transport() == "wifi" { format!("Wi-Fi {}", short_port(&b.port)) } else { b.way().into() };
+                let warm = st.temperature().map_or(String::new(), |t| format!(" · {t} °C"));
                 group_bare(ui, |g| {
-                    let row = Row::new(crate::frame::board_name(&b)).icon(icon::CHIP).sub(format!("{} {} · {way}", firmware_name(&st.firmware), st.version));
+                    let row = Row::new(crate::frame::board_name(&b)).icon(icon::CHIP).sub(format!("{} {} · {way}{warm}", firmware_name(&st.firmware), st.version));
                     g.row(row, |ui| {
                         if button(t!("Disconnect")).show(ui) {
                             let id = b.id.clone();

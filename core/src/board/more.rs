@@ -157,7 +157,7 @@ impl Device {
             Err(e) if !unknown_command(&e) => return Err(e),
             Err(_) => {}
         }
-        // Older firmware. Another computer could be on the cable, or on Wi-Fi.
+        // Older firmware. Another computer could be on the cable, or on the air.
         if self.link.is_some() {
             return Ok(Leaving::Unsure);
         }
@@ -165,7 +165,7 @@ impl Device {
             Err(e) if !unknown_command(&e) => return Err(e),
             other => other.unwrap_or_default(),
         };
-        if radio.wifi_active && radio.clients.iter().any(|c| !c.key_id.eq_ignore_ascii_case(own)) {
+        if (radio.wifi_active || radio.ble_active) && radio.clients.iter().any(|c| !c.key_id.eq_ignore_ascii_case(own)) {
             return Ok(Leaving::Unsure);
         }
         self.lock().map(|()| Leaving::Locked)

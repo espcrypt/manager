@@ -11,7 +11,7 @@ use crate::pane::Handed;
 use crate::theme::*;
 use crate::unlock::Fields;
 use egui::{Align, Color32, Context, CursorIcon, Frame, Id, Key, Layout, Modifiers, Order, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2, ViewportCommand, pos2, vec2};
-use espcrypt_core::app::Confirmed;
+use espcrypt_core::app::{Confirmed, Searching};
 use espcrypt_core::i18n::tr;
 use espcrypt_core::t;
 use std::collections::{HashMap, HashSet};
@@ -48,12 +48,17 @@ fn all() -> [(Tab, Icon, &'static str, &'static str); 13] {
     ]
 }
 
+/// What it is looking for the board on.
+pub fn looking(s: &Searching) -> &'static str {
+    if s.both { t!("Checking Wi-Fi and Bluetooth") } else if s.ble { t!("Checking Bluetooth") } else { t!("Checking Wi-Fi") }
+}
+
 impl Phase {
-    fn name(self) -> &'static str {
+    fn name(self, search: &Searching) -> &'static str {
         match self {
             Phase::Boot => t!("Starting"),
             Phase::Reading => t!("Reading"),
-            Phase::Searching => t!("Checking Wi-Fi"),
+            Phase::Searching => looking(search),
             Phase::None => t!("Not connected"),
             Phase::Storage | Phase::Setup => t!("Set up"),
             Phase::Locked => t!("Locked"),
@@ -325,7 +330,7 @@ impl Screens {
         }
 
         let name = |b: &espcrypt_core::app::BoardView| board_name(&b.board);
-        let how = |b: &espcrypt_core::app::BoardView| if b.board.wifi() { "Wi-Fi" } else { "USB" };
+        let how = |b: &espcrypt_core::app::BoardView| b.board.way();
         let line = |ui: &Ui, rect: Rect, first: &str, second: &str| {
             let (a, b) = (words(first).medium().color(INK).one(), words(second).size(11.5).color(MUTE).one());
             if second.is_empty() {
@@ -353,7 +358,7 @@ impl Screens {
         } else {
             ui.painter().circle_filled(dot, 4.0, phase.dot());
         }
-        let state = if unlocking { t!("Unlocking") } else { phase.name() };
+        let state = if unlocking { t!("Unlocking") } else { phase.name(&search) };
         let text = Rect::from_min_max(pos2(whole.left() + 42.0, whole.top()), pos2(whole.right() - if any { 22.0 } else { 14.0 }, whole.bottom()));
         match active.filter(|_| phase != Phase::None) {
             Some(b) => line(ui, text, &if boards.len() > 1 { name(&b).replace("ESP32-", "") } else { b.board.chip.clone() }, &format!("{state} · {}", how(&b))),
@@ -467,7 +472,7 @@ impl Screens {
 
     fn shortcuts(&mut self, ctx: &Context) {
         let d = self.desk.clone();
-        if d.see(|s| s.sheet.is_some() || s.unlock.is_some() || !s.questions.is_empty() || s.setup.running) || ctx.any_popup_open() {
+        if d.see(|s| s.sheet.is_some() || s.unlock.is_some() || !s.questions.is_empty() || s.setup.running) || d.app.rescue().is_some() || ctx.any_popup_open() {
             return;
         }
         let pressed = |k| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, k));
@@ -500,6 +505,9 @@ impl Screens {
 
     fn setup(&mut self, ctx: &Context) {
         let d = self.desk.clone();
+        if let Some(r) = d.app.rescue() {
+            return self.pages.rescue.show(ctx, &d, &r);
+        }
         let (running, round) = d.see(|s| (s.setup.running && !s.setup.done, s.setup.round));
         if running {
             self.pages.first(ctx, &d, round);
@@ -745,9 +753,9 @@ impl Screens {
     }
 }
 
-/// "COM5", or the address of a board on Wi-Fi.
+/// "COM5", or the address of a board over the air.
 pub fn short_port(p: &str) -> &str {
-    let p = p.strip_prefix("wifi://").unwrap_or(p);
+    let p = p.strip_prefix("wifi://").or_else(|| p.strip_prefix("ble://")).unwrap_or(p);
     let p = p.strip_prefix("/dev/").unwrap_or(p);
     p.strip_prefix("cu.").or_else(|| p.strip_prefix("tty.")).unwrap_or(p)
 }

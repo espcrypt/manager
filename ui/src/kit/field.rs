@@ -157,7 +157,9 @@ impl<'a> Input<'a> {
             child.add_sized(inside.size(), edit)
         };
         if many && r.has_focus() {
-            ui.ctx().data_mut(|d| d.insert_temp(Id::unique("typing lines"), ui.ctx().cumulative_pass_nr()));
+            // Before the lock on the data: asking for it inside waits for that lock for ever.
+            let pass = ui.ctx().cumulative_pass_nr();
+            ui.data_mut(|d| d.insert_temp(Id::unique("typing lines"), pass));
         }
         // A click beside the text, but still in the box.
         if on && over.contains_pointer() && ui.input(|i| i.pointer.primary_pressed()) && !r.contains_pointer() {

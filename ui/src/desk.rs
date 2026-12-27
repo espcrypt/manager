@@ -820,7 +820,7 @@ impl State {
         self.unlock = Some(Unlock { reason, board, answers });
     }
 
-    /// What went wrong with the search over Wi-Fi, when there is more to say
+    /// What went wrong with the search over the air, when there is more to say
     /// than that nobody answered.
     pub fn problem(&self) -> Option<&str> {
         match &self.search.problem {

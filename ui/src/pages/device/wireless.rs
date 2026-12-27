@@ -1,4 +1,4 @@
-//! The board on Wi-Fi, and the computers that may use it there.
+//! The board on Wi-Fi or Bluetooth, and the computers that may use it there.
 
 use super::{connect_first, page};
 use crate::desk::{Desk, Doing, OnBoard, Res, ask, clean_text};
@@ -6,28 +6,23 @@ use crate::icon;
 use crate::kit::*;
 use egui::Ui;
 use espcrypt_core::app::{Wireless, WirelessChange};
-use espcrypt_core::board::{Radio, RadioClient};
+use espcrypt_core::board::{BLUETOOTH, Radio, RadioClient, WIFI};
 use espcrypt_core::i18n::tr;
 use espcrypt_core::t;
 use std::time::{Duration, Instant};
 
-const FEATURE: &str = "wifiMirror";
-
 #[derive(Default)]
 pub struct WirelessPage {
     pub now: Res<Wireless>,
-    /// What is on the page, and whether the user changed it.
-    on: bool,
+    /// What is on the page, and whether the user changed it: WIFI, BLUETOOTH or
+    /// nothing.
+    on: &'static str,
     ssid: String,
     password: String,
     typed: bool,
     /// What was read when the fields were filled.
-    from: Option<(String, bool, String)>,
+    from: Option<(String, &'static str, String)>,
     doing: Doing,
-}
-
-fn has_wifi(r: &Radio) -> bool {
-    r.features.get(FEATURE).copied().unwrap_or_default()
 }
 
 /// The board restarts with what was saved.
@@ -72,12 +67,12 @@ impl WirelessPage {
                 }
                 return;
             };
-            let air = b.wifi();
+            let air = b.remote();
             let Some(r) = &w.radio else {
-                return note(ui, Tone::Warn, if air { t!("Plug the espvault in by USB to see these settings.") } else { t!("This firmware has no Wi-Fi.") });
+                return note(ui, Tone::Warn, if air { t!("Plug the espvault in by USB to see these settings.") } else { t!("This firmware has no Wi-Fi or Bluetooth.") });
             };
             // Not over what is being typed.
-            let from = (b.id.clone(), has_wifi(r), r.ssid.clone());
+            let from = (b.id.clone(), r.mode(), r.ssid.clone());
             if self.from.as_ref() != Some(&from) {
                 (self.on, self.ssid, self.typed) = (from.1, from.2.clone(), false);
                 self.password.clear();
@@ -90,25 +85,31 @@ impl WirelessPage {
     }
 
     fn radio(&mut self, ui: &mut Ui, d: &Desk, id: &str, w: &Wireless, r: &Radio, can: bool) {
+        let ble = r.mode() == BLUETOOTH;
         let signal = match r.rssi {
             0 => String::new(),
             -60.. => format!(" · {}", t!("good signal")),
             -72..=-61 => format!(" · {}", t!("fair signal")),
+            _ if ble => format!(" · {}", t!("weak signal, put it closer to this computer")),
             _ => format!(" · {}", t!("weak signal, put it closer to the router")),
         };
         let state = if r.wifi_connected {
             t!("On {0} · {1}", r.ssid, r.ip) + &signal
-        } else if has_wifi(r) {
+        } else if ble && r.ble_connected {
+            t!("Bluetooth on, connected").to_string() + &signal
+        } else if ble {
+            t!("Bluetooth on").into()
+        } else if r.mode() == WIFI {
             t!("Not on the network yet").into()
         } else {
-            t!("Wi-Fi off").into()
+            t!("Wireless off").into()
         };
         group(ui, |g| {
-            g.row(Row::new(&r.name).icon(icon::WIFI).sub(state), |ui| {
+            g.row(Row::new(&r.name).icon(if ble { icon::BLUETOOTH } else { icon::WIFI }).sub(state), |ui| {
                 if button(t!("New name")).on(can).show(ui) {
                     let (id, now, doing) = (id.to_string(), self.now.clone(), self.doing.clone());
                     d.flow(move |d| {
-                        let why = t!("The name is how this espvault shows up on your network.");
+                        let why = t!("The name is how this espvault shows up on your network and over Bluetooth.");
                         if !d.ask(ask(t!("Give this espvault a new random name?"), why, t!("New name"))) {
                             return;
                         }
@@ -125,22 +126,22 @@ impl WirelessPage {
             });
         });
         gap(ui, 14.0);
-        if w.board.wifi() {
-            note(ui, Tone::Plain, t!("Connected over Wi-Fi. Changing these needs the espvault on USB."));
+        if w.board.remote() {
+            note(ui, Tone::Plain, &t!("Connected over {0}. Changing these needs the espvault on USB.", tr(w.board.way())));
             gap(ui, 14.0);
         }
         if r.safe_mode {
-            note_with(ui, Tone::Warn, None, t!("Wi-Fi is off after three crashes."), |ui| {
+            note_with(ui, Tone::Warn, None, t!("Wireless is off after three crashes."), |ui| {
                 // The same settings saved again end it.
                 if button(t!("Turn it back on")).small().on(can).show(ui) {
-                    let change = WirelessChange { features: [(FEATURE.into(), has_wifi(r))].into(), ..Default::default() };
+                    let change = WirelessChange { features: r.only(r.mode()), ..Default::default() };
                     self.change(d, "retry", id.into(), change, t!("Radio turned back on; the espvault restarts"));
                 }
             });
             gap(ui, 14.0);
         }
         if r.too_warm {
-            note(ui, Tone::Warn, t!("Wi-Fi is off for a while because the espvault got too warm. It comes back by itself; over USB it keeps working."));
+            note(ui, Tone::Warn, t!("Wireless is off for a while because the espvault got too warm. It comes back by itself; over USB it keeps working."));
             gap(ui, 14.0);
         }
         if !w.last_crash.is_empty() {
@@ -152,17 +153,24 @@ impl WirelessPage {
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.add_enabled_ui(can, |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
-                seg(ui, &mut self.on, &[(false, t!("Off").to_string()), (true, "Wi-Fi".into())]);
-                if self.on {
+                let mut all = vec![("", t!("Off").to_string()), (WIFI, "Wi-Fi".into())];
+                if r.has_bluetooth() {
+                    all.push((BLUETOOTH, "Bluetooth".into()));
+                }
+                seg(ui, &mut self.on, &all);
+                if self.on == BLUETOOTH {
+                    hint(t!("Cooler and uses less power than Wi-Fi, but slower and only near the computer. It needs no network.")).show(ui);
+                }
+                if self.on == WIFI {
                     input(&mut self.ssid).id("ssid").hint(t!("Network name (2.4 GHz)")).show(ui);
                     let r = password(&mut self.password).id("wifi").hint(if r.ssid.is_empty() { t!("Wi-Fi password") } else { t!("Password unchanged") }).show(ui);
                     self.typed |= r.changed();
                     save = entered(ui, &r);
                 }
             });
-            let changed = self.on != has_wifi(r) || self.on && (self.ssid.trim() != r.ssid || self.typed);
+            let changed = self.on != r.mode() || self.on == WIFI && (self.ssid.trim() != r.ssid || self.typed);
             if changed {
-                let on = can && (!self.on || !self.ssid.trim().is_empty());
+                let on = can && (self.on != WIFI || !self.ssid.trim().is_empty());
                 save = primary(t!("Save")).spin(self.doing.is("save")).on(on).full(ui).show(ui) || save && on;
             } else {
                 save = false;
@@ -170,9 +178,9 @@ impl WirelessPage {
         });
         if save {
             let change = WirelessChange {
-                features: [(FEATURE.into(), self.on)].into(),
-                ssid: Some(self.ssid.clone()),
-                password: self.typed.then(|| self.password.clone()),
+                features: r.only(self.on),
+                ssid: (self.on == WIFI).then(|| self.ssid.clone()),
+                password: (self.on == WIFI && self.typed).then(|| self.password.clone()),
                 new_name: false,
             };
             self.change(d, "save", id.into(), change, t!("Saved; the espvault restarts"));
@@ -222,7 +230,7 @@ impl WirelessPage {
             let (name, why) = if mine {
                 (t!("Unpair this computer?").to_string(), t!("This computer then reaches the espvault only over USB, until you pair it again.").to_string())
             } else {
-                (t!("Remove {0}?", c.label), t!("{0} can no longer reach this espvault over Wi-Fi. The espvault restarts.", c.label))
+                (t!("Remove {0}?", c.label), t!("{0} can no longer reach this espvault over the air. The espvault restarts.", c.label))
             };
             if !d.ask(ask(name, why, t!("Remove")).danger().board(OnBoard::Confirm)) {
                 return;

@@ -114,13 +114,13 @@ pub const PAGES: [About; 19] = [
         Page::Boards,
         "●",
         "Boards",
-        "espvaults on USB, and paired boards over Wi-Fi. enter unlock/lock · i details · p change passphrase · o passphrase on/off · b BOOT before dangerous steps on/off · h health · u update firmware (USB) · R search the air again",
+        "espvaults on USB, and paired boards over the air. enter unlock/lock · i details · p change passphrase · o passphrase on/off · b BOOT before dangerous steps on/off · h health · u update firmware (USB) · R search the air again",
     ),
     about(
         Page::Wireless,
         "≈",
         "Wireless",
-        "Vaults and SSH without a cable. enter read settings · m mode (off, Wi-Fi) · p pair (USB) · x unpair or remove a computer · N new name",
+        "Vaults and SSH without a cable. enter read settings · m mode (off, Wi-Fi, Bluetooth) · p pair (USB) · x unpair or remove a computer · N new name",
     ),
     about(
         Page::Mirror,

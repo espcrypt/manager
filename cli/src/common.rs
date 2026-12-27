@@ -64,7 +64,7 @@ impl Board {
         self.st.lock().unlocked
     }
 
-    /// Whether it is used over Wi-Fi.
+    /// Whether it is used over the air.
     pub fn remote(&self) -> bool {
         self.dev.link.is_some()
     }
@@ -87,7 +87,7 @@ pub struct Selection {
 static SELECTION: Mutex<Selection> = Mutex::new(Selection { host: String::new(), board: String::new(), yes: false });
 /// Boards were on USB, but the app holds their ports.
 static USB_BUSY: AtomicBool = AtomicBool::new(false);
-/// The boards reached over Wi-Fi, closed when the command ends.
+/// The boards reached over the air, closed when the command ends.
 static EXTRA: Mutex<Vec<Arc<Board>>> = Mutex::new(Vec::new());
 
 pub fn selection() -> Selection {

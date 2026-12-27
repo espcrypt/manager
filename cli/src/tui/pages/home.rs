@@ -12,9 +12,9 @@ impl Model {
         let go = |name: &str, detail: String, page: Page| Row::new(name, detail).enter(move |m| m.go(page));
         if s.boards.is_empty() {
             let detail = if s.busy.is_empty() {
-                "plug in an espvault over USB, or pair one for Wi-Fi (Wireless)"
+                "plug in an espvault over USB, or pair one for Wi-Fi or Bluetooth (Wireless)"
             } else {
-                "the espcrypt app holds the board on USB: quit the app, or reach it over Wi-Fi"
+                "the espcrypt app holds the board on USB: quit the app, or reach it over the air"
             };
             out.push(go("Connect a board", detail.into(), Page::Wireless));
         }
@@ -26,7 +26,7 @@ impl Model {
                 out.push(Row::new(format!("Unlock {}", b.label()), "enter its passphrase").enter(move |m| m.unlock_board(&id, |_| {})));
             }
         }
-        for b in s.boards.iter().filter(|b| !b.wifi) {
+        for b in s.boards.iter().filter(|b| b.air.is_none()) {
             if let Some(v) = self.newer_firmware(b) {
                 let (id, detail) = (b.id.clone(), format!("firmware {v} is available (this is {})", b.st.version));
                 out.push(Row::new(format!("Update {}", b.label()), detail).enter(move |m| m.update_board(&id)));

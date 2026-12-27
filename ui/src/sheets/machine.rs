@@ -37,6 +37,10 @@ pub struct MachineSsh {
     mode: String,
     user: String,
     password: String,
+    /// What the user signs in with in the machine now.
+    login: String,
+    /// It starts over with that when what goes on now has ended.
+    again: bool,
     busy: Flag,
     running: Arc<AtomicBool>,
     /// The command that works, when it is done.
@@ -50,6 +54,8 @@ impl MachineSsh {
             mode: mode.into(),
             user: m.user.clone(),
             password: String::new(),
+            login: String::new(),
+            again: false,
             busy: Flag::default(),
             running: Arc::new(AtomicBool::new(m.running)),
             line: Arc::default(),
@@ -67,7 +73,8 @@ impl MachineSsh {
         }
         d.hold(|s| s.machine_ssh = None);
         let (m, mode, user) = (self.m.clone(), self.mode.clone(), self.user.trim().to_string());
-        let password = Zeroizing::new(if mode == PASSWORD { std::mem::take(&mut self.password) } else { String::new() });
+        let password = Zeroizing::new(if mode == PASSWORD { self.password.clone() } else { String::new() });
+        let login = Zeroizing::new(std::mem::take(&mut self.login));
         let (running, line) = (self.running.clone(), self.line.clone());
         self.busy.flow(d, move |d, sheet| {
             if !running.load(Ordering::Relaxed) {
@@ -80,7 +87,7 @@ impl MachineSsh {
                 std::thread::sleep(Duration::from_secs(25));
             }
             let set_up = |a: &espcrypt_core::app::App| {
-                a.set_up_machine_ssh(machines::place(&m), &m.id, SshSetup { mode: mode.clone(), user: user.clone(), password: password.clone(), ..Default::default() })
+                a.set_up_machine_ssh(machines::place(&m), &m.id, SshSetup { mode: mode.clone(), user: user.clone(), password: password.clone(), login: login.clone(), ..Default::default() })
             };
             let got = d.open_and("", unlock_words(), set_up);
             d.set(|s| s.machine_ssh = None);
@@ -116,14 +123,27 @@ impl Pane for MachineSsh {
             return;
         }
         let busy = self.busy.on();
+        if self.again && !busy {
+            self.again = false;
+            self.save(d);
+        }
         let user = self.user.clone();
+        let wait = self.command(d);
         ui.add_enabled_ui(!busy, |ui| {
             roomy(ui);
             ssh_choice(ui, &mut self.mode, &user);
-            if self.mode != OFF {
+            // With the command shown they are at the bottom, next to why.
+            if self.mode != OFF && wait.is_none() {
                 field(ui, t!("User name in the machine"), |ui| {
                     input(&mut self.user).id("user").hint(t!("found automatically")).show(ui);
                 });
+            }
+            // A system that espcrypt made lets it in already.
+            if !self.m.auto && wait.is_none() {
+                field(ui, t!("Your password in the machine now"), |ui| {
+                    password(&mut self.login).id("login").show(ui);
+                });
+                hint(t!("With this and your user name espcrypt signs in one time and does the rest by itself. It does not keep it.")).show(ui);
             }
             if self.mode == PASSWORD {
                 field(ui, t!("New password (empty keeps the one it has)"), |ui| {
@@ -132,9 +152,24 @@ impl Pane for MachineSsh {
             }
         });
         let running = self.running.load(Ordering::Relaxed);
-        let wait = self.command(d);
         if let Some(c) = &wait {
-            words(t!("One step in the machine")).bold().color(crate::theme::INK).show(ui);
+            words(t!("Let espcrypt do it")).bold().color(crate::theme::INK).show(ui);
+            ui.add_enabled_ui(!self.again, |ui| {
+                roomy(ui);
+                field(ui, t!("User name in the machine"), |ui| {
+                    input(&mut self.user).id("user").show(ui);
+                });
+                field(ui, t!("Your password in the machine now"), |ui| {
+                    password(&mut self.login).id("login").show(ui);
+                });
+            });
+            hint(t!("With this and your user name espcrypt signs in one time and does the rest by itself. It does not keep it.")).show(ui);
+            let can = !self.user.trim().is_empty() && !self.login.is_empty();
+            if primary(t!("Sign in and set up SSH")).spin(self.again).on(can && !self.again).full(ui).show(ui) {
+                self.again = true;
+                d.flow(|d| d.app.stop_machine_ssh());
+            }
+            words(t!("Or one step in the machine")).bold().color(crate::theme::INK).show(ui);
             hint(t!("espcrypt cannot get into this system by itself. Open a terminal in the machine, run this line there and type your password when it asks. This page goes on by itself.")).show(ui);
             if command(ui, c) {
                 copy(d, c.clone());

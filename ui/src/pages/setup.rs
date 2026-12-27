@@ -36,20 +36,51 @@ pub struct SetupPage {
     doing: Doing,
 }
 
-fn heading(ui: &mut Ui, name: &str, text: &str) {
+pub(super) fn heading(ui: &mut Ui, name: &str, text: &str) {
     words(name).size(24.0).bold().color(INK).center().show(ui);
     gap(ui, 6.0);
     words(text).size(14.0).color(MUTE).apart(1.5).center().show(ui);
     gap(ui, 22.0);
 }
 
-fn mark(ui: &mut Ui, icon: Icon) {
+pub(super) fn mark(ui: &mut Ui, icon: Icon) {
     big_mark(ui, icon, 60.0);
     gap(ui, 18.0);
 }
 
-fn wide(ui: &mut Ui, b: Button) -> bool {
+pub(super) fn wide(ui: &mut Ui, b: Button) -> bool {
     b.tall().full(ui).show(ui)
+}
+
+/// A screen over the pages, below the title bar.
+pub(super) fn over(ctx: &Context, name: &'static str, add: impl FnOnce(&mut Ui, Rect)) {
+    let screen = ctx.content_rect();
+    let bar = ctx.data(|d| d.get_temp::<f32>(Id::unique("bar"))).unwrap_or(BAR);
+    let room = Rect::from_min_max(screen.min + vec2(0.0, bar), screen.max);
+    egui::Area::new(Id::unique(name)).order(Order::Background).fixed_pos(room.min).constrain(false).fade_in(false).show(ctx, |ui| {
+        ui.set_clip_rect(room);
+        ui.allocate_rect(room, Sense::click_and_drag());
+        ui.painter().rect_filled(room, 0.0, BG);
+        add(ui, room);
+    });
+}
+
+/// What is in the middle of it, by how high it was the last time.
+pub(super) fn middle(ui: &mut Ui, room: Rect, step: (&'static str, u8), add: impl FnOnce(&mut Ui)) {
+    let middle = Rect::from_center_size(pos2(room.center().x, room.center().y - 4.0), vec2(448.0, room.height() - 96.0));
+    let mut c = ui.new_child(UiBuilder::new().id_salt(step).max_rect(middle));
+    let known = Id::unique(step);
+    let high: f32 = c.data(|d| d.get_temp(known)).unwrap_or(320.0);
+    egui::ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| {
+        gap(ui, ((middle.height() - high) / 2.0).max(0.0));
+        let top = ui.cursor().top();
+        add(ui);
+        let now = ui.min_rect().bottom() - top;
+        if (now - high).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(known, now));
+            ui.ctx().request_discard("the height of a step");
+        }
+    });
 }
 
 impl SetupPage {
@@ -67,29 +98,9 @@ impl SetupPage {
             }
             _ => {}
         }
-        let screen = ctx.content_rect();
-        let bar = ctx.data(|d| d.get_temp::<f32>(Id::unique("bar"))).unwrap_or(BAR);
-        let room = Rect::from_min_max(screen.min + vec2(0.0, bar), screen.max);
-        egui::Area::new(Id::unique("setup")).order(Order::Background).fixed_pos(room.min).constrain(false).fade_in(false).show(ctx, |ui| {
-            ui.set_clip_rect(room);
-            ui.allocate_rect(room, Sense::click_and_drag());
-            ui.painter().rect_filled(room, 0.0, BG);
+        over(ctx, "setup", |ui, room| {
             self.dots(ui, room);
-            let middle = Rect::from_center_size(pos2(room.center().x, room.center().y - 4.0), vec2(448.0, room.height() - 96.0));
-            let mut c = ui.new_child(UiBuilder::new().id_salt(("step", self.step as u8)).max_rect(middle));
-            // In the middle, by how high it was the last time.
-            let known = Id::unique(("setup", self.step as u8));
-            let high: f32 = c.data(|d| d.get_temp(known)).unwrap_or(320.0);
-            egui::ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| {
-                gap(ui, ((middle.height() - high) / 2.0).max(0.0));
-                let top = ui.cursor().top();
-                self.step(ui, d, browsers);
-                let now = ui.min_rect().bottom() - top;
-                if (now - high).abs() > 0.5 {
-                    ui.data_mut(|d| d.insert_temp(known, now));
-                    ui.ctx().request_discard("the height of a step");
-                }
-            });
+            middle(ui, room, ("step", self.step as u8), |ui| self.step(ui, d, browsers));
             if self.step > Step::Welcome && self.step < Step::Done {
                 self.foot(ui, d, room);
             }
@@ -246,7 +257,7 @@ impl SetupPage {
             }
         }
         let st = d.status();
-        if !st.board_options || d.see(|s| s.board().is_none_or(|b| b.wifi())) {
+        if !st.board_options || d.see(|s| s.board().is_none_or(|b| b.remote())) {
             return;
         }
         gap(ui, 10.0);

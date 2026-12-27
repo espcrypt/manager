@@ -6,7 +6,7 @@ espcrypt - espcrypt from the command line
                                   network, then with HTTPS
 
 Board
-  status                          boards on USB and paired boards on Wi-Fi
+  status                          boards on USB and paired boards over the air
   info [board]                    chip, firmware, storage and security of a board
   unlock [board]                  unlock a board (asks for the passphrase)
          --remember, --forget     keep the passphrase behind Windows Hello or Touch ID
@@ -104,15 +104,16 @@ Loose files
   decrypt <file.ef32>...          put the original next to it; --to <folder>, --remove
   open <file.ef32>                open it in its own program; changes are saved encrypted
 
-Wi-Fi
+Wi-Fi and Bluetooth (one at a time)
   wifi [board]                    wireless settings and paired computers
   wifi on [network]|off           --keep-password keeps the saved one
+  ble on|off                      Bluetooth instead: cooler, slower, no network needed
   wifi name|retry                 new radio name; on again after safe mode
   wifi remove <computer>          take a paired computer off the board
   pair [board]                    pair this computer with a board on USB,
-                                  so the commands above also reach it over Wi-Fi
+                                  so the commands above also reach it over the air
   paired, unpair [board]          the pairings of this computer
-  scan                            every board on this network: ID, address, name
+  scan                            every board on this network or near: ID, address, name
 
 Mirror and backup
   mirror                          the two mirrored boards and whether they match
@@ -150,7 +151,7 @@ Everywhere
 
 [board] is a serial number suffix (for example 46D98C) or a port; without it
 the only connected board is used. A paired board that is not on USB is found
-on the local network by itself, or at its last address.
+by itself on the local network, at its last address or over Bluetooth.
 
 For scripts: ESPCRYPT_PASSPHRASE, ESPCRYPT_NEW_PASSPHRASE, ESPCRYPT_VAULT_PASSWORD
 and ESPCRYPT_BACKUP_PASSPHRASE. Other secrets are read from the input, one line each.

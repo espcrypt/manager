@@ -18,13 +18,14 @@ pub struct Board {
     pub chip: String,
     pub serial: String,
     pub port: String,
-    pub wifi: bool,
+    /// "Wi-Fi" or "Bluetooth" for one without a cable.
+    pub air: Option<&'static str>,
     pub st: Status,
 }
 
 impl Board {
     fn of(e: &Entry, st: Status) -> Board {
-        Board { id: e.id.clone(), chip: e.chip.clone(), serial: e.serial.clone(), port: e.port.clone(), wifi: e.wifi(), st }
+        Board { id: e.id.clone(), chip: e.chip.clone(), serial: e.serial.clone(), port: e.port.clone(), air: e.remote().then(|| e.way()), st }
     }
 
     pub fn label(&self) -> String {
@@ -33,7 +34,11 @@ impl Board {
 
     /// With how it is reached, when that is not a cable.
     pub fn name(&self) -> String {
-        self.label() + if self.wifi { " (Wi-Fi)" } else { "" }
+        self.with_way(&self.label())
+    }
+
+    pub fn with_way(&self, name: &str) -> String {
+        self.air.map_or_else(|| name.into(), |a| format!("{name} ({a})"))
     }
 
     /// The board types codes itself when BOOT is pressed.

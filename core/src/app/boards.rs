@@ -1,9 +1,9 @@
-//! The espvaults that are here, over USB and Wi-Fi, and the one that is chosen.
+//! The espvaults that are here, over USB, Wi-Fi and Bluetooth, and the one that
+//! is chosen.
 
 use super::settings::Settings;
 use super::*;
 use crate::board::{Device, PinStatus, Status, supported_chip};
-use crate::errors::{Known, is};
 use crate::slots::Side;
 use crate::{board, esp, vault};
 use anyhow::{Context, anyhow, bail};
@@ -14,7 +14,7 @@ pub struct Entry {
     /// "ESP32-S3:1C2904BD668C"
     pub id: String,
     pub label: String,
-    /// "COM5", or "wifi://" with the address.
+    /// "COM5", or "wifi://" with the address, or "ble://" with the ID.
     pub port: String,
     pub chip: String,
     pub serial: String,
@@ -26,7 +26,7 @@ pub struct Entry {
 impl Entry {
     pub fn new(device: Arc<Device>, st: &Status) -> Entry {
         let serial = if st.device_id.is_empty() { &st.serial } else { &st.device_id };
-        let port = device.link.as_ref().map_or_else(|| device.port.clone(), |l| format!("wifi://{}", l.address()));
+        let port = device.link.as_ref().map_or_else(|| device.port.clone(), |l| format!("{}://{}", l.transport(), l.address()));
         Entry {
             id: id_of(st, &port),
             label: format!("{} · {}", st.chip, if serial.is_empty() { &port } else { serial }),
@@ -44,19 +44,25 @@ impl Entry {
         if self.serial.is_empty() { String::new() } else { format!("{} {}", self.chip, self.serial) }
     }
 
-    /// "usb" or "wifi".
+    /// "usb", "wifi" or "ble".
     pub fn transport(&self) -> &'static str {
         self.device.transport()
     }
 
-    pub fn wifi(&self) -> bool {
+    /// "USB", "Wi-Fi" or "Bluetooth".
+    pub fn way(&self) -> &'static str {
+        board::way(self.transport())
+    }
+
+    /// It is used over the air.
+    pub fn remote(&self) -> bool {
         self.device.link.is_some()
     }
 
     /// How old its status may be before it is asked again: asking every 1.5 s
     /// keeps a link busy, and every other command waits behind it.
     fn fresh(&self, usb: u64) -> Duration {
-        secs(if self.wifi() { 15 } else { usb })
+        secs(if self.remote() { 15 } else { usb })
     }
 
     /// The status, from no longer ago than usb seconds.
@@ -91,10 +97,10 @@ impl Boards {
         true
     }
 
-    /// The chosen one; without a choice one on USB rather than one on Wi-Fi.
+    /// The chosen one; without a choice one on USB rather than one on the air.
     fn active(&mut self) -> Option<Arc<Entry>> {
         if !self.list.contains_key(&self.active) {
-            self.active = self.list.values().min_by_key(|e| e.wifi()).map(|e| e.id.clone()).unwrap_or_default();
+            self.active = self.list.values().min_by_key(|e| e.remote()).map(|e| e.id.clone()).unwrap_or_default();
         }
         self.list.get(&self.active).cloned()
     }
@@ -163,7 +169,7 @@ impl App {
     /// The chosen board, for things to keep on it.
     pub fn key_store(&self) -> Result<vault::Store> {
         let e = self.chosen_board()?;
-        // A recent status is enough: asking afresh often failed over Wi-Fi
+        // A recent status is enough: asking afresh often failed over the air
         // while the board was busy.
         let st = e.status(5).with_context(|| format!("{} does not answer", e.label))?;
         if !st.storage_ready {
@@ -231,12 +237,12 @@ impl App {
             let mut b = self.boards.lock();
             // The same board must not be listed twice over the air (say, once
             // under an older ID).
-            if e.wifi() {
-                let twice = |o: &Entry| o.id != e.id && o.wifi() && (o.port.eq_ignore_ascii_case(&e.port) || !e.serial.is_empty() && o.serial.eq_ignore_ascii_case(&e.serial));
+            if e.remote() {
+                let twice = |o: &Entry| o.id != e.id && o.remote() && (o.port.eq_ignore_ascii_case(&e.port) || !e.serial.is_empty() && o.serial.eq_ignore_ascii_case(&e.serial));
                 gone.extend(b.list.values().filter(|o| twice(o)).cloned());
             }
             if let Some(old) = b.list.get(&e.id).cloned() {
-                if !old.wifi() || e.wifi() {
+                if !old.remote() || e.remote() {
                     drop(b);
                     d.close();
                     if old.port != e.port {
@@ -260,8 +266,8 @@ impl App {
             first
         };
         for o in gone {
-            if !e.wifi() {
-                say!(self, "info", "{} is on USB again; using USB instead of {}", e.label, o.transport());
+            if !e.remote() {
+                say!(self, "info", "{} is on USB again; using USB instead of {}", e.label, o.way());
             }
             o.device.retire();
         }
@@ -269,9 +275,12 @@ impl App {
             self.remember(|s| s.active = e.id.clone());
         }
         self.remember_board(&e);
+        if let Some(r) = st.radio.as_ref().filter(|_| !e.remote()) {
+            self.note_radio(&e.serial, r);
+        }
         say!(self, "info", "Registered {} on {}", e.label, e.port);
         self.emit(Event::Boards);
-        if self.settings().notify_on_connect && !e.wifi() {
+        if self.settings().notify_on_connect && !e.remote() {
             self.connected(&e);
         }
         Ok(())
@@ -378,7 +387,7 @@ impl App {
         if !st.board_options {
             bail!("firmware {} cannot do this yet; update the firmware first", st.version);
         }
-        if e.wifi() {
+        if e.remote() {
             bail!("connect the espvault with USB for this");
         }
         Ok(e)
@@ -482,7 +491,7 @@ impl App {
     }
 
     fn remember_board(&self, e: &Entry) {
-        if e.wifi() {
+        if e.remote() {
             return;
         }
         let ports = esp::list_ports().unwrap_or_default();
@@ -566,7 +575,11 @@ impl App {
             let d = Device::usb(&p.name);
             match d.status() {
                 Ok(st) if st.recovery => {
-                    self.restore_firmware(&d, &st, &mut w.recovery);
+                    self.needs_rescue(&st);
+                    if Self::long_in_recovery(&st, &mut w.recovery) {
+                        self.restore_firmware(&d, &st);
+                        w.recovery.remove(&st.device_id);
+                    }
                     d.close();
                     w.failed.insert(port, Instant::now());
                 }
@@ -595,7 +608,9 @@ impl App {
             if let Err(e) = self.register(d.clone(), &st) {
                 say!(self, "warn", "Auto-connect on {} failed: {e:#}", d.port);
             }
+            self.end_rescue(&st.device_id);
         }
+        self.end_rescue("");
     }
 
     /// Restarts a board that is plugged in but says nothing, so that nobody has
@@ -614,33 +629,23 @@ impl App {
         }
     }
 
-    /// Puts the firmware back on a board that stays in its recovery: an update
-    /// broke off, or its firmware is damaged. The first sight of it is left
-    /// alone, since another program may be updating it.
-    fn restore_firmware(&self, d: &Device, st: &Status, seen: &mut HashMap<String, Instant>) {
-        match seen.get(&st.device_id) {
-            Some(first) if first.elapsed() < secs(20) => return,
-            Some(first) if first.elapsed() <= secs(600) => {}
-            _ => {
-                seen.insert(st.device_id.clone(), Instant::now());
-                return;
-            }
+    /// Whether a board has been in its recovery long enough to put its firmware
+    /// back without being asked: an update broke off, or its firmware is
+    /// damaged. The first sight of it is left alone, since another program may
+    /// be updating it.
+    fn long_in_recovery(st: &Status, seen: &mut HashMap<String, Instant>) -> bool {
+        let first = seen.get(&st.device_id).map(Instant::elapsed).filter(|t| *t <= secs(600));
+        if first.is_none() {
+            seen.insert(st.device_id.clone(), Instant::now());
         }
-        let _rom = self.use_rom();
-        say!(self, "warn", "[ESP32] {} is in its recovery; putting the firmware back (its data stays)", st.device_id);
-        let done = fw::restore(d, st, |n, total| self.progress("vaultupdate", n as i64, total as i64, "Putting the firmware back…"));
-        seen.remove(&st.device_id);
-        match done {
-            Err(e) if !is(&e, Known::NoUpdateReply) => say!(self, "error", "[ESP32] Could not put the firmware back on {}: {e:#}", st.device_id),
-            _ => say!(self, "info", "[ESP32] Firmware put back on {}; it restarts", st.device_id),
-        }
+        first.is_some_and(|t| t >= secs(20))
     }
 
     /// A port has to be missing twice in a row: a board that restarts drops off
     /// the bus for a moment.
     fn drop_unplugged(&self, present: &HashSet<String>, missing: &mut HashMap<String, u32>) {
         let mut gone = Vec::new();
-        for e in self.entries().into_iter().filter(|e| !e.wifi()) {
+        for e in self.entries().into_iter().filter(|e| !e.remote()) {
             let port = e.port.to_uppercase();
             if present.contains(&port) {
                 missing.remove(&port);

@@ -1,7 +1,7 @@
-//! Boards over Wi-Fi: pairing with them, and finding them again.
+//! Boards over Wi-Fi and Bluetooth: pairing with them, and finding them again.
 
 use super::*;
-use crate::board::{self, Device, Pairing, Radio, WifiBoard, WifiDialer, supported_chip};
+use crate::board::{self, BleBoard, BleDialer, Device, Dialer, Pairing, Radio, WifiBoard, WifiDialer, supported_chip};
 use crate::errors::{Known, is, says};
 use crate::util::cut;
 use anyhow::{Context, anyhow, bail};
@@ -43,6 +43,8 @@ pub enum Problem {
     Blocked,
     /// No board answered at all.
     Silent,
+    /// None is within reach of Bluetooth.
+    Far,
     Said(String),
 }
 
@@ -52,16 +54,26 @@ pub struct Searching {
     pub now: bool,
     pub connecting: Vec<String>,
     pub waiting: Vec<String>,
+    /// All of those use Bluetooth.
+    pub ble: bool,
+    /// Some use Bluetooth and some Wi-Fi.
+    pub both: bool,
     /// How many boards the app looks for by itself.
     pub paired: usize,
     pub problem: Problem,
+    /// That is about Bluetooth.
+    pub on_ble: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Search {
     now: bool,
     waiting: Vec<String>,
+    ble: bool,
+    both: bool,
+    /// Over Wi-Fi, and over Bluetooth.
     problem: Problem,
+    ble_problem: Problem,
     joins: BTreeMap<String, Join>,
 }
 
@@ -74,6 +86,14 @@ struct Join {
     problem: String,
 }
 
+impl Search {
+    /// What the last try to connect with one of these said.
+    fn said(&self, missing: &[WirelessPairing]) -> Problem {
+        let joins = missing.iter().filter_map(|p| self.joins.get(&up(&p.pairing.device_id)));
+        joins.filter(|j| !j.busy && !j.problem.is_empty()).map(|j| Problem::Said(j.problem.clone())).next().unwrap_or_default()
+    }
+}
+
 fn up(id: &str) -> String {
     id.to_uppercase()
 }
@@ -81,6 +101,22 @@ fn up(id: &str) -> String {
 impl App {
     pub(super) fn pairing(&self, serial: &str) -> Option<WirelessPairing> {
         self.settings.lock().wireless.get(&up(serial)).cloned()
+    }
+
+    /// Keeps what a board says about its radio: this computer looks for it there.
+    pub(super) fn note_radio(&self, serial: &str, r: &Radio) {
+        let Some(p) = self.pairing(serial) else { return };
+        let mut now = p.clone();
+        (now.wifi, now.ble) = (r.on(board::WIFI), r.on(board::BLUETOOTH));
+        if !r.name.is_empty() {
+            now.pairing.name = r.name.clone();
+        }
+        if !r.ip.is_empty() {
+            now.last_ip = r.ip.clone();
+        }
+        if now != p {
+            self.save_pairing(now);
+        }
     }
 
     fn save_pairing(&self, p: WirelessPairing) {
@@ -100,7 +136,7 @@ impl App {
 
     fn usb_board(&self, id: &str) -> Result<Arc<Entry>> {
         let e = self.board(id)?;
-        if e.wifi() {
+        if e.remote() {
             bail!("wireless settings can only be changed over USB: plug the ESP32 in");
         }
         Ok(e)
@@ -113,7 +149,7 @@ impl App {
         let st = e.status(5);
         let last_crash = st.as_ref().map(|s| s.last_crash.clone()).unwrap_or_default();
         let mut w = Wireless { paired: own.as_ref().map(|p| p.pairing.key_id.clone()), board: e.clone(), radio: None, name, last_crash };
-        if e.wifi() {
+        if e.remote() {
             w.radio = st?.radio;
             return Ok(w);
         }
@@ -124,15 +160,7 @@ impl App {
         w.name = r.name.clone();
         if let Some(p) = own {
             if r.clients.iter().any(|c| c.key_id == p.pairing.key_id) {
-                let mut now = p.clone();
-                now.pairing.name = r.name.clone();
-                now.wifi = r.features.get("wifiMirror").copied().unwrap_or_default();
-                if !r.ip.is_empty() {
-                    now.last_ip = r.ip.clone();
-                }
-                if now != p {
-                    self.save_pairing(now);
-                }
+                self.note_radio(&e.serial, &r);
             } else {
                 self.forget_pairing(&e.serial);
                 w.paired = None;
@@ -148,12 +176,23 @@ impl App {
         change.ssid = change.ssid.map(|s| s.trim().into());
         say!(self, "info", "[Wireless] Saving settings on {}", e.label);
         e.device.tell("radio_set", "", &serde_json::to_string(&change)?)?;
+        // Known at once: the board may not come back over USB to tell it, and
+        // then it would be looked for in the wrong place.
+        if let Some(p) = self.pairing(&e.serial) {
+            let on = |f, was| change.features.get(f).copied().unwrap_or(was);
+            let now = WirelessPairing { wifi: on(board::WIFI, p.wifi), ble: on(board::BLUETOOTH, p.ble), ..p.clone() };
+            if now != p {
+                self.save_pairing(now);
+            }
+            // What went wrong with the old settings says nothing about these.
+            self.search.lock().joins.retain(|id, j| j.busy || *id != up(&e.serial));
+        }
         say!(self, "info", "[Wireless] {} saved its wireless settings and restarts", e.label);
         self.drop_board(&e);
         Ok(())
     }
 
-    /// Pairs this computer with a board, so that it can use it over Wi-Fi.
+    /// Pairs this computer with a board, so that it can use it over the air.
     pub fn pair_wireless(&self, id: &str) -> Result<()> {
         let e = self.usb_board(id)?;
         let host = crate::util::computer_name();
@@ -164,6 +203,9 @@ impl App {
         let p: Pairing = e.device.command("radio_pair", label, "", "", "")?;
         say!(self, "info", "[Wireless] This computer is paired with {} ({})", e.label, p.name);
         self.save_pairing(WirelessPairing { pairing: p, chip: e.chip.clone(), ..Default::default() });
+        if let Some(r) = e.status(5).ok().and_then(|st| st.radio) {
+            self.note_radio(&e.serial, &r);
+        }
         Ok(())
     }
 
@@ -172,7 +214,7 @@ impl App {
         let e = self.board(id)?;
         let own = self.paired_as(&e.serial);
         let key = key.unwrap_or(&own);
-        if !e.wifi() && !key.is_empty() {
+        if !e.remote() && !key.is_empty() {
             match e.device.tell("radio_unpair", key, "") {
                 Err(x) if !says(&x, "unknown pairing") => return Err(x),
                 _ => self.drop_board(&e),
@@ -186,18 +228,24 @@ impl App {
 
     // ---- Finding them ----
 
-    /// Notices within about 12 seconds that a board on Wi-Fi lost its power or
-    /// left the network, and closes its vaults.
-    pub(super) fn watch_links(&self) {
+    /// Notices that a board over the air lost its power or is out of reach (over
+    /// Wi-Fi within about 12 seconds), and closes its vaults.
+    pub(super) fn watch_links(self: &Arc<Self>) {
+        // Apart, because one on Bluetooth may take a while to come back.
+        self.go(|a| a.watch_links_over("ble"));
+        self.watch_links_over("wifi");
+    }
+
+    fn watch_links_over(&self, transport: &str) {
         while self.ctx.sleep(board::LINK_CHECK_INTERVAL) {
             if self.rom_busy() {
                 continue;
             }
             std::thread::scope(|s| {
-                for e in self.entries().into_iter().filter(|e| e.wifi()) {
+                for e in self.entries().into_iter().filter(|e| e.transport() == transport) {
                     s.spawn(move || {
                         if e.device.link_lost() && !self.rom_busy() {
-                            say!(self, "warn", "[Wireless] {} is gone from the network", e.label);
+                            say!(self, "warn", "[Wireless] {} is out of reach", e.label);
                             self.drop_board(&e);
                         }
                     });
@@ -206,7 +254,8 @@ impl App {
         }
     }
 
-    pub(super) fn watch_network(&self) {
+    pub(super) fn watch_network(self: &Arc<Self>) {
+        self.go(|a| a.watch_bluetooth());
         let mut fails = HashMap::new();
         while !self.ctx.done() {
             if !self.rom_busy() {
@@ -218,7 +267,7 @@ impl App {
     }
 
     fn drop_silent(&self, fails: &mut HashMap<String, u32>) {
-        for e in self.entries().into_iter().filter(|e| e.wifi()) {
+        for e in self.entries().into_iter().filter(|e| e.remote()) {
             // A board that has not answered for a long time is gone, even if a
             // command is still waiting on it (its status is then an old one).
             let age = e.device.last_status_at().map(|t| t.elapsed());
@@ -240,11 +289,64 @@ impl App {
         }
     }
 
-    fn look_on_network(&self) {
+    /// The boards the app looks for by itself, and which of them are not here.
+    fn missing(&self) -> (Vec<WirelessPairing>, Vec<WirelessPairing>) {
         let s = self.settings();
-        let pairings: Vec<WirelessPairing> = if s.auto_connect { s.wireless.into_values().collect() } else { vec![] };
-        let missing: Vec<&WirelessPairing> = pairings.iter().filter(|p| self.by_serial(&p.pairing.device_id).is_none()).collect();
-        self.searching(|s| s.waiting = missing.iter().map(|p| p.pairing.name.clone()).collect());
+        let all: Vec<WirelessPairing> = if s.auto_connect { s.wireless.into_values().collect() } else { vec![] };
+        let missing = all.iter().filter(|p| self.by_serial(&p.pairing.device_id).is_none()).cloned().collect();
+        (all, missing)
+    }
+
+    /// Looks for the paired boards on Bluetooth. Apart from the network, because
+    /// this takes longer.
+    fn watch_bluetooth(&self) {
+        for round in 0.. {
+            if !self.rom_busy() {
+                // Another computer may have set a board to Bluetooth, so now and
+                // then all of them are looked for. On a Mac this first asks the
+                // user for permission, so not for nothing there.
+                let all = round % 6 == 5 && !cfg!(target_os = "macos");
+                self.look_on_bluetooth(all);
+            }
+            if !self.ctx.sleep(secs(5)) {
+                return;
+            }
+        }
+    }
+
+    fn look_on_bluetooth(&self, all: bool) {
+        let mut missing = self.missing().1;
+        let sure = missing.iter().any(|p| p.ble);
+        missing.retain(|p| all || p.ble);
+        if missing.is_empty() {
+            return self.searching(|s| s.ble_problem = Problem::None);
+        }
+        let mut found = 0;
+        let looked = board::search_ble(secs(5), |b: &BleBoard| {
+            if let Some(p) = missing.iter().find(|p| p.pairing.device_id.eq_ignore_ascii_case(&b.id)) {
+                found += 1;
+                self.join(p, None);
+            }
+            found == missing.len() || self.ctx.done()
+        });
+        self.searching(|s| {
+            s.ble_problem = match looked {
+                _ if !sure => Problem::None,
+                Err(e) => Problem::Said(crate::errors::text(&e)),
+                Ok(_) if found == 0 => Problem::Far,
+                Ok(_) => s.said(&missing),
+            }
+        });
+    }
+
+    fn look_on_network(&self) {
+        let (pairings, missing) = self.missing();
+        self.searching(|s| {
+            s.waiting = missing.iter().map(|p| p.pairing.name.clone()).collect();
+            let ble = missing.iter().filter(|p| p.ble).count();
+            s.ble = ble > 0 && ble == missing.len();
+            s.both = ble > 0 && !s.ble;
+        });
         if missing.is_empty() {
             return self.searching(|s| {
                 s.now = false;
@@ -259,7 +361,7 @@ impl App {
             if found.lock().insert(up(&b.id))
                 && let Some(p) = missing.iter().find(|p| p.pairing.device_id.eq_ignore_ascii_case(&b.id))
             {
-                self.join(p, &b.ip);
+                self.join(p, Some(&b.ip));
             }
         };
         std::thread::scope(|s| {
@@ -274,16 +376,17 @@ impl App {
             board::search(Duration::from_millis(1500), meet);
         });
         let found = found.into_inner();
+        // One on Bluetooth is not missed here.
+        let here = |all: Vec<WirelessPairing>| -> Vec<WirelessPairing> { all.into_iter().filter(|p| !p.ble).collect() };
+        let (pairings, missing) = (here(pairings), here(missing));
         let any = missing.iter().any(|p| found.contains(&up(&p.pairing.device_id)));
-        let blocked = found.is_empty() && network_blocked();
+        let blocked = found.is_empty() && !missing.is_empty() && network_blocked();
         self.searching(|s| {
             let before = std::mem::take(&mut s.problem);
-            let said = missing.iter().filter_map(|p| s.joins.get(&up(&p.pairing.device_id))).find(|j| !j.busy && !j.problem.is_empty());
-            s.problem = match said {
+            s.problem = match () {
                 _ if blocked => Problem::Blocked,
-                _ if missing.len() == pairings.len() && !any => Problem::Silent,
-                Some(j) => Problem::Said(j.problem.clone()),
-                None => Problem::None,
+                _ if !missing.is_empty() && missing.len() == pairings.len() && !any => Problem::Silent,
+                _ => s.said(&missing),
             };
             if blocked && before != Problem::Blocked {
                 say!(self, "warn", "[Wireless] This computer blocks the app from the local network");
@@ -302,12 +405,22 @@ impl App {
         let s = self.search.lock();
         let mut connecting: Vec<String> = s.joins.values().filter(|j| j.busy).map(|j| j.name.clone()).collect();
         connecting.sort();
-        Searching { now: s.now, connecting, waiting: s.waiting.clone(), paired, problem: s.problem.clone() }
+        // With boards on both, silence on Wi-Fi may not hide what is wrong with
+        // Bluetooth.
+        let on_ble = match (&s.problem, &s.ble_problem) {
+            _ if s.ble => true,
+            (Problem::None, _) | (_, Problem::Said(_)) => true,
+            (Problem::Silent, _) => s.both,
+            _ => false,
+        };
+        let problem = if on_ble { &s.ble_problem } else { &s.problem }.clone();
+        Searching { now: s.now, connecting, waiting: s.waiting.clone(), ble: s.ble, both: s.both, paired, problem, on_ble }
     }
 
-    /// Connects to a paired board that was seen, without waiting for it. After a
-    /// failure it gets some time first.
-    fn join(&self, p: &WirelessPairing, ip: &str) {
+    /// Connects to a paired board that was seen on the network, or without an
+    /// address on Bluetooth; does not wait for it. After a failure it gets some
+    /// time first.
+    fn join(&self, p: &WirelessPairing, ip: Option<&str>) {
         let id = up(&p.pairing.device_id);
         {
             let mut s = self.search.lock();
@@ -318,28 +431,34 @@ impl App {
             (j.name, j.busy) = (p.pairing.name.clone(), true);
         }
         self.emit(Event::Searching);
-        let (p, ip) = (p.clone(), ip.to_string());
+        let (p, ip) = (p.clone(), ip.map(str::to_string));
         self.go(move |a| {
-            let done = a.connect_wifi(p, &ip);
+            let ble = ip.is_none();
+            let done = a.connect_air(p, ip);
             a.searching(|s| {
                 let j = s.joins.entry(id).or_default();
                 *j = Join { name: std::mem::take(&mut j.name), fails: j.fails, ..Default::default() };
+                let problem = if ble { &mut s.ble_problem } else { &mut s.problem };
                 match done {
-                    Ok(()) => (j.fails, s.problem) = (0, Problem::None),
+                    Ok(()) => (j.fails, *problem) = (0, Problem::None),
                     Err(e) => {
                         j.fails += 1;
                         j.next = Some(Instant::now() + secs(60).min(secs(2 << j.fails.min(5))));
                         j.problem = crate::errors::text(&e);
-                        s.problem = Problem::Said(j.problem.clone());
+                        *problem = Problem::Said(j.problem.clone());
                     }
                 }
             });
         });
     }
 
-    fn connect_wifi(&self, mut p: WirelessPairing, ip: &str) -> Result<()> {
+    fn connect_air(&self, p: WirelessPairing, ip: Option<String>) -> Result<()> {
         let name = p.pairing.name.clone();
-        let d = Device::over(Arc::new(WifiDialer::new(p.pairing.clone(), ip)));
+        let link: Arc<dyn Dialer> = match &ip {
+            Some(ip) => Arc::new(WifiDialer::new(p.pairing.clone(), ip)),
+            None => Arc::new(BleDialer::new(p.pairing.clone())),
+        };
+        let d = Device::over(link);
         let st = d.status().and_then(|st| if supported_chip(&st.chip) { Ok(st) } else { bail!("it does not run espcrypt firmware") });
         let st = match st {
             Ok(st) => st,
@@ -350,7 +469,7 @@ impl App {
                     say!(self, "warn", "[Wireless] {name} no longer knows this computer; pair it again over USB");
                     self.forget_pairing(&p.pairing.device_id);
                 }
-                return Err(join_error(&name, e));
+                return Err(if ip.is_some() { join_error(&name, e) } else { e.context(format!("{name} is near but did not connect")) });
             }
         };
         let _one = self.switching.lock();
@@ -359,11 +478,14 @@ impl App {
             return Ok(());
         }
         self.register(d, &st).inspect_err(|e| say!(self, "warn", "[Wireless] {name}: {e:#}")).context(name.clone())?;
-        if p.last_ip != ip {
-            p.last_ip = ip.into();
-            self.save_pairing(p);
+        let way = board::way(if ip.is_some() { "wifi" } else { "ble" });
+        let mut now = p.clone();
+        (now.wifi, now.ble) = (ip.is_some(), ip.is_none());
+        now.last_ip = ip.unwrap_or(now.last_ip);
+        if now != p {
+            self.save_pairing(now);
         }
-        say!(self, "info", "[Wireless] Connected to {name} over Wi-Fi");
+        say!(self, "info", "[Wireless] Connected to {name} over {way}");
         Ok(())
     }
 }

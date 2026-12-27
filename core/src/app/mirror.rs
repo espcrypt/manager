@@ -132,12 +132,12 @@ impl App {
             return format!("{label} is connected but does not answer.");
         }
         if self.pairing(b.id.rsplit(':').next().unwrap_or(&b.id)).is_none() {
-            return format!("{label} is not connected. Plug it in by USB; to sync over Wi-Fi, first pair it with this computer on its Wireless page.");
+            return format!("{label} is not connected. Plug it in by USB; to sync over the air, first pair it with this computer on its Wireless page.");
         }
         if !self.settings().auto_connect {
             return format!("{label} is not connected, and connecting by itself is off in the settings.");
         }
-        format!("{label} is not found on USB or Wi-Fi.")
+        format!("{label} is not found on USB, Wi-Fi or Bluetooth.")
     }
 
     fn mirror_board(&self, id: &str) -> MirrorBoard {
@@ -239,7 +239,7 @@ impl App {
 
     /// Syncs the two boards when one changed. fresh asks both for their status
     /// now; otherwise what the app already has is enough to see that nothing
-    /// changed, which keeps a Wi-Fi link free for other commands.
+    /// changed, which keeps a link over the air free for other commands.
     fn sync_mirror(&self, fresh: bool) {
         let Some(_one) = self.mirror.try_lock() else { return };
         let before = self.settings().mirror;

@@ -121,7 +121,7 @@ impl SettingsPage {
             if let Some(v) = g.toggle(s.open_after_unlock, t!("Open a vault after unlocking"), "", true) {
                 set(d, move |s| s.open_after_unlock = v);
             }
-            if let Some(v) = g.toggle(s.lock_on_remove, t!("Lock vaults when disconnected"), t!("When the espvault is unplugged, or gone from Wi-Fi"), true) {
+            if let Some(v) = g.toggle(s.lock_on_remove, t!("Lock vaults when disconnected"), t!("When the espvault is unplugged, or gone from Wi-Fi or Bluetooth"), true) {
                 set(d, move |s| s.lock_on_remove = v);
             }
         });

@@ -63,8 +63,8 @@ impl App {
         if !st.hardening {
             return Ok((Update, format!("Firmware {} cannot do this yet. Update the firmware first.", st.version)));
         }
-        if e.wifi() {
-            return say(Usb, "Connect the board with USB: this is never done over Wi-Fi.");
+        if e.remote() {
+            return say(Usb, "Connect the board with USB: this is never done over the air.");
         }
         let h = e.device.harden_state()?;
         if !h.supported {
@@ -140,7 +140,7 @@ impl App {
     /// is back and empty.
     pub fn reset_board(&self, id: &str) -> Result<()> {
         let e = self.board(id)?;
-        if e.wifi() {
+        if e.remote() {
             bail!("a reset only goes over USB: plug the espvault in with a cable");
         }
         let st = e.device.status()?;

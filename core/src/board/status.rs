@@ -76,6 +76,16 @@ pub struct Status {
     /// What the firmware did with the last BOOT pattern.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trigger: Option<Trigger>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diag: Option<Diag>,
+}
+
+/// What a board measures of itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Diag {
+    /// In degrees Celsius. Only an ESP32-S3 says it.
+    pub chip_temp: Option<f64>,
 }
 
 /// How the board keeps its secrets: "absent", "on" (sealed with a key only its
@@ -91,6 +101,12 @@ pub struct ChipKey {
 }
 
 impl Status {
+    /// How warm the chip is, in whole degrees Celsius.
+    pub fn temperature(&self) -> Option<i64> {
+        // Outside of this the sensor did not measure anything.
+        self.diag.as_ref()?.chip_temp.filter(|t| (5.0..125.0).contains(t)).map(|t| t.round() as i64)
+    }
+
     /// A board whose data is bound to its chip: its passphrase container only
     /// leaves it unlocked, it takes no older firmware, and it is never written
     /// over USB download mode by this app.
@@ -134,6 +150,8 @@ pub struct Radio {
     pub ip: String,
     pub port: i64,
     pub wifi_active: bool,
+    pub ble_active: bool,
+    pub ble_connected: bool,
     pub passkey_supported: bool,
     pub rssi: i64,
     pub tx_power: i64,
@@ -141,6 +159,32 @@ pub struct Radio {
     /// Off until the chip has cooled down.
     pub too_warm: bool,
     pub clients: Vec<RadioClient>,
+}
+
+/// What the radio of a board can do for it. One at a time.
+pub const WIFI: &str = "wifiMirror";
+pub const BLUETOOTH: &str = "ble";
+
+impl Radio {
+    /// Whether this is turned on.
+    pub fn on(&self, feature: &str) -> bool {
+        self.features.get(feature).copied().unwrap_or_default()
+    }
+
+    /// Older firmware only has Wi-Fi.
+    pub fn has_bluetooth(&self) -> bool {
+        self.features.contains_key(BLUETOOTH)
+    }
+
+    /// WIFI, BLUETOOTH or nothing.
+    pub fn mode(&self) -> &'static str {
+        [WIFI, BLUETOOTH].into_iter().find(|f| self.on(f)).unwrap_or_default()
+    }
+
+    /// The settings with only this turned on, or with nothing everything off.
+    pub fn only(&self, on: &str) -> BTreeMap<String, bool> {
+        [WIFI, BLUETOOTH].into_iter().filter(|f| *f == WIFI || self.has_bluetooth()).map(|f| (f.into(), f == on)).collect()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

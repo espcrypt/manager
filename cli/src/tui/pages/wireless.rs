@@ -1,4 +1,4 @@
-//! Boards over Wi-Fi.
+//! Boards over Wi-Fi and Bluetooth.
 
 use super::super::input::{Confirm, Field, Form};
 use super::super::snap::{Board, Read, short};
@@ -7,29 +7,12 @@ use super::super::{Model, Row};
 use super::serial;
 use anyhow::Context;
 use espcrypt_core::app::{App, WirelessChange, WirelessPairing};
-use espcrypt_core::board::{Radio, discover};
-use std::collections::BTreeMap;
+use espcrypt_core::board::{BLUETOOTH, Radio, WIFI, discover, search_ble};
 use std::rc::Rc;
 use std::time::Duration;
 
-fn wifi(r: &Radio) -> bool {
-    r.features.get("wifiMirror").copied().unwrap_or_default()
-}
-
-fn radio_text(r: &Radio) -> String {
-    let mut out = match wifi(r) {
-        true if r.wifi_connected => format!("Wi-Fi on {} ({})", r.ssid, r.ip),
-        true => "Wi-Fi on, not on the network".into(),
-        false => "wireless off".into(),
-    };
-    if !r.name.is_empty() {
-        out += &format!(" · name {}", r.name);
-    }
-    if !r.clients.is_empty() {
-        out += &format!(" · {} paired computer(s)", r.clients.len());
-    }
-    out
-}
+/// The choices, and what the board calls them.
+const MODES: [(&str, &str); 3] = [("Off", ""), ("Wi-Fi", WIFI), ("Bluetooth", BLUETOOTH)];
 
 impl Model {
     fn pairing(&self, id: &str) -> Option<&WirelessPairing> {
@@ -40,7 +23,7 @@ impl Model {
         let mut out = Vec::new();
         for b in &self.snap.boards {
             out.push(self.wireless_row(b));
-            if let Some(Ok(r)) = self.radio.get(&b.id).filter(|_| !b.wifi) {
+            if let Some(Ok(r)) = self.radio.get(&b.id).filter(|_| b.air.is_none()) {
                 out.extend(self.radio_rows(b, r));
             }
         }
@@ -48,12 +31,16 @@ impl Model {
             if self.snap.boards.iter().any(|b| b.serial.eq_ignore_ascii_case(id)) {
                 continue;
             }
-            let last = if p.last_ip.is_empty() { "no address yet" } else { &p.last_ip };
-            let row = Row::new(format!("{} (not reached)", short(id)), format!("paired · {} · last at {last}", p.pairing.name));
+            let last = match () {
+                _ if p.ble => "last over Bluetooth".into(),
+                _ if p.last_ip.is_empty() => "no address yet".into(),
+                _ => format!("last at {}", p.last_ip),
+            };
+            let row = Row::new(format!("{} (not reached)", short(id)), format!("paired · {} · {last}", p.pairing.name));
             out.push(row.styled(dim()).with('x', &Rc::new(id.clone()), |m, id| m.unpair_board(id)));
         }
-        let scan = "every board that answers on this Wi-Fi network, paired or not";
-        out.push(Row::action("Scan the network", scan, Model::scan_network));
+        let scan = "every board on this network or near this computer, paired or not";
+        out.push(Row::action("Scan the air", scan, Model::scan_air));
         out.push(Row::action("Search again", "look for the paired boards over the air now", |m| {
             m.notify("Looking for boards over the air…");
             m.refresh(Read::Changed);
@@ -62,15 +49,18 @@ impl Model {
     }
 
     fn wireless_row(&self, b: &Board) -> Row {
-        let mut row = Row::new(b.name(), if b.wifi { &b.port } else { "USB" });
+        let mut row = Row::new(b.name(), match b.air {
+            None => "USB",
+            Some("Wi-Fi") => &b.port,
+            Some(way) => way,
+        });
         if self.pairing(&b.id).is_some() {
             row = row.also(" · paired");
         }
         row = match (self.radio.get(&b.id), &b.st.radio) {
             (Some(Err(e)), _) => row.also(" · ").part(e, warn()),
             (Some(Ok(r)), _) | (None, Some(r)) => {
-                let row = row.also(format!(" · {}", radio_text(r)));
-                if r.safe_mode { row.also(" · ").part("safe mode", warn()) } else { row }
+                row.also(format!(" · {}", crate::board::radio_line(r)))
             }
             (None, None) => row.also(" · enter reads its settings"),
         };
@@ -80,7 +70,7 @@ impl Model {
             .with('p', &b, Model::pair_board)
             .with('x', &b, |m, b| m.unpair_board(&b.id))
             .with('N', &b, |m, b| {
-                if b.wifi {
+                if b.air.is_some() {
                     return m.fail("Wireless settings change over USB only");
                 }
                 let id = b.id.clone();
@@ -107,7 +97,7 @@ impl Model {
             let x = Rc::new((b.clone(), c.clone()));
             out.push(Row::new(format!("  {}", c.label), who).with('x', &x, |m, (b, c)| {
                 let (id, key, label) = (b.id.clone(), c.key_id.clone(), c.label.clone());
-                let text = format!("That computer can then no longer reach {} over Wi-Fi.", b.label());
+                let text = format!("That computer can then no longer reach {} over the air.", b.label());
                 m.ask(Confirm::new(format!("Remove {label}?"), text, move |m| {
                     m.radio.remove(&id);
                     m.run("Removing…", move |a| a.unpair_wireless(&id, Some(&key)).map(|()| format!("{label} removed")));
@@ -117,16 +107,22 @@ impl Model {
         out
     }
 
-    fn scan_network(&mut self) {
+    fn scan_air(&mut self) {
         let paired: Vec<String> = self.snap.settings.wireless.keys().cloned().collect();
-        self.work("Scanning the network…", |_| Ok(discover(Duration::from_secs(2))), move |m, mut list| {
+        let look = |_: &_| {
+            let near = std::thread::spawn(|| search_ble(Duration::from_secs(5), |_| false));
+            let list = discover(Duration::from_secs(2));
+            // Without Bluetooth on this computer the rest still counts.
+            Ok((list, near.join().ok().and_then(|n| n.ok()).unwrap_or_default()))
+        };
+        self.work("Listening for boards…", look, move |m, (mut list, mut near)| {
             list.sort_by(|a, b| a.id.cmp(&b.id));
-            m.notify(if list.is_empty() { "No board answers on this network".into() } else { format!("{} board(s) on this network", list.len()) });
-            let line = |w: espcrypt_core::board::WifiBoard| {
-                let known = if paired.contains(&w.id.to_uppercase()) { "paired" } else { "not paired" };
-                [short(&w.id), &w.name, &w.chip, &w.ip, &w.host, known].join("  ")
-            };
-            m.nearby = list.into_iter().map(line).collect();
+            near.sort_by(|a, b| a.id.cmp(&b.id));
+            let n = list.len() + near.len();
+            m.notify(if n == 0 { "No board answers on this network or over Bluetooth".into() } else { format!("{n} board(s) answer") });
+            let known = |id: &str| if paired.contains(&id.to_uppercase()) { "paired" } else { "not paired" };
+            let on = list.iter().map(|w| [short(&w.id), &w.name, &w.chip, &w.ip, &w.host, known(&w.id)].join("  "));
+            m.nearby = on.chain(near.iter().map(|b| [short(&b.id), &b.name, "Bluetooth", known(&b.id)].join("  "))).collect();
         });
     }
 
@@ -149,14 +145,16 @@ impl Model {
     }
 
     fn wireless_mode(&mut self, b: &Board) {
-        if b.wifi {
+        if b.air.is_some() {
             return self.fail("Wireless settings change over USB only: plug the board in");
         }
-        let now = self.radio.get(&b.id).and_then(|r| r.as_ref().ok()).or(b.st.radio.as_ref());
+        let now = self.radio.get(&b.id).and_then(|r| r.as_ref().ok()).or(b.st.radio.as_ref()).cloned().unwrap_or_default();
+        let modes = MODES.iter().filter(|m| m.1 != BLUETOOTH || now.has_bluetooth());
+        let is = MODES.iter().find(|m| m.1 == now.mode()).map_or("Off", |m| m.0);
         let on = |f: &Form| f.is(0, "Wi-Fi");
         let fields = vec![
-            Field::choice("Mode", ["Off", "Wi-Fi"]).at(if now.is_some_and(wifi) { "Wi-Fi" } else { "Off" }),
-            Field::text("Network (SSID)", "your Wi-Fi name").with(now.map_or("", |r| &r.ssid)).when(on),
+            Field::choice("Mode", modes.map(|m| m.0)).at(is),
+            Field::text("Network (SSID)", "your Wi-Fi name").with(&now.ssid).when(on),
             Field::secret("Wi-Fi password", "empty = keep the saved one").when(on),
         ];
         let id = b.id.clone();
@@ -167,18 +165,18 @@ impl Model {
                 return m.fail("Enter the network name");
             }
             let change = WirelessChange {
-                features: BTreeMap::from([("wifiMirror".into(), on)]),
+                features: now.only(MODES.iter().find(|m| m.0 == v[0]).map_or("", |m| m.1)),
                 ssid: on.then(|| ssid.into()),
                 password: (on && !v[2].is_empty()).then(|| v[2].clone()),
                 new_name: false,
             };
             m.set_radio(&id, change);
         });
-        self.open(form.note("Wi-Fi: mirror sync and vaults on your network."));
+        self.open(form.note("One at a time. Bluetooth keeps the board cooler and needs no network, but it is slower and only works near the computer."));
     }
 
     fn pair_board(&mut self, b: &Board) {
-        if b.wifi {
+        if b.air.is_some() {
             return self.fail("Pairing goes over USB: plug the board in");
         }
         let (id, label) = (b.id.clone(), b.label());
@@ -203,7 +201,7 @@ impl Model {
                 } else {
                     a.change(|s| drop(s.wireless.remove(&serial)))?;
                 }
-                let gone = here.is_some_and(|e| !e.wifi());
+                let gone = here.is_some_and(|e| !e.remote());
                 Ok(if gone { said } else { said + "; the board still lists it until you remove it over USB" })
             });
         }));

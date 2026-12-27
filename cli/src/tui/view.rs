@@ -80,7 +80,7 @@ impl Model {
                 pills.push(vec![pill("no board", false)]);
             }
             for b in &s.boards {
-                let name = format!("{}{}", short(&b.id), if b.wifi { " (Wi-Fi)" } else { "" });
+                let name = b.with_way(short(&b.id));
                 pills.push(vec![match () {
                     _ if !b.st.initialized && !b.st.no_passphrase => warn_pill(name + " no passphrase"),
                     _ if self.app.is_unlocking(&b.id) => warn_pill(name + " unlocking…"),
@@ -106,12 +106,14 @@ impl Model {
         vec![title.into(), vec![" ".into(), Span::styled(cut(&sub, w - 2), dim())].into()]
     }
 
-    /// What is looked for over Wi-Fi.
+    /// What is looked for over the air.
     fn search_state(&self) -> Option<Spans> {
         let st = self.app.wireless_search();
         let what = match st.connecting.first() {
             Some(name) => format!("connecting {name}…"),
             None if st.waiting.is_empty() => return None,
+            None if st.both => "searching Wi-Fi and Bluetooth…".into(),
+            None if st.ble => "searching Bluetooth…".into(),
             None if st.now => "searching Wi-Fi…".into(),
             None => return Some(vec![Span::styled(format!("◌ {} paired not found", st.waiting.len()), dim())]),
         };
@@ -176,7 +178,7 @@ impl Model {
         match self.page {
             Page::Home => self.summary(&mut out, w),
             Page::Wireless if !self.nearby.is_empty() => {
-                out.push(Line::styled("On this network:", muted()));
+                out.push(Line::styled("Over the air:", muted()));
                 out.extend(self.nearby.iter().map(|l| Line::styled(cut(&format!("  {l}"), w), muted())));
                 out.push(Line::default());
             }
@@ -264,7 +266,7 @@ impl Model {
             let state = match (&b.status, &b.board) {
                 (Some(st), Some(e)) => {
                     let open = if st.unlocked { "unlocked" } else { "locked" };
-                    let over = if e.wifi() { &e.port } else { "USB" };
+                    let over = if e.transport() == "wifi" { &e.port } else { e.way() };
                     format!("{open}  over {over}  rev {}  {}", st.rev, st.container_hash)
                 }
                 _ => "not here".into(),

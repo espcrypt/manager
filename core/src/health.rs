@@ -137,17 +137,30 @@ fn wear(st: &Status) -> Item {
     i
 }
 
+/// How warm the chip is. The firmware lets the radio rest more from 58 degrees
+/// on, and turns Wi-Fi off from 68.
+fn chip(st: &Status) -> Option<Item> {
+    let t = st.temperature()?;
+    let level = level(t, 58, 68);
+    let detail = match level {
+        Level::Bad => "too hot · give it some air; Wi-Fi goes off by itself until it has cooled down",
+        Level::Warn => "warm, but the chip can take it · the radio rests more to cool it",
+        _ => "measured inside the chip; the outside is cooler",
+    };
+    Some(Item { key: "chip", title: "Chip temperature", value: format!("{t} °C"), detail: detail.into(), level, percent: None, action: None })
+}
+
 /// Connection: the status calls the app makes anyway.
 fn connection(transport: &str, q: &LinkQuality) -> Item {
     let (via, slow, poor) = match transport {
-        "usb" => ("USB".into(), 300, 1000),
-        "wifi" => ("Wi-Fi".into(), 800, 2500),
-        other => (other.to_uppercase(), 1500, 4000),
+        "usb" => ("USB", 300, 1000),
+        "wifi" => ("Wi-Fi", 800, 2500),
+        _ => ("Bluetooth", 1000, 3000),
     };
     let mut i = Item {
         key: "link",
         title: "Connection",
-        value: via.clone(),
+        value: via.into(),
         detail: "measuring…".into(),
         level: Level::Unknown,
         percent: None,
@@ -168,8 +181,12 @@ fn connection(transport: &str, q: &LinkQuality) -> Item {
     if q.fails > 0 {
         i.detail += &format!(" · {} of {} checks failed", q.fails, q.calls);
     }
-    if level != Level::Ok && transport == "wifi" {
-        i.detail += " · move the board closer to the router, or use USB";
+    if level != Level::Ok {
+        i.detail += match transport {
+            "wifi" => " · move the board closer to the router, or use USB",
+            "ble" => " · move the board closer to this computer, or use USB",
+            _ => "",
+        };
     }
     i
 }
@@ -202,7 +219,10 @@ fn backup(last: Option<(i64, &str)>) -> Item {
 
 /// The overview of one board.
 pub fn of(label: &str, st: &Status, transport: &str, link: &LinkQuality, last: Option<(i64, &str)>) -> Health {
-    let items = vec![storage(st), wear(st), connection(transport, link), backup(last)];
+    let mut items = vec![storage(st), wear(st), connection(transport, link), backup(last)];
+    if let Some(i) = chip(st) {
+        items.insert(2, i);
+    }
     let level = items.iter().map(|i| i.level).max().unwrap_or_default().max(Level::Ok);
     Health { label: label.into(), level, items }
 }

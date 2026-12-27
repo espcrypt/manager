@@ -5,6 +5,7 @@ pub mod device;
 pub mod lists;
 pub mod machines;
 pub mod remote;
+pub mod rescue;
 pub mod send;
 pub mod servers;
 pub mod settings;
@@ -27,6 +28,7 @@ pub struct Pages {
     pub settings: settings::SettingsPage,
     pub device: device::Device,
     pub setup: setup::SetupPage,
+    pub rescue: rescue::RescuePage,
 }
 
 /// What the firmware on a board is called.

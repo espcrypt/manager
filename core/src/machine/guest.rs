@@ -1,5 +1,6 @@
 //! Setting up SSH in a Linux machine that runs.
 
+use super::typing::{Keyboard, can_type};
 use super::{CONTROL, Request, Vm, re, shell_quote, socket};
 use crate::httpd;
 use crate::keys::Signer;
@@ -8,12 +9,13 @@ use crate::server::record::line_of;
 use crate::server::ssh::{self, Auth, Client, Target};
 use crate::util::{b64, random, unb64};
 use anyhow::{Context, Result, anyhow, bail};
+use parking_lot::Mutex;
 use regex_lite::Regex;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 pub const OFF: &str = "off";
@@ -35,6 +37,8 @@ pub struct SshSetup {
     pub user: String,
     /// Only for PASSWORD; empty keeps the one it has.
     pub password: Zeroizing<String>,
+    /// What user signs in with in the machine now, to set it up. Not kept.
+    pub login: Zeroizing<String>,
     /// The public key, only for KEY.
     pub key: String,
     /// These can sign in for the setup itself and prove that the key works.
@@ -245,15 +249,50 @@ fn through_ssh(ctx: &Ctx, vm: &Vm, signers: &[Arc<dyn Signer>], script: &str) ->
     Ok(None)
 }
 
-/// Offers the script to the machine, with a command that somebody runs there.
-/// Its address cannot be guessed, and only the first answer counts.
-fn by_hand(ctx: &Ctx, s: &SshSetup, show: &dyn Fn(&str)) -> Result<String> {
+/// What user runs in the machine to become root for the script at the address.
+/// It comes in over a pipe, so the password is in no list of programs.
+/// sudo that remembers a password does not read it again: it would then be run
+/// as a command.
+fn root_script(login: &str, base: &str) -> String {
+    let password = shell_quote(login);
+    format!(
+        "S=$(curl -fsS {base} || wget -qO- {base})\nP={password}\n\
+         if [ \"$(id -u)\" = 0 ]; then printf '%s\\n' \"$S\" | sh\n\
+         elif sudo -n true 2>/dev/null; then printf '%s\\n' \"$S\" | sudo -n sh\n\
+         elif printf '%s\\n' \"$P\" | sudo -S -p '' true 2>/dev/null; then\n\
+         if sudo -n true 2>/dev/null; then printf '%s\\n' \"$S\" | sudo -n sh\n\
+         else printf '%s\\n%s\\n' \"$P\" \"$S\" | sudo -S -p '' sh; fi\n\
+         else E='espcrypt-error: this account may not use sudo in the machine; fill in one that may'\n\
+         curl -fsS --data-binary \"$E\" {base} || wget -qO- --post-data=\"$E\" {base}\nfi >/dev/null 2>&1\n"
+    )
+}
+
+/// How long the machine may take to ask for the script after the sign-in.
+const FETCH: Duration = Duration::from_secs(20);
+
+/// Offers the script to the machine, with a command that is run there: typed by
+/// espcrypt itself when it knows how to sign in, and else by the user. Its
+/// address cannot be guessed, and only the first answer counts.
+fn by_command(ctx: &Ctx, s: &SshSetup, agent: &str, login: Option<(&str, &str)>, show: &dyn Fn(&str)) -> Result<String> {
     let path = format!("/{}", hex::encode(random::<10>()));
+    let first = format!("/{}", hex::encode(random::<10>()));
     let l = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-    let base = format!("http://10.0.2.2:{}{path}", l.local_addr()?.port());
+    let host = format!("http://10.0.2.2:{}", l.local_addr()?.port());
+    let base = format!("{host}{path}");
     let (got, answer) = mpsc::sync_channel(1);
+    let (inside, fetched) = mpsc::sync_channel(1);
     let script = ssh_script(s, &base);
+    let root = Mutex::new(login.map(|(_, p)| Zeroizing::new(root_script(p, &base))));
+    let begin = first.clone();
     let _served = httpd::serve(l, 4096, move |q| match q.method.as_str() {
+        // The password in it is given out one time.
+        "GET" if q.path == begin => match root.lock().take() {
+            Some(r) => {
+                let _ = inside.try_send(());
+                r.to_string().into()
+            }
+            None => 404.into(),
+        },
         _ if q.path != path => 404.into(),
         "GET" => script.clone().into(),
         "POST" => {
@@ -262,7 +301,16 @@ fn by_hand(ctx: &Ctx, s: &SshSetup, show: &dyn Fn(&str)) -> Result<String> {
         }
         _ => 405.into(),
     })?;
-    show(&format!("(curl -fsS {base} || wget -qO- {base}) | sudo sh"));
+    let typed = match login {
+        Some((user, password)) => {
+            let url = format!("{host}{first}");
+            type_it(ctx, agent, user, password, &format!("(curl -fsS {url}||wget -qO- {url})|sh"), &fetched)?
+        }
+        None => false,
+    };
+    if !typed {
+        show(&format!("(curl -fsS {base} || wget -qO- {base}) | sudo sh"));
+    }
     loop {
         if let Ok(a) = answer.recv_timeout(Duration::from_millis(100)) {
             // Its own end of the connection gets the time to close.
@@ -270,6 +318,34 @@ fn by_hand(ctx: &Ctx, s: &SshSetup, show: &dyn Fn(&str)) -> Result<String> {
             return Ok(a);
         }
         ctx.check()?;
+    }
+}
+
+/// Signs in at the keyboard of the machine and runs the command there. False:
+/// this machine has no text screen for that.
+fn type_it(ctx: &Ctx, agent: &str, user: &str, password: &str, command: &str, fetched: &mpsc::Receiver<()>) -> Result<bool> {
+    if !can_type(user) || !can_type(password) {
+        return Ok(false);
+    }
+    let Some(keys) = Keyboard::open(ctx, agent) else { return Ok(false) };
+    let done = keys.signed_in(user, password, |k| {
+        // Not every shell knows the same words; this one does.
+        k.write("exec sh\n")?;
+        k.pause(800)?;
+        k.write(&format!("{command};exit\n"))?;
+        let till = Instant::now() + FETCH;
+        while Instant::now() < till {
+            if fetched.try_recv().is_ok() {
+                return Ok(true);
+            }
+            k.pause(200)?;
+        }
+        Ok(false)
+    })?;
+    match done {
+        None => Ok(false),
+        Some(true) => Ok(true),
+        Some(false) => bail!("espcrypt could not sign in to the machine; check the user name and the password"),
     }
 }
 
@@ -291,9 +367,16 @@ pub(super) fn set_up(ctx: &Ctx, vm: &Vm, agent: &str, mut s: SshSetup, show: &dy
     if out.is_none() {
         out = through_ssh(ctx, vm, &s.signers, &script)?;
     }
+    // Given now, or known since the system was made.
+    let login = if s.login.is_empty() && s.user == vm.user { Zeroizing::new(vm.password.clone()) } else { s.login.clone() };
+    let login = (!login.is_empty() && !s.user.is_empty()).then_some((s.user.as_str(), login.as_str()));
+    if let (None, Some((user, password))) = (&out, login) {
+        let with = Vm { user: user.into(), password: password.into(), ssh: PASSWORD.into(), ..vm.clone() };
+        out = through_ssh(ctx, &with, &[], &script)?;
+    }
     let out = match out {
         Some(o) => o,
-        None => by_hand(ctx, &s, show)?,
+        None => by_command(ctx, &s, agent, login, show)?,
     };
     let user = script_result(&out)?;
     if s.mode != OFF {

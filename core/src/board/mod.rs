@@ -1,5 +1,7 @@
-//! A board running espcrypt: over USB, or over Wi-Fi in an encrypted session.
+//! A board running espcrypt: over USB, or over Wi-Fi or Bluetooth in an
+//! encrypted session.
 
+mod ble;
 mod items;
 mod keys;
 mod more;
@@ -8,6 +10,7 @@ mod status;
 mod watch;
 mod wifi;
 
+pub use ble::{BleBoard, BleDialer, search_ble};
 pub use items::*;
 pub use keys::*;
 pub use more::*;
@@ -50,6 +53,19 @@ pub trait Dialer: Send + Sync {
     fn dial(&self) -> Result<Session>;
     fn transport(&self) -> &'static str;
     fn address(&self) -> String;
+    /// The connection was made and is gone, as far as this knows.
+    fn broken(&self) -> bool {
+        false
+    }
+}
+
+/// A transport as people know it.
+pub fn way(transport: &str) -> &'static str {
+    match transport {
+        "wifi" => "Wi-Fi",
+        "ble" => "Bluetooth",
+        _ => "USB",
+    }
 }
 
 type Closer = Box<dyn Fn() + Send + Sync>;
@@ -59,6 +75,8 @@ struct Line {
     port: Option<Port>,
     sess: Option<Session>,
     retired: bool,
+    /// When the last question went out, without the time to connect first.
+    asked: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -292,9 +310,9 @@ impl Device {
             }
             bail!("the espvault is still busy with an earlier command and does not answer; unplug it and plug it back in");
         };
-        let started = Instant::now();
         q.id = REQUEST.fetch_add(1, SeqCst) + 1;
         let out = self.call_line(&mut line, &q);
+        let took = line.asked.take().map(|t| t.elapsed());
         drop(line);
         if q.command == "status" {
             let mut s = self.stats.lock();
@@ -302,7 +320,7 @@ impl Device {
             if out.is_err() {
                 s.fails += 1;
             } else {
-                s.times.push(started.elapsed());
+                s.times.extend(took);
                 if s.times.len() > 12 {
                     s.times.remove(0);
                 }
@@ -335,7 +353,9 @@ impl Device {
         }
         let mut again = true;
         loop {
-            let port = self.open_line(line)?;
+            self.open_line(line)?;
+            line.asked = Some(Instant::now());
+            let port = line.port.as_mut().expect("just opened");
             match self.exchange(port, q) {
                 Ok(v) => return Ok(v),
                 Err(Failed::Board(e)) => return Err(e),
@@ -408,13 +428,14 @@ impl Device {
                 line.sess = Some(s);
             }
             let retry = std::mem::take(&mut first) && !fresh;
+            line.asked = Some(Instant::now());
             let sess = line.sess.as_mut().expect("just made");
             if let Err(e) = sess.write_line(&wire) {
                 self.close_line(line);
                 if retry {
                     continue;
                 }
-                bail!("sending command over {} failed: {e:#}", link.transport());
+                bail!("sending command over {} failed: {e:#}", way(link.transport()));
             }
             let sent = Instant::now();
             let end = sent + if q.command == "status" { secs(15) } else { reply_timeout(q.command) };
@@ -422,19 +443,19 @@ impl Device {
                 let left = end.saturating_duration_since(Instant::now());
                 if left.is_zero() {
                     self.close_line(line);
-                    bail!("ESP32 did not respond over {}", link.transport());
+                    bail!("ESP32 did not respond over {}", way(link.transport()));
                 }
                 let got = match line.sess.as_mut().expect("in use").read_line(left) {
                     Ok(l) => l,
                     Err(e) => {
                         self.close_line(line);
-                        // The board ends a Wi-Fi session that was quiet for
+                        // The board ends a session that was quiet for
                         // long; the write into it still "succeeds". Nothing
                         // was read on its side, so send it once more.
                         if retry && sent.elapsed() < secs(2) {
                             continue 'again;
                         }
-                        bail!("reading ESP32 response over {} failed: {e:#}", link.transport());
+                        bail!("reading ESP32 response over {} failed: {e:#}", way(link.transport()));
                     }
                 };
                 self.watch.lock().alive();
