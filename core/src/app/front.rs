@@ -41,6 +41,8 @@ pub enum Event {
     Transfer(crate::server::Transfer),
     TransferFile(crate::server::OpenFile),
     Machines,
+    /// Something that is kept the same on two servers, see App::twins.
+    Copies,
     MachineSsh { id: String, command: String },
     Checked { done: usize, total: usize },
     Update,

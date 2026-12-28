@@ -419,7 +419,7 @@ impl Desk {
             Event::Backup(_) => self.turn(Topic::Backup),
             Event::Transfer(_) | Event::TransferFile(_) => self.turn(Topic::Transfers),
             Event::Setup => self.turn(Topic::Setup),
-            Event::Update | Event::Log => self.wake(),
+            Event::Copies | Event::Update | Event::Log => self.wake(),
         }
     }
 

@@ -32,6 +32,8 @@ fn first_words(name: &str) -> &'static str {
         "AddressServer" => "Checking the addresses…",
         "RemoveServer" => "Removing the server…",
         "RenameServer" => "Renaming the server…",
+        "CopyAcrossServer" => "Copying to the other server…",
+        "SyncServer" => "Comparing both servers…",
         "FileServer" => "Getting the file from the server…",
         "FolderServer" => "Making the folder…",
         "MakeMachine" => "Making the machine…",

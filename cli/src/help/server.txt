@@ -42,4 +42,16 @@ Vaults on a server
   server vault move <vault> --to <server> [--keep]   put a VeraCrypt vault of this computer on a server
   server vault fetch <server> <vault> [--to <file>] [--keep]   and back
 
+From one server to another; for machines: espcrypt vm copy|move|mirror <name> --to <server>
+  server vault copy <server> <vault> --to <server>
+  server vault move <server> <vault> --to <server>
+  server vault mirror <server> <vault> --to <server> [--manual]
+                                          a copy that is kept the same: a change in one goes to the other,
+                                          by itself while the espcrypt app runs, or with --manual only when
+                                          you ask; only while it is closed on every computer
+  server vault mirror <server> <vault> --auto|--manual|--off   change that later, or stop it and keep both
+  server mirrors                          what is mirrored, and whether it is the same
+  server sync [<vault or machine>] [--use original|mirror]
+                                          make them the same now; --use chooses when both were changed
+
 Set the server up again with the same "server add" whenever something is missing; that is safe.

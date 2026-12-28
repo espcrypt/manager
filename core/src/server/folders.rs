@@ -59,7 +59,7 @@ pub(super) fn server_of(place: &str) -> &str {
 }
 
 impl Record {
-    fn vault_password(&self, id: &str) -> Zeroizing<String> {
+    pub(super) fn vault_password(&self, id: &str) -> Zeroizing<String> {
         Zeroizing::new(hex::encode(&*self.derive("vault", id)))
     }
 

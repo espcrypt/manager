@@ -7,7 +7,7 @@ T=$F/.espcrypt
 S=$T/$(basename "$0")
 fail() { echo "error $*"; exit 1; }
 good() { case "$1" in '' | *[!0-9a-f]*) fail "bad id" ;; esac; }
-kind() { case "$1" in machines | containers) ;; *) fail "bad kind" ;; esac; }
+kind() { case "$1" in machines | containers | vaults) ;; *) fail "bad kind" ;; esac; }
 now() { date +%s; }
 boot() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown; }
 line() { sed -n "$2p" "$1" 2>/dev/null; }
@@ -202,7 +202,8 @@ case "$c" in
     locked "$2"
     mine "$3"
     case "$4" in "$T"/tmp/*) ;; *) fail "bad file" ;; esac
-    mv -f -- "$4" "$D/disk.img" || fail "the file could not be saved"
+    case "${5:-disk}" in disk | disk2 | vars2) ;; *) fail "bad name" ;; esac
+    mv -f -- "$4" "$D/${5:-disk}.img" || fail "the file could not be saved"
     echo ok
     ;;
   drop)
@@ -221,9 +222,28 @@ case "$c" in
       D=${D%/}
       n=$(basename "$D")
       case "$n" in *[!0-9a-f]*) continue ;; esac
-      echo "item $n $(ver "$D/config.enc") $(du -sk "$D" | awk '{print $1 * 1024}')"
+      u=0
+      if [ "$1" != vaults ]; then u=$(du -sk "$D" | awk '{print $1 * 1024}'); fi
+      echo "item $n $(ver "$D/config.enc") $u"
       if [ -s "$D/lock" ]; then owner; fi
+      for i in "$D"/*.img; do
+        [ ! -e "$i" ] || echo "image $(basename "$i" .img) $(stat -c '%s %Y' "$i")"
+      done
+      [ ! -s "$D/mirror.enc" ] || echo mirror
     done
+    ;;
+  sums)
+    # The checksum of every block: file, first block, number of blocks, size of one.
+    case "$2$3$4" in '' | *[!0-9]*) fail "bad number" ;; esac
+    SHELL=/bin/sh
+    export SHELL
+    dd if="$1" bs="$4" skip="$2" count="$3" 2>/dev/null | split -b "$4" --filter=sha256sum - || fail "no checksums"
+    ;;
+  tree)
+    cd "$1" || fail "this is no longer on the server"
+    # What goes away meanwhile is not in it.
+    find . -mindepth 1 -exec stat -c '%F|%s|%Y|%n' {} + 2>/dev/null
+    echo end
     ;;
   ver)
     ver "$1"

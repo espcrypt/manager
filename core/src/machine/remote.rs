@@ -11,7 +11,7 @@ use super::runner::{Job, Note, RunState, find_run, forget, run_file, running, ru
 use super::uefi::{file_size, vars_file};
 use super::{Request, Vm, clean_name, folder, in_drive, new_id, usb};
 use crate::proc::Ctx;
-use crate::server::{Conn, Fail, Item, MACHINES, Owner, Record, Servers, is, new_key, new_session, offline};
+use crate::server::{Conn, Fail, How, Item, MACHINES, Owner, Record, Servers, is, new_key, new_session, offline};
 use crate::{config, util, vault};
 use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::Mutex;
@@ -606,6 +606,31 @@ impl Remote {
         self.hooks.changed();
         gone.context("the machine is on this computer now, but the server still has the old one")?;
         Ok(vm)
+    }
+
+    /// Copies or moves a machine to another server. Gives its id and its name
+    /// there.
+    pub fn to_other(&self, ctx: &Ctx, server: &str, id: &str, to: &str, how: How) -> Result<(String, String)> {
+        let _one = self.hold(id)?;
+        if !detect().installed {
+            bail!("QEMU is not installed yet");
+        }
+        let (at, vm) = self.idle(ctx, server, id)?;
+        if vm.layout < SAFE {
+            bail!(UPGRADE);
+        }
+        let (disk, vars) = images::keys(&at.0, id);
+        let keys = |ctx: &Ctx, rec: &Record, conn: &Arc<Conn>, new: &str| {
+            self.progress("Giving the copy the key of its server");
+            Images::open(&self.servers, self.hooks.clone(), ctx, rec, conn, new)?.new_keys(ctx, &disk, &vars)
+        };
+        let (new, name) = self.servers.copy_across(ctx, MACHINES, &at.0.id, id, to, how, &keys)?;
+        if new != id {
+            // Two that run at the same time cannot have the same address.
+            self.remember(&Vm { id: new.clone(), name: name.clone(), ssh_port: 0, mac: String::new(), ..vm });
+        }
+        self.hooks.changed();
+        Ok((new, name))
     }
 
     /// Gives a machine of an older espcrypt disks that are encrypted completely.

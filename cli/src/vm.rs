@@ -1,6 +1,7 @@
 //! `espcrypt vm`: virtual machines, on this computer or with their disk on a
 //! server.
 
+use crate::between;
 use crate::common::*;
 use crate::link::Link;
 use crate::server::{after, file_vault, link, owner_text, print};
@@ -12,6 +13,7 @@ use espcrypt_core::errors::says;
 use espcrypt_core::keys::Alg;
 use espcrypt_core::machine::{self, Opened, Request, ServerMachine, SshSetup, Status, Vm};
 use espcrypt_core::proc::Ctx;
+use espcrypt_core::server::MACHINES;
 use espcrypt_core::ssh::{agent, config};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,9 +24,9 @@ pub const USAGE: &str = include_str!("help/vm.txt");
 const SET: &str = "name memory cpus network bridge gpu pci iso arch usb forward cpu-model threads mac extra lock-after bypass with-desktop";
 
 pub fn command(a: &[String], bs: &Boards) -> Result<()> {
-    let (cmd, rest) = sub(a, "list distros check install-qemu new open portable start stop delete move share upgrade set ssh usb redo");
+    let (cmd, rest) = sub(a, "list distros check install-qemu new open portable start stop delete copy move mirror share upgrade set ssh usb redo");
     let values = format!("distro os disk user password storage cipher keyfile server to folder ssh ssh-key {SET}");
-    let f = parse_flags(rest, &values, "auto desktop force win11 keep-drive no-start take-over keep off")?;
+    let f = parse_flags(rest, &values, "auto manual desktop force win11 keep-drive no-start take-over keep off")?;
     let ctx = &Ctx::new();
     match cmd {
         "" => {
@@ -73,6 +75,7 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
             return Ok(());
         }
         "move" => return move_it(ctx, &name, &f, bs),
+        "copy" | "mirror" => return across(ctx, cmd, &name, &f, bs),
         "ssh" if !f.has("ssh") => {
             let vm = the_machine(ctx, &l, &name, bs)?.vm;
             let line = ssh_line(&vm).with_context(|| {
@@ -674,6 +677,17 @@ fn server_ssh(ctx: &Ctx, l: &Link, b: &Board, m: &ServerMachine, f: &Flags) -> R
     set_up_ssh(ctx, Some(b), &m.status.vm, f, |ctx, s, show| l.remote.set_up_ssh(ctx, &m.server, &m.id, s, show))
 }
 
+/// From one server to another.
+fn across(ctx: &Ctx, cmd: &str, name: &str, f: &Flags, bs: &Boards) -> Result<()> {
+    let l = link(bs)?;
+    if l.local.store.get(name).is_ok() {
+        bail!("{name} is on this computer; put it on a server with: espcrypt vm move {name:?} --to <server> --keep");
+    }
+    let m = l.remote.find(ctx, name)?;
+    let it = between::Item { kind: MACHINES, server: l.find(&m.server)?, id: m.id.clone(), name: m.name.clone() };
+    between::across(&l, ctx, cmd, &it, f, &format!("espcrypt vm {cmd} <name>"))
+}
+
 fn move_it(ctx: &Ctx, name: &str, f: &Flags, bs: &Boards) -> Result<()> {
     let to = f.val("to");
     if to.is_empty() {
@@ -689,7 +703,7 @@ fn move_it(ctx: &Ctx, name: &str, f: &Flags, bs: &Boards) -> Result<()> {
         return Ok(());
     }
     let s = l.find(to)?;
-    let vm = l.local.store.get(name).map_err(|_| anyhow!("no virtual machine {name:?} on this computer"))?;
+    let Ok(vm) = l.local.store.get(name) else { return across(ctx, "move", name, f, bs) };
     let vm = after(l.remote.move_to_server(ctx, &vm.id, &s.id, keep))?;
     out!("{} is on {} now", vm.name, s.name);
     Ok(())

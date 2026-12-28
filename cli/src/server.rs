@@ -1,5 +1,6 @@
 //! `espcrypt server`: your own Linux servers, with their files and vaults.
 
+use crate::between;
 use crate::common::*;
 use crate::link::Link;
 use crate::vaults;
@@ -31,7 +32,7 @@ pub fn after<T>(r: Result<T>) -> Result<T> {
     r
 }
 
-fn shared_vault(l: &Link, ctx: &Ctx, s: &View, name: &str) -> Result<VaultInfo> {
+pub fn shared_vault(l: &Link, ctx: &Ctx, s: &View, name: &str) -> Result<VaultInfo> {
     let all = l.servers.vaults(ctx, &s.id)?;
     all.into_iter().find(|v| v.id == name || same(&v.name, name)).ok_or_else(|| anyhow!("no shared vault {name:?} on {}", s.name))
 }
@@ -162,9 +163,10 @@ fn add(l: &Link, ctx: &Ctx, to: &str, f: &Flags) -> Result<()> {
 }
 
 pub fn command(a: &[String], bs: &Boards) -> Result<()> {
-    let (cmd, rest_) = sub(a, "list add test rename address remove ls get put mkdir mv rm edit vaults vault");
-    let values = "name key folder fingerprint outside vault to password keyfile size encryption hash filesystem pim";
-    let f = parse_flags(rest_, values, "full keep-key keep-files replace keep-both skip keep take-over force")?;
+    let (cmd, rest_) = sub(a, "list add test rename address remove ls get put mkdir mv rm edit vaults vault mirrors sync");
+    let values = "name key folder fingerprint outside vault to password keyfile size encryption hash filesystem pim use";
+    let switches = format!("full keep-key keep-files replace keep-both skip keep take-over force {}", between::SWITCHES);
+    let f = parse_flags(rest_, values, &switches)?;
     if cmd.is_empty() {
         print(USAGE);
         return Ok(());
@@ -176,6 +178,8 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
         "add" if f.args.len() != 1 => bail!("usage: espcrypt server add user@address[:port]"),
         "add" => return add(&l, ctx, f.arg(0), &f),
         "vault" => return vault_command(&l, ctx, &f),
+        "mirrors" => return between::mirrors(&l, ctx),
+        "sync" => return between::sync(&l, ctx, &f.args.join(" "), &f),
         _ => {}
     }
     let s = l.find(f.arg(0))?;
@@ -411,14 +415,18 @@ fn password_for(v: &DriveView, f: &Flags, prompt: &str) -> Result<Zeroizing<Stri
 }
 
 fn vault_command(l: &Link, ctx: &Ctx, f: &Flags) -> Result<()> {
-    let (cmd, args) = sub(&f.args, "new rename delete key open close move fetch rekey password");
+    let (cmd, args) = sub(&f.args, "new rename delete key open close copy move mirror fetch rekey password");
     if cmd.is_empty() {
-        bail!("usage: espcrypt server vault new|rename|delete|key|open|close|move|fetch|rekey|password (espcrypt server for details)");
+        bail!("usage: espcrypt server vault new|rename|delete|key|open|close|copy|move|mirror|fetch|rekey|password (espcrypt server for details)");
     }
     if cmd == "move" {
         let name = args.join(" ");
         if name.is_empty() || !f.has("to") {
-            bail!("usage: espcrypt server vault move <vault> --to <server> [--keep]");
+            bail!("usage: espcrypt server vault move <vault> --to <server> [--keep], or espcrypt server vault move <server> <vault> --to <server>");
+        }
+        // One of this computer, unless it says on which server it is.
+        if args.len() > 1 && vaults::find(&l.vaults, &name).is_err() && let Ok(s) = l.find(&args[0]) {
+            return between::across(l, ctx, cmd, &between::vault(l, ctx, &s, &args[1..].join(" "))?, f, "");
         }
         let s = l.find(f.val("to"))?;
         let v = vaults::find(&l.vaults, &name)?;
@@ -432,6 +440,10 @@ fn vault_command(l: &Link, ctx: &Ctx, f: &Flags) -> Result<()> {
     let s = l.find(&args[0])?;
     let name = args[1..].join(" ");
     match cmd {
+        "copy" | "mirror" => {
+            let usage = format!("espcrypt server vault {cmd} <server> <vault>");
+            between::across(l, ctx, cmd, &between::vault(l, ctx, &s, &name)?, f, &usage)?;
+        }
         "new" if f.has("size") => {
             let mut r = vaults::request(&name, f)?;
             r.password = Zeroizing::new(f.val("password").into());

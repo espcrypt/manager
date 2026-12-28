@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Marks the error of a vault that a program still uses, so that the page can
 /// offer to go on anyway.
-fn in_use<T>(r: Result<T>) -> Result<T> {
+pub(super) fn in_use<T>(r: Result<T>) -> Result<T> {
     r.map_err(|e| if vault::in_use(&e) { anyhow::anyhow!("VAULT_IN_USE: {e:#}") } else { e })
 }
 
@@ -89,6 +89,7 @@ impl App {
     /// As delete_vault, for one that may not be known here. force also goes on
     /// when another computer has it open.
     pub fn delete_server_vault(&self, server: &str, item: &str, force: bool) -> Result<Option<String>> {
+        self.make_way(server::CONTAINERS, server, item);
         let left = self.drives_on(server)?.delete(&self.ctx, server, item, force);
         self.emit(Event::Servers);
         in_use(left)
@@ -102,6 +103,7 @@ impl App {
     }
 
     pub fn change_server_vault_password(&self, server: &str, item: &str, old: &str, new: &str) -> Result<()> {
+        self.make_way(server::CONTAINERS, server, item);
         let r = self.drives_on(server)?.change_password(&self.ctx, server, item, old, new);
         self.emit(Event::Servers);
         in_use(r)
@@ -117,6 +119,7 @@ impl App {
     }
 
     pub fn new_server_vault_keyfile(&self, server: &str, item: &str, password: &str, size: usize) -> Result<Option<String>> {
+        self.make_way(server::CONTAINERS, server, item);
         let left = self.drives_on(server)?.new_keyfile(&self.ctx, server, item, password, size);
         self.emit(Event::Servers);
         in_use(left)
@@ -132,6 +135,7 @@ impl App {
     }
 
     pub fn move_vault_here(&self, server: &str, item: &str, path: &str, keep_old: bool) -> Result<View> {
+        self.make_way(server::CONTAINERS, server, item);
         let v = self.drives_on(server)?.move_to_computer(&self.ctx, server, item, path, keep_old);
         self.emit(Event::Servers);
         in_use(v)

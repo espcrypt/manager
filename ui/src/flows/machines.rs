@@ -1,15 +1,22 @@
 //! What the buttons of a machine do. One without a server is on this computer.
 
-use super::vaults::ask_take;
-use super::{name_of, server_title};
+use super::vaults::{At, ask_take};
+use super::{copies, name_of, server_title};
 use crate::desk::{Desk, Topic, ask};
 use crate::sheets;
 use espcrypt_core::app::App;
 use espcrypt_core::machine::{Opened, ServerMachine, Vm};
+use espcrypt_core::server::MACHINES;
 use espcrypt_core::t;
 
 pub fn key(m: &ServerMachine) -> String {
     format!("vm{}/{}", m.server, m.id)
+}
+
+/// A machine on a server, for what goes to another one.
+pub fn copied(m: &ServerMachine) -> copies::Item {
+    let at = At { id: m.server.clone(), name: m.server_name.clone() };
+    copies::Item { kind: MACHINES, at, id: m.id.clone(), name: m.name.clone(), busy: key(m) }
 }
 
 pub fn place(m: &ServerMachine) -> Option<&str> {
@@ -35,7 +42,10 @@ pub fn can_ssh(m: &ServerMachine) -> bool {
 
 fn start_now(a: &App, server: Option<&str>, id: &str, take: bool) -> anyhow::Result<()> {
     match server {
-        Some(s) => a.machines_on(s)?.start(&a.ctx, s, id, take),
+        Some(s) => {
+            a.make_way(MACHINES, s, id);
+            a.machines_on(s)?.start(&a.ctx, s, id, take)
+        }
         None => a.machines.start(&a.ctx, id),
     }
 }

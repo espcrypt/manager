@@ -184,6 +184,10 @@ impl Files {
         self.wait(self.raw.setstat(path(p), FileAttributes { permissions: Some(mode), ..FileAttributes::empty() })).map(drop)
     }
 
+    pub fn resize(&self, p: &str, size: u64) -> Result<()> {
+        self.wait(self.raw.setstat(path(p), FileAttributes { size: Some(size), ..FileAttributes::empty() })).map(drop)
+    }
+
     pub fn set_modified(&self, p: &str, at: i64) -> Result<()> {
         let t = u32::try_from(at).ok();
         self.wait(self.raw.setstat(path(p), FileAttributes { atime: t, mtime: t, ..FileAttributes::empty() })).map(drop)

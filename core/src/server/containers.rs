@@ -75,7 +75,7 @@ pub struct Pending {
 pub type Progress<'a> = &'a (dyn Fn(i64, i64) + Sync);
 
 /// For a copy with several blocks at once: one report at a time, and never back.
-struct InOrder<'a> {
+pub(super) struct InOrder<'a> {
     done: AtomicI64,
     total: i64,
     most: Mutex<i64>,
@@ -83,11 +83,11 @@ struct InOrder<'a> {
 }
 
 impl<'a> InOrder<'a> {
-    fn new(total: i64, tell: Progress<'a>) -> InOrder<'a> {
+    pub fn new(total: i64, tell: Progress<'a>) -> InOrder<'a> {
         InOrder { done: AtomicI64::new(0), total, most: Mutex::new(0), tell }
     }
 
-    fn add(&self, n: i64) {
+    pub fn add(&self, n: i64) {
         let done = self.done.fetch_add(n, SeqCst) + n;
         let mut most = self.most.lock();
         if done > *most {
@@ -393,7 +393,7 @@ impl Servers {
         let tmp = r.path(&[".espcrypt", "tmp", &random_name(12)]);
         conn.help(ctx, &["copy", &r.path(&[CONTAINERS, &l.id, DISK]), &tmp])?;
         send_chunks(ctx, &files, &tmp, f, state.config.size, &state.hashes, Some(after), tell)
-            .and_then(|()| l.swap(ctx, &tmp))
+            .and_then(|()| l.swap(ctx, &tmp, "disk"))
             .inspect_err(|_| drop(conn.help(&Ctx::new(), &["rm", &tmp])))
     }
 

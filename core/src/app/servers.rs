@@ -71,6 +71,7 @@ impl App {
 
     /// Closes everything of a board, or of all of them.
     pub(super) fn close_servers(&self, serial: &str, stop_machines: bool) {
+        self.stop_copies();
         self.close_files(serial, !stop_machines);
         if stop_machines {
             let ctx = Ctx::new().within(secs(40));
@@ -278,6 +279,7 @@ impl App {
 
     /// take is for one that another computer has open.
     pub fn open_server_vault(&self, server: &str, id: &str, take: bool, password: &str) -> Result<vault::View> {
+        self.make_way(server::CONTAINERS, server, id);
         let v = self.drives_on(server)?.open(&self.ctx, server, id, take, password);
         self.emit(Event::Servers);
         let v = v?;
@@ -330,10 +332,20 @@ impl App {
         self.ssh_keys().ok()?.into_iter().find(|k| machine::public_key(&k.line).as_deref() == Some(public))
     }
 
+    /// Whether a copy of a machine lets this key in too, also when a server that
+    /// may have one does not answer.
+    fn others_use(&self, vm: &Vm) -> bool {
+        let same = |m: &Vm| m.id != vm.id && m.ssh_key == vm.ssh_key;
+        let ctx = self.ctx.within(secs(15));
+        self.machines.store.all().iter().any(same)
+            || self.servers.list().unwrap_or_default().iter().any(|s| self.remote.list(&ctx, &s.id).map_or(true, |l| l.iter().any(|m| same(&m.vm))))
+    }
+
     /// Deletes the key that was made for a machine that is gone.
     fn drop_machine_key(&self, vm: &Vm) {
         if let Some(k) = self.machine_key(&vm.ssh_key)
             && k.key.label.starts_with(machine::KEY_PREFIX)
+            && !self.others_use(vm)
             && let Err(e) = self.delete_ssh_key(k.key.id)
         {
             say!(self, "warn", "The SSH key of {} stays on your espvault: {e:#}", vm.name);
@@ -392,6 +404,7 @@ impl App {
 
     /// force is for one that another computer has open.
     pub fn delete_server_machine(&self, server: &str, id: &str, force: bool) -> Result<()> {
+        self.make_way(server::MACHINES, server, id);
         let vm = self.machines_on(server)?.get(&self.ctx, server, id).unwrap_or_default();
         self.remote.delete(&self.ctx, server, id, force)?;
         self.drop_machine_key(&vm);

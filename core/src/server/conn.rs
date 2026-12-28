@@ -16,7 +16,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 const HELPER: &str = include_str!("server.sh");
-const HELPER_NAME: &str = "server-3.sh";
+const HELPER_NAME: &str = "server-4.sh";
 
 type SignIn = Arc<dyn Fn() -> Result<Auth> + Send + Sync>;
 

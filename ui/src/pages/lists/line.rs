@@ -3,7 +3,7 @@
 use super::store::Timed;
 use crate::desk::Desk;
 use crate::flows::vaults::{self as vaults, At};
-use crate::flows::{self, browse, change_url, files, folder_of, items, servers, site_url};
+use crate::flows::{self, browse, change_url, copies, files, folder_of, items, servers, site_url};
 use crate::icon::{self, Icon};
 use crate::kit::*;
 use crate::live::{self, Meters};
@@ -18,7 +18,7 @@ use espcrypt_core::i18n::tr;
 use espcrypt_core::passkey::Credential;
 use espcrypt_core::passwords::View as Login;
 use espcrypt_core::sealed::State as Open;
-use espcrypt_core::server::{DriveView, VaultInfo};
+use espcrypt_core::server::{CONTAINERS, DriveView, VAULTS, VaultInfo};
 use espcrypt_core::slots::Slot;
 use espcrypt_core::static_keys::Key as Static;
 use espcrypt_core::vault::View as Vault;
@@ -231,7 +231,8 @@ impl<'a> Line<'a> {
             Some((s, c)) => {
                 let name = if s.name.is_empty() { t!("the server") } else { &s.name };
                 let first = if v.mounted { t!("Live on {0}", name) } else { t!("On a server").into() };
-                first + &c.map(|c| size(c.item.size)).unwrap_or_default()
+                let (more, _) = copies::about(cx.d, CONTAINERS, &s.id, &v.server_item).unwrap_or_default();
+                join([first + &c.map(|c| size(c.item.size)).unwrap_or_default(), more])
             }
             None if !v.exists => t!("File missing").into(),
             None if v.mounted => t!("Unlocked").to_string() + &size(v.size),
@@ -262,10 +263,11 @@ impl<'a> Line<'a> {
         let place = if cx.on_servers { String::new() } else { t!("On {0}", s.name) };
         let state = if c.mounted { t!("Unlocked") } else { "" };
         let name = if c.mounted { t!("Lock") } else if elsewhere { t!("Take over") } else { t!("Unlock") };
+        let (more, wrong) = copies::about(cx.d, CONTAINERS, &s.id, &c.item.id).unwrap_or_default();
         Line {
-            sub: if busy { t!("Working on the server…").into() } else { join([place, state.into(), bytes(c.item.size), owner, tr(&c.item.error).into_owned()]) },
+            sub: if busy { t!("Working on the server…").into() } else { join([place, state.into(), bytes(c.item.size), owner, tr(&c.item.error).into_owned(), more]) },
             busy,
-            tone: if elsewhere || !c.item.error.is_empty() { WARN } else if c.mounted { ACCENT } else { MUTE },
+            tone: if elsewhere || wrong || !c.item.error.is_empty() { WARN } else if c.mounted { ACCENT } else { MUTE },
             button: Some(Do { name: name.into(), first: !elsewhere && !c.mounted, on: c.mounted || cx.connected && !cx.unlocking }),
             press: (c.mounted || cx.connected) && !busy,
             live: (c.mounted && !busy).then(|| (s.id.clone(), c.item.id.clone())),
@@ -275,9 +277,10 @@ impl<'a> Line<'a> {
 
     pub fn folder(cx: &Cx, s: &At, f: &'a VaultInfo) -> Line<'a> {
         let place = if cx.on_servers { t!("Shared folder vault").into() } else { t!("Shared folder vault on {0}", s.name) };
+        let (more, wrong) = copies::about(cx.d, VAULTS, &s.id, &f.id).unwrap_or_default();
         Line {
-            sub: if f.error.is_empty() { join([place.as_str(), if f.open { t!("open") } else { "" }]) } else { capital(&tr(&f.error)) },
-            tone: if f.error.is_empty() { MUTE } else { WARN },
+            sub: if f.error.is_empty() { join([place.as_str(), if f.open { t!("open") } else { "" }, &more]) } else { capital(&tr(&f.error)) },
+            tone: if f.error.is_empty() && !wrong { MUTE } else { WARN },
             busy: cx.d.is_busy(&f.id),
             button: button_of(t!("Browse")),
             press: true,
@@ -612,6 +615,9 @@ impl<'a> Line<'a> {
                 if m.item(icon::KEY, t!("Show key for gocryptfs")) {
                     servers::show_key(d, s, f);
                 }
+                if f.error.is_empty() {
+                    copies::menu(m, d, &servers::copied(s, f));
+                }
                 if m.danger(icon::TRASH, t!("Delete")) {
                     servers::delete_folder(d, s, f);
                 }
@@ -944,6 +950,9 @@ pub fn server_menu(m: &mut Menu, d: &Desk, s: &At, c: &DriveView) {
     }
     if m.item(icon::DOWNLOAD, t!("Bring to this computer")) {
         vaults::bring_here(d, s, c);
+    }
+    if c.item.error.is_empty() {
+        copies::menu(m, d, &vaults::copied(s, c));
     }
     if m.danger(icon::TRASH, t!("Delete")) {
         vaults::delete_on_server(d, s, c);

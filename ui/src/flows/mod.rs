@@ -1,6 +1,7 @@
 //! What the buttons do. These run in a thread of their own and may ask the
 //! user something in between.
 
+pub mod copies;
 pub mod files;
 pub mod items;
 pub mod machines;

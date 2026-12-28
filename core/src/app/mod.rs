@@ -7,6 +7,7 @@ mod away;
 mod backups;
 mod boards;
 mod browser;
+mod copies;
 mod extension;
 mod files;
 mod firmware;
@@ -115,6 +116,7 @@ pub struct App {
     pub drives: Arc<server::Drives>,
     pub remote: Arc<machine::Remote>,
     server: Mutex<servers::Now>,
+    copies: Mutex<copies::Copies>,
 }
 
 impl App {
@@ -170,6 +172,7 @@ impl App {
                 machines,
                 servers,
                 server: Mutex::default(),
+                copies: Mutex::default(),
             }
         })
     }
@@ -213,6 +216,7 @@ impl App {
         self.go(|a| a.watch_status());
         self.go(|a| a.watch_away());
         self.go(|a| a.watch_machines());
+        self.go(|a| a.watch_copies());
         self.go(|_| drop(fw::dir()));
         if self.settings().agent_autostart
             && let Err(e) = self.start_agent()
@@ -387,6 +391,7 @@ impl vault::Hooks for Hooks {
         self.with(|a| {
             if !v.server.is_empty() {
                 a.drives.after_lock(ctx, v);
+                a.look_at_copies();
             }
         });
         Ok(())
@@ -438,7 +443,12 @@ impl server::Hooks for Hooks {
         self.with(|a| a.emit(Event::Servers));
     }
     fn transfer(&self, t: &server::Transfer) {
-        self.with(|a| a.emit(Event::Transfer(t.clone())));
+        self.with(|a| {
+            if t.state != server::State::Running {
+                a.look_at_copies();
+            }
+            a.emit(Event::Transfer(t.clone()));
+        });
     }
     fn work(&self, f: &server::OpenFile) {
         self.with(|a| {

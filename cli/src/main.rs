@@ -1,6 +1,7 @@
 //! espcrypt in a terminal: commands, pages to walk through, and --web.
 
 mod backups;
+mod between;
 mod board;
 mod certs;
 mod codes;

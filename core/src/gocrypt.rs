@@ -92,8 +92,16 @@ impl Scrypt {
 
 /// Makes the settings of a new vault, with a new master key in them.
 pub fn create(password: &[u8]) -> Result<Vec<u8>> {
+    settings(&Zeroizing::new(random::<32>()), password)
+}
+
+/// The settings of the same vault for another password.
+pub fn with_password(conf: &[u8], old: &[u8], new: &[u8]) -> Result<Vec<u8>> {
+    settings(&*master(conf, old)?, new)
+}
+
+fn settings(master: &[u8; 32], password: &[u8]) -> Result<Vec<u8>> {
     let how = Scrypt { salt: random::<32>().to_vec(), n: 1 << 16, r: 8, p: 1, key_len: 32 };
-    let master = Zeroizing::new(random::<32>());
     let nonce = random::<IV>();
     let mut sealed = master.to_vec();
     content_cipher(&*how.key(password)?).seal_vec(&nonce, &aad(0, &[]), &mut sealed);
@@ -111,6 +119,37 @@ pub fn create(password: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Opens the settings of a vault, for the key of everything in it.
+fn master(conf: &[u8], password: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    let c: Config = from_json(conf).context("the settings of this vault are damaged")?;
+    if c.version != VERSION {
+        bail!("this vault uses format version {}, which is not supported", c.version);
+    }
+    if let Some(f) = FLAGS.iter().find(|f| !c.feature_flags.iter().any(|x| x == *f)) {
+        bail!("this vault misses the feature {f} and cannot be opened");
+    }
+    if let Some(f) = c.feature_flags.iter().find(|f| !FLAGS.contains(&f.as_str())) {
+        bail!("this vault uses the feature {f}, which is not supported");
+    }
+    let s = &c.scrypt_object;
+    let good = (1 << 10..=1 << 20).contains(&s.n)
+        && s.n.is_power_of_two()
+        && (8..=64).contains(&s.r)
+        && (1..=8).contains(&s.p)
+        && s.key_len == 32
+        && s.salt.len() >= 32
+        && c.encrypted_key.len() == IV + 32 + 16;
+    if !good {
+        bail!("the settings of this vault are damaged");
+    }
+    let (nonce, sealed) = c.encrypted_key.split_first_chunk::<IV>().expect("checked");
+    let mut plain = Zeroizing::new(sealed.to_vec());
+    content_cipher(&*s.key(password)?).open_vec(nonce, &aad(0, &[]), &mut plain).map_err(|_| Bad::Password)?;
+    let mut out = Zeroizing::new([0; 32]);
+    out.copy_from_slice(&plain[..32]);
+    Ok(out)
+}
+
 /// Encrypts and decrypts what is in one vault.
 pub struct Crypt {
     content: LongGcm,
@@ -120,31 +159,7 @@ pub struct Crypt {
 impl Crypt {
     /// Opens the settings of a vault.
     pub fn open(conf: &[u8], password: &[u8]) -> Result<Crypt> {
-        let c: Config = from_json(conf).context("the settings of this vault are damaged")?;
-        if c.version != VERSION {
-            bail!("this vault uses format version {}, which is not supported", c.version);
-        }
-        if let Some(f) = FLAGS.iter().find(|f| !c.feature_flags.iter().any(|x| x == *f)) {
-            bail!("this vault misses the feature {f} and cannot be opened");
-        }
-        if let Some(f) = c.feature_flags.iter().find(|f| !FLAGS.contains(&f.as_str())) {
-            bail!("this vault uses the feature {f}, which is not supported");
-        }
-        let s = &c.scrypt_object;
-        let good = (1 << 10..=1 << 20).contains(&s.n)
-            && s.n.is_power_of_two()
-            && (8..=64).contains(&s.r)
-            && (1..=8).contains(&s.p)
-            && s.key_len == 32
-            && s.salt.len() >= 32
-            && c.encrypted_key.len() == IV + 32 + 16;
-        if !good {
-            bail!("the settings of this vault are damaged");
-        }
-        let (nonce, sealed) = c.encrypted_key.split_first_chunk::<IV>().expect("checked");
-        let mut master = Zeroizing::new(sealed.to_vec());
-        content_cipher(&*s.key(password)?).open_vec(nonce, &aad(0, &[]), &mut master).map_err(|_| Bad::Password)?;
-        Ok(Crypt::new(&master))
+        Ok(Crypt::new(&*master(conf, password)?))
     }
 
     pub fn new(master: &[u8]) -> Crypt {

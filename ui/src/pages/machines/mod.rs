@@ -6,7 +6,7 @@ pub mod parts;
 
 use super::remote::Remote;
 use crate::desk::{Desk, Phase, Res, Topic, clean_text};
-use crate::flows::{copy, machines as flow, name_of};
+use crate::flows::{copies, copy, machines as flow, name_of};
 use crate::icon;
 use crate::kit::*;
 use crate::live::{self, Meters};
@@ -16,6 +16,7 @@ use edit::Edit;
 use egui::{Rect, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
 use espcrypt_core::i18n::tr;
 use espcrypt_core::machine::ServerMachine;
+use espcrypt_core::server::MACHINES;
 use espcrypt_core::t;
 use form::Form;
 use parts::{Overview, gb};
@@ -298,6 +299,9 @@ impl Machines {
             if far && x.item(icon::DOWNLOAD, t!("Bring to this computer")) {
                 flow::bring_here(d, m);
             }
+            if far && !busy && m.error.is_empty() {
+                copies::menu(x, d, &flow::copied(m));
+            }
             if !far && m.exists {
                 if x.item(icon::UPLOAD, t!("Put on a server")) {
                     flow::to_server(d, m);
@@ -351,6 +355,9 @@ fn under(ui: &mut Ui, d: &Desk, m: &ServerMachine, busy: bool, ready: bool) {
         } else if !m.portable {
             say(ui, t!("Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux."));
         }
+    }
+    if let Some((text, _)) = copies::about(d, MACHINES, &m.server, &m.id) {
+        say(ui, &capital(&text));
     }
     for n in &m.notes {
         say(ui, &capital(&tr(n)));

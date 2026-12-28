@@ -1,12 +1,12 @@
 //! Opening, locking, moving and deleting vaults, here and on servers.
 
-use super::server_title;
+use super::{copies, server_title};
 use crate::desk::{Desk, ask, starts};
 use crate::kit::ago;
 use crate::sheets;
 use anyhow::{Result, anyhow};
 use espcrypt_core::app::{App, Cancelled};
-use espcrypt_core::server::DriveView;
+use espcrypt_core::server::{CONTAINERS, DriveView};
 use espcrypt_core::t;
 use espcrypt_core::vault::{Opened, View};
 use espcrypt_core::veracrypt::{self, Doubt};
@@ -234,6 +234,11 @@ pub fn try_open(d: &Desk, path: &str, password: &str, keyfile: Option<i64>) {
 
 fn busy_key(s: &At, c: &DriveView) -> String {
     format!("{}{}", s.id, c.item.id)
+}
+
+/// A vault on a server, for what goes to another one.
+pub fn copied(s: &At, c: &DriveView) -> copies::Item {
+    copies::Item { kind: CONTAINERS, at: s.clone(), id: c.item.id.clone(), name: c.item.name.clone(), busy: busy_key(s, c) }
 }
 
 pub fn server_busy(d: &Desk, s: &At, c: &DriveView) -> bool {

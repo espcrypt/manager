@@ -1,9 +1,11 @@
 //! Vaults of a server, opened on this computer: a drive whose blocks are read
 //! and written on the server as they are used.
 
+use super::between::How;
 use super::containers::{ContainerConfig, ContainerView};
 use super::fail::Fail;
 use super::keeper::{Early, Headers, Stand, Watcher};
+use super::lease::CONTAINERS;
 use super::live::{Grip, LiveDisk};
 use super::traffic::{Traffic, now_ms};
 use super::{Servers, vault_meta};
@@ -640,6 +642,18 @@ impl Drives {
             gone.context("the vault is on this computer now, but the server still has the old one")?;
         }
         self.vaults.get(&v.id)
+    }
+
+    /// Copies or moves a vault to another server, which locks it first when it
+    /// is open here. Gives its id and its name there.
+    pub fn to_other(&self, ctx: &Ctx, server: &str, id: &str, to: &str, how: How) -> Result<(String, String)> {
+        let _turn = self.soon(ctx, server, id)?;
+        self.close_now(ctx, server, id, false)?;
+        let made = self.servers.copy_across(ctx, CONTAINERS, server, id, to, how, &|_, _, _, _| Ok(()))?;
+        if how == How::Move {
+            self.forget(server, id);
+        }
+        Ok(made)
     }
 
     /// Removes a vault from the server, also when it is open here. force goes on

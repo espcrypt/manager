@@ -241,6 +241,19 @@ impl Images {
         self.fill(ctx, b, key, "", "raw", &name.to_string_lossy())
     }
 
+    /// Lets the disks open with the keys of this server, after they came from
+    /// another one with the keys disk and vars.
+    pub fn new_keys(&self, ctx: &Ctx, disk: &str, vars: &str) -> Result<()> {
+        let (d, v) = self.both()?;
+        for (b, old, new) in [(d, disk, &self.disk_key), (v, vars, &self.vars_key)] {
+            let keys = [("ec", old), ("ecnew", new.as_str())];
+            let open = |with: &str| format!("driver=luks,key-secret={with},{}", b.options("file.", self.token()));
+            self.tool(ctx, &keys, "", &["amend", "-q", "-o", "state=active,new-secret=ecnew,iter-time=100", "--image-opts", &open("ec")])?;
+            self.tool(ctx, &keys, "", &["amend", "-q", "-o", "state=inactive,old-secret=ec", "--image-opts", &open("ecnew")])?;
+        }
+        Ok(())
+    }
+
     /// Where the disks can be read from, in the layout that they have.
     pub fn source(&self, ctx: &Ctx, rec: &Record, id: &str, layout: i64) -> Result<Source> {
         if layout >= SAFE {

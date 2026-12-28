@@ -1,8 +1,9 @@
 //! What the buttons of a server, its folder vaults and its files do.
 
+use super::copies;
 use super::vaults::At;
 use crate::desk::{Desk, Topic, ask};
-use espcrypt_core::server::{Policy, TransferRequest, VaultInfo, View as Server};
+use espcrypt_core::server::{Policy, TransferRequest, VAULTS, VaultInfo, View as Server};
 use espcrypt_core::t;
 
 pub fn check_key(id: &str) -> String {
@@ -48,6 +49,11 @@ pub fn measure(d: &Desk, s: &Server) {
 }
 
 // ---- vaults that are a folder
+
+/// For what goes to another server.
+pub fn copied(s: &At, f: &VaultInfo) -> copies::Item {
+    copies::Item { kind: VAULTS, at: s.clone(), id: f.id.clone(), name: f.name.clone(), busy: f.id.clone() }
+}
 
 pub fn close_folder(d: &Desk, s: &At, f: &VaultInfo) {
     let (s, f) = (s.clone(), f.clone());

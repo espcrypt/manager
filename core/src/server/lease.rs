@@ -56,11 +56,16 @@ pub struct Disk {
     pub socket: String,
 }
 
+#[derive(Clone)]
 pub struct Item {
     pub id: String,
     pub version: String,
     pub used: i64,
     pub owner: Option<Owner>,
+    /// Its disks, with their size and when they were last written.
+    pub images: Vec<(String, i64, i64)>,
+    /// It is kept the same as something on another server (see between).
+    pub mirror: bool,
 }
 
 pub fn pc_name() -> String {
@@ -106,11 +111,14 @@ impl Record {
             if let ["item", id, version, used] = f[..]
                 && valid_id(id)
             {
-                items.push(Item { id: id.into(), version: version.into(), used: used.parse().unwrap_or_default(), owner: None });
-            } else if let Some(last) = items.last_mut()
-                && let Some(o) = self.owner(&last.id, l)
-            {
-                last.owner = Some(o);
+                items.push(Item { id: id.into(), version: version.into(), used: used.parse().unwrap_or_default(), owner: None, images: vec![], mirror: false });
+                continue;
+            }
+            let Some(last) = items.last_mut() else { continue };
+            match f[..] {
+                ["image", name, size, at] => last.images.push((name.into(), size.parse().unwrap_or_default(), at.parse().unwrap_or_default())),
+                ["mirror"] => last.mirror = true,
+                _ => last.owner = self.owner(&last.id, l).or(last.owner.take()),
             }
         }
         items
@@ -201,8 +209,9 @@ impl Lease {
         }
     }
 
-    pub fn swap(&self, ctx: &Ctx, tmp: &str) -> Result<()> {
-        self.ask(ctx, "swap", &[tmp]).map(drop)
+    /// Puts another file in the place of a disk.
+    pub fn swap(&self, ctx: &Ctx, tmp: &str, disk: &str) -> Result<()> {
+        self.ask(ctx, "swap", &[tmp, disk]).map(drop)
     }
 
     pub fn drop_item(&self, ctx: &Ctx) -> Result<()> {

@@ -46,6 +46,10 @@ usage: espcrypt vm <command>
   vm move <name> --to <server>     put a machine of this computer on a server
   vm move <name> --to local        and back; [--folder <dir>] [--storage any|local]
       --keep                       keep the old copy too
+  vm copy|move <name> --to <server>   the same for a machine on a server, to another server
+  vm mirror <name> --to <server> [--manual]
+                                   a copy on another server that is kept the same (espcrypt server mirrors);
+                                   --auto, --manual or --off without --to changes or stops that
 
 A machine is one .vm32 file with its disk and its settings, encrypted. Shut it
 down, copy the file to another computer (Mac, Windows or Linux), and open it there.
