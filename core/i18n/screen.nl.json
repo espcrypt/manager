@@ -115,6 +115,7 @@
  "An encrypted drive that only opens with your espvault.": "Een versleutelde schijf die alleen met je espvault opengaat.",
  "An encrypted file comes next to each one. Only your espvault can open it, or another one with its backup.": "Naast elk bestand komt een versleuteld bestand. Alleen jouw espvault kan het openen, of een andere met een back-up ervan.",
  "An espvault with a touch screen? Then connect it.": "Is dit een espvault met aanraakscherm? Maak dan verbinding.",
+ "An espvault with a touch screen? Then connect it. A new board gets its firmware first.": "Is dit een espvault met aanraakscherm? Maak dan verbinding. Een nieuw bord krijgt eerst de firmware.",
  "An update was broken off. Everything on it is still there: keys, passwords and settings stay.": "Een update is afgebroken. Alles staat er nog op: sleutels, wachtwoorden en instellingen blijven.",
  "Another computer has this vault open. It loses the vault at once.": "Een andere computer heeft deze kluis open. Die raakt de kluis meteen kwijt.",
  "Another disk or folder…": "Andere schijf of map…",

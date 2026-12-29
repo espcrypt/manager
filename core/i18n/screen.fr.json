@@ -115,6 +115,7 @@
  "An encrypted drive that only opens with your espvault.": "Un disque chiffré qui ne s’ouvre qu’avec votre espvault.",
  "An encrypted file comes next to each one. Only your espvault can open it, or another one with its backup.": "Un fichier chiffré est placé à côté de chacun. Seul votre espvault peut l’ouvrir, ou un autre avec sa sauvegarde.",
  "An espvault with a touch screen? Then connect it.": "Est-ce un espvault à écran tactile ? Alors connectez-le.",
+ "An espvault with a touch screen? Then connect it. A new board gets its firmware first.": "Est-ce un espvault à écran tactile ? Alors connectez-le. Une carte neuve reçoit d'abord le firmware.",
  "An update was broken off. Everything on it is still there: keys, passwords and settings stay.": "Une mise à jour a été interrompue. Tout est encore là : clés, mots de passe et réglages sont conservés.",
  "Another computer has this vault open. It loses the vault at once.": "Un autre ordinateur a ce coffre ouvert. Il perd le coffre aussitôt.",
  "Another disk or folder…": "Autre disque ou dossier…",

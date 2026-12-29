@@ -213,6 +213,9 @@ pub fn locked_line(ui: &mut Ui, d: &Desk, text: &str) {
 pub fn offline(ui: &mut Ui, d: &Desk, searching: bool) {
     use espcrypt_core::app::Problem;
     let search = d.see(|s| s.search.clone());
+    // On the cable, so it goes before a board that is looked for over the air.
+    let here = d.strangers().into_iter().next();
+    let searching = searching && here.is_none();
     let joining = search.connecting.join(", ");
     let problem = if searching && joining.is_empty() { search.problem.clone() } else { Problem::None };
     let title = match &problem {
@@ -228,7 +231,9 @@ pub fn offline(ui: &mut Ui, d: &Desk, searching: bool) {
         Problem::None if search.ble => t!("Checking Bluetooth…"),
         Problem::None => t!("Checking Wi-Fi…"),
     };
+    let title = here.as_ref().map_or_else(|| title.to_string(), |port| t!("USB device on {0}", port));
     let text = match problem {
+        _ if here.is_some() => t!("An espvault with a touch screen? Then connect it. A new board gets its firmware first.").into(),
         _ if !searching => t!("Plug in your espvault by USB. It connects by itself.").to_string(),
         Problem::Blocked => t!("Allow espcrypt in System Settings → Privacy & Security → Local Network, then open the app again.").into(),
         Problem::Silent => t!("Still trying. Check that the espvault has power, Wi-Fi is on for it and this computer is on the same network.").into(),
@@ -255,7 +260,13 @@ pub fn offline(ui: &mut Ui, d: &Desk, searching: bool) {
     narrow(ui, 320.0, |ui| words(text).color(MUTE).center().show(ui));
     gap(ui, 16.0);
     centered(ui, |ui| {
-        if primary(t!("Go to firmware")).icon(icon::CHIP).show(ui) {
+        let look = if here.is_some() { Look::Plain } else { Look::Primary };
+        if let Some(port) = here
+            && primary(t!("Connect")).icon(icon::USB).show(ui)
+        {
+            d.connect(port);
+        }
+        if button(t!("Go to firmware")).look(look).icon(icon::CHIP).show(ui) {
             d.go("esp32");
         }
     });

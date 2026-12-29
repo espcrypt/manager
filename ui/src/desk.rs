@@ -350,6 +350,19 @@ impl Desk {
 
     // ---- the boards
 
+    /// What can be a board with a touch screen that was never here before. It is
+    /// not asked by itself: many other things have the same USB chip.
+    pub fn strangers(&self) -> Vec<String> {
+        self.see(|s| s.ports.iter().filter(|p| p.bridge && !p.known).map(|p| p.name.clone()).collect())
+    }
+
+    pub fn connect(&self, port: String) {
+        self.flow(move |d| {
+            d.run("", |a| a.connect(&port));
+            d.look();
+        });
+    }
+
     /// Reads which boards there are and how the chosen one is.
     pub fn look(&self) {
         if self.still || self.looking.swap(true, Ordering::AcqRel) {

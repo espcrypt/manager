@@ -240,7 +240,8 @@ impl Screens {
         let found = ports.iter().find(|p| {
             // Just plugged in: it may still turn out to be an espvault.
             let since = *self.ports.entry(p.name.clone()).or_insert_with(Instant::now);
-            p.likely && !p.passkey && !p.known && !self.boards.contains(&p.name) && since.elapsed() > Duration::from_secs(12)
+            // One with a screen can have a vault already: the pages offer to connect it.
+            p.likely && !p.bridge && !p.passkey && !p.known && !self.boards.contains(&p.name) && since.elapsed() > Duration::from_secs(12)
         });
         let Some(p) = found.filter(|_| !(tab == Tab::Device && screen == "firmware")) else { return };
         let name = short_port(&p.name).to_string();

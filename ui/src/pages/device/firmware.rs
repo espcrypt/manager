@@ -370,6 +370,8 @@ impl FirmwarePage {
         let info = self.chip.as_ref().map(|(_, c)| c.clone());
         let blocked = info.as_ref().is_some_and(|c| !c.blocked.is_empty());
 
+        // One that has the firmware already does not have to be set up again.
+        super::strange(ui, d);
         head(ui, t!("Set up a board (erases it)"));
         card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 12.0;
