@@ -45,6 +45,8 @@ pub struct Config {
     #[serde(skip_serializing_if = "util::no")]
     pub desktop_set: bool,
     pub seeded: bool,
+    #[serde(skip_serializing_if = "util::no")]
+    pub fresh: bool,
     pub lock_after: bool,
     pub win11: bool,
     pub bypass: bool,
@@ -92,6 +94,7 @@ impl Vm {
             desktop: v.desktop,
             desktop_set: v.desktop_set,
             seeded: v.seeded,
+            fresh: v.fresh,
             lock_after: v.lock_after,
             win11: v.win11,
             bypass: v.bypass,
