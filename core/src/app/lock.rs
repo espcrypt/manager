@@ -106,7 +106,6 @@ impl App {
         }
         self.hold(&e.serial);
         self.forget_passwords();
-        self.revoke_browsers();
         self.lock.pins.lock().known.remove(&up(&e.serial));
         e.device.lock()?;
         say!(self, "info", "{} locked", e.label);

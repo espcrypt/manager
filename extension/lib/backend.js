@@ -7,7 +7,8 @@ import { SAFARI, nativePort } from './browser.js'
 export const HOST_NAME = 'com.espcrypt.manager'
 // menu: show the logins under a field. ask: offer to save a login that was
 // typed, but not on the sites in never.
-const DEFAULTS = { mode: 'auto', link: 'wifi', host: '', pairing: null, autoLock: 5, menu: true, ask: true, never: [] }
+// passkeys: make and use them on the espvault when a website asks for one.
+const DEFAULTS = { mode: 'auto', link: 'wifi', host: '', pairing: null, autoLock: 5, menu: true, ask: true, never: [], passkeys: true }
 
 export async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings')
@@ -110,7 +111,7 @@ export class Direct {
   async state() {
     try {
       const st = await this.call('status', {}, 6000)
-      return { mode: 'direct', state: !st.initialized || !st.storageReady ? 'setup' : st.unlocked ? 'unlocked' : 'locked', name: st.chip, version: st.version, via: this.settings.link === 'usb' ? 'USB' : 'Wi-Fi' }
+      return { mode: 'direct', state: !st.initialized || !st.storageReady ? 'setup' : st.unlocked ? 'unlocked' : 'locked', name: `${st.chip} · ${st.deviceId || st.serial}`, version: st.version, via: this.settings.link === 'usb' ? 'USB' : 'Wi-Fi', passkeys: st.passkeyUse ?? '', passkeyRev: st.passkeyRev }
     } catch (error) {
       return { mode: 'direct', state: 'offline', error: error.message }
     }
@@ -223,6 +224,15 @@ export class Direct {
     return out.credentials ?? []
   }
 
+  async passkeyCount(site, ids) {
+    return (await this.passkeys()).filter((c) => c.rpId === site && (!ids.length || ids.includes(c.id))).length
+  }
+
+  async passkey(site, question) {
+    const out = await this.call('passkey_use', { data: b64(question) }, 45000)
+    return unb64(out.data)
+  }
+
   async random(size) {
     const out = await this.call('random', { size }, 10000)
     return unb64(out.data)
@@ -235,6 +245,11 @@ export class Direct {
     return { pairing, info }
   }
 }
+
+// Whether the app opens the espvault by itself: with Windows Hello or Touch ID,
+// or after its own question. An app of before 0.0.155 always does. Otherwise
+// somebody types the passphrase in the panel.
+export const byApp = (state) => state.mode === 'manager' && (state.state === 'approval' || state.quick !== '')
 
 // Chrome, and Firefox when it does not know the program or cannot find it.
 const NO_APP = /host not found|no such native application|does not exist, or is not executable/i
@@ -322,10 +337,14 @@ export class Manager {
 
   // What takes long, or waits for somebody, does not hold up the rest: it gets
   // a connection of its own.
-  async aside(op, timeout) {
+  async aside(op, timeout, params = {}) {
     const own = new Manager()
-    try { return await own.call(op, {}, timeout) } finally { await own.close() }
+    try { return await own.call(op, params, timeout) } finally { await own.close() }
   }
+
+  unlock(passphrase, board = '') { return this.aside('unlock', 100000, { pin: passphrase, board }) }
+  async choose(board) { await this.call('choose', { board }, 20000) }
+  async show() { await this.call('show') }
 
   async approve() {
     const until = Date.now() + 180000
@@ -342,12 +361,14 @@ export class Manager {
     }
   }
 
-  async lock() { await this.call('lock') }
+  async lock() { await this.aside('lock', 60000) }
   list() { return this.call('list') }
   reveal(id) { return this.call('reveal', { id }, 30000) }
   save(account) { return this.write('save', { account: normalize(account) }) }
   remove(id) { return this.write('remove', { id }) }
   passkeys() { return this.aside('passkeys', 30000) }
+  passkeyCount(site, ids) { return this.aside('passkey-count', 30000, { site, ids }) }
+  async passkey(site, question) { return unb64((await this.aside('passkey', 60000, { site, data: b64(question) })).data) }
   async random(size) { return unb64(await this.call('random', { size }, 15000)) }
   async code(id) { return this.call('code', { id }, 30000) }
 
@@ -373,7 +394,7 @@ export class Manager {
 }
 
 // The background of the extension keeps the one connection; its pages use that.
-export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'change', 'unfinished', 'settle', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
+export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'choose', 'show', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'change', 'unfinished', 'settle', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
   const reply = await chrome.runtime.sendMessage({ target: 'backend', op, args }).catch(() => null)
   if (!reply?.ok) throw new Error(reply?.error || 'The extension did not answer')
   return reply.result

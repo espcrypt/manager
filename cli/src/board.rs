@@ -259,7 +259,7 @@ pub fn lock(a: &[String], bs: &Boards) -> Result<()> {
 
 // ---- LED ----
 
-pub const LED_STATES: [(&str, &str); 8] = [
+pub const LED_STATES: [(&str, &str); 10] = [
     ("locked", "Locked"),
     ("unlocked", "Unlocked"),
     ("noPassphrase", "No passphrase yet"),
@@ -267,12 +267,14 @@ pub const LED_STATES: [(&str, &str); 8] = [
     ("backupSync", "Backup and sync"),
     ("updating", "Updating firmware"),
     ("bootConfirm", "Waiting for BOOT"),
-    ("wireless", "Wireless only"),
+    ("wireless", "On a charger, Wi-Fi"),
+    ("bluetooth", "On a charger, Bluetooth"),
+    ("radioOff", "On a charger, wireless off"),
 ];
 
 /// A percentage, or on or off for a board with an LED of one colour.
 fn led_text(s: &LedSettings, id: &str) -> String {
-    let percent = (s.brightness.get(id).copied().unwrap_or(s.default) * 100 + 127) / 255;
+    let percent = (s.level(id) * 100 + 127) / 255;
     if s.adjustable { format!("{percent}%") } else { on_word(percent > 0).into() }
 }
 
@@ -304,16 +306,20 @@ pub fn led(a: &[String], bs: &Boards) -> Result<()> {
     if !s.adjustable && !s.switchable {
         bail!("this board has no LED that can be set (or update its firmware)");
     }
+    let all = || LED_STATES.iter().filter(|(id, _)| s.has(id));
+    if let Some(id) = set.keys().find(|id| !s.has(id)) {
+        bail!("this board does not know the LED state {id:?}; update its firmware first");
+    }
     if reset {
-        for (id, _) in LED_STATES {
-            set.entry(id.into()).or_insert(s.default);
+        for (id, _) in all() {
+            set.entry(id.to_string()).or_insert(s.usual(id));
         }
     }
     if !set.is_empty() {
         s = b.dev.set_led_brightness(&set)?;
     }
     let row = |(id, label): &(&str, &str)| format!("{id}\t{label}\t{}", led_text(&s, id));
-    table("STATE\tWHEN\tBRIGHTNESS", &LED_STATES.iter().map(row).collect::<Vec<_>>());
+    table("STATE\tWHEN\tBRIGHTNESS", &LED_STATES.iter().filter(|(id, _)| s.has(id)).map(row).collect::<Vec<_>>());
     Ok(())
 }
 

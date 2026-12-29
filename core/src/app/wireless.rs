@@ -119,7 +119,7 @@ impl App {
     pub(super) fn note_radio(&self, serial: &str, r: &Radio) {
         let Some(p) = self.pairing(serial) else { return };
         let mut now = p.clone();
-        (now.wifi, now.ble) = (r.on(board::WIFI), r.on(board::BLUETOOTH));
+        (now.wifi, now.ble, now.switches) = (r.on(board::WIFI), r.on(board::BLUETOOTH), r.button);
         if !r.name.is_empty() {
             now.pairing.name = r.name.clone();
         }
@@ -333,9 +333,10 @@ impl App {
             if !self.rom_busy() {
                 // Another computer may have set a board to Bluetooth, so now and
                 // then all of them are looked for. On a Mac this first asks the
-                // user for permission, so not for nothing there.
+                // user for permission, so not for nothing there. A board that
+                // changes with its button can be on it at any moment.
                 let all = round % 6 == 5 && !cfg!(target_os = "macos");
-                self.look_on_bluetooth(all);
+                self.look_on_bluetooth(all, round % 2 == 1);
             }
             if !self.ctx.sleep(secs(5)) {
                 return;
@@ -343,10 +344,10 @@ impl App {
         }
     }
 
-    fn look_on_bluetooth(&self, all: bool) {
+    fn look_on_bluetooth(&self, all: bool, switched: bool) {
         let mut missing = self.missing().1;
         let sure = missing.iter().any(|p| p.ble);
-        missing.retain(|p| all || p.ble);
+        missing.retain(|p| all || p.ble || switched && p.switches);
         if missing.is_empty() {
             return self.searching(|s| s.ble_problem = Problem::None);
         }
@@ -517,6 +518,7 @@ impl App {
         let mut now = p.clone();
         (now.wifi, now.ble) = (ip.is_some(), ip.is_none());
         now.last_ip = ip.unwrap_or(now.last_ip);
+        now.switches = st.radio.as_ref().is_some_and(|r| r.button);
         if now != p {
             self.save_pairing(now);
         }

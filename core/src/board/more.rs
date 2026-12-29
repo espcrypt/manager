@@ -41,9 +41,28 @@ pub struct LedSettings {
     /// One LED of one colour: on or off per state; any level above 0 is on.
     pub switchable: bool,
     pub default: i64,
+    /// Per state, on firmware where not all of them start the same.
+    pub defaults: BTreeMap<String, i64>,
     pub brightness: BTreeMap<String, i64>,
     /// Per state as #rrggbb.
     pub colors: BTreeMap<String, String>,
+}
+
+impl LedSettings {
+    /// How bright a state is until somebody changes it.
+    pub fn usual(&self, state: &str) -> i64 {
+        self.defaults.get(state).copied().unwrap_or(self.default)
+    }
+
+    pub fn level(&self, state: &str) -> i64 {
+        self.brightness.get(state).copied().unwrap_or_else(|| self.usual(state))
+    }
+
+    /// Whether the firmware has this state: older firmware shows the same for
+    /// everything on a charger.
+    pub fn has(&self, state: &str) -> bool {
+        !["bluetooth", "radioOff"].contains(&state) || self.brightness.contains_key(state)
+    }
 }
 
 /// Only the ESP32-S3 uses its LED.

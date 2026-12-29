@@ -1,10 +1,11 @@
-import { pick, getSettings, saveSettings, dropCache, Manager, WIPE_CACHE } from './lib/backend.js'
+import { pick, getSettings, saveSettings, dropCache, byApp, Manager, WIPE_CACHE } from './lib/backend.js'
 import { matches, sameSite, hostOf, registrable } from './lib/domain.js'
 import { generatePassword, passwordFor } from './lib/generate.js'
 import { passwordPage, begun, finished, dropped, undone } from './lib/change.js'
 import { ownPage, openPages, inFrame } from './lib/browser.js'
 import { ownsPort } from './lib/transport.js'
 import { usbPort } from './lib/usbport.js'
+import { make, use, mayUse, idOf, idFor } from './lib/passkey.js'
 
 if (!chrome.offscreen) ownsPort(usbPort)
 
@@ -65,11 +66,12 @@ function approve() {
   })().finally(() => { approving = null; seen = null }))
 }
 
-// The passkeys take a while to read and seldom change.
+// The passkeys take a while to read and seldom change. The espvault counts that.
 let keys = null
 function passkeys() {
-  if (!keys || Date.now() - keys.at > 300000) {
-    const mine = keys = { at: Date.now(), list: ready().then((b) => b.passkeys()).then((list) => list ?? []) }
+  const rev = seen?.state.passkeyRev
+  if (!keys || keys.rev !== rev || Date.now() - keys.at > 300000) {
+    const mine = keys = { rev, at: Date.now(), list: ready().then((b) => b.passkeys()).then((list) => list ?? []) }
     mine.list.catch(() => { if (keys === mine) keys = null })
   }
   return keys.list
@@ -78,8 +80,17 @@ function passkeys() {
 const OPS = {
   state: async () => ({ ...(await current()), asking: !!approving }),
   approve: async (windowId) => { await approve(); checkTyped(); comeBack(windowId) },
-  unlock: async (passphrase) => { await (await ready()).unlock(passphrase); checkTyped() },
+  // close: a website asked for it, so that is where somebody goes on.
+  unlock: async (passphrase, board) => {
+    await (await ready()).unlock(passphrase, board)
+    checkTyped()
+    const close = Date.now() < forPage
+    forPage = 0
+    return { close }
+  },
   lock: async () => { await (await ready()).lock() },
+  choose: async (board) => { await (await ready()).choose(board) },
+  show: async () => { await (await ready()).show() },
   list: async () => (await ready()).list(),
   reveal: async (id) => (await ready()).reveal(id),
   code: async (id) => (await ready()).code(id),
@@ -105,7 +116,7 @@ async function forPages({ op, args = [] }) {
     return await OPS[op](...args)
   } finally {
     working--
-    if (['approve', 'unlock', 'lock'].includes(op)) { seen = null; keys = null }
+    if (['approve', 'unlock', 'lock', 'choose'].includes(op)) { seen = null; keys = null }
   }
 }
 
@@ -144,8 +155,9 @@ function topEmails(list, recent) {
 const site = (url) => registrable(hostOf(url))
 
 async function lookup(url) {
-  const { state, mode } = await current(true)
-  if (state !== 'unlocked') return { state, mode, items: [] }
+  const now = await current(true)
+  const { state, mode, quick } = now
+  if (state !== 'unlocked') return { state, mode, quick, app: byApp(now), items: [] }
   const all = await (await ready()).list()
   const used = await usage()
   // A website gets the names, never a secret or a code.
@@ -223,8 +235,9 @@ async function checkTyped() {
 
 async function decide(p) {
   const title = site(p.url)
-  const { state, mode } = await current(true)
-  if (state === 'locked' || state === 'approval') return { action: 'locked', mode, title, username: p.username }
+  const now = await current(true)
+  const { state } = now
+  if (state === 'locked' || state === 'approval') return { action: 'locked', app: byApp(now), title, username: p.username }
   if (state !== 'unlocked') return { action: 'none' }
   const b = await ready()
   const here = (await b.list()).filter((a) => sameSite(a, p.url))
@@ -253,7 +266,7 @@ async function saveLogin(url, tabId) {
   if (!ofPage(p, url, tabId)) throw new Error('This login was kept for two minutes and is gone')
   let decision = await decide(p)
   if (decision.action === 'locked') {
-    if (decision.mode !== 'manager') throw new Error('Unlock espcrypt first')
+    if (!decision.app) throw new Error('Unlock espcrypt first')
     await approve()
     decision = await decide(p)
   }
@@ -419,10 +432,7 @@ async function stepChange(tab, step) {
   switch (step) {
     case 'form': case 'refused': case 'press': return fillChange(tab, p)
     case 'locked': {
-      const { state, mode } = await current()
-      if (state === 'unlocked') return {}
-      if (mode === 'manager') await approve()
-      else await openPanel(tab)
+      await openFor(tab)
       return {}
     }
     case 'login': case 'code': {
@@ -452,6 +462,41 @@ async function stepChange(tab, step) {
     case 'stop': await endChange(tab.id); return {}
   }
   throw new Error('Unknown request')
+}
+
+// ---- passkeys, made and used on the espvault
+
+// The browser says which website it is, never the website itself.
+const originOf = (sender) => (sender.origin && sender.origin !== 'null' ? sender.origin : new URL(sender.url).origin)
+
+// lookPasskey: what to show for the question of a website, or that it is for
+// the browser. Of a locked espvault only whether there is one.
+async function lookPasskey({ what, rpId, ids = [] }, sender) {
+  const native = { native: true }
+  if (!(await getSettings()).passkeys || !mayUse(rpId, originOf(sender))) return native
+  const now = await current(true)
+  if (!now.passkeys || !['locked', 'unlocked'].includes(now.state)) return native
+  const look = { state: now.state, quick: now.quick ?? '', press: now.passkeys === 'button', site: rpId }
+  const wanted = ids.map(idOf)
+  if (now.state === 'locked') return what === 'create' || (await (await ready()).passkeyCount(rpId, wanted)) ? look : native
+  const own = (await passkeys()).filter((c) => c.rpId === rpId)
+  if (what === 'create') return { ...look, have: own.some((c) => wanted.includes(c.id)) }
+  const found = own.filter((c) => !wanted.length || wanted.includes(c.id)).sort((x, y) => y.created - x.created)
+  if (!found.length) return native
+  return { ...look, keys: found.map((c) => ({ id: idFor(c.id), name: c.userName || c.displayName || rpId, more: c.userName && c.displayName !== c.userName ? c.displayName : '' })) }
+}
+
+async function doPasskey(run, q, sender) {
+  const origin = originOf(sender)
+  if (!mayUse(q.rpId, origin)) return { native: true }
+  working++
+  try {
+    const b = await ready()
+    return await run((question) => b.passkey(q.rpId, question), origin, q)
+  } finally {
+    working--
+    if (run === make) { seen = null; keys = null }
+  }
 }
 
 async function forWebsite(message, sender) {
@@ -502,16 +547,17 @@ async function forWebsite(message, sender) {
     case 'change-step': return stepChange(sender.tab, String(message.step))
     case 'used-email': await touch('emails', String(message.email).toLowerCase()); return {}
     case 'generate': return generatePassword(await ready(), 24)
-    case 'unlock': {
-      // The app asks for it in its own window; without the app the panel does.
-      const { state, mode } = await current()
-      if (state !== 'unlocked' && mode !== 'manager') { await openPanel(sender.tab); return { waiting: true } }
-      if (state !== 'unlocked') await approve()
-      return {}
+    case 'unlock': return openFor(sender.tab)
+    case 'passkey-look': return lookPasskey(message, sender)
+    case 'passkey-ready': {
+      const { state, passkeys } = await current(true)
+      return { ready: !!passkeys && ['locked', 'unlocked'].includes(state) && (await getSettings()).passkeys }
     }
+    case 'passkey-create': return doPasskey(make, message.q, sender)
+    case 'passkey-get': return doPasskey(use, message.q, sender)
     case 'popup': await openPanel(sender.tab); return {}
     // Something to tell from a frame of the page.
-    case 'notice': chrome.tabs.sendMessage(tabId, { type: 'notice', text: String(message.text) }, { frameId: 0 }).catch(() => {}); return {}
+    case 'notice': chrome.tabs.sendMessage(tabId, { type: 'notice', text: String(message.text), ico: message.ico }, { frameId: 0 }).catch(() => {}); return {}
   }
   throw new Error('Unknown request')
 }
@@ -532,6 +578,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 })
 
 // ---- the panel and the shortcut
+
+// Unlocks for a page. The app does it when it can; otherwise the panel asks for
+// the passphrase and closes again.
+let forPage = 0
+async function openFor(tab) {
+  const now = await current()
+  if (now.state === 'unlocked') return {}
+  if (byApp(now)) { await approve(); return {} }
+  forPage = Date.now() + 180000
+  await openPanel(tab)
+  return { waiting: true }
+}
 
 async function openPanel(tab) {
   try {
@@ -562,8 +620,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   tab ??= (await chrome.tabs.query({ active: true, currentWindow: true }))[0]
   if (!tab?.id) return
   try {
-    const { state, mode } = await current()
-    if ((state === 'locked' || state === 'approval') && mode === 'manager') await approve()
+    if (['locked', 'approval'].includes((await current()).state) && (await openFor(tab)).waiting) return
     const { items } = await lookup(tab.url)
     if (!items.length) return await openPanel(tab)
     const frames = await framesOf(tab.id)

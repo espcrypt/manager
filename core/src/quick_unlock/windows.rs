@@ -7,7 +7,8 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub const NAME: &str = "Windows Hello";
@@ -48,10 +49,38 @@ pub fn available() -> bool {
     *KNOWN.get_or_init(|| powershell("available", &[]).is_ok())
 }
 
+/// Windows leaves its question behind the other windows when the program that
+/// asks is not in front, such as when the browser extension wants to unlock.
+fn bring_forward(answered: Arc<AtomicBool>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow, IsWindowVisible, SetForegroundWindow};
+    std::thread::spawn(move || {
+        for _ in 0..75 {
+            std::thread::sleep(Duration::from_millis(200));
+            if answered.load(SeqCst) {
+                return;
+            }
+            // SAFETY: calls on a window that is gone do nothing.
+            unsafe {
+                let h = FindWindowW(windows_sys::core::w!("Credential Dialog Xaml Host"), std::ptr::null());
+                if !h.is_null() && IsWindowVisible(h) != 0 {
+                    if GetForegroundWindow() != h {
+                        SetForegroundWindow(h);
+                    }
+                    return;
+                }
+            }
+        }
+    });
+}
+
 /// The key is made from what Windows Hello signs, which is always the same for
 /// the same challenge.
 fn cipher(challenge: &[u8]) -> Result<Aes256Gcm> {
-    let signature = unb64(&powershell("sign", challenge)?).ok().filter(|s| s.len() >= 64);
+    let answered = Arc::new(AtomicBool::new(false));
+    bring_forward(answered.clone());
+    let signed = powershell("sign", challenge);
+    answered.store(true, SeqCst);
+    let signature = unb64(&signed?).ok().filter(|s| s.len() >= 64);
     let signature = signature.ok_or_else(|| anyhow!("Windows Hello gave no usable signature"))?;
     Ok(Aes256Gcm::new(&sha2::Sha256::digest(signature).0.into()))
 }

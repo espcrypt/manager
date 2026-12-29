@@ -94,13 +94,15 @@ You do not need VeraCrypt: espcrypt opens the vaults itself.
 - **SSH keys:** made on the board and used for ssh, git and VS Code Remote. The
   private key never leaves the board. Works with both firmwares.
 - **Passkeys:** an ESP32-S3 with the `espcrypt` firmware also works as a
-  security key for passkeys and two-factor login.
+  security key for passkeys and two-factor login. With the browser extension
+  you make and use the same passkeys in one click, without a cable too.
 - **Codes and passwords:** up to eight TOTP codes and passwords; on an ESP32-S3
   a BOOT press pattern types them. Imports otpauth links from authenticator
   exports.
 - **Browser extension:** fills in passwords and codes in Chrome, Edge, Brave,
   Firefox and Safari, and makes new passwords with the random generator of the
-  chip. It changes the password of an account on the site itself in one go.
+  chip. It changes the password of an account on the site itself in one go, and
+  keeps the passkeys of websites on an ESP32-S3. You allow a browser once.
 - **Static keys:** API keys and tokens, encrypted on the board.
 - **Backup and sync:** keep a second board with the same vault keys, static keys
   and SSH keys, over USB, Wi-Fi or Bluetooth, or make an encrypted backup file.

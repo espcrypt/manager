@@ -238,7 +238,7 @@
     return true
   }
 
-  // After 15 minutes the app wants to be asked again: that can be just now.
+  // It can have been locked just now.
   async function get(message) {
     let reply = await ask(message)
     if (!reply.ok && /locked|approve/i.test(reply.error)) {
@@ -295,6 +295,7 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
 .card .s{white-space:normal;margin-top:2px}
 .x{display:grid;place-items:center;width:26px;height:26px;border-radius:7px;background:none;color:#9696a3;align-self:flex-start;flex:none}
 .x:hover{background:#ffffff12;color:#f4f4f7}
+.card .rows{max-height:216px;margin:11px -6px 0;padding:0}
 .acts{display:flex;gap:8px;margin-top:13px}
 .b{height:32px;padding:0 12px;border-radius:8px;background:#26262f;font-weight:500}
 .b:hover{background:#31313b}
@@ -309,6 +310,7 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
     key: 'M14 10a4 4 0 1 1-4-4 4 4 0 0 1 4 4zm-1 3l7 7m-3-3l2-2m-5-1l2-2',
     clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-13v4l3 2',
     lock: 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z',
+    shield: 'M12 3l8 3v6c0 4.5-3.5 7.8-8 9-4.5-1.2-8-4.5-8-9V6z',
     mail: 'M4 6h16v12H4zM4 7l8 6 8-6',
     dice: 'M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5',
     check: 'M5 12l5 5L20 7',
@@ -436,22 +438,25 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
     const { user, password, otp, passwords, fresh } = loginFields(field)
     const code = field === otp
     const secret = passwords.includes(field)
-    if (!code && !secret && field !== user) return closeMenu()
+    if (!code && !secret && field !== user && !has(field, 'webauthn')) return closeMenu()
     const mine = ++round
     const reply = await ask({ type: 'lookup' })
+    // The site waits for a passkey: that goes first.
+    const keys = reply.ok && reply.result.state === 'unlocked' && !code && !fresh ? await globalThis.__espcryptPasskeys?.rows() ?? [] : []
     if (mine !== round || active() !== field) return
-    const { state, mode, items, emails } = reply.ok ? reply.result : { state: 'offline', items: [] }
+    const { state, quick, app, items, emails } = reply.ok ? reply.result : { state: 'offline', items: [] }
     const list = []
     if (state === 'locked' || state === 'approval') {
       // Only where it is surely a login: a newsletter has an email field too.
       if (password || has(field, 'username') || has(field, 'one-time-code')) {
-        list.push(row('lock', state === 'locked' ? 'Unlock espcrypt' : 'Allow espcrypt for this browser', mode === 'manager' ? 'The app asks you' : 'With the passphrase of your espvault', async () => {
+        list.push(row('lock', state === 'locked' ? 'Unlock espcrypt' : 'Allow espcrypt for this browser', state === 'approval' ? 'The app asks you, once' : app ? `With ${quick || 'the espcrypt app'}` : 'With the passphrase of your espvault', async () => {
           const done = await ask({ type: 'unlock' })
           if (!done.ok) notice(done.error)
           else if (!done.result.waiting && active() === field) offer(field)
         }))
       }
     } else if (state === 'unlocked') {
+      for (const k of keys) list.push(row('shield', k.name, 'Passkey', k.run))
       const making = fresh && !has(field, 'current-password')
       if (code) for (const i of items.filter((i) => i.hasTotp)) list.push(row('clock', `Code for ${i.title}`, i.username || i.email, () => fillCode(i, field)))
       else {
@@ -472,6 +477,8 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
     if (el.getRootNode() instanceof ShadowRoot) roots.add(el.getRootNode())
     if (menu?.field !== el) offer(el)
   }
+
+  me.offerAgain = () => { const el = active(); if (el instanceof HTMLInputElement && !NOT_TYPED.has(el.type) && canType(el) && visible(el)) offer(el) }
 
   on(document, 'focusin', offerActive)
   on(document, 'focusout', (event) => { if (!event.relatedTarget && menu && document.hasFocus()) setTimeout(() => { if (menu && active() !== menu.field) closeMenu() }) })
@@ -564,18 +571,29 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
   let card = null
   const topDialog = () => [...document.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).pop() ?? document.documentElement
   function closeCard() {
-    clearTimeout(card?.timer)
-    card?.host.remove()
+    const old = card
     card = null
+    clearTimeout(old?.timer)
+    old?.host.remove()
+    old?.ongone()
   }
 
-  function showCard({ ico, title, sub, buttons = [], onclose = () => {}, stay = 0, step = '', low = false }) {
+  // hold: it waits for an answer, so nothing else takes its place by itself.
+  // ongone: it is no longer there, whatever the reason.
+  function showCard({ ico, title, sub, rows = [], buttons = [], onclose = () => {}, ongone = () => {}, stay = 0, step = '', low = false, hold = false }) {
     closeCard()
     const since = Date.now()
     const x = make('button', 'x', icon('close', 14))
     x.setAttribute('aria-label', 'Close')
     x.addEventListener('click', (event) => { if (event.isTrusted) { closeCard(); onclose() } })
     const box = make('div', 'box card', make('div', 'top', make('span', 'mark', icon(ico, 17)), make('span', '', make('span', 't', title), sub ? make('span', 's', sub) : null), x))
+    if (rows.length) {
+      box.append(make('div', 'rows', ...rows.map(([ico, title, sub, run]) => {
+        const b = make('button', 'row', make('span', 'mark', icon(ico)), make('span', '', make('span', 't', title), sub ? make('span', 's', sub) : null))
+        b.addEventListener('click', (event) => { if (honest(event, card?.host, since)) run(b) })
+        return b
+      })))
+    }
     if (buttons.length) {
       box.append(make('div', 'acts', ...buttons.map(([label, cls, run]) => {
         const b = make('button', `b ${cls}`, label)
@@ -583,7 +601,7 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
         return b
       })))
     }
-    const mine = card = { step, host: putBox(topDialog(), { [low ? 'bottom' : 'top']: '12px', right: '12px' }, box) }
+    const mine = card = { step, hold, ongone, host: putBox(topDialog(), { [low ? 'bottom' : 'top']: '12px', right: '12px' }, box) }
     if (stay) {
       const start = () => { mine.timer = setTimeout(() => { if (card === mine) { closeCard(); onclose() } }, stay) }
       box.addEventListener('mouseenter', () => clearTimeout(mine.timer))
@@ -593,21 +611,24 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
   }
 
   const notice = (text, ico = 'alert') => {
+    if (card?.hold) return
     if (window === window.top) showCard({ ico, title: text, stay: ico === 'check' ? 2200 : 6000 })
-    else ask({ type: 'notice', text })
+    else ask({ type: 'notice', text, ico })
   }
+
+  Object.assign(me, { showCard, closeCard, notice })
 
   let asking = false
   async function checkPending() {
-    if (window !== window.top || asking || change) return
+    if (window !== window.top || asking || change || card?.hold) return
     asking = true
     const reply = await ask({ type: 'get-pending' }).finally(() => { asking = false })
     if (!reply.ok || !['new', 'update', 'locked'].includes(reply.result.action)) return
-    const { action, title, username, mode } = reply.result
-    const app = mode === 'manager'
+    if (card?.hold) return
+    const { action, title, username, app } = reply.result
     const save = async (button) => {
       button.disabled = true
-      button.textContent = action === 'locked' ? 'Waiting for the app…' : 'Saving…'
+      button.textContent = action === 'locked' ? 'Unlocking…' : 'Saving…'
       const done = await ask({ type: 'save-login' })
       if (!done.ok) return notice(done.error)
       notice(done.result.action === 'same' ? `Already saved as ${done.result.title}` : done.result.action === 'update' ? `New password saved for ${done.result.title}` : `Saved ${done.result.title}`, 'check')
@@ -662,7 +683,7 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
     }
     // One that was put away comes back when there is something new to do.
     // The page can open a window of its own over it.
-    if (now.step !== hidden && (now.step !== card?.step || (card.host.parentNode !== topDialog() && !card.busy))) drawChange(now)
+    if (!card?.hold && now.step !== hidden && (now.step !== card?.step || (card.host.parentNode !== topDialog() && !card.busy))) drawChange(now)
     change = now.step
     if (now.step !== 'done') changeTimer = setTimeout(followChange, 1000)
   }
@@ -701,7 +722,7 @@ svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;strok
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return false
     if (message.type === 'check') checkPending()
-    else if (message.type === 'notice') notice(message.text)
+    else if (message.type === 'notice') notice(message.text, message.ico)
     else if (message.type === 'change-fill') {
       if (message.origin !== location.origin) return respond({ ok: false })
       fillChange(message).then(respond, () => respond({ ok: false }))

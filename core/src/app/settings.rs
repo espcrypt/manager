@@ -11,6 +11,9 @@ use std::collections::BTreeMap;
 pub struct Settings {
     pub stay_unlocked: bool,
     pub no_browser_extension: bool,
+    /// The extensions that the user allowed to use this app, see webext::ORIGINS.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub browsers: Vec<String>,
     pub confirm_sign: bool,
     pub agent_autostart: bool,
     pub auto_connect: bool,
@@ -62,6 +65,7 @@ impl Default for Settings {
         Settings {
             stay_unlocked: false,
             no_browser_extension: false,
+            browsers: Vec::new(),
             confirm_sign: false,
             agent_autostart: false,
             auto_connect: true,
@@ -103,6 +107,9 @@ pub struct WirelessPairing {
     pub wifi: bool,
     /// It uses Bluetooth instead of Wi-Fi.
     pub ble: bool,
+    /// Its button changes that, and nobody tells it here.
+    #[serde(skip_serializing_if = "crate::util::no")]
+    pub switches: bool,
 }
 
 /// Two boards that are kept the same.

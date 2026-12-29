@@ -49,8 +49,10 @@ The app always goes first when it is on this computer: it is started when it doe
 extension never takes the USB port or Wi-Fi session from it.
 
 - With the espcrypt app: the extension talks to the app (native messaging). The app unlocks the
-  espvault (fingerprint or passphrase), asks you to allow the extension for 15 minutes, and
-  nothing is kept in the browser.
+  espvault (fingerprint or passphrase), and nothing is kept in the browser. It asks once whether the
+  extension may; after that it always may, until you take it back in the settings of the app. The
+  extension shows which espvault is connected, over what, and whether it is locked. You lock and unlock
+  it there, with Windows Hello, Touch ID or your passphrase.
 - Without the app: the extension talks to the espvault itself, over USB (Web Serial) or over
   Wi-Fi (WebSocket with the same encrypted session as the app). You type the passphrase in the
   extension. Unlocked data stays in memory only, for the minutes set in the settings.
@@ -59,6 +61,18 @@ The background of the extension keeps the one connection for the panel, the full
 websites. A website gets the names for its own address, and a password only when you choose the
 account. A login that was just typed waits two minutes in memory for "Save", and is of its tab: many
 sites log in at one address and go on at another.
+
+## Passkeys
+When a website makes a passkey or asks for one, espcrypt asks first, in a card over the page. "Another
+way" leaves it to the browser. A passkey is made on the espvault and never comes in the browser: only
+the answer for that one website does. It goes over the connection there is, so also over Wi-Fi and Bluetooth. You
+confirm with BOOT, or not when you turned that off for passkeys in the app. The same passkey works as
+a security key over USB, in a browser without this extension.
+
+It needs an espvault with an ESP32-S3 and firmware 0.1.82 or newer that is unlocked. Left to the
+browser are: a page inside another website, keys that a site makes out of a passkey (`prf`), and a site
+that does not take ES256. `page.js` is in the website itself and knows nothing, `passkeys.js` asks,
+and the background makes the answer, with the address of the site as the browser gives it.
 
 `content.js` is the script in a website. `popup.js` (the panel) and `app.js` (the full page) share what
 they show in `lib/views.js`, `lib/ui.js` and `ui.css`, in the look of the app.

@@ -176,6 +176,9 @@ impl WirelessPage {
                 save = false;
             }
         });
+        if r.button {
+            below(ui, t!("On a charger, without a computer, one click on BOOT changes between Wi-Fi, Bluetooth and off. The espvault restarts and is locked then."));
+        }
         if save {
             let change = WirelessChange {
                 features: r.only(self.on),

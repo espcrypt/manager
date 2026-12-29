@@ -152,6 +152,7 @@ impl Model {
         let modes = MODES.iter().filter(|m| m.1 != BLUETOOTH || now.has_bluetooth());
         let is = MODES.iter().find(|m| m.1 == now.mode()).map_or("Off", |m| m.0);
         let on = |f: &Form| f.is(0, "Wi-Fi");
+        let more = if now.button { " On a charger one click on BOOT changes it too." } else { "" };
         let fields = vec![
             Field::choice("Mode", modes.map(|m| m.0)).at(is),
             Field::text("Network (SSID)", "your Wi-Fi name").with(&now.ssid).when(on),
@@ -172,7 +173,7 @@ impl Model {
             };
             m.set_radio(&id, change);
         });
-        self.open(form.note("One at a time. Bluetooth keeps the board cooler and needs no network, but it is slower and only works near the computer."));
+        self.open(form.note(format!("One at a time. Bluetooth keeps the board cooler and needs no network, but it is slower and only works near the computer.{more}")));
     }
 
     fn pair_board(&mut self, b: &Board) {

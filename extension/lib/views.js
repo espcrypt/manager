@@ -1,5 +1,5 @@
 // What the panel and the full page both show.
-import { shared as backend } from './backend.js'
+import { shared as backend, byApp } from './backend.js'
 import { el, button, iconButton, spinner, avatar, copy, toast, confirmed, pretty, secretInput } from './ui.js'
 import { icon } from './icons.js'
 import { readTotp } from './totp.js'
@@ -95,12 +95,12 @@ function changer(a, { act, onchange }) {
 
 export const NEW = { id: 0, title: '', username: '', email: '', password: '', notes: '', urls: [], totp: null, fields: [], folder: '' }
 
-// save asks the app for permission again when that ran out: what was typed is
-// not lost for it.
+// The espvault can be locked meanwhile: what was typed is not lost for it.
 async function withPermission(run) {
   try { return await run() } catch (error) {
     const now = await backend.state()
-    if (now.mode !== 'manager' || !['locked', 'approval'].includes(now.state)) throw error
+    if (!['locked', 'approval'].includes(now.state)) throw error
+    if (!byApp(now)) throw new Error('Your espvault is locked. Unlock it in the espcrypt app and save again')
     await backend.approve()
     return run()
   }
@@ -227,6 +227,18 @@ export function gate(ico, title, text, ...more) {
   return el('div', { class: 'gate' }, el('span', { class: 'mark huge' }, icon(ico, 28)), el('h2', {}, title), el('p', { class: 'hint' }, text), more)
 }
 
+// What is connected: the app, the espvault and how, and the other ones.
+export function connection(state, { act, done }) {
+  const line = (name, text, ...tools) => el('div', { class: 'field' }, el('div', { class: 'grow' }, el('span', { class: 'title' }, name), el('span', { class: 'hint' }, text)), tools)
+  const open = state.state === 'unlocked'
+  const go = (label, run) => button(label, { class: 'small', onclick: (event) => { event.currentTarget.disabled = true; return act(async () => { await run(); await done() }) } })
+  const app = state.mode === 'manager'
+  return el('div', { class: 'group' },
+    app ? line('espcrypt app', state.app ? `Running, version ${state.app}` : 'Not running', state.app ? go('Open', backend.show) : null) : line('Without the espcrypt app', 'This browser is connected to the espvault itself'),
+    state.name ? line(state.name, [open ? 'Unlocked' : state.state === 'setup' ? 'Not set up' : 'Locked', state.via].filter(Boolean).join(' · '), open ? go('Lock', backend.lock) : null) : line('espvault', state.state === 'approval' ? 'Allow this browser first' : 'Not connected'),
+    (state.others ?? []).map((o) => line(o.name, [o.open ? 'Unlocked' : 'Locked', o.via].filter(Boolean).join(' · '), go('Use this one', () => backend.choose(o.id)))))
+}
+
 // closed is what to show for a state in which nothing can be read. done is
 // called when it was opened from here.
 export function closed(state, { done, connect, windowId = 0 }) {
@@ -236,10 +248,11 @@ export function closed(state, { done, connect, windowId = 0 }) {
       return gate('usb', 'Connect your espvault', state.error || 'It was not found.', el('div', { class: 'stack' }, button('Set up the connection', { class: 'primary', onclick: connect }, 'link')),
         el('p', { class: 'hint' }, 'With the espcrypt app on this computer nothing has to be set up.'))
     }
-    return gate('usb', /connected/i.test(state.error ?? '') ? 'Plug in your espvault' : 'No connection', state.error || 'No espvault was found.', el('p', { class: 'hint wait' }, spinner(), 'This goes on by itself when it is there'))
+    const none = state.app || /connected/i.test(state.error ?? '')
+    return gate('usb', none ? 'Connect your espvault' : 'No connection', none ? 'The espcrypt app is running, but no espvault is connected. Plug it in, or wait until it is found over Wi-Fi or Bluetooth.' : state.error || 'No espvault was found.', el('p', { class: 'hint wait' }, spinner(), 'This goes on by itself when it is there'))
   }
   const status = el('p', { class: 'err', role: 'alert' })
-  if (state.mode === 'manager') {
+  if (state.mode === 'manager' && (state.state === 'approval' || state.quick === undefined)) {
     const locked = state.state === 'locked'
     const go = button(locked ? 'Unlock in the espcrypt app' : 'Allow in the espcrypt app', { class: 'primary', onclick: async () => {
       status.textContent = ''
@@ -252,23 +265,33 @@ export function closed(state, { done, connect, windowId = 0 }) {
       }
     } }, locked ? 'lock' : 'check')
     if (state.asking) { go.disabled = true; go.replaceChildren(spinner(), 'Look at the espcrypt app…') }
-    return gate(locked ? 'lock' : 'shield', locked ? 'Locked' : 'Allow this browser', locked ? 'The app asks for your fingerprint or passphrase. Nothing is kept in the browser.' : 'Your espvault is unlocked. The app asks every 15 minutes whether this browser may use it.', el('div', { class: 'stack' }, go, status))
+    return gate(locked ? 'lock' : 'shield', locked ? 'Locked' : 'Allow this browser', locked ? 'The app asks for your fingerprint or passphrase. Nothing is kept in the browser.' : 'The app asks this once. After that the browser can always reach your espvault through the app.', el('div', { class: 'stack' }, go, status))
   }
   const pass = secretInput({ placeholder: 'Passphrase', autocomplete: 'off', 'aria-label': 'Passphrase' })
-  const go = el('button', { class: 'btn primary', type: 'submit' }, 'Unlock')
+  const go = el('button', { class: `btn ${state.quick ? '' : 'primary'}`, type: 'submit' }, 'Unlock')
+  const quick = state.quick ? button(`Unlock with ${state.quick}`, { class: 'primary', onclick: async () => {
+    status.textContent = ''
+    quick.disabled = go.disabled = true
+    try { await backend.approve(windowId); await done() } catch (error) {
+      status.textContent = error.message
+      quick.disabled = go.disabled = false
+    }
+  } }, 'lock') : null
   const form = el('form', { class: 'stack', onsubmit: async (event) => {
     event.preventDefault()
     if (!pass.input.value) return
     status.textContent = ''
     go.disabled = true
     go.replaceChildren(spinner(), 'Unlocking…')
-    try { await backend.unlock(pass.input.value); pass.input.value = ''; await done() } catch (error) {
+    try { const did = await backend.unlock(pass.input.value, state.board); pass.input.value = ''; await done(did) } catch (error) {
       status.textContent = error.message.replace(/^VAULT_LOCKED:?\s*/, '')
       go.disabled = false
       go.replaceChildren('Unlock')
       pass.input.select()
     }
-  } }, pass.box, go, status)
+  } }, quick, pass.box, go, status, (state.others ?? []).map((o) => button(`Use ${o.name}`, { class: 'quiet', onclick: async () => {
+    try { await backend.choose(o.id); await done() } catch (error) { status.textContent = error.message }
+  } })))
   setTimeout(() => pass.input.focus())
-  return gate('lock', 'Locked', 'Enter the passphrase of your espvault.', form)
+  return gate('lock', 'Locked', state.name ? [state.name, state.via].filter(Boolean).join(' · ') : 'Enter the passphrase of your espvault.', form)
 }

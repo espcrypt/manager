@@ -49,6 +49,9 @@ pub struct Status {
     /// The board keeps a usage log.
     pub usage: bool,
     pub passkey_rename: bool,
+    /// The app can use the passkeys for a website: after a press of BOOT
+    /// ("button") or without one ("auto"). Empty when it cannot.
+    pub passkey_use: String,
     /// The passphrase and the BOOT confirmation can be turned off;
     /// no_passphrase and skip_confirm say whether they are.
     pub board_options: bool,
@@ -162,6 +165,8 @@ pub struct Radio {
     pub safe_mode: bool,
     /// Off until the chip has cooled down.
     pub too_warm: bool,
+    /// On a charger a click on BOOT changes between Wi-Fi, Bluetooth and off.
+    pub button: bool,
     pub clients: Vec<RadioClient>,
 }
 

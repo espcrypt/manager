@@ -4,7 +4,7 @@ import { liveCodes } from './lib/codes.js'
 import { matches, passkeyMatches, registrable, hostOf } from './lib/domain.js'
 import { el, button, iconButton, spinner, empty, avatar, toast, copy } from './lib/ui.js'
 import { icon } from './lib/icons.js'
-import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, gate, closed } from './lib/views.js'
+import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, gate, connection, closed } from './lib/views.js'
 
 const view = document.getElementById('view')
 const top = document.getElementById('top')
@@ -25,14 +25,20 @@ const lock = iconButton('lock', 'Lock', () => act(async () => { await backend.lo
 const full = iconButton('expand', 'Open the full page', () => openFull())
 const gear = iconButton('cog', 'Settings', () => openFull('#settings'))
 document.querySelector('header').append(lock, full, gear)
+const connected = () => sheet('Connection', connection(state, { act, done: async () => { sub = ''; await look() } }))
+chip.addEventListener('click', () => {
+  if (state?.state !== 'unlocked') return
+  if (sub === 'Connection') home()
+  else connected()
+})
 
 function openFull(hash = '') {
   chrome.tabs.create({ url: chrome.runtime.getURL('app.html') + hash })
   window.close()
 }
 
-// act does what a button asks. When it fails the espvault was often locked, or
-// the 15 minutes of the app are over; then that is on the screen.
+// act does what a button asks. When it fails the espvault was often locked;
+// then that is on the screen.
 async function act(run) {
   try { await run() } catch (error) {
     const now = await backend.state().catch(() => null)
@@ -53,7 +59,7 @@ function render(...nodes) {
 let timer = 0
 async function look() { await show(await backend.state()) }
 
-const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking'].every((k) => a[k] === b[k])
+const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking', 'board', 'via', 'quick', 'others'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]))
 function watch() {
   clearTimeout(timer)
   // What is waited for can happen in the app or by plugging it in.
@@ -65,27 +71,31 @@ function watch() {
 }
 
 async function show(now) {
+  if (state?.board !== now.board) { accounts = []; keys = null; sub = '' }
   state = now
   const open = now.state === 'unlocked'
-  chip.textContent = open ? (now.mode === 'manager' ? 'Unlocked' : `Unlocked · ${now.via}`) : now.state === 'locked' ? 'Locked' : now.state === 'approval' ? 'Not allowed yet' : now.state === 'setup' ? 'Not set up' : 'Not connected'
+  chip.textContent = open ? ['Unlocked', now.via].filter(Boolean).join(' · ') : now.state === 'locked' ? 'Locked' : now.state === 'approval' ? 'Not allowed yet' : now.state === 'setup' ? 'Not set up' : 'Not connected'
   chip.className = open ? 'unlocked' : now.state === 'locked' || now.state === 'approval' ? 'locked' : ''
   lock.hidden = !open
   watch()
-  if (open) return unlocked()
+  if (open) {
+    if (sub === 'Connection') connected()
+    return unlocked()
+  }
   top.hidden = true
   sub = ''
   search.value = ''
   codes.clear()
   accounts = []
-  render(closed(now, { done: look, connect: () => openFull('#settings'), windowId: page?.windowId }))
+  // Opened for a website: that is where somebody goes on.
+  render(closed(now, { done: (did) => (did?.close ? window.close() : look()), connect: () => openFull('#settings'), windowId: page?.windowId }))
 }
 
 async function unlocked() {
-  if (!accounts.length) render(gate('key', 'Reading…', 'Your passwords are read from the espvault.'))
+  if (!accounts.length && !sub) render(gate('key', 'Reading…', 'Your passwords are read from the espvault.'))
   await read()
   if (!top.childElementCount) drawTop()
-  drawList()
-  search.focus()
+  if (!sub) { drawList(); search.focus() }
   // The passkeys take longer; the list does not wait for them.
   backend.passkeys().then((list) => { keys = list }, () => { keys ??= [] }).then(() => { if (!sub && tab !== 'generator' && tab !== 'codes') drawList(true) })
 }
@@ -135,7 +145,7 @@ function rowsOf(query) {
     if (!keys) return [el('p', { class: 'hint wait' }, spinner(), 'Reading the passkeys')]
     const list = keys.filter((c) => foundKey(c, query))
     if (list.length) return [group(list.map(keyRow))]
-    return query ? nothing() : [empty('shield', 'No passkeys yet', 'Create one on a website and choose security key.')]
+    return query ? nothing() : [empty('shield', 'No passkeys yet', 'Make one on a website: espcrypt asks whether to keep it.')]
   }
   if (query) {
     const list = accounts.filter((a) => found(a, query))

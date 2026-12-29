@@ -17,8 +17,6 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use subtle::ConstantTimeEq;
 
-/// How long a browser may go on after the user allowed it.
-const ALLOWED: Duration = secs(15 * 60);
 /// The longest message that a browser takes from a program.
 const MAX: usize = 1 << 20;
 const HOST: &str = "com.espcrypt.manager";
@@ -27,8 +25,6 @@ pub const BACKGROUND: &str = "--background";
 
 #[derive(Default)]
 pub(super) struct Browsers {
-    /// Until when each one may, by the origin of its extension.
-    allowed: HashMap<String, Instant>,
     /// The one that the question on the screen is about.
     asking: String,
 }
@@ -69,6 +65,14 @@ struct Params {
     id: i64,
     field: String,
     account: Account,
+    /// A board to go on with, or that is unlocked.
+    board: String,
+    pin: String,
+    /// The website of a passkey, and what goes to the board for it.
+    site: String,
+    data: String,
+    /// Only these passkeys, when there are any.
+    ids: Vec<String>,
 }
 
 fn door_file() -> PathBuf {
@@ -79,8 +83,8 @@ fn name_of(origin: &str) -> &'static str {
     match origin {
         FIREFOX => "Firefox",
         SAFARI => "Safari",
-        // Chrome, Edge and Brave have the same extension.
-        _ => "the browser",
+        // They have the same extension.
+        _ => "Chrome, Edge or Brave",
     }
 }
 
@@ -141,33 +145,65 @@ impl App {
         }
     }
 
-    /// What one browser may, another one asks for itself.
+    /// The user allowed it once, and did not take that back.
     fn browser_may(&self, origin: &str) -> bool {
-        self.browsers.lock().allowed.get(origin).is_some_and(|until| Instant::now() < *until)
+        self.settings.lock().browsers.iter().any(|b| b == origin)
     }
 
-    pub(super) fn revoke_browsers(&self) {
-        self.browsers.lock().allowed.clear();
+    /// The browsers that may use this app, by name.
+    pub fn trusted_browsers(&self) -> Vec<&'static str> {
+        let mut out: Vec<_> = self.settings.lock().browsers.iter().map(|b| name_of(b)).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
-    fn is_open(&self) -> bool {
-        self.active().is_some_and(|e| e.device.pin_verified())
+    /// One of them has to ask again.
+    pub fn forget_browser(&self, name: &str) -> Result<()> {
+        self.change(|s| s.browsers.retain(|b| name_of(b) != name))?;
+        say!(self, "info", "The browser extension in {name} may no longer use this app");
+        Ok(())
     }
 
+    /// What the extension shows about the app and the boards.
     fn browser_state(&self, origin: &str) -> Value {
+        let asking = self.browsers.lock().asking == origin;
+        if !self.browser_may(origin) {
+            return json!({ "state": "approval", "app": crate::release::VERSION, "asking": asking });
+        }
         let Some(e) = self.active() else {
-            return json!({ "state": "offline", "error": "No espvault is connected to the espcrypt app" });
+            return json!({ "state": "offline", "app": crate::release::VERSION, "error": "No espvault is connected to the espcrypt app" });
         };
+        let open = e.device.pin_verified();
+        let st = e.device.last_status(secs(600)).unwrap_or_default();
         let state = match () {
-            _ if !e.device.pin_verified() => "locked",
-            _ if !self.browser_may(origin) => "approval",
-            _ => return json!({ "state": "unlocked", "name": e.label }),
+            _ if open => "unlocked",
+            _ if st.storage_ready && !st.initialized => "setup",
+            _ => "locked",
         };
-        json!({ "state": state, "name": e.label, "asking": self.browsers.lock().asking == origin })
+        let all = self.entries();
+        let others: Vec<_> = all
+            .iter()
+            .filter(|o| o.id != e.id)
+            .map(|o| json!({ "id": o.id, "name": o.label, "via": o.way(), "open": o.device.last_status(secs(600)).is_some_and(|s| s.unlocked) }))
+            .collect();
+        json!({
+            "state": state, "app": crate::release::VERSION, "asking": asking, "board": e.id, "name": e.label, "via": e.way(),
+            "others": others, "unlocking": self.is_unlocking(&e.id),
+            // What unlocks it without typing, when there is something.
+            "quick": if self.quick_for(&e) { crate::quick_unlock::NAME } else { "" },
+            "passkeys": st.passkey_use, "passkeyRev": st.passkey_rev,
+        })
     }
 
-    /// Asks the user whether a browser may use the passwords for a while.
-    fn allow_browser(&self, origin: &str) -> Result<()> {
+    fn quick_for(&self, e: &Entry) -> bool {
+        // Looking for the file first: the other question takes a while.
+        !self.settings.lock().no_quick_unlock && crate::quick_unlock::saved(&e.serial) && crate::quick_unlock::available()
+    }
+
+    /// Does all that is needed before a browser can go on: the user allows it,
+    /// once, and unlocks the board.
+    fn let_browser_in(&self, origin: &str) -> Result<()> {
         {
             let mut b = self.browsers.lock();
             if !b.asking.is_empty() {
@@ -175,32 +211,42 @@ impl App {
             }
             b.asking = origin.into();
         }
-        let done = self.ask_for_browser(origin);
-        let mut b = self.browsers.lock();
-        b.asking.clear();
-        done?;
-        b.allowed.insert(origin.into(), Instant::now() + ALLOWED);
-        drop(b);
-        say!(self, "info", "Browser extension approved for {} minutes", ALLOWED.as_secs() / 60);
-        Ok(())
+        let done = self.trust_browser(origin).and_then(|()| self.open_for_browser());
+        self.browsers.lock().asking.clear();
+        done
     }
 
-    fn ask_for_browser(&self, origin: &str) -> Result<()> {
-        let e = self.active().context("no espvault is connected to the espcrypt app")?;
+    fn trust_browser(&self, origin: &str) -> Result<()> {
+        if self.browser_may(origin) {
+            return Ok(());
+        }
         self.show("");
-        if !self.is_open() {
-            self.emit(Event::Unlock { board: e.id.clone(), why: String::new() });
-        }
-        let end = Instant::now() + secs(120);
-        while !self.is_open() {
-            if Instant::now() > end || !self.ctx.sleep(secs(1)) {
-                bail!("the espvault was not unlocked in time");
-            }
-        }
-        let text = format!("The espcrypt extension in {} asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.", name_of(origin));
+        let name = name_of(origin);
+        let text = format!("The espcrypt extension in {name} asks to use your passwords and passkeys, and to lock and unlock your espvault. It is asked once; Settings has a list to take it back. Allow it only if you just opened it yourself.");
         let tr = crate::i18n::tr;
         if self.front.ask(&tr("Allow the browser extension?"), &tr(&text), &[&tr("Allow"), &tr("Deny")]) != 0 {
             bail!("denied in the espcrypt app");
+        }
+        self.change(|s| s.browsers.push(origin.into()))?;
+        say!(self, "info", "The browser extension in {name} may use this app from now on");
+        Ok(())
+    }
+
+    fn open_for_browser(&self) -> Result<()> {
+        let Some(e) = self.active() else { return Ok(()) };
+        if e.device.pin_verified() {
+            return Ok(());
+        }
+        if self.quick_for(&e) {
+            return self.quick_unlock(&e.id);
+        }
+        self.show("");
+        self.emit(Event::Unlock { board: e.id.clone(), why: String::new() });
+        let end = Instant::now() + secs(120);
+        while !e.device.pin_verified() {
+            if Instant::now() > end || !self.ctx.sleep(secs(1)) {
+                bail!("the espvault was not unlocked in time");
+            }
         }
         Ok(())
     }
@@ -209,23 +255,40 @@ impl App {
         match ask.op.as_str() {
             "hello" => return Ok(json!({ "app": "espcrypt" })),
             "state" => return Ok(self.browser_state(origin)),
-            "approve" => return self.allow_browser(origin).map(|()| Value::Null),
-            "lock" => {
-                self.revoke_browsers();
-                if let Some(e) = self.active() {
-                    self.lock(&e.id)?;
-                }
-                return Ok(Value::Null);
-            }
+            "approve" => return self.let_browser_in(origin).map(|()| Value::Null),
             _ => {}
-        }
-        if !self.is_open() {
-            bail!("the espvault is locked");
         }
         if !self.browser_may(origin) {
             bail!("approve the browser extension in the espcrypt app first");
         }
         let p = ask.params.unwrap_or_default();
+        // What also works while it is locked.
+        match ask.op.as_str() {
+            "unlock" => {
+                let pin = zeroize::Zeroizing::new(p.pin);
+                return self.unlock(&p.board, &pin, false).map(|()| Value::Null);
+            }
+            "lock" => {
+                if let Some(e) = self.active() {
+                    self.lock(&e.id)?;
+                }
+                return Ok(Value::Null);
+            }
+            "choose" => return self.choose(&p.board).map(|()| Value::Null),
+            "show" => {
+                self.show("");
+                return Ok(Value::Null);
+            }
+            // A number, so that a page is not asked to unlock for nothing.
+            "passkey-count" => {
+                let all = self.passkeys_for_browser()?;
+                return Ok(json!(all.iter().filter(|c| c.rp_id == p.site && (p.ids.is_empty() || p.ids.contains(&c.id))).count()));
+            }
+            _ => {}
+        }
+        if !self.active().is_some_and(|e| e.device.pin_verified()) {
+            bail!("the espvault is locked");
+        }
         Ok(match ask.op.as_str() {
             "list" => json!(self.accounts()?),
             "reveal" => {
@@ -243,6 +306,12 @@ impl App {
             "save" => json!(self.save_account(p.account)?),
             "remove" => json!(self.delete_account(p.id)?),
             "passkeys" => json!(self.passkeys_for_browser()?),
+            "passkey" => {
+                let e = self.chosen_board()?;
+                let out = e.device.use_passkey(&p.data)?;
+                say!(self, "info", "Browser extension used the passkeys for {:?}", p.site);
+                json!({ "data": out })
+            }
             "random" => json!(b64(self.key_store()?.new_keyfile_bytes(96)?)),
             _ => bail!("unknown request"),
         })
@@ -415,6 +484,17 @@ fn apart(c: &mut std::process::Command) -> &mut std::process::Command {
     }
 }
 
+/// Windows lets a window come to the front only for a program that the user just
+/// used, such as this browser. It passes that on to the app.
+fn let_app_show() {
+    #[cfg(windows)]
+    // SAFETY: a plain call.
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+        AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
 /// Passes on what the extension asks, until the browser closes it.
 pub fn run_host(origin: &str) {
     let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
@@ -431,6 +511,9 @@ pub fn run_host(origin: &str) {
         }
         let ask: Ask = crate::util::from_json(&body).unwrap_or_default();
         let fail = |text: &str| json!({ "rid": ask.rid, "ok": false, "error": text }).to_string().into_bytes();
+        if ["approve", "show"].contains(&ask.op.as_str()) {
+            let_app_show();
+        }
         let mut out = match serde_json::from_slice::<Box<RawValue>>(&body) {
             Err(_) => fail("invalid request"),
             Ok(body) => {

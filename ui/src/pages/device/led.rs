@@ -22,8 +22,12 @@ pub struct LedPage {
 /// The board always blinks while it waits for BOOT.
 const BOOT: &str = "bootConfirm";
 
-fn states() -> [(&'static str, &'static str, &'static str); 8] {
-    [
+type State = (&'static str, &'static str, &'static str);
+
+/// The ID, name and usual colour of what this board shows.
+fn states(l: &LedSettings) -> impl Iterator<Item = State> {
+    let on_wifi = if l.has("bluetooth") { t!("On a charger, Wi-Fi") } else { t!("Wireless only") };
+    let all = [
         ("locked", t!("Locked"), "#ff0000"),
         ("unlocked", t!("Unlocked"), "#00ff00"),
         ("noPassphrase", t!("No passphrase yet"), "#ff6000"),
@@ -31,8 +35,12 @@ fn states() -> [(&'static str, &'static str, &'static str); 8] {
         ("backupSync", t!("Backup and sync"), "#ff0000"),
         ("updating", t!("Updating firmware"), "#ff6000"),
         (BOOT, t!("Waiting for BOOT"), "#ffffff"),
-        ("wireless", t!("Wireless only"), "#0030ff"),
-    ]
+        ("wireless", on_wifi, "#0030ff"),
+        ("bluetooth", t!("On a charger, Bluetooth"), "#0030ff"),
+        ("radioOff", t!("On a charger, wireless off"), "#ff6000"),
+    ];
+    let known = all.map(|s| Some(s).filter(|s| l.has(s.0)));
+    known.into_iter().flatten()
 }
 
 impl LedPage {
@@ -53,7 +61,6 @@ impl LedPage {
         let (port, chip) = d.see(|s| s.board().map_or_else(Default::default, |b| (b.port.clone(), b.chip.clone())));
         let seen = (!port.is_empty()).then(|| self.now.see(d, &port, 0, |a| a.led()));
         let led = seen.as_ref().and_then(|s| s.data.clone());
-        let level = |id: &str| led.as_ref().map_or(0, |l| l.brightness.get(id).copied().unwrap_or(l.default));
         let mut reset = false;
         let can = led.as_ref().is_some_and(|l| l.adjustable || l.switchable) && !busy;
         let right = |ui: &mut Ui| reset = button(t!("Reset")).icon(icon::REFRESH).on(can).show(ui);
@@ -68,9 +75,9 @@ impl LedPage {
                 return;
             };
             if l.adjustable {
-                self.sliders(ui, d, l, level, busy);
+                self.sliders(ui, d, l, busy);
             } else if l.switchable {
-                self.switches(ui, d, level, busy);
+                self.switches(ui, d, l, busy);
             } else if has_led(&chip) {
                 nothing(ui, t!("This board has no LED to set. If it does have one, update its firmware first."));
             } else {
@@ -78,20 +85,20 @@ impl LedPage {
             }
         });
         if reset && let Some(l) = led {
-            self.save(d, states().iter().map(|(id, ..)| (id.to_string(), l.default)).collect(), t!("LED reset"));
+            self.save(d, states(&l).map(|(id, ..)| (id.to_string(), l.usual(id))).collect(), t!("LED reset"));
         }
     }
 
-    fn sliders(&mut self, ui: &mut Ui, d: &Desk, l: &LedSettings, level: impl Fn(&str) -> i64, busy: bool) {
+    fn sliders(&mut self, ui: &mut Ui, d: &Desk, l: &LedSettings, busy: bool) {
         head(ui, t!("Brightness per state"));
         group(ui, |g| {
-            for (id, name, usual) in states() {
+            for (id, name, usual) in states(l) {
                 let color = l.colors.get(id).map_or(usual, String::as_str);
                 let color = Color32::from_hex(color).unwrap_or(INK);
                 g.row(Row::new(name).mark(Mark::Dot(color)), |ui| {
                     ui.add_enabled_ui(!busy, |ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let at = self.moved.filter(|(m, _)| *m == id).map_or(level(id) as f32 / 255.0, |(_, v)| v);
+                            let at = self.moved.filter(|(m, _)| *m == id).map_or(l.level(id) as f32 / 255.0, |(_, v)| v);
                             let (rect, _) = ui.allocate_exact_size(vec2(44.0, 20.0), egui::Sense::hover());
                             words(format!("{}%", (at * 100.0).round())).mono().size(12.5).color(TEXT).one().paint(ui, rect.with_min_x(rect.left() + 8.0));
                             let (new, done) = slider(ui, at, 280.0, 0.05);
@@ -110,14 +117,17 @@ impl LedPage {
             }
         });
         below(ui, t!("0% turns a light off; the BOOT prompt stays faintly visible."));
+        if l.has("bluetooth") {
+            below(ui, t!("On a charger the light fades fast on Wi-Fi and slowly on Bluetooth, and stays on when wireless is off."));
+        }
         if l.colors.is_empty() {
             below(ui, t!("The firmware of this board is older and has fewer colours; update it to give every state its own."));
         }
     }
 
-    fn switches(&mut self, ui: &mut Ui, d: &Desk, level: impl Fn(&str) -> i64, busy: bool) {
-        let all: Vec<_> = states().into_iter().filter(|s| s.0 != BOOT).collect();
-        let any = all.iter().any(|s| level(s.0) > 0);
+    fn switches(&mut self, ui: &mut Ui, d: &Desk, l: &LedSettings, busy: bool) {
+        let all: Vec<_> = states(l).filter(|s| s.0 != BOOT).collect();
+        let any = all.iter().any(|s| l.level(s.0) > 0);
         let to = |on: bool| if on { 255 } else { 0 };
         group(ui, |g| {
             let why = if any { t!("Blinks in the states below") } else { t!("Off; only blinks when the board waits for BOOT") };
@@ -129,7 +139,7 @@ impl LedPage {
             head(ui, t!("Blink when"));
             group(ui, |g| {
                 for (id, name, _) in all {
-                    if let Some(on) = g.toggle(level(id) > 0, name, "", !busy) {
+                    if let Some(on) = g.toggle(l.level(id) > 0, name, "", !busy) {
                         self.save(d, [(id.to_string(), to(on))].into(), "");
                     }
                 }

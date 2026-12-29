@@ -165,7 +165,6 @@ impl App {
     /// pairing, and the mirror, which would fill it again.
     fn forget_board(&self, e: &Entry) {
         self.forget_passwords();
-        self.revoke_browsers();
         self.forget_pin(&e.serial);
         crate::quick_unlock::forget(&e.serial);
         self.forget_pairing(&e.serial);

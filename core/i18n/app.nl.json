@@ -222,7 +222,7 @@
  "The clipboard clears in 30 seconds.": "Het klembord wordt na 30 seconden gewist.",
  "The code {0} is not the same on {1} and {2}.": "De code {0} is niet gelijk op {1} en {2}.",
  "The disk on the server gives an error. It may be full. The machine waits and tries again": "De schijf op de server geeft een fout. Misschien is hij vol. De machine wacht en probeert het opnieuw",
- "The espcrypt extension in {0} asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.": "De espcrypt-extensie in {0!} wil je wachtwoorden 15 minuten gebruiken. Sta het alleen toe als je haar net zelf hebt geopend.",
+ "The espcrypt extension in {0} asks to use your passwords and passkeys, and to lock and unlock your espvault. It is asked once; Settings has a list to take it back. Allow it only if you just opened it yourself.": "De espcrypt-extensie in {0!} wil je wachtwoorden en passkeys gebruiken, en je espvault vergrendelen en ontgrendelen. Dit wordt één keer gevraagd; bij Instellingen trek je het weer in. Sta het alleen toe als je haar net zelf hebt geopend.",
  "The espvault keeps its own passphrase and is unlocked.": "De espvault houdt zijn eigen wachtzin en is ontgrendeld.",
  "The installer did not run: {0}": "Het installatieprogramma startte niet: {0!}",
  "The installer failed ({0}). Close your browser and try again": "Het installeren is mislukt ({0}). Sluit je browser en probeer het opnieuw",

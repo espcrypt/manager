@@ -7,7 +7,9 @@ body.window { height:100vh; }
 header { display:flex; align-items:center; gap:2px; flex:none; height:48px; padding:0 9px 0 14px; }
 header img { width:20px; height:20px; border-radius:5px; }
 header b { margin:0 auto 0 9px; color:var(--ink); font-weight:600; }
-#state { display:inline-flex; align-items:center; gap:7px; margin-right:6px; color:var(--mute); font-size:12px; }
+#state { display:inline-flex; align-items:center; gap:7px; height:26px; margin-right:2px; padding:0 8px; border-radius:7px; color:var(--mute); font-size:12px; }
+#state.unlocked:hover { background:var(--raised); color:var(--ink); }
+#state:not(.unlocked) { cursor:default; }
 #state::before { content:''; width:7px; height:7px; border-radius:50%; background:var(--faint); }
 #state.unlocked::before { background:var(--accent); }
 #state.locked::before { background:var(--warn); }

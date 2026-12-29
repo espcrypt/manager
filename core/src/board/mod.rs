@@ -593,6 +593,17 @@ impl Device {
         self.ask(Request { label, data: data.into(), pin, new_pin, ..req(command) })
     }
 
+    /// Makes a passkey or signs in with one: a CTAP request and its answer, both
+    /// in base64.
+    pub fn use_passkey(&self, request: &str) -> Result<String> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Out {
+            data: String,
+        }
+        self.command::<Out>("passkey_use", "", request, "", "").map(|o| o.data)
+    }
+
     pub fn tell(&self, command: &str, label: &str, data: &str) -> Result<()> {
         self.run(Request { label, data: data.into(), ..req(command) })
     }

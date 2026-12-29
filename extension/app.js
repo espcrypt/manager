@@ -5,7 +5,7 @@ import { liveCodes } from './lib/codes.js'
 import { hostOf } from './lib/domain.js'
 import { el, button, iconButton, spinner, empty, avatar, toast, copy, confirmed } from './lib/ui.js'
 import { icon } from './lib/icons.js'
-import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, toggle, gate, closed } from './lib/views.js'
+import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, toggle, gate, connection, closed } from './lib/views.js'
 
 const codes = liveCodes(() => backend.codes())
 let state = null
@@ -16,8 +16,8 @@ let selected = 0
 let editing = false // a form is open: nothing takes it away but its own buttons
 let stopCodes = () => {}
 
-// act does what a button asks. When it fails the espvault was often locked, or
-// the 15 minutes of the app are over; then that is on the screen.
+// act does what a button asks. When it fails the espvault was often locked;
+// then that is on the screen.
 async function act(run) {
   try { await run() } catch (error) {
     const now = await backend.state().catch(() => null)
@@ -64,7 +64,7 @@ let timer = 0
 let looking = false
 async function look() { await show(await backend.state()) }
 
-const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking', 'via'].every((k) => a[k] === b[k])
+const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking', 'board', 'via', 'quick', 'app', 'others'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]))
 function watch() {
   clearTimeout(timer)
   timer = setTimeout(async () => {
@@ -82,17 +82,19 @@ document.addEventListener('visibilitychange', async () => {
 
 async function show(now) {
   const before = state
+  if (before && before.board !== now.board) { accounts = []; keys = null; selected = 0 }
   state = now
   const open = now.state === 'unlocked'
   dot.className = `dot ${now.state}`
   says.textContent = open ? 'Unlocked' : now.state === 'locked' ? 'Locked' : now.state === 'approval' ? 'Not allowed yet' : now.state === 'setup' ? 'Not set up' : 'Not connected'
-  how.textContent = now.mode === 'manager' ? 'espcrypt app' : now.via ?? 'Direct'
+  how.textContent = [now.mode === 'manager' ? 'espcrypt app' : 'Without the app', now.via].filter(Boolean).join(' · ')
+  if (view === 'settings' && !pane.contains(document.activeElement)) settingsPage()
   lock.hidden = !open
   watch()
   if (open) {
     const had = JSON.stringify(accounts)
     try { await read() } catch (error) { return toast(error.message, true) }
-    if (view !== 'settings' && (before?.state !== 'unlocked' || had !== JSON.stringify(accounts))) draw()
+    if (view !== 'settings' && (before?.state !== 'unlocked' || before.board !== now.board || had !== JSON.stringify(accounts))) draw()
     backend.passkeys().then((found) => { keys = found }, () => { keys ??= [] }).then(() => { counts(); if (['logins', 'passkeys'].includes(view)) drawPage(true) })
     return
   }
@@ -147,7 +149,7 @@ function drawPage(keep = false) {
   }
   const own = (keys ?? []).filter((c) => foundKey(c, query))
   if (view === 'passkeys') {
-    return put(!keys ? el('p', { class: 'hint wait' }, spinner(), 'Reading the passkeys') : own.length ? el('div', { class: 'group' }, own.map(keyRow)) : query ? nothing() : empty('shield', 'No passkeys yet', 'Create one on a website and choose security key.'))
+    return put(!keys ? el('p', { class: 'hint wait' }, spinner(), 'Reading the passkeys') : own.length ? el('div', { class: 'group' }, own.map(keyRow)) : query ? nothing() : empty('shield', 'No passkeys yet', 'Make one on a website: espcrypt asks whether to keep it.'))
   }
   const some = accounts.filter((a) => found(a, query))
   const at = list.scrollTop
@@ -258,12 +260,14 @@ async function settingsPage() {
     group(
       everywhere ? null : line('Not on every website yet', 'The browser only lets espcrypt work where you allowed it', button('Allow everywhere', { class: 'primary', onclick: () => act(async () => { await askEverySite(); await settingsPage() }) })),
       toggle('Show logins in the page', 'A menu under a login field, for the accounts of that site', s.menu, (v) => set({ menu: v })),
+      toggle('Keep passkeys on your espvault', 'When a website makes or asks for a passkey, espcrypt comes before the browser. For an espvault with an ESP32-S3', s.passkeys, (v) => set({ passkeys: v })),
       toggle('Ask to save a login', 'After you typed one that espcrypt does not know yet', s.ask, (v) => set({ ask: v })),
       s.never.map((site) => line(site, 'Never asked here', iconButton('close', `Ask again on ${site}`, async () => { await set({ never: s.never.filter((n) => n !== site) }); settingsPage() })))),
     head('Keyboard'),
     group(...[['_execute_action', 'Open the panel'], ['fill-login', 'Fill the login of this page']].map(([name, text]) => line(text, '', el('kbd', {}, shortcuts.find((c) => c.name === name)?.shortcut || 'Not set'))),
       changeKeys ? line('Other keys', 'The browser has its own page for this', button('Change', { onclick: changeKeys })) : null),
     head('Connection'),
+    state ? [connection(state, { act, done: async () => { await look(); settingsPage() } }), el('div', { style: 'height:12px' })] : null,
     SAFARI ? group(line('With the espcrypt app', 'The app has the espvault. Nothing is kept in the browser')) : group(line('Reach the espvault', s.mode === 'auto' ? 'Without the app this browser connects by itself' : s.mode === 'manager' ? 'Nothing is kept in the browser' : 'The app cannot use the same USB port meanwhile',
       choose([['auto', 'With the app when it is there'], ['manager', 'Only with the app'], ['direct', 'Never with the app']], s.mode, (v) => set({ mode: v }, true), 'Reach the espvault'))),
     direct ? [head('Without the app'),

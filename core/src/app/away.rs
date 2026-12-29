@@ -33,7 +33,6 @@ impl App {
         let unlocked: Vec<_> = boards.iter().filter(|e| e.device.last_status(secs(600)).is_some_and(|s| s.unlocked)).cloned().collect();
         self.hold_all(&boards);
         self.forget_passwords();
-        self.revoke_browsers();
         if unlocked.is_empty() && !open {
             return;
         }

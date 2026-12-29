@@ -155,9 +155,16 @@ impl SettingsPage {
     fn extension(&mut self, ui: &mut Ui, d: &Desk, s: &Settings) {
         head(ui, t!("Browser extension"));
         group(ui, |g| {
-            let why = t!("It asks for your approval here before it reads anything. Restart the app after changing this");
+            let why = t!("You allow each browser once. Restart the app after changing this");
             if let Some(v) = g.toggle(!s.no_browser_extension, t!("Let the browser extension use this app"), why, true) {
                 set(d, move |s| s.no_browser_extension = !v);
+            }
+            for name in d.app.trusted_browsers() {
+                g.row(Row::new(tr(name)).sub(t!("May use this app while your espvault is unlocked")), |ui| {
+                    if button(t!("Take back")).small().show(ui) {
+                        d.flow(move |d| _ = d.run("", |a| a.forget_browser(name)));
+                    }
+                });
             }
         });
         gap(ui, 14.0);

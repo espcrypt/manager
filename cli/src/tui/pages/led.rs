@@ -9,7 +9,7 @@ use espcrypt_core::board::{LedSettings, has_led};
 use ratatui::style::Style;
 use std::collections::BTreeMap;
 
-const STATES: [(&str, &str, &str); 8] = [
+const STATES: [(&str, &str, &str); 10] = [
     ("locked", "Locked", "#ff0000"),
     ("unlocked", "Unlocked", "#00ff00"),
     ("noPassphrase", "No passphrase yet", "#ff6000"),
@@ -17,7 +17,9 @@ const STATES: [(&str, &str, &str); 8] = [
     ("backupSync", "Backup and sync", "#ff0000"),
     ("updating", "Updating firmware", "#ff6000"),
     ("bootConfirm", "Waiting for BOOT", "#ffffff"),
-    ("wireless", "Wireless only", "#0030ff"),
+    ("wireless", "On a charger, Wi-Fi", "#0030ff"),
+    ("bluetooth", "On a charger, Bluetooth", "#0030ff"),
+    ("radioOff", "On a charger, wireless off", "#ff6000"),
 ];
 
 fn percent(level: i64) -> i64 {
@@ -54,13 +56,13 @@ impl Model {
         if self.snap.boards.len() > 1 {
             out.push(Row::new(b.name(), "").styled(dim()));
         }
-        for (state, label, color) in STATES {
-            let now = percent(s.brightness.get(state).copied().unwrap_or(s.default));
+        for (state, label, color) in STATES.into_iter().filter(|x| s.has(x.0)) {
+            let now = percent(s.level(state));
             let set = |to: i64| {
                 let id = b.id.clone();
                 move |m: &mut Model| m.set_led(&id, BTreeMap::from([(state.to_string(), to)]))
             };
-            let row = Row::new(format!("{label:<18}"), "");
+            let row = Row::new(format!("{label:<27}"), "");
             if !s.adjustable {
                 let flip = if now > 0 { 0 } else { 255 };
                 out.push(row.also(on_off(now > 0)).enter(set(flip)).key('+', set(flip)).key('=', set(flip)).key('-', set(flip)));
@@ -92,10 +94,9 @@ impl Model {
                     .key('-', set(down)),
             );
         }
-        let text = if s.adjustable { format!("{}%", percent(s.default)) } else { on_off(s.default > 0).into() };
-        let (id, all) = (b.id.clone(), s.default);
-        out.push(Row::action("Reset to the default", format!("every state back to {text}"), move |m| {
-            m.set_led(&id, STATES.iter().map(|x| (x.0.to_string(), all)).collect());
+        let (id, usual) = (b.id.clone(), s.clone());
+        out.push(Row::action("Reset to the default", "every state back to what it was at first", move |m| {
+            m.set_led(&id, STATES.iter().filter(|x| usual.has(x.0)).map(|x| (x.0.to_string(), usual.usual(x.0))).collect());
         }));
     }
 

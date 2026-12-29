@@ -222,7 +222,7 @@
  "The clipboard clears in 30 seconds.": "Le presse-papiers est effacé dans 30 secondes.",
  "The code {0} is not the same on {1} and {2}.": "Le code {0} n’est pas le même sur {1} et {2}.",
  "The disk on the server gives an error. It may be full. The machine waits and tries again": "Le disque du serveur signale une erreur. Il est peut-être plein. La machine attend et réessaie",
- "The espcrypt extension in {0} asks to use your passwords for 15 minutes. Allow it only if you just opened it yourself.": "L’extension espcrypt dans {0!} demande à utiliser vos mots de passe pendant 15 minutes. N’acceptez que si vous venez de l’ouvrir vous-même.",
+ "The espcrypt extension in {0} asks to use your passwords and passkeys, and to lock and unlock your espvault. It is asked once; Settings has a list to take it back. Allow it only if you just opened it yourself.": "L’extension espcrypt dans {0!} demande à utiliser vos mots de passe et clés d’accès, et à verrouiller et déverrouiller votre espvault. C’est demandé une seule fois ; les réglages permettent de le retirer. N’acceptez que si vous venez de l’ouvrir vous-même.",
  "The espvault keeps its own passphrase and is unlocked.": "L’espvault garde sa propre phrase secrète et est déverrouillé.",
  "The installer did not run: {0}": "Le programme d’installation n’a pas démarré : {0!}",
  "The installer failed ({0}). Close your browser and try again": "L’installation a échoué ({0}). Fermez votre navigateur et réessayez",
