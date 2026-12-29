@@ -683,6 +683,9 @@ impl App {
                     }
                     self.go(move |a| {
                         if let Ok(st) = e.status(1) {
+                            if let Some(r) = st.radio.as_ref().filter(|_| !e.remote()) {
+                                a.note_address(&e.serial, r);
+                            }
                             let now = 1 + u8::from(st.unlocked);
                             let before = e.shown.swap(now, SeqCst);
                             if before != 0 && before != now {

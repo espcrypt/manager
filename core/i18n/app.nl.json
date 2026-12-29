@@ -16,6 +16,7 @@
  "Backup restored and still unlocked: it uses the same passphrase.": "Back-up teruggezet en nog ontgrendeld: de wachtzin is dezelfde.",
  "Backup restored. Unlock the espvault with the passphrase that was in use when the backup was made.": "Back-up teruggezet. Ontgrendel de espvault met de wachtzin van toen de back-up werd gemaakt.",
  "Bluetooth is off on this computer": "Bluetooth staat uit op deze computer",
+ "Bluetooth of this computer does not answer": "Bluetooth van deze computer antwoordt niet",
  "Both ESP32s changed since the last sync. Choose which one to keep.": "Beide zijn gewijzigd sinds de laatste synchronisatie. Kies welke je houdt.",
  "Certificate requests (*.csr, *.pem, *.req)": "Certificaataanvragen (*.csr, *.pem, *.req)",
  "Changing the vault password…": "Het wachtwoord van de kluis wordt gewijzigd…",

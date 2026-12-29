@@ -8,6 +8,9 @@ use anyhow::{Context, anyhow, bail};
 use std::collections::BTreeMap;
 
 const LOST_AFTER: Duration = secs(20);
+/// A try to connect that takes longer than this hangs, and does not keep the
+/// next one waiting.
+const TRY_ENDS: Duration = secs(120);
 
 /// What the page shows of a board and its radio.
 #[derive(Clone)]
@@ -74,23 +77,32 @@ pub(super) struct Search {
     /// Over Wi-Fi, and over Bluetooth.
     problem: Problem,
     ble_problem: Problem,
-    joins: BTreeMap<String, Join>,
+    /// By the ID of the board, and whether it goes over Bluetooth: one way
+    /// never waits for the other.
+    joins: BTreeMap<(String, bool), Join>,
 }
 
 #[derive(Default)]
 struct Join {
     name: String,
-    busy: bool,
+    /// Since when it tries now.
+    since: Option<Instant>,
     fails: u32,
     next: Option<Instant>,
     problem: String,
 }
 
+impl Join {
+    fn busy(&self) -> bool {
+        self.since.is_some_and(|t| t.elapsed() < TRY_ENDS)
+    }
+}
+
 impl Search {
     /// What the last try to connect with one of these said.
-    fn said(&self, missing: &[WirelessPairing]) -> Problem {
-        let joins = missing.iter().filter_map(|p| self.joins.get(&up(&p.pairing.device_id)));
-        joins.filter(|j| !j.busy && !j.problem.is_empty()).map(|j| Problem::Said(j.problem.clone())).next().unwrap_or_default()
+    fn said(&self, missing: &[WirelessPairing], ble: bool) -> Problem {
+        let joins = missing.iter().filter_map(|p| self.joins.get(&(up(&p.pairing.device_id), ble)));
+        joins.filter(|j| !j.busy() && !j.problem.is_empty()).map(|j| Problem::Said(j.problem.clone())).next().unwrap_or_default()
     }
 }
 
@@ -116,6 +128,14 @@ impl App {
         }
         if now != p {
             self.save_pairing(now);
+        }
+    }
+
+    /// Keeps the address that a board on USB got on Wi-Fi: once it is unplugged
+    /// it is looked for there, also on a network that carries no broadcasts.
+    pub(super) fn note_address(&self, serial: &str, r: &Radio) {
+        if let Some(p) = self.pairing(serial).filter(|p| p.wifi && r.on(board::WIFI) && !r.ip.is_empty() && p.last_ip != r.ip) {
+            self.save_pairing(WirelessPairing { last_ip: r.ip.clone(), ..p });
         }
     }
 
@@ -185,7 +205,7 @@ impl App {
                 self.save_pairing(now);
             }
             // What went wrong with the old settings says nothing about these.
-            self.search.lock().joins.retain(|id, j| j.busy || *id != up(&e.serial));
+            self.search.lock().joins.retain(|(id, _), j| j.busy() || *id != up(&e.serial));
         }
         say!(self, "info", "[Wireless] {} saved its wireless settings and restarts", e.label);
         self.drop_board(&e);
@@ -292,7 +312,8 @@ impl App {
             if *n >= 2 {
                 fails.remove(&e.id);
                 say!(self, "warn", "[Wireless] Lost {} (no answer for {} seconds)", e.label, LOST_AFTER.as_secs());
-                self.drop_board(&e);
+                // Closing its vaults can take minutes; the search goes on.
+                self.go(move |a| a.drop_board(&e));
             }
         }
     }
@@ -342,7 +363,7 @@ impl App {
                 _ if !sure => Problem::None,
                 Err(e) => Problem::Said(crate::errors::text(&e)),
                 Ok(_) if found == 0 => Problem::Far,
-                Ok(_) => s.said(&missing),
+                Ok(_) => s.said(&missing, true),
             }
         });
     }
@@ -394,7 +415,7 @@ impl App {
             s.problem = match () {
                 _ if blocked => Problem::Blocked,
                 _ if !missing.is_empty() && missing.len() == pairings.len() && !any => Problem::Silent,
-                _ => s.said(&missing),
+                _ => s.said(&missing, false),
             };
             if blocked && before != Problem::Blocked {
                 say!(self, "warn", "[Wireless] This computer blocks the app from the local network");
@@ -411,8 +432,9 @@ impl App {
     pub fn wireless_search(&self) -> Searching {
         let paired = Some(self.settings()).filter(|s| s.auto_connect).map_or(0, |s| s.wireless.len());
         let s = self.search.lock();
-        let mut connecting: Vec<String> = s.joins.values().filter(|j| j.busy).map(|j| j.name.clone()).collect();
+        let mut connecting: Vec<String> = s.joins.values().filter(|j| j.busy()).map(|j| j.name.clone()).collect();
         connecting.sort();
+        connecting.dedup();
         // With boards on both, silence on Wi-Fi may not hide what is wrong with
         // Bluetooth.
         let on_ble = match (&s.problem, &s.ble_problem) {
@@ -429,22 +451,27 @@ impl App {
     /// address on Bluetooth; does not wait for it. After a failure it gets some
     /// time first.
     fn join(&self, p: &WirelessPairing, ip: Option<&str>) {
-        let id = up(&p.pairing.device_id);
+        let ble = ip.is_none();
+        let key = (up(&p.pairing.device_id), ble);
+        let since = Instant::now();
         {
             let mut s = self.search.lock();
-            let j = s.joins.entry(id.clone()).or_default();
-            if j.busy || j.next.is_some_and(|t| Instant::now() < t) {
+            let j = s.joins.entry(key.clone()).or_default();
+            if j.busy() || j.next.is_some_and(|t| since < t) {
                 return;
             }
-            (j.name, j.busy) = (p.pairing.name.clone(), true);
+            (j.name, j.since) = (p.pairing.name.clone(), Some(since));
         }
         self.emit(Event::Searching);
         let (p, ip) = (p.clone(), ip.map(str::to_string));
         self.go(move |a| {
-            let ble = ip.is_none();
             let done = a.connect_air(p, ip);
             a.searching(|s| {
-                let j = s.joins.entry(id).or_default();
+                let j = s.joins.entry(key).or_default();
+                // It hung, and another try has taken over.
+                if j.since.is_some_and(|t| t != since) {
+                    return;
+                }
                 *j = Join { name: std::mem::take(&mut j.name), fails: j.fails, ..Default::default() };
                 let problem = if ble { &mut s.ble_problem } else { &mut s.problem };
                 match done {

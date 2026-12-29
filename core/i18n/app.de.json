@@ -16,6 +16,7 @@
  "Backup restored and still unlocked: it uses the same passphrase.": "Backup wiederhergestellt und weiterhin entsperrt: Die Passphrase ist dieselbe.",
  "Backup restored. Unlock the espvault with the passphrase that was in use when the backup was made.": "Backup wiederhergestellt. Entsperre den espvault mit der Passphrase, die beim Erstellen des Backups galt.",
  "Bluetooth is off on this computer": "Bluetooth ist auf diesem Computer aus",
+ "Bluetooth of this computer does not answer": "Bluetooth dieses Computers antwortet nicht",
  "Both ESP32s changed since the last sync. Choose which one to keep.": "Beide wurden seit der letzten Synchronisierung geändert. Wähle, welchen du behältst.",
  "Certificate requests (*.csr, *.pem, *.req)": "Zertifikatsanforderungen (*.csr, *.pem, *.req)",
  "Changing the vault password…": "Tresorpasswort wird geändert…",

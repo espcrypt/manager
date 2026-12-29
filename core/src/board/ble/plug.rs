@@ -17,9 +17,11 @@ fn id(s: &str) -> Uuid {
 /// Mac every new one makes the system start over.
 static ADAPTER: Mutex<Option<Adapter>> = Mutex::new(None);
 
-/// Runs this on the threads for the network, and waits for it. From a thread of
+/// Runs this on the threads for the network, and waits for it, but no longer than
+/// most: there is one radio, and everything else waits for it. From a thread of
 /// its own, because the one that asks may be one of those.
-fn wait<T: Send>(f: impl Future<Output = Result<T>> + Send) -> Result<T> {
+fn wait<T: Send>(most: Duration, f: impl Future<Output = Result<T>> + Send) -> Result<T> {
+    let f = async { timeout(most, f).await.unwrap_or_else(|_| Err(anyhow!("Bluetooth of this computer does not answer"))) };
     std::thread::scope(|s| s.spawn(|| runtime().block_on(f)).join()).unwrap_or_else(|_| Err(anyhow!("Bluetooth stopped")))
 }
 
@@ -92,11 +94,11 @@ async fn look(a: &Adapter, time: Duration, mut f: impl FnMut(BleBoard, Periphera
 }
 
 pub fn search(time: Duration, f: &mut (dyn FnMut(BleBoard) -> bool + Send)) -> Result<()> {
-    fresh(wait(async { look(&ready().await?, time, |b, _| f(b)).await }))
+    fresh(wait(time + secs(60), async { look(&ready().await?, time, |b, _| f(b)).await }))
 }
 
 pub fn connect(board: &str, open: Open) -> Result<Option<Link>> {
-    fresh(wait(async {
+    fresh(wait(SEARCH + 6 * CONNECT, async {
         let a = ready().await?;
         let mut found = None;
         let ours = |b: BleBoard, p| {
@@ -159,7 +161,7 @@ async fn tie(a: &Adapter, p: &Peripheral, open: Open) -> Result<Link> {
     let (it, sizes) = (p.clone(), p.clone());
     let to = move |b: &[u8], answer: bool| {
         let how = if answer { WriteType::WithResponse } else { WriteType::WithoutResponse };
-        wait(async { Ok(timeout(WRITE, it.write(&rx, b, how)).await??) })
+        wait(WRITE, async { Ok(it.write(&rx, b, how).await?) })
     };
     let size = move || usize::from(sizes.mtu()).saturating_sub(3);
     Ok(Link { from, to: Box::new(to), size: Box::new(size), end: Arc::new(move || stop.notify_one()) })
