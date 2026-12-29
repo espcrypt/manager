@@ -228,6 +228,17 @@ fn open(name: &str) -> Result<Port> {
     })
 }
 
+/// Starts a board that turned itself off. Only for one behind a USB chip: there
+/// the lines of the port go to the reset of the chip.
+pub fn wake(name: &str) -> Result<()> {
+    let mut port = open(name)?;
+    port.dtr(false);
+    port.rts(true);
+    sleep_ms(100);
+    port.rts(false);
+    Ok(())
+}
+
 /// Gets a board that says nothing back into its firmware. One that waits for
 /// new firmware in its ROM loader is restarted out of it. Anything else is
 /// only restarted with force. Tells whether the board was restarted.

@@ -229,19 +229,44 @@ impl App {
         if self.by_port(port).is_some() {
             return Ok(());
         }
-        let d = Device::usb(port);
-        let st = d.status().map_err(|e| {
-            d.close();
-            say!(self, "error", "Custom Vault connection failed: {e:#}");
-            let screen = esp::list_ports().is_ok_and(|l| l.iter().any(|p| p.bridge && p.name.eq_ignore_ascii_case(port)));
-            // With a battery it turns itself off after a while, on the cable too.
-            if screen && e.to_string().contains("did not respond") { anyhow!("ESP32 did not respond; its screen may be off: touch it and connect again") } else { e }
-        })?;
+        let (d, st) = self.first_answer(port).inspect_err(|e| say!(self, "error", "Custom Vault connection failed: {e:#}"))?;
         if !supported_chip(&st.chip) {
             d.close();
             bail!("the connected board does not run espcrypt firmware");
         }
         self.register(d, &st)
+    }
+
+    /// Asks a board for its status. One with a screen and a battery turns itself
+    /// off after a while, and is started again when somebody wants to use it.
+    fn first_answer(&self, port: &str) -> Result<(Arc<Device>, Status)> {
+        let ask = || {
+            let d = Device::usb(port);
+            match d.status() {
+                Ok(st) => Ok((d, st)),
+                Err(e) => {
+                    d.close();
+                    Err(e)
+                }
+            }
+        };
+        if !esp::list_ports()?.iter().any(|p| p.bridge && p.name.eq_ignore_ascii_case(port)) {
+            return ask();
+        }
+        // The watch leaves the port alone meanwhile, but may be busy with it.
+        let _rom = self.use_rom();
+        let end = Instant::now() + secs(4);
+        let mut r = ask();
+        while r.as_ref().is_err_and(|e| e.to_string().contains("is in use")) && Instant::now() < end {
+            self.ctx.sleep(Duration::from_millis(300));
+            r = ask();
+        }
+        if r.as_ref().is_err_and(|e| e.to_string().contains("did not respond")) {
+            esp::wake(port)?;
+            self.ctx.sleep(secs(2));
+            r = ask().or_else(|_| ask()).map_err(|_| anyhow!("ESP32 did not respond; touch its screen, or check that it has espcrypt firmware"));
+        }
+        r
     }
 
     /// Adds a board that answered. switching is held.

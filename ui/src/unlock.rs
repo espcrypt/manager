@@ -235,7 +235,7 @@ pub fn offline(ui: &mut Ui, d: &Desk, searching: bool) {
     };
     let title = here.as_ref().map_or_else(|| title.to_string(), |port| t!("USB device on {0}", port));
     let text = match problem {
-        _ if here.is_some() && known => t!("Is the screen of your espvault off? Touch it, then it connects by itself.").into(),
+        _ if here.is_some() && known => t!("Is the screen of your espvault off? Touch it or press Connect.").into(),
         _ if here.is_some() => t!("An espvault with a touch screen? Then connect it. A new board gets its firmware first.").into(),
         _ if !searching => t!("Plug in your espvault by USB. It connects by itself.").to_string(),
         Problem::Blocked => t!("Allow espcrypt in System Settings → Privacy & Security → Local Network, then open the app again.").into(),

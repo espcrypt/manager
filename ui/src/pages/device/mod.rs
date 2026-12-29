@@ -131,7 +131,7 @@ impl Device {
                 g.line(if phase == Phase::None { row } else { row.mark(Mark::Busy) });
                 strangers(g, d);
                 if let Some(port) = d.asleep() {
-                    offer(g, d, port, t!("Is the screen of your espvault off? Touch it, then it connects by itself."));
+                    offer(g, d, port, t!("Is the screen of your espvault off? Touch it or press Connect."));
                 }
             });
             return;
