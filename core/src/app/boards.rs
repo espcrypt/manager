@@ -230,9 +230,12 @@ impl App {
             return Ok(());
         }
         let d = Device::usb(port);
-        let st = d.status().inspect_err(|e| {
+        let st = d.status().map_err(|e| {
             d.close();
             say!(self, "error", "Custom Vault connection failed: {e:#}");
+            let screen = esp::list_ports().is_ok_and(|l| l.iter().any(|p| p.bridge && p.name.eq_ignore_ascii_case(port)));
+            // With a battery it turns itself off after a while, on the cable too.
+            if screen && e.to_string().contains("did not respond") { anyhow!("ESP32 did not respond; its screen may be off: touch it and connect again") } else { e }
         })?;
         if !supported_chip(&st.chip) {
             d.close();

@@ -76,6 +76,7 @@
  "Downloading {0}": "{0} wordt gedownload",
  "ESP32 did not respond over {0}": "de espvault gaf geen antwoord via {0!}",
  "ESP32 did not respond; check that espcrypt firmware is running": "de espvault gaf geen antwoord; controleer of er espcrypt-firmware op staat",
+ "ESP32 did not respond; its screen may be off: touch it and connect again": "de espvault gaf geen antwoord; misschien staat het scherm uit: raak het aan en maak opnieuw verbinding",
  "ESP32 firmware (*.bin)": "ESP32-firmware (*.bin)",
  "Easy, like Windows": "Makkelijk, zoals Windows",
  "Encrypt a folder": "Een map versleutelen",

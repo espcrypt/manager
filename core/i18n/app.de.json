@@ -76,6 +76,7 @@
  "Downloading {0}": "{0} wird heruntergeladen",
  "ESP32 did not respond over {0}": "der espvault hat über {0!} nicht geantwortet",
  "ESP32 did not respond; check that espcrypt firmware is running": "der espvault hat nicht geantwortet; prüfe, ob espcrypt-Firmware darauf läuft",
+ "ESP32 did not respond; its screen may be off: touch it and connect again": "der espvault hat nicht geantwortet; vielleicht ist der Bildschirm aus: berühre ihn und verbinde ihn erneut",
  "ESP32 firmware (*.bin)": "ESP32-Firmware (*.bin)",
  "Easy, like Windows": "Einfach, wie Windows",
  "Encrypt a folder": "Einen Ordner verschlüsseln",

@@ -356,11 +356,23 @@ impl Desk {
         self.see(|s| s.ports.iter().filter(|p| p.bridge && !p.known).map(|p| p.name.clone()).collect())
     }
 
-    pub fn connect(&self, port: String) {
-        self.flow(move |d| {
-            d.run("", |a| a.connect(&port));
-            d.look();
-        });
+    /// Where one was before that says nothing now. Most of the time it turned
+    /// itself off.
+    pub fn asleep(&self) -> Option<String> {
+        self.see(|s| s.ports.iter().find(|p| p.bridge && p.known && !s.boards.iter().any(|b| b.board.port == p.name)).map(|p| p.name.clone()))
+    }
+
+    /// A button to connect what is on a port.
+    pub fn connect(&self, ui: &mut egui::Ui, button: kit::Button, port: String) {
+        let busy = self.is_busy("connect");
+        if button.spin(busy).on(!busy).show(ui) {
+            let now = self.busy("connect");
+            self.flow(move |d| {
+                d.run("", |a| a.connect(&port));
+                d.look();
+                drop(now);
+            });
+        }
     }
 
     /// Reads which boards there are and how the chosen one is.

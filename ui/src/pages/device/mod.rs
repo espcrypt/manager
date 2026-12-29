@@ -130,6 +130,9 @@ impl Device {
                 let row = Row::new(name).explain(sub);
                 g.line(if phase == Phase::None { row } else { row.mark(Mark::Busy) });
                 strangers(g, d);
+                if let Some(port) = d.asleep() {
+                    offer(g, d, port, t!("Is the screen of your espvault off? Touch it, then it connects by itself."));
+                }
             });
             return;
         }
@@ -177,11 +180,10 @@ fn strange(ui: &mut Ui, d: &Desk) {
 /// What can be a board with a touch screen, to connect it.
 fn strangers(g: &mut Group, d: &Desk) {
     for port in d.strangers() {
-        let row = Row::new(t!("USB device on {0}", port)).icon(icon::CHIP).sub(t!("An espvault with a touch screen? Then connect it."));
-        g.row(row, |ui| {
-            if button(t!("Connect")).show(ui) {
-                d.connect(port);
-            }
-        });
+        offer(g, d, port, t!("An espvault with a touch screen? Then connect it."));
     }
+}
+
+fn offer(g: &mut Group, d: &Desk, port: String, why: &str) {
+    g.row(Row::new(t!("USB device on {0}", port)).icon(icon::CHIP).sub(why), |ui| d.connect(ui, button(t!("Connect")), port));
 }
