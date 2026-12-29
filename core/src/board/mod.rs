@@ -2,6 +2,7 @@
 //! encrypted session.
 
 mod ble;
+mod cable;
 mod items;
 mod keys;
 mod more;
@@ -78,6 +79,8 @@ struct Line {
     retired: bool,
     /// When the last question went out, without the time to connect first.
     asked: Option<Instant>,
+    /// The number of the last piece that went over the cable.
+    piece: u8,
 }
 
 #[derive(Clone, Default)]
@@ -200,6 +203,15 @@ fn reply_timeout(command: &str) -> Duration {
         "rsa_generate" => secs(360),
         _ => secs(45),
     }
+}
+
+fn send(port: &mut Port, wire: &[u8], limit: Duration) -> Result<(), Failed> {
+    port.write_all(wire, limit).map_err(|e| {
+        if e.is::<WriteTimeout>() {
+            return Failed::Other(anyhow!("the board does not read its serial port (is espcrypt firmware running?)"));
+        }
+        Failed::Stale(anyhow!("sending command to ESP32 failed: {e}"))
+    })
 }
 
 /// None while the line is not the answer to this request.
@@ -369,7 +381,7 @@ impl Device {
             self.open_line(line)?;
             line.asked = Some(Instant::now());
             let port = line.port.as_mut().expect("just opened");
-            match self.exchange(port, q) {
+            match self.exchange(port, &mut line.piece, q) {
                 Ok(v) => return Ok(v),
                 Err(Failed::Board(e)) => return Err(e),
                 Err(Failed::Stale(e)) => {
@@ -387,44 +399,70 @@ impl Device {
         }
     }
 
-    fn exchange(&self, port: &mut Port, q: &Request) -> Result<Value, Failed> {
-        let mut wire = serde_json::to_vec(q).map_err(|e| Failed::Board(e.into()))?;
-        wire.push(b'\n');
+    fn exchange(&self, port: &mut Port, number: &mut u8, q: &Request) -> Result<Value, Failed> {
+        let wire = serde_json::to_vec(q).map_err(|e| Failed::Board(e.into()))?;
         let limit = if q.command == "status" { secs(2) } else { secs(10) };
-        if let Err(e) = port.write_all(&wire, limit) {
-            if e.is::<WriteTimeout>() {
-                return Err(Failed::Other(anyhow!("the board does not read its serial port (is espcrypt firmware running?)")));
+        let mut pending = Vec::new();
+        // The status tells whether the board knows pieces.
+        if q.command == "status" || !self.cache.lock().last.pieces {
+            send(port, &[&wire, "\n".as_bytes()].concat(), limit)?;
+        } else {
+            for piece in cable::pieces(&wire, number) {
+                if let Some(answer) = self.send_piece(port, &piece, &mut pending, q.id, limit)? {
+                    return answer.map_err(Failed::Board);
+                }
             }
-            return Err(Failed::Stale(anyhow!("sending command to ESP32 failed: {e}")));
         }
         let end = Instant::now() + reply_timeout(q.command);
-        let mut buf = [0u8; 4096];
-        let mut pending: Vec<u8> = Vec::new();
         while Instant::now() < end {
+            if let Some(answer) = self.next_line(port, &mut pending)?.and_then(|l| match_response(&l, q.id)) {
+                return answer.map_err(Failed::Board);
+            }
+        }
+        Err(Failed::Other(anyhow!("ESP32 did not respond; check that espcrypt firmware is running")))
+    }
+
+    /// Sends one until the board has it. It gives the answer to the whole
+    /// question when that comes first.
+    fn send_piece(&self, port: &mut Port, piece: &cable::Piece, pending: &mut Vec<u8>, id: u64, limit: Duration) -> Result<Option<Result<Value>>, Failed> {
+        for _ in 0..cable::TRIES {
+            send(port, &piece.wire, limit)?;
+            let end = Instant::now() + cable::AGAIN_AFTER;
+            while Instant::now() < end {
+                let Some(line) = self.next_line(port, pending)? else { continue };
+                match piece.said(&line) {
+                    cable::Said::Has => return Ok(None),
+                    cable::Said::Again => break,
+                    cable::Said::Else => {}
+                }
+                if let Some(answer) = match_response(&line, id) {
+                    return Ok(Some(answer));
+                }
+            }
+        }
+        Err(Failed::Other(anyhow!("ESP32 did not respond; check that espcrypt firmware is running")))
+    }
+
+    /// A line of the board, when there is one within a moment.
+    fn next_line(&self, port: &mut Port, pending: &mut Vec<u8>) -> Result<Option<Vec<u8>>, Failed> {
+        if !pending.contains(&b'\n') {
             if self.gone() {
                 return Err(Failed::Other(anyhow!("the espvault was unplugged")));
             }
-            let read = port.read(&mut buf, Duration::from_millis(100));
-            if let Ok(n) = read {
-                pending.extend_from_slice(&buf[..n]);
-            }
-            while let Some(at) = pending.iter().position(|b| *b == b'\n') {
-                let done = match_response(pending[..at].trim_ascii(), q.id);
-                pending.drain(..=at);
-                if let Some(answer) = done {
-                    return answer.map_err(Failed::Board);
-                }
+            let mut buf = [0u8; 4096];
+            match port.read(&mut buf, Duration::from_millis(100)) {
+                Err(e) => return Err(Failed::Other(anyhow!("reading ESP32 response failed: {e}"))),
+                Ok(0) => sleep_ms(5),
+                Ok(n) => pending.extend_from_slice(&buf[..n]),
             }
             if pending.len() > MAX_RESPONSE {
                 return Err(Failed::Other(anyhow!("espcrypt response is too large")));
             }
-            match read {
-                Err(e) => return Err(Failed::Other(anyhow!("reading ESP32 response failed: {e}"))),
-                Ok(0) => sleep_ms(5),
-                Ok(_) => {}
-            }
         }
-        Err(Failed::Other(anyhow!("ESP32 did not respond; check that espcrypt firmware is running")))
+        let Some(at) = pending.iter().position(|b| *b == b'\n') else { return Ok(None) };
+        let line = pending[..at].trim_ascii().to_vec();
+        pending.drain(..=at);
+        Ok(Some(line))
     }
 
     fn call_remote(&self, line: &mut Line, link: &dyn Dialer, q: &Request) -> Result<Value> {

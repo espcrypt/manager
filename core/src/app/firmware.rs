@@ -265,10 +265,10 @@ impl App {
     pub fn update_board(&self, file: Option<&str>) -> Result<()> {
         let rom = self.use_rom();
         let e = self.active().context("select a connected espvault first")?;
-        if e.remote() {
+        let st = e.device.status()?;
+        if e.remote() && !st.air_updates {
             bail!("firmware updates only go over USB: plug the espvault in with a cable");
         }
-        let st = e.device.status()?;
         let own = file.map(std::fs::read).transpose()?;
         let image = own.or_else(|| fw::image(&st.chip, fw::of(&st), "ota"));
         let image = image.with_context(|| format!("no Vault firmware for {} could be downloaded", st.chip))?;

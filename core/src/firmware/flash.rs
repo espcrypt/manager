@@ -199,7 +199,9 @@ pub fn of(st: &Status) -> &'static str {
 /// that first, and left is called: dev is gone then. The recovery writes the
 /// firmware and never touches the storage.
 pub fn update(dev: &Device, st: &Status, image: &[u8], left: impl FnOnce(), progress: impl FnMut(usize, usize)) -> Result<()> {
-    if !st.recovery_updates {
+    // Without a cable the board keeps all of it first, and its recovery puts
+    // it in place from there.
+    if !st.recovery_updates || dev.transport() != "usb" {
         return dev.update_firmware(image, progress);
     }
     dev.start_recovery()?;

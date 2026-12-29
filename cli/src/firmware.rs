@@ -3,7 +3,7 @@
 
 use crate::common::*;
 use crate::link::{close_vaults_of, lock_board, manager};
-use crate::wireless::pick_usb;
+use crate::wireless::{pick, pick_usb};
 use anyhow::{Context, Result, anyhow, bail};
 use espcrypt_core::app::{remember_touch_board, touch_board_known};
 use espcrypt_core::board::Status;
@@ -104,14 +104,16 @@ pub fn update(a: &[String], bs: &Boards) -> Result<()> {
         Ok(b) => b,
         Err(e) => {
             // A board whose update broke off waits in its recovery.
-            let Ok((rec, st)) = fw::find_recovery("", touch_board_known(), Duration::ZERO) else { return Err(e) };
-            say!("{} is in its recovery; putting the firmware back. Its data stays.", st.device_id);
-            let done = fw::restore(&rec, &st, sending);
-            end_report();
-            rec.close();
-            done?;
-            out!("Firmware put back; the board restarts");
-            return Ok(());
+            if let Ok((rec, st)) = fw::find_recovery("", touch_board_known(), Duration::ZERO) {
+                say!("{} is in its recovery; putting the firmware back. Its data stays.", st.device_id);
+                let done = fw::restore(&rec, &st, sending);
+                end_report();
+                rec.close();
+                done?;
+                out!("Firmware put back; the board restarts");
+                return Ok(());
+            }
+            pick(bs, arg(a, 1)).ok().filter(|b| b.st().air_updates).ok_or(e)?
         }
     };
     let own = !["", "latest"].contains(&file);
@@ -133,10 +135,10 @@ pub fn update(a: &[String], bs: &Boards) -> Result<()> {
 
 /// Installs a signed update; none is that of the last release.
 fn send(bs: &Boards, b: &Board, own: Option<Vec<u8>>) -> Result<String> {
-    if b.remote() {
+    let st = b.dev.status()?;
+    if b.remote() && !st.air_updates {
         bail!("firmware updates only go over USB: plug the espvault in with a cable");
     }
-    let st = b.dev.status()?;
     let name = fw::display_name(fw::of(&st));
     if own.is_none() {
         report("Getting the update…", 0, 0);

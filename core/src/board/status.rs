@@ -55,6 +55,8 @@ pub struct Status {
     /// It has a touch screen: it asks there instead of waiting for BOOT, and
     /// its passphrase has only digits.
     pub screen: bool,
+    /// Questions can come in pieces, each with a checksum.
+    pub pieces: bool,
     /// The passphrase and the BOOT confirmation can be turned off;
     /// no_passphrase and skip_confirm say whether they are.
     pub board_options: bool,
@@ -71,6 +73,8 @@ pub struct Status {
     /// One place for the firmware and a small recovery that writes it, over
     /// USB. recovery: that is what answers now.
     pub recovery_updates: bool,
+    /// It takes an update over Wi-Fi and Bluetooth too.
+    pub air_updates: bool,
     pub recovery: bool,
     pub skip_confirm: bool,
     pub ssh_key_types: Vec<String>,

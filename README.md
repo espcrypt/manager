@@ -148,7 +148,8 @@ Both firmwares ask for a press of the BOOT button to confirm sensitive changes
 after every ROM action (Identify, install, update), and it refuses firmware
 images that the bootloader could not start.
 
-Installing and updating goes over USB. An update keeps everything on the board,
+Installing and updating goes over USB; a board with a touch screen also updates
+over Wi-Fi or Bluetooth. An update keeps everything on the board,
 and one that breaks off is finished the next time you plug the board in. A board
 holds 2.4 MB of your data.
 

@@ -197,6 +197,7 @@ impl FirmwarePage {
                 _ => t!("Reinstall").into(),
             };
             let look = if better || own.is_some() { Look::Primary } else { Look::Plain };
+            let air = air && !st.air_updates;
             if button(name).look(look).spin(updating).on(!busy && !air && (own.is_some() || boots)).full(ui).show(ui) {
                 self.update(d, st, own.clone(), release);
             }
