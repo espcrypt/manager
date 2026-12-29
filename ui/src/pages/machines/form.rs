@@ -1,7 +1,7 @@
 //! Making a machine.
 
 use super::parts::*;
-use crate::desk::{Desk, Flag, Res};
+use crate::desk::{Desk, Doing, Res};
 use crate::flows::server_title;
 use crate::icon;
 use crate::kit::*;
@@ -24,8 +24,7 @@ pub struct Form {
     /// The free space in another folder.
     free: Res<Option<i64>>,
     more: bool,
-    busy: Flag,
-    done: Flag,
+    doing: Doing,
 }
 
 impl Form {
@@ -44,7 +43,7 @@ impl Form {
             arch: ov.qemu.host_arch.into(),
             ..Default::default()
         };
-        Form { r, place: String::new(), iso: Picked::default(), folder: Picked::default(), free: Res::default(), more: false, busy: Flag::default(), done: Flag::default() }
+        Form { r, place: String::new(), iso: Picked::default(), folder: Picked::default(), free: Res::default(), more: false, doing: Doing::default() }
     }
 
     /// For showing the page with everything on it.
@@ -122,22 +121,29 @@ impl Form {
         if r.gpu != "passthrough" {
             r.pci.clear();
         }
-        let (place, done) = (self.place.clone(), self.done.clone());
-        self.busy.flow(d, move |d, _| {
+        let place = self.place.clone();
+        self.doing.flow(d, "make", move |d| {
             let place = Some(place.as_str()).filter(|p| !p.is_empty());
             let (job, said) = if place.is_some() { ("MakeServerMachine", t!("Machine ready on the server")) } else { ("MakeMachine", t!("Machine ready")) };
-            if d.open_and(job, t!("Unlock your espvault to make the machine."), |a| a.create_machine(place, r.clone())).is_some() {
+            let made = d.open_and(job, t!("Unlock your espvault to make the machine."), |a| a.create_machine(place, r.clone())).is_some();
+            if made {
                 d.toast(said);
-                done.flow(d, |_, _| std::thread::sleep(std::time::Duration::from_secs(1)));
             }
             d.changed();
+            made
         });
+    }
+
+    /// Whether the machine was made, also when that was while the user looked at
+    /// another page.
+    pub fn made(&self) -> bool {
+        self.doing.done().is_some()
     }
 
     /// Gives whether it is over.
     pub fn show(&mut self, ui: &mut Ui, d: &Desk, ov: &Overview, remote: &Remote, taken: &[String], ready: bool) -> bool {
         self.settle(ov, remote);
-        let busy = self.busy.on();
+        let busy = self.doing.on();
         let mut over = back_head(ui, t!("New machine"), busy, |_| {}) && !busy;
         body(ui, "new machine", |ui| {
             narrow(ui, 620.0, |ui| {
@@ -161,7 +167,7 @@ impl Form {
                 below(ui, &format!("{} {speed}", t!("Disk and settings go into one encrypted .vm32 file with its keyfile on your espvault, so the machine only starts while your espvault is unlocked.")));
             });
         });
-        over || self.done.on()
+        over
     }
 
     fn fields(&mut self, ui: &mut Ui, d: &Desk, ov: &Overview, remote: &Remote, taken: &[String]) {

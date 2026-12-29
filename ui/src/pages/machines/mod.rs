@@ -131,6 +131,7 @@ impl Machines {
             }
             return;
         }
+        self.form.take_if(|f| f.made());
         if let Some(f) = &mut self.form {
             let taken: Vec<String> = all.iter().map(|m| m.name.clone()).collect();
             if f.show(ui, d, &ov, remote, &taken, ready) {
