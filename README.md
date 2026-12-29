@@ -184,6 +184,7 @@ first, as only one of them can use the boards.
 2. Plug in a board and open **Device → Firmware**.
 3. Pick a firmware (**Full** on an ESP32-S3, **Lite** on a C3 or C6, **Cyd** on the board with a touch screen) and click
    **Install**. A preassembled espvault already has it.
+   A touch screen board that already has it only needs **Connect**, once on every computer.
 4. Follow the steps on the **Home** page and choose a long passphrase.
 
 There is no way to recover a forgotten passphrase. Make a backup
