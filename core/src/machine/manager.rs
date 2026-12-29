@@ -278,7 +278,9 @@ impl Vm {
             bail!("choose an installer disc first");
         }
         if self.auto {
-            self.seeded = false;
+            // By now it can have files of somebody, except when it was never
+            // ready at all.
+            (self.seeded, self.fresh) = (false, self.layout == super::images::HALF);
         } else {
             self.boot_disc = true;
         }

@@ -155,36 +155,9 @@ impl OldImage {
 
     /// Speaks just enough NBD for QEMU to read the disk.
     async fn serve(&self, mut c: DuplexStream, export: &str) -> Result<()> {
-        c.write_all(&[&MAGIC.to_be_bytes()[..], &OPTION.to_be_bytes(), &[0, 3]].concat()).await?;
-        c.read_u32().await?;
-        loop {
-            let (magic, option, len) = (c.read_u64().await?, c.read_u32().await?, c.read_u32().await?);
-            if magic != OPTION || len > 1 << 16 {
-                return Ok(());
-            }
-            let mut data = vec![0; len as usize];
-            c.read_exact(&mut data).await?;
-            let answer = |kind: u32, data: &[u8]| {
-                [&OPTION_REPLY.to_be_bytes()[..], &option.to_be_bytes(), &kind.to_be_bytes(), &(data.len() as u32).to_be_bytes(), data].concat()
-            };
-            match option {
-                // Leave.
-                2 => return Ok(c.write_all(&answer(1, &[])).await?),
-                6 | 7 => {
-                    let n = u32_at(&data, 0) as usize;
-                    if data.get(4..4usize.saturating_add(n)) != Some(export.as_bytes()) {
-                        c.write_all(&answer(1 << 31 | 6, &[])).await?;
-                        continue;
-                    }
-                    // The size, and that it is read only.
-                    let info = [&[0, 0][..], &self.disk.size.to_be_bytes(), &[0, 3]].concat();
-                    c.write_all(&[answer(3, &info), answer(1, &[])].concat()).await?;
-                    if option == 7 {
-                        break;
-                    }
-                }
-                _ => c.write_all(&answer(1 << 31 | 1, &[])).await?,
-            }
+        // It is read only.
+        if !offer(&mut c, export, self.disk.size, 3).await? {
+            return Ok(());
         }
         loop {
             let magic = c.read_u32().await?;
@@ -206,6 +179,44 @@ impl OldImage {
                 Ok(data) => c.write_all(&[head(0), data].concat()).await?,
                 Err(_) => return Ok(c.write_all(&head(5)).await?),
             }
+        }
+    }
+}
+
+/// The first words of NBD, up to where QEMU uses the disk. False when it only
+/// asked about it. The flags say what the disk can do.
+pub(super) async fn offer(c: &mut DuplexStream, export: &str, size: u64, flags: u8) -> Result<bool> {
+    c.write_all(&[&MAGIC.to_be_bytes()[..], &OPTION.to_be_bytes(), &[0, 3]].concat()).await?;
+    c.read_u32().await?;
+    loop {
+        let (magic, option, len) = (c.read_u64().await?, c.read_u32().await?, c.read_u32().await?);
+        if magic != OPTION || len > 1 << 16 {
+            return Ok(false);
+        }
+        let mut data = vec![0; len as usize];
+        c.read_exact(&mut data).await?;
+        let answer = |kind: u32, data: &[u8]| {
+            [&OPTION_REPLY.to_be_bytes()[..], &option.to_be_bytes(), &kind.to_be_bytes(), &(data.len() as u32).to_be_bytes(), data].concat()
+        };
+        match option {
+            // Leave.
+            2 => {
+                c.write_all(&answer(1, &[])).await?;
+                return Ok(false);
+            }
+            6 | 7 => {
+                let n = u32_at(&data, 0) as usize;
+                if data.get(4..4usize.saturating_add(n)) != Some(export.as_bytes()) {
+                    c.write_all(&answer(1 << 31 | 6, &[])).await?;
+                    continue;
+                }
+                let info = [&[0, 0][..], &size.to_be_bytes(), &[0, flags]].concat();
+                c.write_all(&[answer(3, &info), answer(1, &[])].concat()).await?;
+                if option == 7 {
+                    return Ok(true);
+                }
+            }
+            _ => c.write_all(&answer(1 << 31 | 1, &[])).await?,
         }
     }
 }

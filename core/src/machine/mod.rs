@@ -92,6 +92,10 @@ pub struct Vm {
     pub ssh: String,
     pub ssh_key: String,
     pub seeded: bool,
+    /// On a server: its disk has nothing but a system that was never ready, so
+    /// that can be made again.
+    #[serde(skip_serializing_if = "util::no")]
+    pub fresh: bool,
     pub created: String,
     pub lock_after: bool,
     pub win11: bool,

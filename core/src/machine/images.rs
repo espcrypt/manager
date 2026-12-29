@@ -24,16 +24,21 @@ pub const ONLY_PART: i64 = 100_000 << 10;
 
 pub const OLD: i64 = 1;
 pub const SAFE: i64 = 2;
+/// The same as SAFE, but its system is being set up and a part of that is only
+/// on the computer that does it. When that computer never brings the rest, the
+/// disk has to be made again. An espcrypt that does not know this leaves such a
+/// machine alone.
+pub const HALF: i64 = 3;
 
 const OLD_DISK: &str = "disk";
 const OLD_VARS: &str = "vars";
 pub const DISK: &str = "disk2";
 pub const VARS: &str = "vars2";
 
-const VARS_SIZE: i64 = 80 << 20;
+pub(super) const VARS_SIZE: i64 = 80 << 20;
 const LUKS_ROOM: i64 = 16 << 20;
 
-fn disk_size(disk_gb: i64) -> i64 {
+pub(super) fn disk_size(disk_gb: i64) -> i64 {
     let disk = disk_gb << 30;
     disk + disk / 512 + (64 << 20)
 }

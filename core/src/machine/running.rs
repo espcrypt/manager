@@ -270,7 +270,8 @@ fn agent_shutdown(path: &str) {
 
 static FINISHED: LazyLock<Regex> = LazyLock::new(|| re(r"Cloud-init v\. \S+ finished at .*Datasource (DataSource\w+)"));
 static PREFIX: LazyLock<Regex> = LazyLock::new(|| re(r"^(\[\s*[0-9.]+\]\s*)?(cloud-init\[\d+\]:\s*)?"));
-static COLOURS: LazyLock<Regex> = LazyLock::new(|| re(r"\x1b\[[0-9;?]*[A-Za-z]|\r"));
+/// Colours, and everything else that a terminal does not show.
+static COLOURS: LazyLock<Regex> = LazyLock::new(|| re(r"\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*\x07?|[()].|[^\[\]()])"));
 
 const NO_SETTINGS: &str = "The system started, but it did not pick up its settings, so there is no user in it yet. Turn it off and start it again.";
 const NO_PROGRESS: &str = "Nothing happened for a long time. Turn it off and start it again: the setup then begins anew.";
@@ -291,9 +292,14 @@ fn serial_tail(path: &Path, most: u64) -> (String, u64) {
 }
 
 fn last_line(serial: &Path) -> Option<String> {
-    let clean = |l: &str| CONTROL.replace_all(&PREFIX.replace(l.trim(), ""), " ").trim().to_string();
+    let clean = |l: &str| CONTROL.replace_all(&PREFIX.replace(l.trim(), ""), " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = serial_tail(serial, 4096).0;
+    // Something that counts writes its line again and again, each time from the
+    // start. What comes after the last end is still being written.
+    let ends = ['\r', '\n'];
+    let (whole, _) = text.rsplit_once(ends)?;
     // The prompt to sign in is no news: the setup goes on behind it.
-    let line = serial_tail(serial, 4096).0.lines().rev().map(clean).find(|l| l.len() > 6 && !l.ends_with(" login:"))?;
+    let line = whole.rsplit(ends).map(clean).find(|l| l.len() > 6 && !l.ends_with(" login:"))?;
     Some(line.chars().take(90).collect())
 }
 

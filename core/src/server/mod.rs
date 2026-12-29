@@ -25,6 +25,7 @@ mod setup;
 mod sftp;
 mod speed;
 pub(crate) mod ssh;
+mod stash;
 mod traffic;
 mod transfer;
 mod vault_fs;
@@ -49,6 +50,7 @@ pub use setup::{Ask, Method, Setup, SetupRequest, SetupState, SetupStep, StepSta
 pub use sftp::random_name;
 pub use speed::Speed;
 pub use ssh::{runtime, stoppable, wait};
+pub use stash::Stash;
 pub use traffic::{Moved, Traffic, now_ms};
 pub use transfer::{Policy, State as TransferState, State, Transfer, TransferRequest, What};
 pub use work::{OpenFile, WorkState};

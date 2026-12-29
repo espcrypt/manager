@@ -3,7 +3,7 @@
 
 use super::file::one_of;
 use super::fit::Host;
-use super::images::{DISK, VARS, spec};
+use super::images::{DISK, HALF, SAFE, VARS, VARS_SIZE, disk_size, spec};
 use super::manager::new_setup;
 use super::monitor::Tail;
 use super::process::detached;
@@ -14,7 +14,7 @@ use super::stick::windows_stick;
 use super::{ID, Share, Vm, bundle, cache_dir, folder, seed, uefi};
 use crate::httpd;
 use crate::proc::Ctx;
-use crate::server::{Bridge, Fail, Link, MACHINES, Moved, Session, is, new_session, now_ms, seal_config};
+use crate::server::{Bridge, Fail, Link, MACHINES, Moved, Session, Stash, human, is, new_session, now_ms, seal_config};
 use crate::time::stamp_now;
 use crate::util::{self, hidden, unix_now};
 use anyhow::{Context, Result, anyhow, bail};
@@ -40,6 +40,13 @@ const STOPPING: &str = "stopping";
 
 const DISK_MARK: &str = "@espcrypt-disk";
 const VARS_MARK: &str = "@espcrypt-vars";
+
+/// So much stays free on this computer when it keeps a new system for a while.
+const KEEP_FREE: i64 = 5 << 30;
+const ENOUGH: i64 = 2 << 30;
+/// Switching off during a setup waits so long until the server has the rest.
+/// After that, the next start begins the setup again.
+const REST: Duration = Duration::from_secs(60);
 
 #[derive(Serialize, Deserialize)]
 pub struct Job {
@@ -213,6 +220,12 @@ struct Now {
     /// Paused by us, because the server does not answer.
     held: bool,
     moved: Option<Arc<Moved>>,
+    /// Keeps the system here while it is set up.
+    stash: Option<Arc<Kept>>,
+    /// What that moved, when it is gone.
+    before: (i64, i64),
+    /// Nobody wants to wait for the rest of it.
+    given_up: bool,
 }
 
 struct Runner {
@@ -259,7 +272,7 @@ pub fn run_runner() -> i32 {
         ..Default::default()
     };
     let nvme = job.vm.windows() && job.vm.arm();
-    let now = Now { state: "starting", text: String::new(), run, proc: None, stopping: false, held: false, moved: None };
+    let now = Now { state: "starting", text: String::new(), run, proc: None, stopping: false, held: false, moved: None, stash: None, before: (0, 0), given_up: false };
     Arc::new(Runner { job: Mutex::new(job), link, log, now: Mutex::new(now), dead: Mutex::default(), nvme }).main()
 }
 
@@ -267,6 +280,28 @@ pub fn run_runner() -> i32 {
 struct Disks {
     disk: Bridge,
     vars: Bridge,
+}
+
+/// What this computer keeps of them during the first setup.
+struct Kept {
+    disk: Arc<Stash>,
+    vars: Arc<Stash>,
+}
+
+impl Kept {
+    fn left(&self) -> (u64, String) {
+        let ((disk, trouble), (vars, other)) = (self.disk.left(), self.vars.left());
+        (disk + vars, if trouble.is_empty() { other } else { trouble })
+    }
+
+    fn moved(&self) -> (i64, i64) {
+        self.disk.moved().both()
+    }
+
+    fn drop_it(&self) {
+        self.disk.drop_it();
+        self.vars.drop_it();
+    }
 }
 
 impl Runner {
@@ -294,9 +329,15 @@ impl Runner {
             if n.state == SETUP {
                 (st.text, st.stalled) = (p.setup_text(), p.stalled().into());
             }
+        } else if n.stash.is_some() && n.stopping {
+            st.stopping = 1;
+        }
+        if let Some((_, trouble)) = n.stash.as_ref().map(|s| s.left()).filter(|(_, t)| !t.is_empty()) {
+            st.stalled = trouble;
         }
         if let Some(m) = &n.moved {
-            (st.read, st.written) = m.both();
+            let (now, stash) = (m.both(), n.stash.as_ref().map_or(n.before, |s| s.moved()));
+            (st.read, st.written) = (now.0 + stash.0, now.1 + stash.1);
             (st.up, st.ms, st.at) = (self.link.up(), self.link.ms(), now_ms());
         }
         st
@@ -420,6 +461,7 @@ impl Runner {
         let p = {
             let mut n = self.now.lock();
             n.stopping = true;
+            n.given_up |= n.proc.is_none() && how == "force";
             n.proc.clone()
         };
         let Some(p) = p else { return };
@@ -437,12 +479,12 @@ impl Runner {
     }
 
     /// Puts the disks on the server in the place of the marks.
-    fn connect(&self, args: Vec<String>, disks: &Disks) -> Result<Vec<String>> {
+    fn connect(&self, args: Vec<String>, disk: &Bridge, vars: &Bridge) -> Result<Vec<String>> {
         let token = &self.link.session.token;
         // QEMU itself waits only shortly, and then pauses the machine; that way
         // it can still be switched off. NVMe has no such pause.
-        let disk = if self.nvme { spec(&disks.disk, "ecdisk", token, 86400) } else { spec(&disks.disk, "ecdisk", token, 10) + ",werror=stop,rerror=stop" };
-        let vars = spec(&disks.vars, "ecvars", token, 86400);
+        let disk = if self.nvme { spec(disk, "ecdisk", token, 86400) } else { spec(disk, "ecdisk", token, 10) + ",werror=stop,rerror=stop" };
+        let vars = spec(vars, "ecvars", token, 86400);
         let mut found = 0;
         let mut put = |a: String| {
             if let Some(head) = a.strip_suffix(&format!("format=qcow2,file={DISK_MARK}")) {
@@ -463,6 +505,109 @@ impl Runner {
 
     /// Runs the machine once. True when it has to start again: after its setup.
     fn once(self: &Arc<Self>, ctx: &Ctx, disks: &Disks, ready: &mut dyn FnMut()) -> Result<bool> {
+        let Some(stash) = self.stash(ctx)? else { return self.run(ctx, &disks.disk, &disks.vars, ready) };
+        self.now.lock().stash = Some(stash.clone());
+        let token = &self.link.session.token;
+        let ran = stash.disk.door(token).and_then(|disk| {
+            let vars = stash.vars.door(token)?;
+            let r = self.run(ctx, &disk, &vars, ready);
+            disk.close();
+            vars.close();
+            r
+        });
+        let there = self.bring(ctx, &stash);
+        stash.drop_it();
+        let mut n = self.now.lock();
+        (n.stash, n.before) = (None, stash.moved());
+        Ok(ran? && there? && !n.stopping)
+    }
+
+    /// A place on this computer for a system that is set up for the first time,
+    /// so that it does not wait for the server all the time. Until bring says
+    /// that everything is there, the settings on the server say that its disks
+    /// are not whole.
+    fn stash(&self, ctx: &Ctx) -> Result<Option<Arc<Kept>>> {
+        let vm = self.job.lock().vm.clone();
+        if !vm.fresh || vm.seeded || !vm.auto || self.now.lock().stopping {
+            return Ok(None);
+        }
+        let make = || -> Result<Arc<Kept>> {
+            let dir = cache_dir();
+            std::fs::create_dir_all(&dir)?;
+            let room = crate::vault::free_space(&dir).unwrap_or_default() - KEEP_FREE;
+            if room < ENOUGH {
+                bail!("this computer has too little room for that");
+            }
+            let open = |name: &str, size: i64, most: i64| {
+                let l = self.log.clone();
+                let log = Arc::new(move |_: &str, text| l(text));
+                Stash::open(&ctx.within(60 * SECOND), &vm.name, &self.link.session.token, size, self.link.disk(name), log, &dir, most as u64)
+            };
+            let disk = open(DISK, disk_size(vm.disk_gb), room)?;
+            let vars = open(VARS, VARS_SIZE, VARS_SIZE).inspect_err(|_| disk.drop_it())?;
+            Ok(Arc::new(Kept { disk, vars }))
+        };
+        let stash = make().inspect_err(|e| self.log(format_args!("the setup goes straight to the server, which is slower: {e:#}"))).ok();
+        // What goes straight to the server is never made again by itself:
+        // somebody may use it before the server knows that it is ready.
+        let mark = |j: &mut Job| if stash.is_some() { j.vm.layout = HALF } else { j.vm.fresh = false };
+        if let Err(e) = self.save(ctx, mark) {
+            stash.iter().for_each(|s| s.drop_it());
+            return Err(e);
+        }
+        Ok(stash)
+    }
+
+    /// Waits until the server has everything that was kept here. False when it
+    /// was switched off before that: then the setup starts over next time.
+    fn bring(&self, ctx: &Ctx, stash: &Kept) -> Result<bool> {
+        let mut stopped: Option<Instant> = None;
+        let mut wait = [&stash.disk, &stash.vars].into_iter().peekable();
+        loop {
+            self.taken()?;
+            let (stopping, given_up) = {
+                let n = self.now.lock();
+                (n.stopping, n.given_up)
+            };
+            if stopping {
+                stopped.get_or_insert_with(Instant::now);
+            }
+            let ready = self.job.lock().vm.seeded;
+            if given_up || !ready && stopped.is_some_and(|s| s.elapsed() > REST) {
+                self.log("not everything was on the server in time, so the setup starts over next time");
+                return Ok(false);
+            }
+            // At 0 the last part is still on its way.
+            let text = match stash.left().0 {
+                0 => "Closing the disk on the server".into(),
+                left => format!("Saving on the server · {} left", human(left as i64)),
+            };
+            self.set(SETUP, &text);
+            match wait.peek() {
+                Some(s) => {
+                    if let Some(r) = s.wait(SECOND / 3) {
+                        r.context("the new system could not be saved on the server, so its setup starts over next time")?;
+                        wait.next();
+                    }
+                }
+                // Without this mark it would be made again, so it may not be
+                // used before the server has it.
+                None if self.save(ctx, |j| j.vm.layout = SAFE).is_ok() => return Ok(true),
+                None => std::thread::sleep(SECOND),
+            }
+        }
+    }
+
+    /// Fails when the disk is no longer ours.
+    fn taken(&self) -> Result<()> {
+        match &*self.dead.lock() {
+            None => Ok(()),
+            Some(e) if is(e, Fail::Restarted) => bail!("the server restarted, so this machine was switched off to protect its disk. Start it again"),
+            Some(_) => Err(Fail::Lost.with(", so this machine was switched off here")),
+        }
+    }
+
+    fn run(self: &Arc<Self>, ctx: &Ctx, disk: &Bridge, vars: &Bridge, ready: &mut dyn FnMut()) -> Result<bool> {
         // Switched off during its restart.
         if self.now.lock().stopping {
             return Ok(false);
@@ -499,7 +644,7 @@ impl Runner {
             },
             true,
         );
-        let args = self.connect(std::mem::take(&mut launch.args), disks)?;
+        let args = self.connect(std::mem::take(&mut launch.args), disk, vars)?;
         let (disk_key, vars_key) = {
             let j = self.job.lock();
             (Zeroizing::new(j.disk_key.clone()), Zeroizing::new(j.vars_key.clone()))
@@ -533,7 +678,7 @@ impl Runner {
             std::thread::spawn(move || press_any_key(&p));
         }
         if vm.boot_disc {
-            self.save(ctx, |j| j.vm.boot_disc = false);
+            let _ = self.save(ctx, |j| j.vm.boot_disc = false);
         }
         let watch = ctx.child();
         let _end = super::manager::Undo(|| watch.cancel(), true);
@@ -541,18 +686,21 @@ impl Runner {
         std::thread::spawn(move || me.watch_disk(&looked, &seen, first));
         let mut again = false;
         while !p.gone(Duration::from_millis(150)) {
-            if let Some(e) = self.dead.lock().take() {
+            if let Err(e) = self.taken() {
                 p.kill();
                 p.ended.wait();
-                if is(&e, Fail::Restarted) {
-                    bail!("the server restarted, so this machine was switched off to protect its disk. Start it again");
-                }
-                return Err(Fail::Lost.with(", so this machine was switched off here"));
+                return Err(e);
             }
             if !again && setup.as_ref().is_some_and(|s| s.ready.load(SeqCst)) {
                 again = true;
                 self.log("the system is set up; restarting into it");
-                self.save(ctx, |j| (j.vm.seeded, j.blank) = (true, false));
+                let ready = |j: &mut Job| (j.vm.seeded, j.vm.fresh, j.blank) = (true, false, false);
+                if self.now.lock().stash.is_some() {
+                    // bring saves it, when it is there.
+                    ready(&mut self.job.lock());
+                } else {
+                    let _ = self.save(ctx, ready);
+                }
                 let p = p.clone();
                 std::thread::spawn(move || p.end_setup());
             }
@@ -584,7 +732,7 @@ impl Runner {
                 std::thread::sleep(Duration::from_millis(50));
                 bail!("QEMU did not start: {}", said.last("it stopped right away"));
             }
-            if let Some(e) = self.dead.lock().take() {
+            if let Err(e) = self.taken() {
                 kill();
                 return Err(e);
             }
@@ -599,27 +747,30 @@ impl Runner {
     }
 
     /// Saves a change of the settings on the server.
-    fn save(&self, ctx: &Ctx, change: impl FnOnce(&mut Job)) {
+    fn save(&self, ctx: &Ctx, change: impl FnOnce(&mut Job)) -> Result<()> {
         let mut j = self.job.lock();
         change(&mut j);
         let vm = j.vm.next();
         let sealed = seal_config(&j.config_key, MACHINES, &vm.id, &vm.saved(vm.layout.max(super::images::OLD)));
-        match sealed.and_then(|s| self.link.config(&ctx.within(60 * SECOND), &s)) {
+        let saved = sealed.and_then(|s| self.link.config(&ctx.within(60 * SECOND), &s)).context("the settings could not be saved");
+        match &saved {
             Ok(()) => j.vm = vm,
-            Err(e) => self.log(format_args!("the settings could not be saved: {e:#}")),
+            Err(e) => self.log(format_args!("{e:#}")),
         }
+        saved
     }
 
     /// Lets the machine wait while the server does not answer, and go on after.
     fn watch_disk(&self, ctx: &Ctx, p: &Arc<Proc>, setup: bool) {
         let mut tries = 0;
         while !p.gone(SECOND) && !ctx.done() {
-            let (stopping, held) = {
+            let (stopping, held, stash) = {
                 let n = self.now.lock();
-                (n.stopping, n.held)
+                (n.stopping, n.held, n.stash.is_some())
             };
             let Some(q) = &p.qmp else { return };
-            if !self.link.up() {
+            // With a stash it goes on meanwhile.
+            if !self.link.up() && !stash {
                 if stopping {
                     continue;
                 }

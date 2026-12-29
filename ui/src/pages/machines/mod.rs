@@ -390,7 +390,7 @@ fn under(ui: &mut Ui, d: &Desk, m: &ServerMachine, places: Option<&Places>, busy
         gap(ui, 10.0);
         note(ui, Tone::Warn, &tr(&m.stalled));
     } else if m.setup && m.stopping > 0 {
-        say(ui, t!("Turning off…"));
+        say(ui, &tr(&m.setup_text));
     } else if m.setup {
         gap(ui, 10.0);
         let system = capital(&m.distro);

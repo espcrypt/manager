@@ -354,12 +354,17 @@ impl LiveDisk {
         self.writes.barrier()
     }
 
+    /// Waits until the server has every write, but maybe not on its disk yet.
+    pub(super) fn arrive(&self) -> Result<()> {
+        self.writes.flush()
+    }
+
     /// Waits until everything is on the disk of the server.
-    fn finish(&self) -> Result<()> {
-        self.writes.flush()?;
-        let r = runtime().block_on(self.wire.save());
+    pub(super) fn finish(&self) -> Result<()> {
+        let r = self.writes.flush().and_then(|()| runtime().block_on(self.wire.save()));
+        // What the server could not save comes first: it tells that only once.
         let lost = self.wire.loose.lock().lost.take();
-        r.and(lost.map_or(Ok(()), |e| Err(e.into())))
+        lost.map_or(r, |e| Err(e.into()))
     }
 
     /// Saves every write on the server and disconnects.

@@ -3,7 +3,7 @@
 use super::file::{DISK, FORMAT, Saved, one_of, read as read_file};
 use super::fit::{Host, free_port};
 use super::guest::{SshSetup, set_up};
-use super::images::{self, Images, OLD, SAFE, vars_for};
+use super::images::{self, HALF, Images, OLD, SAFE, vars_for};
 use super::manager::{Hooks, Manager, Status, Undo, disc_fits, drive_size_mb, free_file, log, needs_qemu, port_free, room_for};
 use super::process::{is_qemu, kill};
 use super::qemu::detect;
@@ -96,6 +96,7 @@ fn here(f: &Saved, id: &str) -> Vm {
         mac: p.mac,
         extra: p.extra,
         shares: p.shares,
+        fresh: f.machine.fresh && !f.machine.seeded,
         layout: f.version.max(OLD),
         rev: f.rev,
         changed: f.changed,
@@ -145,7 +146,7 @@ impl Remote {
         if f.format != FORMAT {
             bail!("the settings of this machine are damaged");
         }
-        if f.version > SAFE {
+        if f.version > HALF {
             bail!("this machine was saved by a newer espcrypt; update espcrypt to open it");
         }
         Ok(f)
@@ -371,6 +372,7 @@ impl Remote {
         let download = self.local.fetch(ctx, &r)?;
         let mut vm = Vm { storage: "any".into(), cipher: "fast".into(), ..r.machine(download.as_deref()) };
         self.remember(&vm);
+        vm.fresh = vm.auto && download.is_some();
         let (auto, arch) = (vm.auto, vm.arch.clone());
         let fill = |x: &Images| {
             if let Some(system) = download.as_deref().filter(|_| auto) {
@@ -414,6 +416,9 @@ impl Remote {
         }
         needs_qemu(&info, &vm.arch)?;
         disc_fits(&vm)?;
+        if vm.layout == HALF {
+            self.start_over(ctx, &at, &mut vm, take)?;
+        }
         usb::make_ready(ctx, &vm, &*self.hooks);
         if vm.ssh_port <= 0 || !port_free(vm.ssh_port) {
             vm.ssh_port = free_port().map_or(0, i64::from);
@@ -448,6 +453,38 @@ impl Remote {
         lease.hand_over(find_run(id).map_or(0, |s| s.pid));
         log!(self, "info", "[VM] {name} started from {}", rec.name);
         self.hooks.changed();
+        Ok(())
+    }
+
+    /// Makes the disks of a machine again, whose setup ended while a part of it
+    /// was only on the computer that did it. There is nothing of anybody in it.
+    fn start_over(&self, ctx: &Ctx, at: &There, vm: &mut Vm, take: bool) -> Result<()> {
+        let (rec, conn) = at;
+        let ask = Request { distro: vm.distro.clone(), arch: vm.arch.clone(), auto: true, ..Default::default() };
+        let system = self.local.fetch(ctx, &ask)?.context("unknown distribution")?;
+        // This also stops another computer that is still busy with it.
+        self.servers.acquire_here(ctx, rec, conn, MACHINES, &vm.id, &new_session(), "", take)?.release(ctx)?;
+        let mut x = Images::open(&self.servers, self.hooks.clone(), ctx, rec, conn, &vm.id)?;
+        // Read again now that no other computer can change it: that one may
+        // have finished the setup after all.
+        *vm = here(&self.read(ctx, at, &vm.id)?, &vm.id);
+        if vm.layout != HALF {
+            return Ok(());
+        }
+        if !vm.fresh {
+            bail!("the settings of this machine are damaged");
+        }
+        log!(self, "info", "[VM] The setup of {} was not finished, so it starts over", vm.name);
+        self.progress("Making room on the server");
+        (x.disk, x.vars) = (None, None);
+        images::make(&self.servers, ctx, conn, &vm.id, vm.disk_gb)?;
+        x.serve(ctx)?;
+        x.format(ctx, vm.disk_gb, vars_for(&vm.arch)?)?;
+        x.put_system(ctx, &system)?;
+        x.put_vars(ctx, &vm.arch, None)?;
+        let next = Vm { layout: SAFE, ..vm.next() };
+        self.servers.write_config(ctx, rec, conn, MACHINES, &vm.id, &x.lease.session, &next.saved(SAFE))?;
+        *vm = next;
         Ok(())
     }
 
@@ -585,6 +622,9 @@ impl Remote {
     pub fn move_to_local(&self, ctx: &Ctx, server: &str, id: &str, folder: &str, storage: &str, keep_old: bool) -> Result<Vm> {
         let _one = self.hold(id)?;
         let (at, mut vm) = self.idle(ctx, server, id)?;
+        if vm.layout == HALF {
+            bail!("the setup of this machine was not finished; start it first");
+        }
         if self.local.store.all().iter().any(|m| m.id == id || m.name.eq_ignore_ascii_case(&vm.name)) {
             bail!("a machine with this name exists already on this computer");
         }
@@ -603,7 +643,7 @@ impl Remote {
         if keep_old {
             vm.id = new_id();
         }
-        vm.layout = 0;
+        (vm.layout, vm.fresh) = (0, false);
         vm.vault_id.clone_from(&view.id);
         let saved = self.local.commit(&mut vm).and_then(|()| read_file(&view.mount_point)?.context("no machine settings in this file"));
         saved.inspect_err(|_| {
