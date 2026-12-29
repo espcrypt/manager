@@ -113,7 +113,7 @@ pub fn close_extra() {
 
 pub fn boards() -> Result<Vec<Arc<Board>>> {
     let (mut out, mut busy) = (Vec::new(), false);
-    for p in esp::list_ports()?.into_iter().filter(|p| p.usb_jtag || p.vault) {
+    for p in esp::list_ports()?.into_iter().filter(|p| p.usb_jtag || p.vault || p.bridge) {
         let dev = Device::usb(&p.name);
         match dev.status() {
             Ok(st) if supported_chip(&st.chip) && !st.recovery => out.push(Board::new(p.name, dev, st)),
@@ -411,7 +411,8 @@ pub fn yes(question: &str) -> bool {
 /// never the board.
 pub fn sure_on(b: Option<&Board>, message: &str) -> Result<()> {
     if let Some(b) = b.filter(|b| b.st().danger_confirm) {
-        say!("{message}\nTo go on: press BOOT on the board, then hold BOOT for 2 seconds (30 seconds; Ctrl+C stops)…");
+        let how = if b.st().screen { "answer on the screen of the board" } else { "press BOOT on the board, then hold BOOT for 2 seconds" };
+        say!("{message}\nTo go on: {how} (30 seconds; Ctrl+C stops)…");
         return b.dev.danger_confirm().map_err(|e| anyhow!("stopped; nothing was changed ({e:#})"));
     }
     if selection().yes {

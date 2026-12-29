@@ -239,7 +239,7 @@ impl Reader {
         snap.machines = app.list_machines();
         snap.ports = app.list_ports().unwrap_or_default();
         if app_runs {
-            snap.busy = snap.ports.iter().filter(|p| p.vault || p.usb_jtag && p.known).map(|p| p.name.clone()).collect();
+            snap.busy = snap.ports.iter().filter(|p| p.vault || (p.usb_jtag || p.bridge) && p.known).map(|p| p.name.clone()).collect();
         }
         snap.settings = app.settings();
         snap.mirror = app.mirror();

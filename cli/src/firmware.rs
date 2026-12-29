@@ -182,7 +182,8 @@ pub fn install(a: &[String]) -> Result<()> {
         "" => "",
         "full" => fw::FULL,
         "lite" => fw::LITE,
-        _ => bail!("--firmware is full or lite"),
+        "cyd" => fw::CYD,
+        _ => bail!("--firmware is full, lite or cyd"),
     };
     let own = if f.has("file") { Some(read_file(f.val("file"))?) } else { None };
     let port = port_of(&f)?;
@@ -227,6 +228,9 @@ fn flash(port: &str, mode: Reset, baud: i64, name: &str, own: Option<Vec<u8>>, k
     if download {
         report("Installed. Unplug the board and plug it in again, without BOOT…", 0, 0);
         fw::wait_for_answer(Duration::from_secs(180))?;
+    } else if name == fw::CYD {
+        report("Waiting for the board to start…", 0, 0);
+        fw::wait_on_port(&port, Duration::from_secs(60)).context("written and verified, but")?;
     } else {
         report("Waiting for the board to restart…", 0, 0);
         fw::wait_for_board(Duration::from_secs(20)).context("written and verified, but")?;

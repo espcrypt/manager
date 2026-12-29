@@ -54,6 +54,12 @@ pub fn good_length(pass: &str) -> bool {
     (4..=64).contains(&pass.len())
 }
 
+/// Whether a board takes it as a new one. A board with a screen has a keyboard
+/// with only digits.
+pub fn good_new(pass: &str, screen: bool) -> bool {
+    good_length(pass) && (!screen || pass.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// The chosen board is used over the air.
 fn over_air(d: &Desk) -> bool {
     d.see(|s| s.board().is_some_and(|b| b.remote()))
@@ -90,6 +96,7 @@ impl Device {
                 let safety = match phase {
                     Phase::Setup => t!("Not set yet"),
                     _ if st.no_passphrase => t!("No passphrase"),
+                    _ if st.screen => t!("Passphrase and storage"),
                     _ => t!("Passphrase, BOOT confirmation, storage"),
                 };
                 open(g, Row::new(t!("Passphrase & safety")).icon(icon::SHIELD).sub(safety), connected, "passphrase");
@@ -131,8 +138,12 @@ impl Device {
             ui.allocate_ui(vec2(ui.available_width(), 44.0), |ui| {
                 let way = if b.transport() == "wifi" { format!("Wi-Fi {}", short_port(&b.port)) } else { b.way().into() };
                 let warm = st.temperature().map_or(String::new(), |t| format!(" · {t} °C"));
+                let left = st.battery.as_ref().map_or(String::new(), |b| {
+                    let state = if !b.cable { "" } else if b.percent == 100 { t!("full") } else { t!("charging") };
+                    format!(" · {} {}%{}{state}", t!("battery"), b.percent, if state.is_empty() { "" } else { ", " })
+                });
                 group_bare(ui, |g| {
-                    let row = Row::new(crate::frame::board_name(&b)).icon(icon::CHIP).sub(format!("{} {} · {way}{warm}", firmware_name(&st.firmware), st.version));
+                    let row = Row::new(crate::frame::board_name(&b)).icon(icon::CHIP).sub(format!("{} {} · {way}{warm}{left}", firmware_name(&st.firmware), st.version));
                     g.row(row, |ui| {
                         if button(t!("Disconnect")).show(ui) {
                             let id = b.id.clone();

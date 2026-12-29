@@ -146,6 +146,11 @@ fn times(n: i64) -> String {
     }
 }
 
+/// How many codes still fit. With a screen they are items like all others.
+fn room_for(d: &Desk, have: usize) -> usize {
+    if d.status().screen { 500 } else { MAX.saturating_sub(have) }
+}
+
 /// The first way to press BOOT that nothing uses.
 fn free_press(used: &[(i64, i64)]) -> Option<(i64, i64)> {
     HOLDS.into_iter().flat_map(|h| (1..=MAX as i64).map(move |n| (n, h))).find(|p| !used.contains(p))
@@ -164,6 +169,8 @@ pub struct SlotSheet {
     period: String,
     press: Option<(i64, i64)>,
     slots: Res<Vec<Slot>>,
+    /// The board has a list to tap on: nothing is typed with BOOT.
+    screen: bool,
     busy: Flag,
 }
 
@@ -209,6 +216,7 @@ impl SlotSheet {
             period: "30".into(),
             press: None,
             slots: Res::default(),
+            screen: false,
             busy: Flag::default(),
         }
     }
@@ -224,12 +232,12 @@ impl SlotSheet {
     }
 
     fn full(&self) -> bool {
-        self.slot.is_none() && self.slots.now().is_some_and(|l| l.len() >= MAX)
+        !self.screen && self.slot.is_none() && self.slots.now().is_some_and(|l| l.len() >= MAX)
     }
 
     fn good(&self) -> bool {
         let filled = self.slot.is_some() || if self.code { !self.secret.trim().is_empty() } else { !self.password.is_empty() };
-        let free = self.used().is_some_and(|u| self.press.is_some_and(|p| !u.contains(&p)));
+        let free = self.screen || self.used().is_some_and(|u| self.press.is_some_and(|p| !u.contains(&p)));
         free && filled && !self.full() && !self.label.trim().is_empty()
     }
 }
@@ -246,6 +254,7 @@ impl Pane for SlotSheet {
     fn body(&mut self, ui: &mut Ui, d: &Desk) {
         roomy(ui);
         self.slots.see(d, 0, 0, |a| a.slots());
+        self.screen = d.status().screen;
         let used = self.used();
         if let (None, Some(u)) = (self.press, &used) {
             self.press = free_press(u);
@@ -264,6 +273,9 @@ impl Pane for SlotSheet {
                 password(&mut self.password).hint(hint).limit(MAX_PASSWORD).show(ui);
             });
             check(ui, &mut self.enter, t!("Press Enter after typing"));
+        }
+        if self.screen {
+            return;
         }
         field(ui, t!("Type it by pressing BOOT"), |ui| {
             let (mut n, mut hold) = self.press.unwrap_or((1, 0));
@@ -358,7 +370,7 @@ impl ImportCodes {
         d.flow(move |d| {
             let Some(have) = d.run("", |a| a.slots()) else { return d.close(sheet) };
             let Some(found) = d.run("", |a| a.pick_codes()).filter(|l| !l.is_empty()) else { return d.close(sheet) };
-            let mut room = MAX.saturating_sub(have.len());
+            let mut room = room_for(d, have.len());
             let list = found.into_iter().map(|item| {
                 let twice = have.iter().any(|s| s.label.trim().eq_ignore_ascii_case(item.label.trim()));
                 let on = !twice && room > 0;
@@ -383,13 +395,14 @@ impl Pane for ImportCodes {
 
     fn body(&mut self, ui: &mut Ui, d: &Desk) {
         roomy(ui);
+        let have = self.slots.lock().len();
+        let free = room_for(d, have);
         if !std::mem::replace(&mut self.started, true) {
             self.read(d);
         }
         let mut items = self.items.lock();
         let Some(items) = items.as_mut() else { return busy(ui, t!("Choose the export file…"), 0) };
-        let free = MAX.saturating_sub(self.slots.lock().len());
-        hint(if free == 1 { t!("{0} found, 1 place free.", items.len()) } else { t!("{0} found, {1} places free.", items.len(), free) }).show(ui);
+        hint(if free > MAX { t!("{0} found.", items.len()) } else if free == 1 { t!("{0} found, 1 place free.", items.len()) } else { t!("{0} found, {1} places free.", items.len(), free) }).show(ui);
         let mut left = free.saturating_sub(items.iter().filter(|i| i.on).count());
         sheet_list(ui, "codes", 320.0, |g| {
             for i in items {
@@ -430,7 +443,7 @@ impl Pane for ImportCodes {
         self.busy.flow(d, move |d, sheet| {
             let mut done = 0;
             for item in todo {
-                let Some((n, hold)) = free_press(&used) else { break };
+                let Some((n, hold)) = free_press(&used).or(d.status().screen.then_some((1, 0))) else { break };
                 let s = SlotSetup { label: item.label.clone(), enter: false, boot_presses: n, boot_hold_ms: hold };
                 if d.run("SaveItem", |a| a.add_code(&s, &item)).is_none() {
                     break;

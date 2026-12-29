@@ -42,12 +42,16 @@ impl Pane for Add {
             if (!open || st.password_store) && line(g, icon::PASSWORD, t!("Account"), t!("Password, username and one-time code together")) {
                 need_open(d, |d| d.open(LoginSheet::new()));
             }
-            if !open || st.totp {
-                let typed = t!("Typed by the BOOT button on the board");
-                if line(g, icon::CLOCK, t!("BOOT code"), typed) {
+            if !open || st.totp || st.screen {
+                let (typed, code, pass) = if st.screen {
+                    (t!("On the screen of the espvault, also without this computer"), t!("Code on its screen"), t!("Password on its screen"))
+                } else {
+                    (t!("Typed by the BOOT button on the board"), t!("BOOT code"), t!("BOOT password"))
+                };
+                if line(g, icon::CLOCK, code, typed) {
                     need_open(d, |d| d.open(SlotSheet::new(true)));
                 }
-                if line(g, icon::PASSWORD, t!("BOOT password"), typed) {
+                if line(g, icon::PASSWORD, pass, typed) {
                     need_open(d, |d| d.open(SlotSheet::new(false)));
                 }
             }

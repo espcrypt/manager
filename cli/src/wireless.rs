@@ -379,7 +379,8 @@ pub fn forget(id: &str) -> Result<()> {
 
 pub fn pair(a: &[String], bs: &Boards) -> Result<()> {
     let b = pick_usb(bs, arg(a, 0))?;
-    say!("Press BOOT on {} to confirm (the LED blinks white, 30 s)...", b.label());
+    let how = if b.st().screen { "Answer on the screen of" } else { "Press BOOT (the LED blinks white) on" };
+    say!("{how} {} to confirm (30 s)...", b.label());
     pair_with(&b)?;
     out!("Paired with {} as {:?}; saved in {}.", b.label(), pair_label(), own_path().display());
     out!("Commands now reach it over the air when it is not on USB. `espcrypt wifi on <network>` or `espcrypt ble on` turns the radio of the board on if it is off.");
@@ -452,7 +453,9 @@ pub fn ble(a: &[String], bs: &Boards) -> Result<()> {
     if cmd == "off" && !r.on(BLUETOOTH) {
         bail!("Bluetooth is not on for {}", b.label());
     }
-    say!("Press BOOT on {} if it blinks white...", b.label());
+    if !b.st().screen {
+        say!("Press BOOT on {} if it blinks white...", b.label());
+    }
     set_radio(&b, json!({"features": r.only(if cmd == "on" { BLUETOOTH } else { "" })}))?;
     out!("{} saved its wireless settings and restarts", b.label());
     Ok(())
@@ -491,7 +494,9 @@ pub fn wifi(a: &[String], bs: &Boards) -> Result<()> {
             change
         }
     };
-    say!("Press BOOT on {} if it blinks white...", b.label());
+    if !b.st().screen {
+        say!("Press BOOT on {} if it blinks white...", b.label());
+    }
     set_radio(&b, change)?;
     out!("{} saved its wireless settings and restarts", b.label());
     Ok(())

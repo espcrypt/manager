@@ -22,6 +22,8 @@ pub struct WirelessPage {
     typed: bool,
     /// What was read when the fields were filled.
     from: Option<(String, &'static str, String)>,
+    /// The code on the screen of a board.
+    code: String,
     doing: Doing,
 }
 
@@ -44,15 +46,22 @@ impl WirelessPage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, d: &Desk) {
-        if self.doing.done().is_some() {
+        if let Some(done) = self.doing.done() {
             self.from = None;
+            if done == "code" {
+                self.code.clear();
+            }
         }
         let busy = self.doing.on();
         let board = d.see(|s| s.board().cloned());
         let restarting = d.see(|s| s.restarting.is_some_and(|t| Instant::now() < t));
         page(ui, d, t!("Wireless"), busy, |_| {}, |ui| {
             let Some(b) = board else {
-                return if restarting { crate::kit::busy(ui, t!("The espvault restarts…"), 2) } else { connect_first(ui) };
+                if restarting {
+                    return crate::kit::busy(ui, t!("The espvault restarts…"), 2);
+                }
+                connect_first(ui);
+                return self.with_code(ui, d, busy);
             };
             let every = Duration::from_secs(if restarting { 3 } else { 30 });
             let id = b.id.clone();
@@ -81,6 +90,9 @@ impl WirelessPage {
             let can = !busy && !air;
             self.radio(ui, d, &b.id, &w, r, can);
             self.computers(ui, d, &b.id, &w, r, can);
+            if !d.status().screen {
+                self.with_code(ui, d, busy);
+            }
         });
     }
 
@@ -215,6 +227,10 @@ impl WirelessPage {
             t!("Pair this computer")
         };
         let look = if w.paired.is_some() { Look::Plain } else { Look::Primary };
+        if d.status().screen && can {
+            hint(t!("The espvault asks for a yes on its screen.")).center().show(ui);
+            gap(ui, 8.0);
+        }
         if button(name).look(look).spin(pairing).on(can).full(ui).show(ui) {
             let (id, now) = (id.to_string(), self.now.clone());
             self.doing.flow(d, "pair", move |d| {
@@ -225,6 +241,31 @@ impl WirelessPage {
                 done
             });
         }
+    }
+
+    /// For a board with a screen, which then never has to be on a cable.
+    fn with_code(&mut self, ui: &mut Ui, d: &Desk, busy: bool) {
+        head(ui, t!("With a code on its screen"));
+        card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            hint(t!("On an espvault with a touch screen: turn on Wi-Fi or Bluetooth, open Computers in its settings and add a computer. Type the code from its screen here.")).show(ui);
+            let mut go = false;
+            ui.add_enabled_ui(!busy, |ui| {
+                let r = input(&mut self.code).id("code").limit(29).hint(t!("The code of 20 signs")).show(ui);
+                go = entered(ui, &r);
+            });
+            let pairing = self.doing.is("code");
+            let on = !busy && self.code.chars().filter(char::is_ascii_alphanumeric).count() == 20;
+            if primary(if pairing { t!("Pairing…") } else { t!("Pair with this code") }).spin(pairing).on(on).full(ui).show(ui) || go && on {
+                let (code, now) = (self.code.clone(), self.now.clone());
+                self.doing.flow(d, "code", move |d| {
+                    let done = d.run_say("Pair", t!("This computer is paired"), |a| a.pair_with_code(&code)).is_some();
+                    now.forget();
+                    d.look();
+                    done
+                });
+            }
+        });
     }
 
     fn unpair(&self, d: &Desk, id: &str, c: &RadioClient, mine: bool) {

@@ -15,7 +15,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-const PRESS: &str = "Press BOOT on the board, then hold BOOT for 2 seconds…";
+fn press(b: &Board) -> &'static str {
+    if b.st.screen { "Answer on the screen of the board…" } else { "Press BOOT on the board, then hold BOOT for 2 seconds…" }
+}
 
 fn good_passphrase(new: &str, again: &str) -> Result<()> {
     check_passphrase(new)?;
@@ -183,25 +185,25 @@ impl Model {
 
     fn toggle_confirm(&mut self, b: &Board) {
         let (id, on) = (b.id.clone(), b.st.skip_confirm);
-        self.run(if on { "Saving…" } else { PRESS }, move |a| {
+        self.run(if on { "Saving…" } else { press(b) }, move |a| {
             at(a, &id)?.set_board_confirm(on)?;
-            Ok(format!("BOOT before dangerous steps: {}", if on { "on" } else { "off" }))
+            Ok(format!("The board asks before dangerous steps: {}", if on { "on" } else { "off" }))
         });
     }
 
     fn toggle_passphrase(&mut self, b: &Board) {
-        let (id, label) = (b.id.clone(), b.label());
+        let (id, label, press) = (b.id.clone(), b.label(), press(b));
         if b.st.no_passphrase {
             let fields = vec![Field::secret("New passphrase", "4 to 64 characters"), Field::secret("Again", "")];
             let form = Form::new(format!("Passphrase for {label}"), fields, move |m, v| {
                 if m.check(good_passphrase(&v[0], &v[1])).is_some() {
-                    m.run(PRESS, move |a| at(a, &id)?.turn_on_pin(&v[0]).map(|()| format!("{label} has a passphrase again")));
+                    m.run(press, move |a| at(a, &id)?.turn_on_pin(&v[0]).map(|()| format!("{label} has a passphrase again")));
                 }
             });
             return self.open(form.note("There is no way to recover it. After this, press BOOT on the board and then hold it for 2 seconds."));
         }
         let form = Form::new("Work without a passphrase", vec![Field::secret("Current passphrase", "")], move |m, v| {
-            m.run(PRESS, move |a| at(a, &id)?.turn_off_pin(&v[0]).map(|()| format!("{label} works without a passphrase now")));
+            m.run(press, move |a| at(a, &id)?.turn_off_pin(&v[0]).map(|()| format!("{label} works without a passphrase now")));
         });
         self.open(form.note(
             "Everybody who has the board can then use what is on it. After this, press BOOT on the board and then hold it for 2 seconds.",

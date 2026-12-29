@@ -133,7 +133,7 @@ Mirror and backup
 
 Firmware and program
   update [image|latest] [board]   install the latest firmware, or a signed OTA image (USB)
-  install [port]                  new board or reinstall; --keep --firmware full|lite
+  install [port]                  new board or reinstall; --keep --firmware full|lite|cyd
                                   --file <image> --no-touch --reset auto|usb|uart|manual
   ports, chip [port]              ESP32 boards on USB, and what chip one has
   firmware                        the firmware releases

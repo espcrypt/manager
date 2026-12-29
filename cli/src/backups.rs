@@ -149,7 +149,7 @@ fn restore_all(ctx: &Ctx, vm: &vault::Manager, b: &Board, o: &Held) -> Result<()
     if st.passkey {
         rest.passkeys.clone_from(&f.passkeys);
     } else if !f.passkeys.is_empty() {
-        msg += " The passkeys need espcrypt firmware (ESP32-S3) on this board.";
+        msg += " The passkeys need espcrypt or espcrypt cyd on this board.";
     }
     if st.password_store {
         (rest.passwords, rest.password_bytes) = (f.passwords.clone(), f.password_bytes);

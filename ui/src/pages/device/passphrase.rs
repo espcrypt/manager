@@ -1,6 +1,6 @@
 //! The passphrase of a board, whether it asks for BOOT, and how full it is.
 
-use super::{connect_first, good_length, over_air, page};
+use super::{connect_first, good_new, over_air, page};
 use crate::desk::{Desk, Doing, Phase, ask};
 use crate::kit::*;
 use crate::theme::*;
@@ -76,7 +76,7 @@ impl Passphrase {
 
     /// The fields for a new passphrase and the button under them. Gives whether
     /// it was pressed.
-    fn fields(&mut self, ui: &mut Ui, how: &str, ready: bool) -> bool {
+    fn fields(&mut self, ui: &mut Ui, how: &str, ready: bool, screen: bool) -> bool {
         let busy = self.doing.on();
         let mut enter = false;
         ui.add_enabled_ui(!busy, |ui| {
@@ -89,6 +89,9 @@ impl Passphrase {
             let r = password(&mut self.again).id("again").hint(t!("Repeat passphrase")).show(ui);
             enter = entered(ui, &r);
         });
+        if screen && !self.new.is_empty() && !good_new(&self.new, screen) {
+            words(t!("Only digits, 4 to 64: the screen of this espvault has no letters for it.")).size(12.0).color(WARN).show(ui);
+        }
         let name = match how {
             "change" if self.doing.is(how) => t!("Re-encrypting…"),
             "change" => t!("Change passphrase"),
@@ -96,7 +99,7 @@ impl Passphrase {
             _ if self.doing.is(how) => t!("Setting…"),
             _ => t!("Set passphrase"),
         };
-        let on = ready && !busy && good_length(&self.new) && (how != "change" || !self.old.is_empty());
+        let on = ready && !busy && good_new(&self.new, screen) && (how != "change" || !self.old.is_empty());
         primary(name).spin(self.doing.is(how)).on(on).full(ui).show(ui) || enter && on
     }
 
@@ -108,7 +111,8 @@ impl Passphrase {
         }
         let (phase, st, air) = (d.phase(), d.status(), over_air(d));
         let busy = self.doing.on();
-        let options = st.board_options && !air;
+        // A board with a screen always has a passphrase, and always asks.
+        let options = st.board_options && !air && !st.screen;
         page(ui, d, t!("Passphrase & safety"), busy, |_| {}, |ui| {
             if !phase.connected() {
                 return connect_first(ui);
@@ -125,8 +129,8 @@ impl Passphrase {
                         });
                     }
                 } else if phase == Phase::Setup {
-                    hint(t!("4 to 64 characters. There is no recovery.")).show(ui);
-                    if self.fields(ui, "setup", true) {
+                    hint(if st.screen { t!("4 to 64 digits. There is no recovery.") } else { t!("4 to 64 characters. There is no recovery.") }).show(ui);
+                    if self.fields(ui, "setup", true, st.screen) {
                         self.save(d, "setup");
                     }
                     let off = self.doing.is("off");
@@ -135,10 +139,10 @@ impl Passphrase {
                     }
                 } else if st.no_passphrase {
                     hint(t!("This espvault has no passphrase: whoever has it can use it. Set one to protect it.")).show(ui);
-                    if self.fields(ui, "on", options) {
+                    if self.fields(ui, "on", options, st.screen) {
                         self.save(d, "on");
                     }
-                } else if self.fields(ui, "change", true) {
+                } else if self.fields(ui, "change", true, st.screen) {
                     self.save(d, "change");
                 }
             });
@@ -158,7 +162,7 @@ impl Passphrase {
                 gap(ui, 10.0);
                 hint(t!("Keep the espvault connected.")).center().show(ui);
             }
-            if st.board_options {
+            if st.board_options && !st.screen {
                 head(ui, t!("Safety"));
                 group(ui, |g| {
                     let why = if st.skip_confirm { t!("Off: deleting and exporting happen without a press on the board") } else { t!("On: deleting and exporting ask for BOOT on the board") };

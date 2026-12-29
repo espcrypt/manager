@@ -84,6 +84,16 @@ pub struct Status {
     pub trigger: Option<Trigger>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diag: Option<Diag>,
+    /// Only of a board with a battery.
+    pub battery: Option<Battery>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Battery {
+    pub percent: u8,
+    /// There is power on its cable: it charges, or it is full.
+    pub cable: bool,
 }
 
 /// What a board measures of itself.

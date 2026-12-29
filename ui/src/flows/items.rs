@@ -123,7 +123,7 @@ pub fn remove_key(d: &Desk, k: &Key) {
 pub fn export_private(d: &Desk, id: i64, label: &str, ssh: bool) {
     let label = label.to_string();
     d.flow(move |d| {
-        let why = t!("The private key of “{0}” is saved to a file WITHOUT any protection: whoever gets that file can sign as you and use it everywhere this key is trusted. Only do this for a backup or a move, and keep the file on encrypted storage. You choose where to save it; then confirm on the espvault (press BOOT, then hold BOOT for 2 seconds).", label);
+        let why = t!("The private key of “{0}” is saved to a file WITHOUT any protection: whoever gets that file can sign as you and use it everywhere this key is trusted. Only do this for a backup or a move, and keep the file on encrypted storage. You choose where to save it; then confirm on the espvault.", label);
         if d.ask(ask(t!("Export private key"), why, t!("Export private key")).danger().board(OnBoard::After)) {
             d.run_say("", t!("Private key exported"), |a| a.export_private(id, ssh));
         }

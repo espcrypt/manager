@@ -17,6 +17,7 @@ use std::time::Duration;
 const BEST: &str = "best for the chip";
 const FULL: &str = "Full · S3";
 const LITE: &str = "Lite · C3, C6";
+const CYD: &str = "Cyd · touch screen";
 const RESETS: [(&str, Reset); 4] = [
     ("automatic", Reset::Auto),
     ("native USB", Reset::UsbJtag),
@@ -106,7 +107,7 @@ impl Model {
         let chip = self.snap.boards.iter().find(|b| b.port == port).map(|b| b.st.chip.clone()).unwrap_or_default();
         let s3 = chip.is_empty() || chip == "ESP32-S3";
         let fields = vec![
-            Field::choice("Firmware", [BEST, FULL, LITE, "file"]),
+            Field::choice("Firmware", [BEST, FULL, LITE, CYD, "file"]),
             Field::text("Factory image (.bin)", "path to a signed factory image").when(|f| f.is(0, "file")),
             Field::yes("Keep the data on the board"),
             Field::yes("Passkeys wait for a BOOT press").when(move |f| f.is(2, "no") && (f.is(0, FULL) || f.is(0, BEST) && s3)),
@@ -118,10 +119,11 @@ impl Model {
             let fw = match v[0].as_str() {
                 FULL => firmware::FULL,
                 LITE => firmware::LITE,
+                CYD => firmware::CYD,
                 _ => "",
             };
             let file = (v[0] == "file").then(|| whole_path(&v[1]));
-            let (keep, press) = (v[2] == "yes", v[3] == "yes" || fw == firmware::LITE || file.is_some());
+            let (keep, press) = (v[2] == "yes", v[3] == "yes" || [firmware::LITE, firmware::CYD].contains(&fw) || file.is_some());
             let reset = RESETS.iter().find(|r| r.0 == v[5]).map(|r| r.1);
             let at = FlashPort { port: port.clone(), reset, baud: number(&v[4]) as u32 };
             let text = if keep {
@@ -142,7 +144,7 @@ impl Model {
             });
             m.ask(if keep { ask } else { ask.typed("ERASE") });
         });
-        self.open(form.note("Full: espcrypt with passkeys and codes, for the ESP32-S3. Lite: espcrypt lite, for the ESP32-C3 and C6."));
+        self.open(form.note("Full: espcrypt with passkeys and codes, for the ESP32-S3. Lite: espcrypt lite, for the ESP32-C3 and C6. Cyd: espcrypt cyd, for the ESP32 board with a touch screen."));
     }
 
     /// Installs a signed update: the latest release, or a file.

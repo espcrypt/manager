@@ -417,7 +417,7 @@ impl Pane for GitSign {
         if !g.git {
             return note(ui, Tone::Warn, t!("Git is not installed."));
         }
-        hint(t!("Git signs every commit and tag with this key through the espvault's SSH agent (BOOT press or confirm when asked). GitHub and GitLab show them as Verified once you add the key there as a signing key.")).show(ui);
+        hint(t!("Git signs every commit and tag with this key through the espvault's SSH agent (confirm on it when asked). GitHub and GitLab show them as Verified once you add the key there as a signing key.")).show(ui);
         if g.sign && g.format == "ssh" {
             let key = g.key.strip_prefix("key::").unwrap_or(&g.key).split(' ').nth(1).unwrap_or("\0");
             note(ui, Tone::Plain, if self.line.contains(key) { t!("Git signs with this key now.") } else { t!("Git signs with another SSH key now; this replaces it.") });
@@ -569,7 +569,7 @@ impl Pane for SshCert {
         if f.show(button(if made { t!("Close") } else { t!("Cancel") }).on(!self.busy.on())) {
             d.close_sheet();
         }
-        if !made && f.main(if self.busy.on() { t!("Press BOOT…") } else { t!("Sign certificate") }, self.good(), self.busy.on()) {
+        if !made && f.main(if self.busy.on() { t!("Confirm on the board…") } else { t!("Sign certificate") }, self.good(), self.busy.on()) {
             self.enter(d);
         }
     }

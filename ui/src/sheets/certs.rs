@@ -377,7 +377,7 @@ impl Pane for P12 {
                 password(text).id(id).show(ui);
             });
         }
-        hint(t!("After you choose where to save it, confirm on the espvault: press BOOT, then hold BOOT for 2 seconds.")).show(ui);
+        hint(t!("After you choose where to save it, confirm on the espvault itself.")).show(ui);
         if self.busy.on() {
             words(t!("Waiting for the board…")).size(12.0).color(ACCENT).show(ui);
         }

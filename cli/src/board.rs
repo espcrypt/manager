@@ -92,6 +92,9 @@ pub fn details(st: &Status, port: &str) -> String {
     if let Some(t) = st.temperature() {
         lines.push(format!("Chip temp.    {t} °C"));
     }
+    if let Some(b) = &st.battery {
+        lines.push(format!("Battery       {}%{}", b.percent, if b.cable { ", on the cable" } else { "" }));
+    }
     if !st.last_crash.is_empty() {
         lines.push(format!("Last crash    {}", st.last_crash));
     }
@@ -175,7 +178,9 @@ fn options_ready(b: &Board) -> Result<()> {
     Ok(())
 }
 
-const BOOT_ASK: &str = "Press BOOT on the board, then hold BOOT for 2 seconds…";
+fn boot_ask(b: &Board) -> &'static str {
+    if b.st().screen { "Answer on the screen of the board…" } else { "Press BOOT on the board, then hold BOOT for 2 seconds…" }
+}
 
 fn switch_passphrase(b: &Board, on: bool) -> Result<()> {
     options_ready(b)?;
@@ -185,7 +190,7 @@ fn switch_passphrase(b: &Board, on: bool) -> Result<()> {
             bail!("{} has a passphrase already", b.label());
         }
         let pin = ask_new_passphrase()?;
-        say!("{BOOT_ASK}");
+        say!("{}", boot_ask(b));
         b.dev.set_passphrase(true, "", &pin)?;
         out!("{} has a passphrase again", b.label());
         return Ok(());
@@ -195,7 +200,7 @@ fn switch_passphrase(b: &Board, on: bool) -> Result<()> {
     }
     let pin = if st.initialized { passphrase(&format!("Current passphrase for {}: ", b.label()))? } else { Zeroizing::default() };
     say!("Without a passphrase, everybody who has the board can use what is on it.");
-    say!("{BOOT_ASK}");
+    say!("{}", boot_ask(b));
     b.dev.set_passphrase(false, &pin, "")?;
     quick_unlock::forget(&st.device_id);
     out!("{} works without a passphrase now", b.label());
@@ -208,12 +213,12 @@ pub fn confirm(a: &[String], bs: &Boards) -> Result<()> {
     if let Some(on) = want {
         options_ready(&b)?;
         if !on {
-            say!("{BOOT_ASK}");
+            say!("{}", boot_ask(&b));
         }
         b.dev.set_board_confirm(on)?;
         b.change(|s| s.skip_confirm = !on);
     }
-    out!("{}, BOOT before dangerous steps: {}", b.label(), on_word(!b.st().skip_confirm));
+    out!("{}, asks on the board (BOOT, or its screen) before dangerous steps: {}", b.label(), on_word(!b.st().skip_confirm));
     Ok(())
 }
 
@@ -413,7 +418,9 @@ fn chip_key(st: &Status) -> &str {
 
 /// Says what the board wants for a dangerous step.
 pub fn boot_hint(b: &Board) -> &'static str {
-    if b.st().danger_confirm {
+    if b.st().screen {
+        "Answer on the screen of the board (within 30 seconds)…"
+    } else if b.st().danger_confirm {
         "Press BOOT on the board, then hold BOOT for 2 seconds (within 30 seconds)…"
     } else {
         "Press BOOT on the board within 30 seconds…"
@@ -521,7 +528,7 @@ pub fn reset(a: &[String], bs: &Boards) -> Result<()> {
     let what = "is erased for good: keyfiles, SSH keys, passwords, codes, passkeys, Wi-Fi and the passphrase. A vault whose keyfile is only on it can never be opened again.";
     sure_on(None, &format!("Everything on {} {what}", b.label()))?;
     close_vaults_of(&Ctx::new(), &manager(bs), &b)?;
-    out!("Press BOOT on the board, then hold BOOT for 5 seconds (within 30 seconds)…");
+    out!("{} (within 30 seconds)…", if b.st().screen { "Hold the button on the screen of the board" } else { "Press BOOT on the board, then hold BOOT for 5 seconds" });
     b.dev.factory_reset()?;
     if let Err(e) = forget(&b) {
         say!("What this computer kept for the board could not be removed: {e:#}");

@@ -38,7 +38,7 @@ impl SecurityKey {
         page(ui, d, t!("Security key"), busy, |_| {}, |ui| {
             let Some(l) = seen.data else { return crate::kit::busy(ui, t!("Looking for security keys…"), 2) };
             let Some(k) = l.iter().find(|k| k.at == self.at) else {
-                return if d.phase().connected() { nothing(ui, t!("Passkeys need an espvault with espcrypt on an ESP32-S3.")) } else { connect_first(ui) };
+                return if d.phase().connected() { nothing(ui, t!("Passkeys need an espvault with espcrypt on an ESP32-S3 or with a touch screen.")) } else { connect_first(ui) };
             };
             if l.len() > 1 {
                 let all: Vec<_> = l.iter().map(|k| (k.at.clone(), k.label.clone())).collect();
@@ -63,7 +63,7 @@ impl SecurityKey {
             self.rows(ui, d, k, busy);
             self.pin(ui, d, k, busy);
             gap(ui, 16.0);
-            if danger(if self.doing.is("reset") { t!("Press BOOT…") } else { t!("Erase security key") }).on(!busy).full(ui).show(ui) {
+            if danger(if self.doing.is("reset") { t!("Confirm on the board…") } else { t!("Erase security key") }).on(!busy).full(ui).show(ui) {
                 self.erase(d);
             }
         });
@@ -98,6 +98,10 @@ impl SecurityKey {
             }
             if g.line(Row::new(t!("Sign in to sudo with the espvault")).sub(t!("Linux and macOS, with pam-u2f")).press(true)) {
                 d.open(PamSheet::default());
+            }
+            // One with a screen always asks.
+            if d.status().screen {
+                return;
             }
             if let Some(on) = g.toggle(st.touch == "button", t!("Press BOOT to sign in"), "", !busy) {
                 let at = k.at.clone();
@@ -144,8 +148,8 @@ impl SecurityKey {
     fn erase(&self, d: &Desk) {
         let (at, doing) = (self.at.clone(), self.doing.clone());
         d.flow(move |d| {
-            let why = t!("Every passkey and the PIN on this key are erased for good. Accounts that use it for sign-in or 2FA need another method. Press BOOT on the espvault within 30 seconds to confirm.");
-            if d.ask(ask(t!("Erase all passkeys?"), why, t!("Erase, then press BOOT")).danger()) {
+            let why = t!("Every passkey and the PIN on this key are erased for good. Accounts that use it for sign-in or 2FA need another method. Then confirm it on the espvault, within 30 seconds.");
+            if d.ask(ask(t!("Erase all passkeys?"), why, t!("Erase, then confirm")).danger()) {
                 doing.flow(d, "reset", move |d| d.run_say("", t!("Security key erased"), |a| a.reset_passkeys(&at)).is_some());
             }
         });

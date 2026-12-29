@@ -81,8 +81,9 @@ struct Bunch<'a, 'b> {
     open: bool,
 }
 
-fn name_of(kind: Kind) -> &'static str {
+fn name_of(kind: Kind, screen: bool) -> &'static str {
     match kind {
+        Kind::Codes if screen => t!("Codes and passwords on its screen"),
         Kind::Vaults => t!("Vaults"),
         Kind::Accounts => t!("Passwords"),
         Kind::Codes => t!("BOOT codes and passwords"),
@@ -615,7 +616,7 @@ impl Lists {
             icon::CHEVRON.turned(ui, Rect::from_center_size(pos2(left + 7.0, rect.center().y), Vec2::splat(14.0)), MUTE, turn);
             left += 22.0;
         }
-        let name = if shown == 1 && open > 1 { t!("{0} open", open) } else { name_of(s.kind).into() };
+        let name = if shown == 1 && open > 1 { t!("{0} open", open) } else { name_of(s.kind, cx.st.screen).into() };
         let w = words(name).bold().color(INK).one();
         let wide = w.width(ui).ceil();
         w.paint(ui, Rect::from_min_max(pos2(left, rect.top()), pos2(left + wide + 1.0, rect.bottom())));
@@ -661,7 +662,7 @@ impl Lists {
         }
         if tab == Tab::Codes && kind == Kind::Codes {
             card(ui, |ui| {
-                hint(t!("A code or password the board types for you when you press BOOT.")).show(ui);
+                hint(if cx.st.screen { t!("A code or password that the espvault shows on its screen, also without this computer.") } else { t!("A code or password the board types for you when you press BOOT.") }).show(ui);
                 gap(ui, 4.0);
                 if link(ui, t!("Add a code"), 12.0) {
                     need_open(d, |d| d.open(sheets::SlotSheet::new(true)));
@@ -672,6 +673,10 @@ impl Lists {
         let (icon, title, text, name) = match kind {
             Kind::Vaults => (icon::DISK, t!("No vaults yet"), t!("An encrypted drive that only opens with your espvault."), t!("New vault")),
             Kind::Accounts => (icon::PASSWORD, t!("No accounts yet"), t!("Add one, or import an export from your password manager."), t!("Add account")),
+            Kind::Codes if cx.st.screen => {
+                let text = t!("A code or password that the espvault shows on its screen, also without this computer.");
+                (icon::CLOCK, t!("No codes yet"), text, t!("Add a code"))
+            }
             Kind::Codes => (icon::CLOCK, t!("No BOOT codes yet"), t!("A code or password the board types for you when you press BOOT."), t!("Add a code")),
             Kind::Static => (icon::CODE, t!("No static keys yet"), t!("Keep API keys and tokens on your espvault."), t!("New key")),
             Kind::Ssh => (icon::TERMINAL, t!("No SSH keys yet"), t!("The key is made on the espvault and never leaves it."), t!("New SSH key")),

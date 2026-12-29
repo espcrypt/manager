@@ -3,7 +3,7 @@
 use crate::desk::{Desk, Doing, Phase};
 use crate::icon::{self, Icon};
 use crate::kit::*;
-use crate::pages::device::good_length;
+use crate::pages::device::good_new;
 use crate::pages::settings::{Browsers, set, system};
 use crate::sheets::ImportLogins;
 use crate::theme::*;
@@ -235,15 +235,15 @@ impl SetupPage {
 
     fn protect(&mut self, ui: &mut Ui, d: &Desk, phase: Phase, busy: bool) {
         heading(ui, t!("Lock it with a passphrase"), t!("Pick something you can remember. There is no way to recover it."));
-        let mut enter = false;
+        let (mut enter, screen) = (false, d.status().screen);
         ui.add_enabled_ui(!busy, |ui| {
             ui.spacing_mut().item_spacing.y = 10.0;
-            password(&mut self.new).large().id("new").hint(t!("Passphrase (4 or more characters)")).show(ui);
+            password(&mut self.new).large().id("new").hint(if screen { t!("Passphrase (4 or more digits)") } else { t!("Passphrase (4 or more characters)") }).show(ui);
             let r = password(&mut self.again).large().id("again").hint(t!("Type it again")).show(ui);
             enter = entered(ui, &r);
         });
         gap(ui, 12.0);
-        let on = !busy && phase != Phase::Storage && good_length(&self.new);
+        let on = !busy && phase != Phase::Storage && good_new(&self.new, screen);
         if wide(ui, primary(t!("Set passphrase")).spin(self.doing.is("pin")).on(on)) || enter && on {
             if self.new != self.again {
                 d.warn(t!("The two passphrases are not the same"));
@@ -257,7 +257,7 @@ impl SetupPage {
             }
         }
         let st = d.status();
-        if !st.board_options || d.see(|s| s.board().is_none_or(|b| b.remote())) {
+        if !st.board_options || st.screen || d.see(|s| s.board().is_none_or(|b| b.remote())) {
             return;
         }
         gap(ui, 10.0);

@@ -141,6 +141,7 @@ You can also use your own board; the firmware is the same.
 | Seeed XIAO ESP32-S3 | `espcrypt` | ✓ | ✓ |
 | ESP32-C3 SuperMini | `espcrypt lite` | ✓ | – |
 | ESP32-C6 SuperMini | `espcrypt lite` | ✓ | – |
+| Freenove 2.8" ESP32 display with touch (FNK0114) | `espcrypt cyd` | ✓ | – |
 
 Both firmwares ask for a press of the BOOT button to confirm sensitive changes
 (wireless settings, pairing); the LED blinks white while it waits. The app restarts a board into its firmware
@@ -181,7 +182,7 @@ first, as only one of them can use the boards.
 
 1. Install and open espcrypt.
 2. Plug in a board and open **Device → Firmware**.
-3. Pick a firmware (**Full** on an ESP32-S3, **Lite** on a C3 or C6) and click
+3. Pick a firmware (**Full** on an ESP32-S3, **Lite** on a C3 or C6, **Cyd** on the board with a touch screen) and click
    **Install**. A preassembled espvault already has it.
 4. Follow the steps on the **Home** page and choose a long passphrase.
 

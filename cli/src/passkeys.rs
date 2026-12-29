@@ -42,12 +42,12 @@ fn find(bs: &Boards, sel: &str) -> Result<Vec<Found>> {
     if selection().host.is_empty() {
         let ports: Vec<String> = esp::list_ports().unwrap_or_default().into_iter().filter(|p| p.passkey).map(|p| p.name).collect();
         keys.extend(ports.iter().map(|p| read(bs, p, "")));
-        keys.extend(bs.iter().filter(|b| b.remote() && b.st().passkey && !ports.contains(&b.port)).map(|b| read(bs, &b.port, &b.id())));
+        keys.extend(bs.iter().filter(|b| (b.remote() || b.st().screen) && b.st().passkey && !ports.contains(&b.port)).map(|b| read(bs, &b.port, &b.id())));
     }
     if keys.is_empty() {
         let b = pick(bs, sel)?;
         if !b.st().passkey {
-            bail!("passkeys need an espvault with espcrypt on an ESP32-S3");
+            bail!("passkeys need an espvault with espcrypt on an ESP32-S3 or with a touch screen");
         }
         keys.push(read(std::slice::from_ref(&b), &b.port, &b.id()));
     }
@@ -104,7 +104,7 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
         }
         _ => {
             sure_on(None, "Every passkey and the PIN on this key are erased for good.")?;
-            say!("Press BOOT on the board within 30 seconds...");
+            say!("Confirm it on the board within 30 seconds (BOOT, or its screen)...");
             k.key.reset()?;
             out!("Security key erased");
         }

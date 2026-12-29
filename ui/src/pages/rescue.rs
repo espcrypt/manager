@@ -50,7 +50,7 @@ impl RescuePage {
             }
             RescueStep::Failed(why) => {
                 mark(ui, icon::USB);
-                heading(ui, t!("That did not work yet"), t!("Your data is safe. Unplug the espvault, plug it in again without pressing BOOT, and try once more."));
+                heading(ui, t!("That did not work yet"), t!("Your data is safe. Unplug the espvault, plug it in again without pressing anything on it, and try once more."));
                 note(ui, Tone::Warn, &capital(&tr(why)));
                 gap(ui, 18.0);
                 self.start(ui, d, t!("Try again"));

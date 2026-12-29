@@ -84,7 +84,8 @@ impl Store {
         match kind {
             Kind::Vaults | Kind::Files => true,
             Kind::Accounts => unlocked && st.password_store,
-            Kind::Codes => unlocked && st.totp,
+            // With a screen they are in its vault, and it shows them itself.
+            Kind::Codes => unlocked && (st.totp || st.screen),
             Kind::Static | Kind::Keyfiles => unlocked,
             Kind::Ssh => there && can_ssh,
             Kind::Keys => unlocked && st.rsa_keys,

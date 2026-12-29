@@ -577,7 +577,7 @@ impl Screens {
     fn question(&mut self, ctx: &Context) {
         let d = self.desk.clone();
         let Some(mut q) = d.hold(|s| (!s.questions.is_empty()).then(|| s.questions.remove(0))) else { return };
-        let off = d.status().skip_confirm;
+        let (off, screen) = (d.status().skip_confirm, d.status().screen);
         let id = Id::unique(("question", q.id));
         let mut press = None;
         let asks = q.ask.board == OnBoard::Confirm && !q.on_screen;
@@ -625,12 +625,14 @@ impl Screens {
                         ui.horizontal(|ui| {
                             spinner(ui, 16.0, ACCENT);
                             ui.add_space(8.0);
-                            words(t!("On the espvault: press BOOT once, then hold BOOT for 2 seconds.")).color(INK).show(ui);
+                            words(if screen { t!("Answer the question on the screen of the espvault.") } else { t!("On the espvault: press BOOT once, then hold BOOT for 2 seconds.") }).color(INK).show(ui);
                         });
                     });
                 }
                 OnBoard::Confirm if on_screen => small(ui, t!("This board cannot confirm on its own yet (update its firmware), so confirm here.")),
+                OnBoard::Confirm if screen => small(ui, t!("You confirm this on the screen of the espvault.")),
                 OnBoard::Confirm => small(ui, t!("You confirm this on the espvault itself: press BOOT, then hold BOOT for 2 seconds.")),
+                OnBoard::After if screen => small(ui, t!("After this, the espvault asks for a yes on its screen.")),
                 OnBoard::After => small(ui, t!("After this, the espvault asks you to press BOOT and then hold BOOT for 2 seconds.")),
             }
             if !error.is_empty() {

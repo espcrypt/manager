@@ -76,7 +76,7 @@ impl Model {
                 let id = b.id.clone();
                 m.ask(Confirm::new(
                     format!("Give {} a new radio name?", b.label()),
-                    "It restarts; paired computers keep working. Press BOOT on the board when it blinks.",
+                    "It restarts; paired computers keep working. Confirm it on the board (BOOT when it blinks, or its screen).",
                     move |m| m.set_radio(&id, WirelessChange { new_name: true, ..Default::default() }),
                 ));
             })
@@ -138,7 +138,7 @@ impl Model {
     fn set_radio(&mut self, id: &str, change: WirelessChange) {
         self.radio.remove(id);
         let id = id.to_string();
-        self.run("Saving on the board: press BOOT when it blinks twice…", move |a| {
+        self.run("Saving on the board: press BOOT when it blinks twice, or answer on its screen…", move |a| {
             let label = a.board(&id)?.label.clone();
             a.set_wireless(&id, change).map(|()| format!("{label} saved its wireless settings and restarts"))
         });
@@ -181,7 +181,8 @@ impl Model {
             return self.fail("Pairing goes over USB: plug the board in");
         }
         let (id, label) = (b.id.clone(), b.label());
-        self.run(format!("Press BOOT on {} to confirm (the LED blinks white, 30 s)…", short(&id)), move |a| {
+        let how = if b.st.screen { "Answer on the screen of" } else { "Press BOOT (the LED blinks white) on" };
+        self.run(format!("{how} {} to confirm (30 s)…", short(&id)), move |a| {
             a.pair_wireless(&id).map(|()| format!("Paired with {label}"))
         });
     }

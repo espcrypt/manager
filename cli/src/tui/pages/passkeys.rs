@@ -76,7 +76,7 @@ fn key_row(b: &PasskeyBoard) -> Row {
             let ask = Confirm::new(
                 format!("Erase all passkeys on {}", name(b)),
                 "Every passkey and the PIN are erased. You can no longer sign in with them anywhere.",
-                move |m| m.run("Erasing (press BOOT if the key asks)…", move |a| a.reset_passkeys(&at).map(|()| "All passkeys erased".into())),
+                move |m| m.run("Erasing: confirm it on the key (BOOT, or its screen)…", move |a| a.reset_passkeys(&at).map(|()| "All passkeys erased".into())),
             );
             m.ask(ask.typed("ERASE"));
         })

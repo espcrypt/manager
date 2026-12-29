@@ -179,7 +179,9 @@ impl Model {
             let code = slots::make_totp(&secret, &i.algorithm, i.digits, i.period, read).0;
             have.iter().any(|s| !s.code.is_empty() && s.code == code)
         };
-        let free = slots::MAX.saturating_sub(have.len());
+        // With a screen they are items like all others.
+        let screen = self.snap.board(&id).is_some_and(|b| b.st.screen);
+        let free = if screen { usize::MAX } else { slots::MAX.saturating_sub(have.len()) };
         let mut left = free;
         let mut field = |i: &ImportItem| {
             if added(i) {
@@ -199,14 +201,15 @@ impl Model {
             m.run("Importing…", move |a| {
                 let a = at(a, &id)?;
                 for i in &chosen {
-                    let (boot_presses, boot_hold_ms) = free_pattern(&used).context("every BOOT pattern is in use")?;
+                    let (boot_presses, boot_hold_ms) = free_pattern(&used).or(screen.then_some((1, 0))).context("every BOOT pattern is in use")?;
                     a.add_code(&SlotSetup { label: i.label.clone(), enter: false, boot_presses, boot_hold_ms }, i)?;
                     used.push((boot_presses, boot_hold_ms));
                 }
                 Ok(format!("Imported {} account(s)", chosen.len()))
             });
         });
-        self.open(form.note(format!("{free} of {} places are free. Choose which to add (←→).", slots::MAX)));
+        let room = if screen { String::new() } else { format!("{free} of {} places are free. ", slots::MAX) };
+        self.open(form.note(format!("{room}Choose which to add (←→).")));
     }
 
     fn edit_code(&mut self, s: &On<Slot>) {

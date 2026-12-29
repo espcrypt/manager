@@ -11,7 +11,7 @@ use egui::Ui;
 use espcrypt_core::app::{App, ChipInfo, FlashPort, Harden, HardenStep};
 use espcrypt_core::board::Status;
 use espcrypt_core::esp::{PortInfo, Reset};
-use espcrypt_core::firmware::{FULL, LITE, Release, newer, of};
+use espcrypt_core::firmware::{CYD, FULL, LITE, Release, default_for, newer, of};
 use espcrypt_core::i18n::tr;
 use espcrypt_core::t;
 use parking_lot::Mutex;
@@ -36,7 +36,7 @@ pub struct FirmwarePage {
     pub chip: Option<(String, ChipInfo)>,
     look: Work<(String, ChipInfo)>,
     /// Which firmware to install, and whether the user chose it.
-    full: bool,
+    kind: &'static str,
     by_hand: bool,
     touch: bool,
     more: bool,
@@ -54,7 +54,7 @@ impl Default for FirmwarePage {
             reset: None,
             chip: None,
             look: Work::default(),
-            full: false,
+            kind: LITE,
             by_hand: false,
             touch: true,
             more: false,
@@ -319,7 +319,9 @@ impl FirmwarePage {
                 let doing = self.doing.clone();
                 d.flow(move |d| {
                     let Some(b) = d.see(|s| s.board().cloned()) else { return };
-                    let why = t!("Everything on this espvault is erased for good: keyfiles, SSH keys, passwords, codes, passkeys, Wi-Fi and the passphrase. A vault whose keyfile is only on this espvault can never be opened again. Backups on this computer stay.\n\nAfter you confirm, press BOOT on the board, then hold BOOT for 5 seconds.");
+                    let mut why = t!("Everything on this espvault is erased for good: keyfiles, SSH keys, passwords, codes, passkeys, Wi-Fi and the passphrase. A vault whose keyfile is only on this espvault can never be opened again. Backups on this computer stay.").to_string();
+                    why += "\n\n";
+                    why += if d.status().screen { t!("After you confirm, hold the button on its screen.") } else { t!("After you confirm, press BOOT on the board, then hold BOOT for 5 seconds.") };
                     if d.ask(ask(t!("Reset {0}?", b.label), why, t!("Erase everything")).danger()) {
                         doing.flow(d, "reset", move |d| {
                             let done = d.run_say("", t!("Everything is erased: this espvault is as good as new"), |a| a.reset_board(&b.id));
@@ -333,7 +335,7 @@ impl FirmwarePage {
                 });
             }
             if now {
-                small(t!("Press BOOT on the board, then hold BOOT for 5 seconds. It restarts and erases itself, which can take two minutes. Do not unplug it.")).color(MUTE).show(ui);
+                small(if st.screen { t!("Hold the button on its screen. It restarts and erases itself, which can take two minutes. Do not unplug it.") } else { t!("Press BOOT on the board, then hold BOOT for 5 seconds. It restarts and erases itself, which can take two minutes. Do not unplug it.") }).color(MUTE).show(ui);
             } else if air {
                 small(t!("Plug it in by USB to reset it.")).color(WARN).show(ui);
             } else if connected && !st.factory_reset {
@@ -353,16 +355,18 @@ impl FirmwarePage {
             _ => String::new(),
         };
         if !self.by_hand && !chip.is_empty() {
-            self.full = chip == FULL_CHIP;
+            self.kind = default_for(&chip);
         }
         let (custom, custom_update) = {
             let f = self.files.lock();
             (f.factory.clone(), f.update.clone())
         };
-        let of_kind = |r: &&Release| r.firmware == if self.full { FULL } else { LITE };
+        let of_kind = |r: &&Release| r.firmware == self.kind;
         let built = list.and_then(|l| l.iter().filter(of_kind).find(|r| r.chip == chip));
         let ready = custom.is_some() || if chip.is_empty() { list.is_some_and(|l| l.iter().filter(of_kind).any(|r| r.bootable)) } else { built.is_some_and(|r| r.bootable) };
-        let wrong = self.full && !chip.is_empty() && chip != FULL_CHIP;
+        let belongs = default_for(&chip);
+        // Lite also runs on an ESP32-S3.
+        let wrong = !chip.is_empty() && self.kind != belongs && !(self.kind == LITE && belongs == FULL);
         let info = self.chip.as_ref().map(|(_, c)| c.clone());
         let blocked = info.as_ref().is_some_and(|c| !c.blocked.is_empty());
 
@@ -406,16 +410,20 @@ impl FirmwarePage {
                 hint(t!("{0} · {1} MB flash", c.chip, c.flash_mb)).show(ui);
             }
             ui.add_enabled_ui(!busy, |ui| {
-                if seg(ui, &mut self.full, &[(false, t!("Lite · C3, C6").to_string()), (true, t!("Full · S3").into())]) {
+                if seg(ui, &mut self.kind, &[(LITE, t!("Lite · C3, C6").to_string()), (FULL, t!("Full · S3").into()), (CYD, t!("Cyd · touch screen").into())]) {
                     self.by_hand = true;
                 }
             });
-            hint(if self.full { t!("Everything, plus passkeys and typing codes with BOOT.") } else { t!("Vaults, SSH and static keys; codes are copied from the app.") }).show(ui);
-            if self.full {
+            hint(match self.kind {
+                FULL => t!("Everything, plus passkeys and typing codes with BOOT."),
+                CYD => t!("For the 2.8 inch ESP32 board with a touch screen of Freenove (FNK0114). It works on its own, with a passphrase of digits."),
+                _ => t!("Vaults, SSH and static keys; codes are copied from the app."),
+            }).show(ui);
+            if self.kind == FULL {
                 check(ui, &mut self.touch, t!("BOOT press for every passkey sign-in"));
             }
             if wrong {
-                small(&t!("This board is an {0}: choose Lite.", chip)).color(WARN).show(ui);
+                small(&t!("This board is an {0}: choose {1}.", chip, match belongs { FULL => "Full", CYD => "Cyd", _ => "Lite" })).color(WARN).show(ui);
             } else if list.is_some() && !chip.is_empty() && built.is_none() && custom.is_none() {
                 small(&t!("There is no build for {0}.", chip)).color(WARN).show(ui);
             } else if list.is_some() && !ready {
@@ -504,9 +512,9 @@ impl FirmwarePage {
 
     /// mine: the board is an espvault with this name.
     fn flash(&self, d: &Desk, mine: Option<String>, old_key: bool, file: Option<String>) {
-        let (at, full, touch, doing) = (self.at(), self.full, self.touch, self.doing.clone());
+        let (at, name, touch, doing) = (self.at(), self.kind, self.touch, self.doing.clone());
         d.flow(move |d| {
-            let (name, port) = (if full { FULL } else { LITE }, short_port(&at.port).to_string());
+            let port = short_port(&at.port).to_string();
             let mut why = match &file {
                 Some(f) => t!("The custom image {0} is installed on the ESP32 on {1}.", name_of(f), port),
                 None => t!("The latest {0} is installed on the ESP32 on {1}.", name, port),
@@ -518,7 +526,9 @@ impl FirmwarePage {
                 None => t!("Everything on the board is erased.").into(),
             };
             why += " ";
-            why += if full {
+            why += if name == CYD {
+                t!("Afterwards the board is an espvault running espcrypt cyd, which you use on its own touch screen, with or without this computer. No eFuses are programmed.")
+            } else if name == FULL {
                 t!("Afterwards the board is an espvault running espcrypt: vaults, SSH keys, slots and passkeys. No eFuses are programmed.")
             } else {
                 t!("Afterwards the board is an espvault running espcrypt lite: vaults, SSH keys and slots. No eFuses are programmed.")
@@ -528,7 +538,7 @@ impl FirmwarePage {
             }
             doing.flow(d, "flash", move |d| {
                 let done = d.run_say("Flash", &t!("{0} installed; the espvault restarts and connects", name), |a| a.flash(&at, name, file.as_deref(), false)).is_some();
-                if done && full && !touch {
+                if done && name == FULL && !touch {
                     d.flow(press_optional);
                 }
                 d.look();

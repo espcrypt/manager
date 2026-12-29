@@ -108,7 +108,7 @@ fn tiles(ui: &mut Ui, cx: &Cx, data: &Data, sections: &[Section]) {
             let name = match s.kind {
                 Kind::Accounts => t!("Accounts"),
                 Kind::Static => t!("Keys"),
-                k => name_of(k),
+                k => name_of(k, false),
             };
             let count = (!data.pending(s.kind)).then(|| s.lines.iter().filter(|l| !l.note).count());
             let hit = press(ui, vec2(wide, 118.0), "", |ui, rect, over| {

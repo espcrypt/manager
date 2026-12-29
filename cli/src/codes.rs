@@ -120,7 +120,7 @@ fn edit(f: &Flags, store: &Slots, s: &Slot) -> Result<()> {
 
 fn add(f: &Flags, b: &Board, store: &Slots, list: &[Slot], name: &str) -> Result<()> {
     slots::check_label(name).map_err(|e| anyhow!("{e:#} (espcrypt codes add <name> [--password])"))?;
-    let (presses, hold) = boot_pattern(f, list)?;
+    let (presses, hold) = if b.st().screen { (1, 0) } else { boot_pattern(f, list)? };
     let name = if f.has("password") {
         let enter = f.has("enter") && on_off(f.val("enter"))?;
         let pw = new_secret("Password (up to 64 characters, US keyboard): ", "")?;
@@ -144,9 +144,15 @@ fn import(f: &Flags, store: &Slots, list: &[Slot]) -> Result<()> {
     let (items, skipped) = slots::parse_import(&data)?;
     skipped.iter().for_each(|s| say!("skipped {s}"));
     let added = |i: &ImportItem| list.iter().any(|s| same(s.label.trim(), i.label.trim()));
-    let free = slots::MAX.saturating_sub(list.len());
+    let (Slots::Board(d) | Slots::Vault(d)) = store;
+    // With a screen they are items like all others.
+    let free = if d.has_screen() { usize::MAX } else { slots::MAX.saturating_sub(list.len()) };
     if names.is_empty() && !f.has("all") {
-        out!("{} found, {free} of {} places free:", items.len(), slots::MAX);
+        if free == usize::MAX {
+            out!("{} found:", items.len());
+        } else {
+            out!("{} found, {free} of {} places free:", items.len(), slots::MAX);
+        }
         items.iter().for_each(|i| out!("  {}{}", i.label, if added(i) { "  (already added)" } else { "" }));
         out!("Name the ones to add, or use --all.");
         return Ok(());
@@ -168,7 +174,9 @@ fn import(f: &Flags, store: &Slots, list: &[Slot]) -> Result<()> {
 pub fn add_imported(store: &Slots, items: &[ImportItem]) -> (usize, Result<()>) {
     for (n, i) in items.iter().enumerate() {
         let one = || {
-            let (presses, hold) = free_pattern(&patterns(&store.list()?)).ok_or_else(|| anyhow!("no free BOOT pattern left"))?;
+            let (Slots::Board(d) | Slots::Vault(d)) = store;
+            let pattern = if d.has_screen() { Some((1, 0)) } else { free_pattern(&patterns(&store.list()?)) };
+            let (presses, hold) = pattern.ok_or_else(|| anyhow!("no free BOOT pattern left"))?;
             let done = store.add_totp(&i.label, &i.secret, &i.algorithm, i.digits, i.period, presses, hold);
             done.map(drop).map_err(|e| e.context(i.label.clone()))
         };
