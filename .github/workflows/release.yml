@@ -44,7 +44,16 @@ jobs:
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
+      # GitHub now and then drops the connection here. A second try is cheaper
+      # than building everything again.
       - uses: actions/download-artifact@v4
+        id: get
+        continue-on-error: true
+        with: { pattern: programs-*, path: programs }
+      - if: steps.get.outcome == 'failure'
+        run: rm -rf programs && sleep 30
+      - if: steps.get.outcome == 'failure'
+        uses: actions/download-artifact@v4
         with: { pattern: programs-*, path: programs }
       - name: Unpack the programs
         run: for f in programs/*/programs.tar; do tar -xf "$f"; done
@@ -131,7 +140,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # GitHub now and then drops the connection here. A second try is cheaper
+      # than building everything again.
       - uses: actions/download-artifact@v4
+        id: get
+        continue-on-error: true
+        with: { pattern: dist-*, path: dist, merge-multiple: true }
+      - if: steps.get.outcome == 'failure'
+        run: rm -rf dist && sleep 30
+      - if: steps.get.outcome == 'failure'
+        uses: actions/download-artifact@v4
         with: { pattern: dist-*, path: dist, merge-multiple: true }
       - name: Browser extension
         run: |
