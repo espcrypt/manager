@@ -8,6 +8,9 @@
 //! server has the vault as it was at some moment, never a later write without
 //! an earlier one that it builds on.
 //!
+//! In order means that every write is behind a barrier. Then they go one at a
+//! time, so what overlaps or touches the last one that still waits goes with it.
+//!
 //! Nothing is dropped when the server is gone for long: the callers get the
 //! error, and the writes stay here and go out when the server is back.
 
@@ -29,11 +32,14 @@ const MEMORY: usize = 16 << 20;
 /// No more waits than goes out in this time: macOS gives up on a disk that is
 /// silent for long.
 const LONGEST: f64 = 3.;
+/// How many writes wait at most when they go one at a time.
+const IN_ORDER: usize = 32;
 
 pub type Send1 = Box<dyn Fn(Arc<Vec<u8>>, u64) -> Later<Result<()>> + Send + Sync>;
 
 pub struct WriteBack {
     send: Send1,
+    in_order: bool,
     now: Mutex<Now>,
     change: Condvar,
     me: Weak<WriteBack>,
@@ -67,11 +73,29 @@ struct Waiting {
     epoch: u64,
     /// On its way: the data may not change any more.
     sent: bool,
+    born: Instant,
 }
 
 impl Waiting {
     fn end(&self) -> u64 {
         self.at + self.data.len() as u64
+    }
+
+    /// Takes a write in that overlaps or touches this one, and tells how much
+    /// that added.
+    fn join(&mut self, data: &[u8], at: u64) -> Option<usize> {
+        let end = at + data.len() as u64;
+        let (from, size) = (self.at.min(at), (self.end().max(end) - self.at.min(at)) as usize);
+        if self.sent || at > self.end() || end < self.at || size > MERGE {
+            return None;
+        }
+        let all = Arc::make_mut(&mut self.data);
+        let old = all.len();
+        all.resize(size, 0);
+        all.copy_within(..old, (self.at - from) as usize);
+        all[(at - from) as usize..][..data.len()].copy_from_slice(data);
+        self.at = from;
+        Some(size - old)
     }
 }
 
@@ -103,8 +127,8 @@ impl Now {
 }
 
 impl WriteBack {
-    pub fn new(send: Send1) -> Arc<WriteBack> {
-        Arc::new_cyclic(|me| WriteBack { send, now: Mutex::default(), change: Condvar::new(), me: me.clone() })
+    pub fn new(send: Send1, in_order: bool) -> Arc<WriteBack> {
+        Arc::new_cyclic(|me| WriteBack { send, in_order, now: Mutex::default(), change: Condvar::new(), me: me.clone() })
     }
 
     pub fn write(&self, data: &[u8], at: u64) -> Result<()> {
@@ -113,6 +137,24 @@ impl WriteBack {
         loop {
             if let Some(e) = &q.dead {
                 return Err(e.clone().into());
+            }
+            if self.in_order {
+                // It never gets further ahead of the server than this.
+                if q.waiting.front().is_none_or(|p| p.born.elapsed().as_secs_f64() < LONGEST) {
+                    if let Some(more) = q.waiting.back_mut().and_then(|p| p.join(data, at)) {
+                        q.bytes += more;
+                        return Ok(());
+                    }
+                    if q.waiting.len() < IN_ORDER {
+                        q.epoch += 1;
+                        break;
+                    }
+                }
+                if let Some(e) = &q.stuck {
+                    return Err(e.clone().into());
+                }
+                self.change.wait(&mut q);
+                continue;
             }
             let epoch = q.epoch;
             // The newest write that shares bytes with this one. A barrier
@@ -153,7 +195,7 @@ impl WriteBack {
         }
         q.seq += 1;
         let seq = q.seq;
-        q.waiting.push_back(Waiting { at, data: Arc::new(data.to_vec()), seq, epoch, sent: false });
+        q.waiting.push_back(Waiting { at, data: Arc::new(data.to_vec()), seq, epoch, sent: false, born: Instant::now() });
         self.start(&mut q);
         Ok(())
     }

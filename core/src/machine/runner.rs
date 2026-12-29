@@ -14,7 +14,7 @@ use super::stick::windows_stick;
 use super::{ID, Share, Vm, bundle, cache_dir, folder, seed, uefi};
 use crate::httpd;
 use crate::proc::Ctx;
-use crate::server::{Bridge, Fail, Link, MACHINES, Moved, Session, Stash, human, is, new_session, now_ms, seal_config};
+use crate::server::{Ahead, Bridge, Fail, Link, MACHINES, Moved, Session, Stash, human, is, new_session, now_ms, seal_config};
 use crate::time::stamp_now;
 use crate::util::{self, hidden, unix_now};
 use anyhow::{Context, Result, anyhow, bail};
@@ -505,7 +505,7 @@ impl Runner {
 
     /// Runs the machine once. True when it has to start again: after its setup.
     fn once(self: &Arc<Self>, ctx: &Ctx, disks: &Disks, ready: &mut dyn FnMut()) -> Result<bool> {
-        let Some(stash) = self.stash(ctx)? else { return self.run(ctx, &disks.disk, &disks.vars, ready) };
+        let Some(stash) = self.stash(ctx)? else { return self.straight(ctx, disks, ready) };
         self.now.lock().stash = Some(stash.clone());
         let token = &self.link.session.token;
         let ran = stash.disk.door(token).and_then(|disk| {
@@ -520,6 +520,33 @@ impl Runner {
         let mut n = self.now.lock();
         (n.stash, n.before) = (None, stash.moved());
         Ok(ran? && there? && !n.stopping)
+    }
+
+    /// Runs the machine with its disk on the server. The firmware of x86 saves
+    /// its settings in thousands of steps at each start, so it does not wait for
+    /// the server at every one. The firmware of ARM has only a few.
+    fn straight(self: &Arc<Self>, ctx: &Ctx, disks: &Disks, ready: &mut dyn FnMut()) -> Result<bool> {
+        let (arm, name) = {
+            let j = self.job.lock();
+            (j.vm.arm(), j.vm.name.clone())
+        };
+        if arm {
+            return self.run(ctx, &disks.disk, &disks.vars, ready);
+        }
+        let (l, token) = (self.log.clone(), &self.link.session.token);
+        let log = Arc::new(move |_: &str, text| l(text));
+        let vars = Ahead::open(&ctx.within(60 * SECOND), &name, token, VARS_SIZE, self.link.disk(VARS), log)?;
+        let ran = vars.door(token).and_then(|door| {
+            let r = self.run(ctx, &disks.disk, &door, ready);
+            door.close();
+            r
+        });
+        if self.dead.lock().is_some() {
+            // Nothing can be saved there any more.
+            return ran;
+        }
+        let saved = vars.close().context("the settings of the firmware could not be saved on the server");
+        ran.and_then(|again| saved.map(|()| again))
     }
 
     /// A place on this computer for a system that is set up for the first time,

@@ -728,6 +728,7 @@
  "the name {0} was not found": "der Name {0} wurde nicht gefunden",
  "the network address must look like 52:54:00:12:34:56": "die Netzwerkadresse muss wie 52:54:00:12:34:56 aussehen",
  "the new keyfile is not completely in use yet; unlock the vault or try again to finish it: {0}": "die neue Schlüsseldatei ist noch nicht vollständig in Verwendung; öffne den Tresor oder versuche es erneut, um es abzuschließen: {0!}",
+ "the settings of the firmware could not be saved on the server: {0}": "die Einstellungen der Firmware konnten nicht auf dem Server gespeichert werden: {0!}",
  "the new system could not be saved on the server, so its setup starts over next time: {0}": "das neue System konnte nicht auf dem Server gespeichert werden, daher beginnt die Einrichtung beim nächsten Mal von vorn: {0!}",
  "the old keyfile could not be removed from your espvault": "die alte Schlüsseldatei konnte nicht von deinem espvault entfernt werden",
  "the old keyfile stays, {0}": "die alte Schlüsseldatei bleibt, {0!}",

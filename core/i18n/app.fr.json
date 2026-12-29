@@ -728,6 +728,7 @@
  "the name {0} was not found": "le nom {0} est introuvable",
  "the network address must look like 52:54:00:12:34:56": "l’adresse réseau doit ressembler à 52:54:00:12:34:56",
  "the new keyfile is not completely in use yet; unlock the vault or try again to finish it: {0}": "le nouveau fichier clé n’est pas encore entièrement utilisé ; ouvrez le coffre ou réessayez pour terminer : {0!}",
+ "the settings of the firmware could not be saved on the server: {0}": "les réglages du micrologiciel n’ont pas pu être enregistrés sur le serveur : {0!}",
  "the new system could not be saved on the server, so its setup starts over next time: {0}": "le nouveau système n’a pas pu être enregistré sur le serveur, son installation recommencera donc la prochaine fois : {0!}",
  "the old keyfile could not be removed from your espvault": "l’ancien fichier clé n’a pas pu être retiré de votre espvault",
  "the old keyfile stays, {0}": "l’ancien fichier clé reste, {0!}",

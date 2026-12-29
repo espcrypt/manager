@@ -263,8 +263,9 @@ pub struct LiveDisk {
 }
 
 impl LiveDisk {
-    /// Connects to the disk service of a vault.
-    pub fn open(ctx: &Ctx, name: &str, export: &str, size: i64, dial: Redial, log: Log) -> Result<Arc<LiveDisk>> {
+    /// Connects to the disk service of a vault. In order means that the server
+    /// gets every write after the one before it, which is slow for many.
+    pub fn open(ctx: &Ctx, name: &str, export: &str, size: i64, in_order: bool, dial: Redial, log: Log) -> Result<Arc<LiveDisk>> {
         let wire = Arc::new(Wire {
             name: name.into(),
             export: export.into(),
@@ -289,7 +290,7 @@ impl LiveDisk {
         let size = size.ok_or_else(|| anyhow!("the vault file on the server is not complete"))?;
         *wire.link.blocking_lock() = Some(Arc::new(c));
         let w = wire.clone();
-        let writes = WriteBack::new(Box::new(move |data, at| Box::pin(w.clone().send(data, at))));
+        let writes = WriteBack::new(Box::new(move |data, at| Box::pin(w.clone().send(data, at))), in_order);
         let (w, q) = (wire.clone(), writes.clone());
         let fetch = move |at, len| -> Later<Result<Vec<u8>>> {
             let w = w.clone();
@@ -454,7 +455,7 @@ impl Grip {
         };
         let m = self.m.clone();
         let log = Arc::new(move |level: &str, text| m.log(level, text));
-        let d = LiveDisk::open(ctx, &self.config.name, &self.lease.session, self.config.size, Box::new(dial), log)?;
+        let d = LiveDisk::open(ctx, &self.config.name, &self.lease.session, self.config.size, false, Box::new(dial), log)?;
         self.m.keep_lease(&self.r, &self.lease);
         self.m.hooks.changed();
         Ok(d)

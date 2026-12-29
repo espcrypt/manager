@@ -728,6 +728,7 @@
  "the name {0} was not found": "de naam {0} is niet gevonden",
  "the network address must look like 52:54:00:12:34:56": "het netwerkadres moet eruitzien als 52:54:00:12:34:56",
  "the new keyfile is not completely in use yet; unlock the vault or try again to finish it: {0}": "het nieuwe sleutelbestand is nog niet helemaal in gebruik; open de kluis of probeer het opnieuw om het af te maken: {0!}",
+ "the settings of the firmware could not be saved on the server: {0}": "de instellingen van de firmware konden niet op de server worden opgeslagen: {0!}",
  "the new system could not be saved on the server, so its setup starts over next time: {0}": "het nieuwe systeem kon niet op de server worden opgeslagen, dus het instellen begint de volgende keer opnieuw: {0!}",
  "the old keyfile could not be removed from your espvault": "het oude sleutelbestand kon niet van je espvault worden verwijderd",
  "the old keyfile stays, {0}": "het oude sleutelbestand blijft, {0!}",

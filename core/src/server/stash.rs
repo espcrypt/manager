@@ -12,11 +12,10 @@
 //! what the server gets. The file has no name: nothing of it stays when this
 //! program ends, however that happens.
 
+use super::door::{Behind, UNIT, door};
 use super::live::{LiveDisk, Log};
-use super::nbd::{Do, REPLY, REQUEST, refused};
-use super::old_image::offer;
-use super::session::{Bridge, Dial, Later};
-use super::ssh::Stream;
+use super::nbd::refused;
+use super::session::{Bridge, Dial};
 use super::traffic::Moved;
 use crate::proc::Ctx;
 use crate::util;
@@ -26,11 +25,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, split};
 
 const BLOCK: usize = 64 << 10;
-/// QEMU never reads or writes a part of this.
-const UNIT: usize = 512;
 /// What was written just now is mostly written again soon, such as the journal
 /// and the tables of the disk. Those go once, at the end.
 const QUIET: Duration = Duration::from_secs(2);
@@ -98,7 +94,7 @@ impl Stash {
     #[allow(clippy::too_many_arguments)]
     pub fn open(ctx: &Ctx, name: &str, export: &str, size: i64, dial: Dial, log: Log, dir: &Path, most: u64) -> Result<Arc<Stash>> {
         let file = tempfile::tempfile_in(dir)?;
-        let disk = LiveDisk::open(ctx, name, export, size, Box::new(move |_| dial()), log)?;
+        let disk = LiveDisk::open(ctx, name, export, size, false, Box::new(move |_| dial()), log)?;
         let most = u32::try_from(most / BLOCK as u64).unwrap_or(u32::MAX).max(1);
         let s = Arc::new(Stash { disk, file, most, now: Mutex::default(), change: Condvar::new() });
         let me = s.clone();
@@ -149,18 +145,6 @@ impl Stash {
         self.change.notify_all();
     }
 
-    fn write(&self, data: &[u8], at: u64) -> Result<()> {
-        let mut done = 0;
-        while done < data.len() {
-            let place = at + done as u64;
-            let from = (place % BLOCK as u64) as usize;
-            let n = (BLOCK - from).min(data.len() - done);
-            self.put(place / BLOCK as u64, from, &data[done..done + n])?;
-            done += n;
-        }
-        Ok(())
-    }
-
     /// Writes a part of one block.
     fn put(&self, i: u64, from: usize, part: &[u8]) -> Result<()> {
         let mut now = self.now.lock();
@@ -201,36 +185,6 @@ impl Stash {
         b.have |= bits(from / UNIT, part.len() / UNIT);
         now.left += u64::from(b.have.count_ones() - had) * UNIT as u64;
         (b.turn, b.at) = (turn, Instant::now());
-        Ok(())
-    }
-
-    fn read(&self, out: &mut [u8], at: u64) -> Result<()> {
-        // First what is here: a block that goes away meanwhile is on the server
-        // when that is asked.
-        let mut gaps: Vec<(usize, usize)> = Vec::new();
-        {
-            let now = self.now.lock();
-            let mut done = 0;
-            while done < out.len() {
-                let place = at + done as u64;
-                let from = (place % BLOCK as u64) as usize;
-                let end = (from + out.len() - done).min(BLOCK);
-                let b = now.blocks.get(&(place / BLOCK as u64));
-                let (units, here) = run(b.map_or(0, |b| b.have), from / UNIT, end / UNIT);
-                let n = units * UNIT;
-                match b.filter(|_| here) {
-                    Some(b) => util::read_exact_at(&self.file, &mut out[done..done + n], u64::from(b.slot) * BLOCK as u64 + from as u64)?,
-                    None => match gaps.last_mut().filter(|g| g.1 == done) {
-                        Some(g) => g.1 += n,
-                        None => gaps.push((done, done + n)),
-                    },
-                }
-                done += n;
-            }
-        }
-        for (from, to) in gaps {
-            self.disk.read_at(&mut out[from..to], at + from as u64)?;
-        }
         Ok(())
     }
 
@@ -318,68 +272,62 @@ impl Stash {
 
     /// A door for QEMU to this disk.
     pub fn door(self: &Arc<Self>, export: &str) -> Result<Bridge> {
-        let (me, export) = (self.clone(), export.to_string());
-        let dial = move || -> Later<Result<Stream>> {
-            let (here, there) = tokio::io::duplex(1 << 20);
-            tokio::spawn(me.clone().serve(there, export.clone()));
-            Box::pin(async move { Ok(Box::new(here) as Stream) })
-        };
-        Bridge::new(Arc::new(dial))
-    }
-
-    /// Speaks just enough NBD for QEMU to use the disk.
-    async fn serve(self: Arc<Self>, mut c: DuplexStream, export: String) -> Result<()> {
-        // It can save.
-        if !offer(&mut c, &export, self.disk.size(), 5).await? {
-            return Ok(());
-        }
-        let (mut from, to) = split(c);
-        let to = Arc::new(tokio::sync::Mutex::new(to));
-        loop {
-            let magic = from.read_u32().await?;
-            let (_, kind) = (from.read_u16().await?, from.read_u16().await?);
-            let (handle, at, len) = (from.read_u64().await?, from.read_u64().await?, from.read_u32().await? as usize);
-            if magic != REQUEST || kind == Do::Leave as u16 || len > 64 << 20 {
-                return Ok(());
-            }
-            let mut data = vec![0; if kind == Do::Flush as u16 { 0 } else { len }];
-            if kind == Do::Write as u16 {
-                from.read_exact(&mut data).await?;
-            }
-            let (me, to) = (self.clone(), to.clone());
-            tokio::spawn(async move {
-                // It can wait for the disk here, or for the server.
-                let r = tokio::task::spawn_blocking(move || me.answer(kind, at, data)).await;
-                let (code, data) = match r {
-                    Ok(Ok(data)) => (0u32, data),
-                    Ok(Err(e)) if e.is::<Unknown>() => (22, vec![]),
-                    _ => (5, vec![]),
-                };
-                let head = [&REPLY.to_be_bytes()[..], &code.to_be_bytes(), &handle.to_be_bytes()].concat();
-                to.lock().await.write_all(&[head, data].concat()).await
-            });
-        }
-    }
-
-    fn answer(&self, kind: u16, at: u64, mut data: Vec<u8>) -> Result<Vec<u8>> {
-        let end = at.checked_add(data.len() as u64);
-        if !at.is_multiple_of(UNIT as u64) || !data.len().is_multiple_of(UNIT) || end.is_none_or(|end| end > self.disk.size()) {
-            return Err(Unknown.into());
-        }
-        match kind {
-            k if k == Do::Read as u16 => self.read(&mut data, at).map(|()| data),
-            k if k == Do::Write as u16 => self.write(&data, at).map(|()| vec![]),
-            // Nothing here outlives this program anyway.
-            k if k == Do::Flush as u16 => Ok(vec![]),
-            _ => Err(Unknown.into()),
-        }
+        door(self.clone(), export)
     }
 }
 
-/// Something that this disk does not do.
-#[derive(Debug, thiserror::Error)]
-#[error("this request is not known")]
-struct Unknown;
+impl Behind for Stash {
+    fn size(&self) -> u64 {
+        self.disk.size()
+    }
+
+    fn write(&self, data: &[u8], at: u64) -> Result<()> {
+        let mut done = 0;
+        while done < data.len() {
+            let place = at + done as u64;
+            let from = (place % BLOCK as u64) as usize;
+            let n = (BLOCK - from).min(data.len() - done);
+            self.put(place / BLOCK as u64, from, &data[done..done + n])?;
+            done += n;
+        }
+        Ok(())
+    }
+
+    fn read(&self, out: &mut [u8], at: u64) -> Result<()> {
+        // First what is here: a block that goes away meanwhile is on the server
+        // when that is asked.
+        let mut gaps: Vec<(usize, usize)> = Vec::new();
+        {
+            let now = self.now.lock();
+            let mut done = 0;
+            while done < out.len() {
+                let place = at + done as u64;
+                let from = (place % BLOCK as u64) as usize;
+                let end = (from + out.len() - done).min(BLOCK);
+                let b = now.blocks.get(&(place / BLOCK as u64));
+                let (units, here) = run(b.map_or(0, |b| b.have), from / UNIT, end / UNIT);
+                let n = units * UNIT;
+                match b.filter(|_| here) {
+                    Some(b) => util::read_exact_at(&self.file, &mut out[done..done + n], u64::from(b.slot) * BLOCK as u64 + from as u64)?,
+                    None => match gaps.last_mut().filter(|g| g.1 == done) {
+                        Some(g) => g.1 += n,
+                        None => gaps.push((done, done + n)),
+                    },
+                }
+                done += n;
+            }
+        }
+        for (from, to) in gaps {
+            self.disk.read_at(&mut out[from..to], at + from as u64)?;
+        }
+        Ok(())
+    }
+
+    fn save(&self) -> Result<()> {
+        // Nothing here outlives this program anyway.
+        Ok(())
+    }
+}
 
 /// Where the last unit that is here ends.
 fn end_of(have: u128) -> usize {

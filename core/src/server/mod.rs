@@ -3,12 +3,14 @@
 
 mod add_key;
 mod address;
+mod ahead;
 mod backups;
 mod between;
 mod cache;
 mod conn;
 mod containers;
 mod crypt;
+mod door;
 mod drives;
 mod fail;
 mod files;
@@ -34,6 +36,7 @@ mod write_back;
 
 pub use add_key::{AddKeyRequest, AddedKey};
 pub use address::{Address, probe};
+pub use ahead::Ahead;
 pub use backups::BackupFile;
 pub use between::{How, Mirror, Stand, Tell, Twin, Way};
 pub use conn::Conn;

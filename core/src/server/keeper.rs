@@ -384,7 +384,7 @@ impl Keeper {
         };
         let me = self.clone();
         let log = Arc::new(move |level: &str, text| me.log(level, text));
-        let disk = LiveDisk::open(&self.connecting, &job.name, &link.session.token, job.size, Box::new(dial), log).map_err(|e| (true, e))?;
+        let disk = LiveDisk::open(&self.connecting, &job.name, &link.session.token, job.size, false, Box::new(dial), log).map_err(|e| (true, e))?;
         disk.get_ready();
         let _ = self.disk.set(disk.clone());
         let fits = self.soon.fits(&disk);
