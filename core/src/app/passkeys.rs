@@ -23,7 +23,7 @@ impl App {
         let ports = esp::list_ports().unwrap_or_default();
         let plugged = ports.into_iter().filter(|p| p.passkey).map(|p| p.name);
         // Over the air they go through the same encrypted link as everything else.
-        let far = self.entries().into_iter().filter(|e| e.remote() && e.status(15).is_ok_and(|s| s.passkey)).map(|e| e.port.clone());
+        let far = self.entries().into_iter().filter(|e| e.status(15).is_ok_and(|s| s.passkey && (e.remote() || s.screen))).map(|e| e.port.clone());
         let look = |at: String| {
             let st = self.passkeys_at(&at).status();
             let label = self.by_port(&at).map_or_else(|| at.clone(), |e| e.label.clone());

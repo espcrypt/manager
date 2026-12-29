@@ -14,7 +14,7 @@ pub use ble::{BleBoard, BleDialer, search_ble};
 pub use items::*;
 pub use keys::*;
 pub use more::*;
-pub use session::{Pairing, Session};
+pub use session::{Pairing, Session, pairing_code};
 pub use status::*;
 pub use watch::LINK_CHECK_INTERVAL;
 pub use wifi::{WifiBoard, WifiDialer, discover, host_name, probe, resolve_mdns, search};
@@ -64,6 +64,7 @@ pub fn way(transport: &str) -> &'static str {
     match transport {
         "wifi" => "Wi-Fi",
         "ble" => "Bluetooth",
+        "screen" => "the screen",
         _ => "USB",
     }
 }
@@ -92,6 +93,8 @@ struct Cache {
     /// For how many seconds the board ran, and when it said so.
     ran: Option<(f64, Instant)>,
     who: Identity,
+    /// How often in a row it did not say how it is.
+    misses: u32,
 }
 
 /// The round trips of the last status calls, for the health overview.
@@ -302,7 +305,7 @@ impl Device {
 
     fn open_line<'a>(&self, line: &'a mut Line) -> Result<&'a mut Port> {
         if line.port.is_none() {
-            let port = Port::open(&self.port, false).map_err(|e| {
+            let port = Port::open_at(&self.port, false, crate::esp::firmware_baud(&self.port)).map_err(|e| {
                 if busy(&e) {
                     return anyhow!("{} is in use by another program; close it (or the other ESP tool) and try again", self.port);
                 }
@@ -486,7 +489,7 @@ impl Device {
 
     pub fn status(&self) -> Result<Status> {
         let sent = Instant::now();
-        let mut st: Status = self.ask(req("status"))?;
+        let mut st: Status = self.ask(req("status")).inspect_err(|_| self.cache.lock().misses += 1)?;
         // At once: the clock below may have to wait for another command.
         if self.link.is_some() {
             let was = self.cache.lock().ran.replace((st.uptime, Instant::now()));
@@ -498,7 +501,7 @@ impl Device {
             st.clock_set = self.run(Request { time: crate::util::unix_now(), ..req("set_time") }).is_ok();
         }
         let mut c = self.cache.lock();
-        (c.last, c.at, c.who) = (st.clone(), Some(Instant::now()), identity_of(&st));
+        (c.last, c.at, c.who, c.misses) = (st.clone(), Some(Instant::now()), identity_of(&st), 0);
         Ok(st)
     }
 
@@ -531,6 +534,17 @@ impl Device {
 
     pub fn last_status_at(&self) -> Option<Instant> {
         self.cache.lock().at
+    }
+
+    /// It was asked several times and said nothing, for some 20 seconds. The
+    /// USB chip of a board with a screen stays there when the board is off.
+    pub fn silent(&self) -> bool {
+        self.cache.lock().misses >= 5
+    }
+
+    /// It has a screen that people answer its questions on.
+    pub fn has_screen(&self) -> bool {
+        self.last_status(secs(3600)).or_else(|| self.status().ok()).is_some_and(|st| st.screen)
     }
 
     fn set_unlocked(&self, on: bool) {

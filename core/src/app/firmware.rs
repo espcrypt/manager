@@ -145,6 +145,13 @@ impl App {
             fw::wait_for_board(secs(40)).inspect_err(|e| say!(self, "error", "[ESP32] Flash was written and verified, but the firmware did not start: {e:#}"))?;
             say!(self, "info", "[ESP32] Firmware restarted and enumerated over USB");
         }
+        if name == fw::CYD {
+            fw::wait_on_port(&port, secs(60)).inspect_err(|e| say!(self, "error", "[ESP32] Flash was written and verified, but the firmware did not start: {e:#}"))?;
+            say!(self, "info", "[ESP32] The board started its new firmware");
+            if self.settings().auto_connect {
+                self.connect(&port)?;
+            }
+        }
         Ok(())
     }
 

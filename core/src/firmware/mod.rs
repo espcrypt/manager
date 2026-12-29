@@ -22,6 +22,8 @@ const SIGNING_KEY: &str = "f7e7305c8a6c183a6c964dcbf19de709212fa02e5b38bb0455898
 
 pub const LITE: &str = "espcrypt lite";
 pub const FULL: &str = "espcrypt";
+/// For the ESP32 board with a touch screen.
+pub const CYD: &str = "espcrypt cyd";
 /// The old firmware with only passkeys.
 pub const PASSKEY: &str = "passkey";
 
@@ -29,6 +31,7 @@ pub const PASSKEY: &str = "passkey";
 pub fn display_name(fw: &str) -> &'static str {
     match fw {
         FULL | "vaultkey" => "espcrypt",
+        CYD => CYD,
         PASSKEY => "legacy passkey",
         _ => "espcrypt lite",
     }
@@ -253,6 +256,7 @@ pub fn image(chip: &str, firmware: &str, kind: &str) -> Option<Vec<u8>> {
     let asset = match firmware {
         LITE => "espcrypt-lite",
         FULL => "espcrypt",
+        CYD => "espcrypt-cyd",
         other => other,
     };
     let name = format!("{}-{asset}-{kind}.bin", chip_file(chip));
@@ -367,8 +371,8 @@ pub fn newer(a: &str, b: &str) -> bool {
 pub fn list() -> Result<Vec<Release>> {
     let (_, release) = dir()?;
     let mut out = Vec::new();
-    for fw in [LITE, FULL] {
-        for chip in ["ESP32-C3", "ESP32-C6", "ESP32-S3"] {
+    for fw in [LITE, FULL, CYD] {
+        for chip in ["ESP32", "ESP32-C3", "ESP32-C6", "ESP32-S3"] {
             let Some(factory) = image(chip, fw, "factory") else { continue };
             let ota = image(chip, fw, "ota");
             let (version, built) = app_description(factory.get(factory_app_offset(&factory)..).unwrap_or(&[]));

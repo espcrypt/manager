@@ -27,6 +27,9 @@ pub const BACKGROUND: &str = "--background";
 pub(super) struct Browsers {
     /// The one that the question on the screen is about.
     asking: String,
+    /// The account that the board allowed last, and when: its code comes right
+    /// after its password.
+    allowed: Option<(i64, Instant)>,
 }
 
 /// Where the app listens, in a file for run_host.
@@ -227,6 +230,9 @@ impl App {
         if self.front.ask(&tr("Allow the browser extension?"), &tr(&text), &[&tr("Allow"), &tr("Deny")]) != 0 {
             bail!("denied in the espcrypt app");
         }
+        if let Some(e) = self.active() {
+            self.allowed_on(&e, "extension", name)?;
+        }
         self.change(|s| s.browsers.push(origin.into()))?;
         say!(self, "info", "The browser extension in {name} may use this app from now on");
         Ok(())
@@ -293,16 +299,22 @@ impl App {
             "list" => json!(self.accounts()?),
             "reveal" => {
                 let a = self.account(p.id)?;
+                self.fill_allowed(&a)?;
                 say!(self, "info", "Browser extension read {:?}", a.title);
                 json!(a)
             }
             "code" => {
-                let t = self.account(p.id)?.totp.context("this account has no one-time code")?;
+                let a = self.account(p.id)?;
+                self.fill_allowed(&a)?;
+                let t = a.totp.context("this account has no one-time code")?;
                 let (code, remaining) = logins::code(&t, crate::util::unix_now()).context("this secret is not valid")?;
                 json!({ "code": code, "remaining": remaining, "period": t.period })
             }
             // The browser cannot take it off the clipboard again; the app does.
-            "copy" => json!(self.copy_account(p.id, &p.field)?),
+            "copy" => {
+                self.fill_allowed(&self.account(p.id)?)?;
+                json!(self.copy_account(p.id, &p.field)?)
+            }
             "save" => json!(self.save_account(p.account)?),
             "remove" => json!(self.delete_account(p.id)?),
             "passkeys" => json!(self.passkeys_for_browser()?),
@@ -315,6 +327,17 @@ impl App {
             "random" => json!(b64(self.key_store()?.new_keyfile_bytes(96)?)),
             _ => bail!("unknown request"),
         })
+    }
+
+    /// A board with a screen asks before a password goes to the browser.
+    fn fill_allowed(&self, a: &Account) -> Result<()> {
+        if self.browsers.lock().allowed.is_some_and(|(id, at)| id == a.id && at.elapsed() < secs(60)) {
+            return Ok(());
+        }
+        let e = self.chosen_board()?;
+        self.allowed_on(&e, "fill", &a.title)?;
+        self.browsers.lock().allowed = Some((a.id, Instant::now()));
+        Ok(())
     }
 
     fn passkeys_for_browser(&self) -> Result<Vec<crate::passkey::Credential>> {

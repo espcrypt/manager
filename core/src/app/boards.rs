@@ -54,6 +54,15 @@ impl Entry {
         board::way(self.transport())
     }
 
+    /// How somebody says yes to a dangerous step on the board itself.
+    pub fn confirms(&self) -> &'static str {
+        if self.device.last_status(secs(600)).is_some_and(|st| st.screen) {
+            "answer on its screen"
+        } else {
+            "press BOOT on the board, then hold BOOT for 2 seconds"
+        }
+    }
+
     /// It is used over the air.
     pub fn remote(&self) -> bool {
         self.device.link.is_some()
@@ -364,9 +373,10 @@ impl App {
     }
 
     pub fn set_up_pin(&self, pin: &str) -> Result<()> {
-        good_pin(pin)?;
         let e = self.chosen_board()?;
-        if !e.device.status()?.storage_ready {
+        let st = e.device.status()?;
+        good_pin(pin, st.screen)?;
+        if !st.storage_ready {
             bail!("initialize Vault storage first");
         }
         e.device.setup_pin(pin).inspect_err(|e| say!(self, "error", "Vault passphrase setup failed: {e:#}"))?;
@@ -377,7 +387,7 @@ impl App {
 
     pub fn change_pin(&self, old: &str, new: &str) -> Result<()> {
         let e = self.active().context("no espvault connected")?;
-        good_pin(new)?;
+        good_pin(new, e.device.has_screen())?;
         e.device.change_pin(old, new)?;
         crate::quick_unlock::forget(&e.serial);
         say!(self, "info", "Custom Vault passphrase changed");
@@ -401,7 +411,7 @@ impl App {
     /// and then held.
     pub fn turn_off_pin(&self, pin: &str) -> Result<()> {
         let e = self.for_options()?;
-        say!(self, "info", "Turning the passphrase of {} off: press BOOT, then hold BOOT for 2 seconds", e.label);
+        say!(self, "info", "Turning the passphrase of {} off: {}", e.label, e.confirms());
         e.device.set_passphrase(false, pin, "")?;
         crate::quick_unlock::forget(&e.serial);
         say!(self, "warn", "{} now works without a passphrase", e.label);
@@ -410,9 +420,9 @@ impl App {
     }
 
     pub fn turn_on_pin(&self, new: &str) -> Result<()> {
-        good_pin(new)?;
         let e = self.for_options()?;
-        say!(self, "info", "Setting a passphrase on {}: press BOOT, then hold BOOT for 2 seconds", e.label);
+        good_pin(new, e.device.has_screen())?;
+        say!(self, "info", "Setting a passphrase on {}: {}", e.label, e.confirms());
         e.device.set_passphrase(true, "", new)?;
         say!(self, "info", "{} has a passphrase again", e.label);
         self.emit(Event::Boards);
@@ -423,7 +433,7 @@ impl App {
     pub fn set_board_confirm(&self, on: bool) -> Result<()> {
         let e = self.for_options()?;
         if !on {
-            say!(self, "info", "Turning the BOOT confirmation of {} off: press BOOT, then hold BOOT for 2 seconds", e.label);
+            say!(self, "info", "Turning the BOOT confirmation of {} off: {}", e.label, e.confirms());
         }
         e.device.set_board_confirm(on)?;
         if on {
@@ -450,7 +460,11 @@ impl App {
     }
 }
 
-pub(super) fn good_pin(pin: &str) -> Result<()> {
+/// A board with a screen has a keyboard with only digits.
+pub(super) fn good_pin(pin: &str, screen: bool) -> Result<()> {
+    if screen && !pin.bytes().all(|b| b.is_ascii_digit()) {
+        bail!("the passphrase of this espvault is 4 to 64 digits: its screen has no letters for it");
+    }
     if !(4..=64).contains(&pin.len()) {
         bail!("Vault PIN or passphrase must be 4 to 64 bytes");
     }
@@ -462,6 +476,9 @@ pub(super) fn good_pin(pin: &str) -> Result<()> {
 // By the serial number their USB port gives (the MAC, on native USB). One that
 // is still starting, or restarts a few times right after it is plugged in, is
 // then never shown as a new board that needs firmware.
+
+/// Known once a board with a touch screen was here.
+const BRIDGE: &str = "BRIDGE";
 
 fn board_key(serial: &str) -> String {
     let s = serial.trim().to_uppercase();
@@ -498,7 +515,9 @@ impl App {
             return;
         }
         let ports = esp::list_ports().unwrap_or_default();
-        let on_port = ports.iter().filter(|p| p.name.eq_ignore_ascii_case(&e.port)).map(|p| board_key(&p.serial));
+        // A USB chip in between has no number of its own.
+        let key = |p: &esp::PortInfo| if p.bridge { BRIDGE.into() } else { board_key(&p.serial) };
+        let on_port = ports.iter().filter(|p| p.name.eq_ignore_ascii_case(&e.port)).map(key);
         let keys: Vec<String> = on_port.chain([board_key(&e.serial)]).filter(|k| k.len() >= 6).collect();
         self.with_known(|known| {
             let before = known.len();
@@ -518,7 +537,7 @@ impl App {
 
     pub fn list_ports(&self) -> Result<Vec<esp::PortInfo>> {
         let mut ports = esp::list_ports()?;
-        ports.iter_mut().for_each(|p| p.known = self.is_known(&p.serial));
+        ports.iter_mut().for_each(|p| p.known = self.is_known(if p.bridge { BRIDGE } else { &p.serial }));
         Ok(ports)
     }
 }
@@ -529,6 +548,8 @@ impl App {
 #[derive(Default)]
 struct PortWatch {
     failed: HashMap<String, Instant>,
+    /// How often something behind a common USB chip did not answer.
+    strangers: HashMap<String, u32>,
     /// Boards that are plugged in but say nothing: since when, and how often
     /// they were restarted.
     silent: HashMap<String, (Instant, u64)>,
@@ -554,22 +575,35 @@ impl App {
         let present: HashSet<String> = ports.iter().map(|p| p.name.to_uppercase()).collect();
         self.drop_unplugged(&present, &mut w.missing);
         w.silent.retain(|p, _| present.contains(p));
+        w.strangers.retain(|p, _| present.contains(p));
         self.boards.lock().refused.retain(|p| present.contains(p));
         if !self.settings().auto_connect {
             return;
         }
         let mut answered = Vec::new();
-        for p in ports.iter().filter(|p| p.usb_jtag || p.vault) {
+        for p in ports.iter().filter(|p| p.usb_jtag || p.vault || p.bridge) {
             let port = p.name.to_uppercase();
             if self.boards.lock().refused.contains(&port) {
                 continue;
             }
-            if self.by_port(&p.name).is_some() {
+            if let Some(e) = self.by_port(&p.name) {
+                // Turned off or without power, while its USB chip is still here.
+                if p.bridge && e.device.silent() {
+                    say!(self, "warn", "{} on {} no longer answers", e.label, e.port);
+                    self.drop_board(&e);
+                    continue;
+                }
                 w.failed.remove(&port);
                 w.silent.remove(&port);
                 continue;
             }
-            if w.failed.get(&port).is_some_and(|t| t.elapsed() < secs(4)) {
+            // Printers and many other things have the same USB chip. One that says
+            // nothing is soon left alone, unless such an espvault was here before.
+            let tries = if p.bridge { w.strangers.get(&port).copied().unwrap_or(0) } else { 0 };
+            if tries >= 4 && !self.is_known(BRIDGE) {
+                continue;
+            }
+            if w.failed.get(&port).is_some_and(|t| t.elapsed() < secs(if tries >= 4 { 15 } else { 4 })) {
                 continue;
             }
             if self.rom_busy() {
@@ -589,10 +623,14 @@ impl App {
                 Ok(st) if supported_chip(&st.chip) => {
                     w.failed.remove(&port);
                     w.silent.remove(&port);
+                    w.strangers.remove(&port);
                     answered.push((d, st));
                 }
                 other => {
                     d.close();
+                    if p.bridge {
+                        *w.strangers.entry(port.clone()).or_default() += 1;
+                    }
                     if other.is_err() && p.usb_jtag && self.is_known(&p.serial) {
                         self.revive(&p.name, w);
                     }

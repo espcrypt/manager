@@ -303,7 +303,7 @@ impl App {
 
     /// Whether this is a passphrase that a board takes.
     pub fn check_pin(pin: &str) -> Result<()> {
-        good_pin(pin)
+        good_pin(pin, false)
     }
 }
 

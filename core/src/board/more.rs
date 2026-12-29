@@ -67,7 +67,7 @@ impl LedSettings {
 
 /// Only the ESP32-S3 uses its LED.
 pub fn has_led(chip: &str) -> bool {
-    chip != "ESP32-C3" && chip != "ESP32-C6"
+    !matches!(chip, "ESP32" | "ESP32-C3" | "ESP32-C6")
 }
 
 fn on_off(on: bool) -> &'static str {

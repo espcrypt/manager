@@ -21,6 +21,8 @@ pub struct PortInfo {
     /// Something an ESP32 can be behind.
     pub likely: bool,
     pub usb_jtag: bool,
+    /// The USB chip of the boards with a touch screen, and of many others.
+    pub bridge: bool,
     pub passkey: bool,
     pub vault: bool,
     /// This board has been an espvault on this computer before.
@@ -59,6 +61,7 @@ pub fn list_ports() -> Result<Vec<PortInfo>> {
             i.kind = known.map_or_else(|| format!("USB serial {id}"), |(_, name)| name.to_string());
             i.likely = known.is_some();
             i.usb_jtag = id == "303A:1001";
+            i.bridge = id == "1A86:7523";
             i.vault = id == "303A:4AF2";
             i.passkey = i.vault || id == "303A:4AF1";
         }
@@ -66,6 +69,13 @@ pub fn list_ports() -> Result<Vec<PortInfo>> {
     }
     out.sort_by_key(|p| if p.likely { 0 } else { 1 + u8::from(p.vid.is_empty()) });
     Ok(out)
+}
+
+/// How fast the firmware behind a port talks. Only a port with a USB chip in
+/// between has a speed.
+pub fn firmware_baud(name: &str) -> u32 {
+    let own = |p: PortInfo| p.name.eq_ignore_ascii_case(name) && !p.vid.is_empty() && p.vid != "303A";
+    if list_ports().unwrap_or_default().into_iter().any(own) { 460_800 } else { 115_200 }
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
@@ -79,16 +89,17 @@ pub fn check_image(data: &[u8], chip: &str) -> Result<()> {
     }
     let id = u16::from_le_bytes([data[12], data[13]]);
     let want = match chip {
-        "ESP32-C3" => 5,
-        "ESP32-S3" => 9,
-        "ESP32-C6" => 13,
-        _ => 0,
+        "ESP32" => Some(0),
+        "ESP32-C3" => Some(5),
+        "ESP32-S3" => Some(9),
+        "ESP32-C6" => Some(13),
+        _ => None,
     };
-    if want != 0 && id != want {
+    if want.is_some_and(|want| id != want) {
         bail!("firmware image is for chip id {id}, but the connected device is {chip}");
     }
-    if chip.is_empty() && ![5, 9, 13].contains(&id) {
-        bail!("firmware image is not for a supported ESP32-C3, ESP32-C6 or ESP32-S3 (chip id {id})");
+    if chip.is_empty() && ![0, 5, 9, 13].contains(&id) {
+        bail!("firmware image is not for a supported ESP32, ESP32-C3, ESP32-C6 or ESP32-S3 (chip id {id})");
     }
     Ok(())
 }
@@ -97,7 +108,8 @@ pub fn check_factory_image(data: &[u8], chip: &str) -> Result<()> {
     if data.get(0x8000..0x8002) != Some(&[0xAA, 0x50]) {
         bail!("choose the complete ESP-IDF merged factory image; OTA app images cannot be flashed at offset zero");
     }
-    check_image(data, chip)
+    // The first ESP32 has its bootloader one sector further.
+    check_image(if data[0] == 0xFF { &data[SECTOR..] } else { data }, chip)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -140,6 +152,8 @@ const SECURITY_INFO: u8 = 0x14;
 const BLOCK: usize = 0x400;
 const SECTOR: usize = 0x1000;
 const C6_WDT: u32 = 0x600B_1C00;
+/// Of the first ESP32.
+const EFUSE: u32 = 0x3FF5_A000;
 const WDT_KEY: u32 = 0x50D8_3AA1;
 
 const fn secs(n: u64) -> Duration {
@@ -203,6 +217,8 @@ pub struct Loader<'a> {
     pub own_keys: bool,
     log: Log<'a>,
     dead: bool,
+    /// There is a USB chip between the computer and this chip.
+    bridge: bool,
 }
 
 fn open(name: &str) -> Result<Port> {
@@ -261,15 +277,22 @@ impl<'a> Loader<'a> {
             own_keys: false,
             log,
             dead: false,
+            bridge: false,
         }
     }
 
     pub fn connect(name: &str, mode: Reset, log: Log<'a>) -> Result<Loader<'a>> {
-        Loader::new(open(name)?, log).start(mode)
+        let mut l = Loader::new(open(name)?, log);
+        l.bridge = firmware_baud(name) != 115_200;
+        l.start(mode)
     }
 
     fn start(mut self, mode: Reset) -> Result<Loader<'a>> {
-        let tries = if mode == Reset::Auto { vec![Reset::UsbJtag, Reset::Classic, Reset::Manual] } else { vec![mode] };
+        let tries = match mode {
+            Reset::Auto if self.bridge => vec![Reset::Classic, Reset::UsbJtag, Reset::Manual],
+            Reset::Auto => vec![Reset::UsbJtag, Reset::Classic, Reset::Manual],
+            _ => vec![mode],
+        };
         let synced = tries.into_iter().any(|m| {
             (self.log)(&format!("Resetting into download mode ({})…", m.id()));
             self.reset(m);
@@ -465,7 +488,14 @@ impl<'a> Loader<'a> {
         }
         (self.log)(&format!("Chip: {}", self.chip));
         if !supported_chip(&self.chip) {
-            bail!("this tool supports ESP32-S3, ESP32-C3 and ESP32-C6 (found: {})", self.chip);
+            bail!("this tool supports ESP32, ESP32-S3, ESP32-C3 and ESP32-C6 (found: {})", self.chip);
+        }
+        if self.chip == "ESP32" {
+            // Its ROM does not tell; the eFuses do.
+            let (crypt, boot) = (self.read_reg(EFUSE)?, self.read_reg(EFUSE + 0x18)?);
+            self.flash_encrypted = (crypt >> 20 & 0x7F).count_ones() % 2 == 1;
+            self.secure_boot = boot >> 4 & 3 != 0;
+            self.security_known = true;
         }
         let params = |len: usize| words(&[0, len as u32, 64 * 1024, SECTOR as u32, 256, 0xFFFF]);
         if self.secure_download {
@@ -480,6 +510,7 @@ impl<'a> Loader<'a> {
             return Ok(());
         }
         let mac = match self.chip.as_str() {
+            "ESP32" => EFUSE + 4,
             "ESP32-C3" => 0x6000_8844,
             "ESP32-C6" => 0x600B_0844,
             _ => 0x6000_7044,
@@ -510,8 +541,12 @@ impl<'a> Loader<'a> {
 
     /// Asks the flash chip who it is.
     fn jedec(&mut self) -> Result<[u8; 4]> {
-        let spi = if self.chip == "ESP32-C6" { 0x6000_3000 } else { 0x6000_2000 };
-        let (cmd, usr, usr1, usr2, miso_len, w0) = (spi, spi + 0x18, spi + 0x1C, spi + 0x20, spi + 0x28, spi + 0x58);
+        let at = |spi: u32, r: [u32; 5]| (spi, spi + r[0], spi + r[1], spi + r[2], spi + r[3], spi + r[4]);
+        let (cmd, usr, usr1, usr2, miso_len, w0) = match self.chip.as_str() {
+            "ESP32" => at(0x3FF4_2000, [0x1C, 0x20, 0x24, 0x2C, 0x80]),
+            "ESP32-C6" => at(0x6000_3000, [0x18, 0x1C, 0x20, 0x28, 0x58]),
+            _ => at(0x6000_2000, [0x18, 0x1C, 0x20, 0x28, 0x58]),
+        };
         let old = self.read_reg(usr)?;
         let old2 = self.read_reg(usr2).unwrap_or(0);
         let out = (|| {
@@ -570,7 +605,9 @@ impl<'a> Loader<'a> {
         let blocks = c.len().div_ceil(BLOCK);
         let erase = data.len().next_multiple_of(SECTOR);
         (self.log)(&format!("Erasing and writing: {} bytes ({} compressed) at 0x{offset:X}", data.len(), c.len()));
-        let begin = words(&[erase as u32, blocks as u32, BLOCK as u32, offset as u32, 0]);
+        let begin = [erase as u32, blocks as u32, BLOCK as u32, offset as u32, 0];
+        // The last one is about encryption, which the first ESP32 does not know.
+        let begin = words(if self.chip == "ESP32" { &begin[..4] } else { &begin });
         self.command(DEFL_BEGIN, &begin, 0, erase_time(erase)).context("flash begin")?;
         for (seq, block) in c.chunks(BLOCK).enumerate() {
             self.send_block(DEFL_DATA, seq, block, secs(30)).with_context(|| format!("block {seq}"))?;
@@ -620,7 +657,7 @@ impl<'a> Loader<'a> {
     }
 
     pub fn hard_reset(&mut self) {
-        if !self.secure_download {
+        if !self.secure_download && self.chip != "ESP32" {
             match self.watchdog_reset() {
                 Ok(()) => return sleep_ms(500),
                 Err(e) => (self.log)(&format!("Watchdog reset failed: {e:#}; trying DTR/RTS reset")),

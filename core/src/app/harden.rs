@@ -148,7 +148,7 @@ impl App {
             bail!("Firmware {} cannot do this yet. Update the firmware first.", st.version);
         }
         self.lock_vaults_of(&e.key()).with_context(|| format!("close the vaults that use {} first (files may be in use)", e.label))?;
-        say!(self, "info", "[ESP32] Resetting {}: press BOOT on the board, then hold it for 5 seconds", e.label);
+        say!(self, "info", "[ESP32] Resetting {}: {}", e.label, if st.screen { e.confirms() } else { "press BOOT on the board, then hold it for 5 seconds" });
         e.device.factory_reset().map_err(known)?;
         say!(self, "info", "[ESP32] {} restarts and erases everything on it", e.label);
         self.forget_board(&e);

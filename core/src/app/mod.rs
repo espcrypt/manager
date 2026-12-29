@@ -19,6 +19,7 @@ mod lock;
 mod mirror;
 mod passkeys;
 mod passwords;
+mod screen;
 mod servers;
 mod settings;
 mod system;
@@ -105,6 +106,8 @@ pub struct App {
     picked_key: Mutex<Zeroizing<Vec<u8>>>,
     passwords: Mutex<passwords::Open>,
     browsers: Mutex<browser::Browsers>,
+    /// By board, for those with a screen.
+    desks: Mutex<HashMap<String, screen::Desk>>,
     /// A vault or machine that was double-clicked.
     pending_vault: Mutex<String>,
     update: Mutex<Option<Update>>,
@@ -163,6 +166,7 @@ impl App {
                 picked_key: Mutex::default(),
                 passwords: Mutex::default(),
                 browsers: Mutex::default(),
+                desks: Mutex::default(),
                 pending_vault: Mutex::default(),
                 update: Mutex::default(),
                 updating: Mutex::default(),
@@ -215,6 +219,7 @@ impl App {
         self.go(|a| a.watch_links());
         self.go(|a| a.watch_status());
         self.go(|a| a.watch_away());
+        self.go(|a| a.watch_screens());
         self.go(|a| a.watch_machines());
         self.go(|a| a.watch_copies());
         self.go(|_| drop(fw::dir()));

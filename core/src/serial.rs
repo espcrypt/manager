@@ -19,7 +19,11 @@ impl Port {
     /// Opens a port without touching the lines that restart a board, or with
     /// DTR up for firmware that waits for it.
     pub fn open(name: &str, dtr: bool) -> Result<Port, serialport::Error> {
-        let new = serialport::new(name, 115_200).timeout(Duration::from_millis(100));
+        Port::open_at(name, dtr, 115_200)
+    }
+
+    pub fn open_at(name: &str, dtr: bool, baud: u32) -> Result<Port, serialport::Error> {
+        let new = serialport::new(name, baud).timeout(Duration::from_millis(100));
         // macOS and Linux put DTR and RTS up when they open a port. RTS has to
         // go down first: RTS alone restarts an ESP32 on its own USB port.
         let new = if dtr || cfg!(windows) { new.dtr_on_open(dtr) } else { new.preserve_dtr_on_open() };

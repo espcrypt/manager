@@ -89,7 +89,11 @@ pub fn check_loader(l: &Loader, keep_data: bool, own_file: bool) -> Result<()> {
 
 /// The firmware that belongs on a chip.
 pub fn default_for(chip: &str) -> &'static str {
-    if chip == "ESP32-S3" { FULL } else { LITE }
+    match chip {
+        "ESP32-S3" => FULL,
+        "ESP32" => CYD,
+        _ => LITE,
+    }
 }
 
 /// The factory image to install: data when given, else the release image of fw
@@ -98,8 +102,10 @@ pub fn factory_for(l: &Loader, fw: &str, data: Option<Vec<u8>>) -> Result<(Vec<u
     let fw = if fw.is_empty() { default_for(&l.chip) } else { fw };
     let data = match data.or_else(|| image(&l.chip, fw, "factory")) {
         Some(d) => d,
-        None if fw != LITE => bail!("{} needs an ESP32-S3; this board is an {}", display_name(fw), l.chip),
-        None => bail!("no espcrypt firmware for {} could be downloaded (supported: ESP32-C3, ESP32-C6 and ESP32-S3; it needs internet once)", l.chip),
+        None if fw == CYD && l.chip != "ESP32" => bail!("espcrypt cyd is for the ESP32 board with a touch screen; this board is an {}", l.chip),
+        None if fw != CYD && l.chip == "ESP32" => bail!("this board is an ESP32: it only runs espcrypt cyd, for the board with a touch screen"),
+        None if fw == FULL => bail!("{} needs an ESP32-S3; this board is an {}", display_name(fw), l.chip),
+        None => bail!("no espcrypt firmware for {} could be downloaded (supported: ESP32, ESP32-C3, ESP32-C6 and ESP32-S3; it needs internet once)", l.chip),
     };
     check_factory_image(&data, &l.chip)?;
     if !factory_bootable(&data) {
@@ -139,7 +145,7 @@ pub fn wait_for_answer(timeout: Duration) -> Result<()> {
     let end = Instant::now() + timeout;
     while Instant::now() < end {
         for p in list_ports().unwrap_or_default() {
-            if (p.vault || p.usb_jtag) && Device::usb(p.name).status().is_ok_and(|st| !st.initialized) {
+            if (p.vault || p.usb_jtag || p.bridge) && Device::usb(p.name).status().is_ok_and(|st| !st.initialized) {
                 return Ok(());
             }
         }
@@ -166,11 +172,24 @@ pub fn wait_for_board(timeout: Duration) -> Result<()> {
     bail!("the board did not come back on USB; unplug and reconnect it")
 }
 
+/// Waits until the board on a port that stays there answers after a flash.
+pub fn wait_on_port(port: &str, timeout: Duration) -> Result<()> {
+    let end = Instant::now() + timeout;
+    while Instant::now() < end {
+        sleep_ms(1000);
+        if Device::usb(port).status().is_ok() {
+            return Ok(());
+        }
+    }
+    bail!("the board does not answer; unplug it and plug it in again")
+}
+
 /// The firmware a board runs, for updates.
 pub fn of(st: &Status) -> &'static str {
     match st.firmware.as_str() {
         FULL | "vaultkey" => FULL,
         LITE | "vault" => LITE,
+        CYD => CYD,
         _ if st.passkey => FULL,
         _ => LITE,
     }
@@ -192,7 +211,7 @@ pub fn update(dev: &Device, st: &Status, image: &[u8], left: impl FnOnce(), prog
 pub fn find_recovery(id: &str, timeout: Duration) -> Result<(Arc<Device>, Status)> {
     let end = Instant::now() + timeout;
     loop {
-        for p in list_ports().unwrap_or_default().into_iter().filter(|p| p.usb_jtag) {
+        for p in list_ports().unwrap_or_default().into_iter().filter(|p| p.usb_jtag || p.bridge) {
             let d = Device::usb(p.name);
             if let Ok(st) = d.status()
                 && st.recovery

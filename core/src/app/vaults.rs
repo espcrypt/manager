@@ -34,17 +34,34 @@ impl App {
     }
 
     pub fn create_vault(&self, server: Option<&str>, r: CreateRequest) -> Result<()> {
+        if let Some(e) = self.active() {
+            self.allowed_on(&e, "vault_create", &r.name)?;
+        }
         match server {
             Some(s) => {
                 self.drives_on(s)?.create(&self.ctx, s, r)?;
                 self.emit(Event::Servers);
             }
-            None => self.reveal_open(&self.vaults.create(&self.ctx, r)?),
+            None => return self.make_vault(r),
         }
         Ok(())
     }
 
+    pub(super) fn make_vault(&self, r: CreateRequest) -> Result<()> {
+        self.reveal_open(&self.vaults.create(&self.ctx, r)?);
+        Ok(())
+    }
+
     pub fn unlock_vault(&self, id: &str, password: &str) -> Result<View> {
+        // Not when the page still has to ask for its password.
+        let v = self.vaults.find(id)?;
+        if !v.has_password || !password.is_empty() {
+            self.vault_allowed("vault_open", &v)?;
+        }
+        self.open_vault(id, password)
+    }
+
+    pub(super) fn open_vault(&self, id: &str, password: &str) -> Result<View> {
         if let Some((s, item)) = self.on_server(id) {
             return self.open_server_vault(&s, &item, false, password);
         }
@@ -77,6 +94,7 @@ impl App {
     /// Deletes a vault and its keyfile, and gives what was left behind. force
     /// goes on when a program still uses it.
     pub fn delete_vault(&self, id: &str, force: bool) -> Result<Option<String>> {
+        self.vault_allowed("vault_delete", &self.vaults.find(id)?)?;
         if let Some((s, item)) = self.on_server(id) {
             return self.delete_server_vault(&s, &item, force);
         }

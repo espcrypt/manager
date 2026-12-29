@@ -247,7 +247,7 @@ impl App {
             Alg::P256 | Alg::P384 => ".id_ecdsa",
         };
         let path = self.choose_new(Files::new("Export private key").named(safe_file_name(&k.label) + end))?;
-        say!(self, "info", "Exporting the private key {:?}: press BOOT on the board, then hold BOOT for 2 seconds", k.label);
+        say!(self, "info", "Exporting the private key {:?}: {}", k.label, e.confirms());
         let der = self.private_key(&e, &k)?;
         let out = if ssh { keys::openssh_private(&der, &comment(&k.label))? } else { Zeroizing::new(crate::asn1::pem("PRIVATE KEY", &der)) };
         write_file(path.as_ref(), out.as_bytes())?;
@@ -306,7 +306,7 @@ impl App {
         if st.skip_confirm {
             return Ok(Confirmed::Yes);
         }
-        say!(self, "info", "Waiting for the board: press BOOT, then hold BOOT for 2 seconds");
+        say!(self, "info", "Waiting for the board: {}", e.confirms());
         match e.device.danger_confirm() {
             Err(x) if says(&x, "unknown command") => Ok(Confirmed::NotHere),
             r => r.map(|()| Confirmed::Yes),
@@ -451,7 +451,7 @@ impl App {
         let name = safe_file_name(&k.label) + ".p12";
         let path = self.choose_new(Files::new("Export key and certificate (.p12)").named(name).only("PKCS#12 (*.p12, *.pfx)", "*.p12;*.pfx"))?;
         let known = certificates(&e.device.list_keys()?);
-        say!(self, "info", "Exporting {:?} as .p12: press BOOT on the board, then hold BOOT for 2 seconds", k.label);
+        say!(self, "info", "Exporting {:?} as .p12: {}", k.label, e.confirms());
         let der = self.private_key(&e, &k)?;
         write_file(path.as_ref(), &pkcs12::encode(&der, &c, &certs::above(&c, &known), password))?;
         say!(self, "warn", "Key {:?} with its certificate saved to {} (protected with the password)", k.label, base(&path));

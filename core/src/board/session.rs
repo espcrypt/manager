@@ -25,6 +25,34 @@ pub struct Pairing {
     pub name: String,
 }
 
+/// How many signs the code on the screen of a board has.
+const CODE: usize = 20;
+
+/// The code as the board made it. It has no signs that look alike, so those can
+/// only be typed for one another.
+pub fn pairing_code(typed: &str) -> Result<String> {
+    let sign = |c: char| match c.to_ascii_uppercase() {
+        'O' => '0',
+        'I' | 'L' => '1',
+        c => c,
+    };
+    let code: String = typed.chars().filter(|c| !c.is_whitespace() && *c != '-').map(sign).collect();
+    if code.len() != CODE || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        bail!("the code has {CODE} letters and digits; type it as the screen of the espvault shows it");
+    }
+    Ok(code)
+}
+
+impl Pairing {
+    /// The key that a board with this ID made from the code on its screen.
+    pub fn from_code(code: &str, device_id: &str, name: &str) -> Pairing {
+        let mut made = [0u8; 40];
+        let kdf = Hkdf::<Sha256>::new(Some(b"espcrypt pairing code"), code.as_bytes());
+        kdf.expand(device_id.to_uppercase().as_bytes(), &mut made).expect("a short key");
+        Pairing { key_id: hex::encode(&made[..8]), key: b64(&made[8..]), device_id: device_id.into(), name: name.into() }
+    }
+}
+
 pub struct Session {
     conn: Box<dyn LineConn>,
     send: Aes256Gcm,

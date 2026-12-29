@@ -52,6 +52,9 @@ pub struct Status {
     /// The app can use the passkeys for a website: after a press of BOOT
     /// ("button") or without one ("auto"). Empty when it cannot.
     pub passkey_use: String,
+    /// It has a touch screen: it asks there instead of waiting for BOOT, and
+    /// its passphrase has only digits.
+    pub screen: bool,
     /// The passphrase and the BOOT confirmation can be turned off;
     /// no_passphrase and skip_confirm say whether they are.
     pub board_options: bool,
@@ -243,7 +246,7 @@ impl Storage {
 }
 
 pub fn supported_chip(chip: &str) -> bool {
-    matches!(chip, "ESP32-C3" | "ESP32-C6" | "ESP32-S3")
+    matches!(chip, "ESP32" | "ESP32-C3" | "ESP32-C6" | "ESP32-S3")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

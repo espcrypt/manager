@@ -199,18 +199,24 @@ impl Slots {
     /// Creates a slot, or with replace rewrites that one, after checking how
     /// many there are and that no other uses the same BOOT pattern.
     fn write(&self, replace: Option<i64>, label: &str, r: &Record) -> Result<()> {
+        // A board with a screen has a list to tap on: no BOOT patterns, and room
+        // for as many as fit.
+        let (Slots::Board(d) | Slots::Vault(d)) = self;
+        let screen = d.has_screen();
+        let tapped = Record { boot_presses: 1, boot_hold_ms: 0, ..r.clone() };
+        let r = if screen { &tapped } else { r };
         if !(1..=8).contains(&r.boot_presses) || !(0..=5000).contains(&r.boot_hold_ms) {
             bail!("the BOOT trigger must use 1 to 8 presses and a 0 to 5000 ms hold");
         }
         let all = self.entries()?;
         let others: Vec<&Entry> = all.iter().filter(|e| Some(e.id) != replace).collect();
-        if let Some(e) = others.iter().find(|e| (e.record.boot_presses, e.record.boot_hold_ms) == (r.boot_presses, r.boot_hold_ms)) {
+        if let Some(e) = others.iter().filter(|_| !screen).find(|e| (e.record.boot_presses, e.record.boot_hold_ms) == (r.boot_presses, r.boot_hold_ms)) {
             bail!("slot {:?} already uses that BOOT pattern", e.label);
         }
         if replace.is_some() && others.len() == all.len() {
             bail!("slot not found");
         }
-        if others.len() >= MAX {
+        if !screen && others.len() >= MAX {
             bail!("all {MAX} slots are in use; delete one first");
         }
         let data = Zeroizing::new(serde_json::to_vec(r)?);

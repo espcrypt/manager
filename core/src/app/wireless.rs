@@ -229,6 +229,49 @@ impl App {
         Ok(())
     }
 
+    /// Pairs with a board through the code on its screen, without a cable. Every
+    /// board that is near is tried: only the one that made the code knows it.
+    pub fn pair_with_code(&self, code: &str) -> Result<()> {
+        let code = board::pairing_code(code)?;
+        let near = Mutex::new(Vec::<(String, String, Option<String>)>::new());
+        let meet = |id: &str, name: &str, ip: Option<&str>| {
+            let mut near = near.lock();
+            if !near.iter().any(|(known, _, at)| known == id && at.is_some() == ip.is_some()) {
+                near.push((id.into(), name.into(), ip.map(str::to_string)));
+            }
+        };
+        let ble = std::thread::scope(|s| {
+            let ble = s.spawn(|| {
+                board::search_ble(secs(8), |b| {
+                    meet(&b.id, &b.name, None);
+                    self.ctx.done()
+                })
+            });
+            board::search(secs(3), |b| meet(&b.id, &b.name, Some(&b.ip)));
+            ble.join().unwrap_or_else(|_| Ok(vec![]))
+        });
+        let near = near.into_inner();
+        if near.is_empty() {
+            ble.context("no espvault found nearby")?;
+            bail!("no espvault found nearby: turn on Wi-Fi or Bluetooth on it, and stay on the same network");
+        }
+        for (id, name, ip) in near {
+            let old = self.pairing(&id);
+            let new = WirelessPairing { pairing: Pairing::from_code(&code, &id, &name), ..Default::default() };
+            // Kept first: connecting fills in the rest of it.
+            self.save_pairing(new.clone());
+            if self.connect_air(new, ip).is_ok() {
+                say!(self, "info", "[Wireless] This computer is paired with {name}");
+                return Ok(());
+            }
+            match old {
+                Some(old) => self.save_pairing(old),
+                None => self.forget_pairing(&id),
+            }
+        }
+        bail!("no espvault nearby knows this code: check it, or let the espvault make a new one")
+    }
+
     /// Ends the pairing of a computer, or of this one.
     pub fn unpair_wireless(&self, id: &str, key: Option<&str>) -> Result<()> {
         let e = self.board(id)?;
