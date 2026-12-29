@@ -52,9 +52,9 @@ impl App {
         c.list.iter().map(now).collect()
     }
 
-    /// Whether there is another server to copy to.
-    pub fn many_servers(&self) -> bool {
-        self.copies.lock().servers.len() > 1
+    /// How many servers there are to copy to and from.
+    pub fn servers_known(&self) -> usize {
+        self.copies.lock().servers.len()
     }
 
     /// Looks again soon, after something was locked or changed.
@@ -62,7 +62,8 @@ impl App {
         self.copies.lock().again = true;
     }
 
-    fn read_copies(&self) -> Result<()> {
+    /// Looks at them now.
+    pub fn read_copies(&self) -> Result<()> {
         let (mut list, away) = self.servers.twins(&self.ctx.within(secs(120)))?;
         let mut c = self.copies.lock();
         let gone = c.list.iter().filter(|t| away.contains(&t.server));
@@ -78,7 +79,8 @@ impl App {
 
     pub(super) fn watch_copies(&self) {
         let mut last: Option<(Instant, Duration)> = None;
-        while self.ctx.sleep(secs(5)) {
+        // Until they are known, a vault and its mirror look like two vaults.
+        while self.ctx.sleep(secs(if last.is_some() { 5 } else { 1 })) {
             let servers: Vec<String> = self.servers.list().unwrap_or_default().into_iter().map(|s| s.id).collect();
             let now = {
                 let mut c = self.copies.lock();
@@ -87,6 +89,7 @@ impl App {
                 if c.servers.len() < 2 {
                     let had = !std::mem::take(&mut c.list).is_empty();
                     drop(c);
+                    last = None;
                     if had {
                         self.emit(Event::Copies);
                     }
@@ -223,9 +226,16 @@ impl App {
     }
 
     /// Ends copying this by itself, because the user needs it now. It is done
-    /// again later.
+    /// again later. This one may have the newest from now on.
     pub fn make_way(&self, kind: &str, server: &str, id: &str) {
         let k = key(kind, server, id);
+        for t in self.copies.lock().list.iter_mut().filter(|t| t.newer == Way::Same) {
+            match keys(t) {
+                [copy, _] if copy == k => t.newer = Way::Back,
+                [_, first] if first == k => t.newer = Way::There,
+                _ => {}
+            }
+        }
         let on = || self.copies.lock().busy.get(&k).filter(|b| b.1).map(|b| b.0.clone());
         for _ in 0..200 {
             let Some(ctx) = on() else { return };

@@ -56,6 +56,9 @@ impl Edit {
         let (m, done) = (self.m.clone(), self.done.clone());
         self.busy.flow(d, move |d, _| {
             if d.run_say("SaveMachine", t!("Saved"), |a| a.update_machine(flow::place(&m), &vm)).is_some() {
+                if vm.name != m.name {
+                    flow::rename_mirrors(d, &m, &vm.name);
+                }
                 *done.lock() = true;
             }
             d.turn(Topic::Machines);

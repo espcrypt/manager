@@ -276,10 +276,10 @@ impl ServersPage {
                 cx.on_servers = true;
                 group(ui, |g| {
                     for c in &there.drives {
-                        Line::remote(&cx, &at, c).show(g, &cx, m, false, false);
+                        Line::remote(&cx, &at, c, None).show(g, &cx, m, false, false);
                     }
                     for f in &there.folders {
-                        Line::folder(&cx, &at, f).show(g, &cx, m, false, false);
+                        Line::folder(&cx, &at, f, None).show(g, &cx, m, false, false);
                     }
                 });
             }

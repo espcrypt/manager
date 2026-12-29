@@ -6,7 +6,8 @@ pub mod parts;
 
 use super::remote::Remote;
 use crate::desk::{Desk, Phase, Res, Topic, clean_text};
-use crate::flows::{copies, copy, machines as flow, name_of};
+use crate::flows::copies::{self, InUse, Place, Places};
+use crate::flows::{copy, machines as flow, name_of};
 use crate::icon;
 use crate::kit::*;
 use crate::live::{self, Meters};
@@ -62,9 +63,9 @@ fn emulated(m: &ServerMachine) -> bool {
 }
 
 /// What there is to say about a machine besides its name.
-fn about(m: &ServerMachine) -> String {
+fn about(m: &ServerMachine, all: Option<&Places>) -> String {
     let state = if !m.server.is_empty() {
-        let on = t!("on {0}", m.server_name);
+        let on = t!("on {0}", all.map_or(m.server_name.clone(), |p| p.names()));
         match () {
             _ if m.running => format!("{on} · {}", t!("running here")),
             _ if flow::elsewhere(m) => format!("{on} · {}", t!("in use on {0}", flow::owner(m))),
@@ -107,11 +108,16 @@ impl Machines {
         let here = self.here.every(d, 0, stamp, Duration::from_secs(4), |a| Ok(Overview::read(a))).data;
         self.there.retain(|id, _| remote.host(id).is_some());
         let mut far: Vec<(&str, Option<Arc<Vec<ServerMachine>>>, String)> = Vec::new();
+        // The servers that did not answer the last time.
+        let mut down: Vec<&str> = Vec::new();
         for h in &remote.hosts {
             let id = h.s.id.clone();
             let turn = d.turns(&[Topic::Machines, Topic::Servers]);
             let list = self.there.entry(id.clone()).or_default();
             let seen = list.every(d, &serial, turn, Duration::from_secs(12), move |a| a.list_server_machines(&id));
+            if !seen.error.is_empty() {
+                down.push(&h.s.id);
+            }
             far.push((&h.s.name, seen.data, clean_text(&seen.error)));
         }
         let Some(ov) = here else {
@@ -146,7 +152,20 @@ impl Machines {
             }
         }
         let gone = |board: &str| others.iter().any(|o| o.0 == board && o.1.is_none());
-        let shown: Vec<&ServerMachine> = all.iter().copied().filter(|m| !m.server.is_empty() || m.own || m.running || m.unlocked || self.others && gone(&m.board)).collect();
+        let twins = d.app.twins();
+        let seen = |p: &Place| {
+            let m = all.iter().find(|m| m.server == p.at.id && m.id == p.id)?;
+            let well = m.error.is_empty() && !down.contains(&p.at.id.as_str());
+            Some(InUse { here: m.running || m.here || d.is_busy(&flow::key(m)), away: flow::elsewhere(m), well })
+        };
+        let mut shown: Vec<(&ServerMachine, Option<Places>)> = Vec::new();
+        for m in &all {
+            if !m.server.is_empty() {
+                shown.extend(copies::shown(&twins, MACHINES, &m.server, &m.id, seen).map(|p| (*m, p)));
+            } else if m.own || m.running || m.unlocked || self.others && gone(&m.board) {
+                shown.push((m, None));
+            }
+        }
 
         let mut make = false;
         page_head(ui, t!("Virtual machines"), t!("Whole computers inside espcrypt, each on its own encrypted drive"), |ui| {
@@ -187,8 +206,8 @@ impl Machines {
                     });
                 }
             }
-            for m in &shown {
-                self.machine(ui, d, meters, m, ready);
+            for (m, places) in &shown {
+                self.machine(ui, d, meters, m, places.as_ref(), ready);
                 gap(ui, 12.0);
             }
             for (board, id, n) in &others {
@@ -221,7 +240,7 @@ impl Machines {
         });
     }
 
-    fn machine(&mut self, ui: &mut Ui, d: &Desk, meters: &mut Meters, m: &ServerMachine, ready: bool) {
+    fn machine(&mut self, ui: &mut Ui, d: &Desk, meters: &mut Meters, m: &ServerMachine, places: Option<&Places>, ready: bool) {
         let busy = d.is_busy(&flow::key(m)) || d.is_busy("machine");
         let far = !m.server.is_empty();
         card(ui, |ui| {
@@ -239,8 +258,8 @@ impl Machines {
             let end = child.min_rect().left().min(rect.right()) - 12.0;
             let left = mark.right() + 12.0;
             words(&m.name).size(15.0).bold().color(INK).one().paint(ui, Rect::from_min_max(pos2(left, rect.top() + 1.0), pos2(end, rect.top() + 23.0)));
-            words(about(m)).size(12.5).color(MUTE).one().paint(ui, Rect::from_min_max(pos2(left, rect.top() + 24.0), pos2(end, rect.top() + 42.0)));
-            under(ui, d, m, busy, ready);
+            words(about(m, places)).size(12.5).color(MUTE).one().paint(ui, Rect::from_min_max(pos2(left, rect.top() + 24.0), pos2(end, rect.top() + 42.0)));
+            under(ui, d, m, places, busy, ready);
             if far && m.running {
                 meters.look(d);
                 if let Some(now) = meters.now.get(&live::key("machine", &m.server, &m.id)) {
@@ -331,7 +350,7 @@ impl Machines {
 }
 
 /// What else there is to know about a machine.
-fn under(ui: &mut Ui, d: &Desk, m: &ServerMachine, busy: bool, ready: bool) {
+fn under(ui: &mut Ui, d: &Desk, m: &ServerMachine, places: Option<&Places>, busy: bool, ready: bool) {
     let say = |ui: &mut Ui, text: &str| {
         gap(ui, 8.0);
         hint(text).show(ui);
@@ -356,7 +375,7 @@ fn under(ui: &mut Ui, d: &Desk, m: &ServerMachine, busy: bool, ready: bool) {
             say(ui, t!("Start it once: then its disk and settings are together in one .vm32 file that opens on Mac, Windows and Linux."));
         }
     }
-    if let Some((text, _)) = copies::about(d, MACHINES, &m.server, &m.id) {
+    if let Some((text, _)) = places.map(|p| p.stand(&m.server, &m.id)).or_else(|| copies::about(d, MACHINES, &m.server, &m.id)) {
         say(ui, &capital(&text));
     }
     for n in &m.notes {

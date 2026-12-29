@@ -7,7 +7,7 @@
 //! note next to it (see Mirror), so every computer with this espvault knows.
 
 use super::containers::{InOrder, human};
-use super::fail::{Fail, is};
+use super::fail::{Fail, is, offline};
 use super::folders::VAULTS;
 use super::lease::{CONTAINERS, Item, Lease, MACHINES, Owner, new_session};
 use super::record::{Record, new_id};
@@ -140,6 +140,8 @@ pub struct Twin {
     pub from_server: String,
     pub note: Mirror,
     pub stand: Stand,
+    /// Which one has the newest: There is the original, Back the copy.
+    pub newer: Way,
 }
 
 /// A file or folder of a shared vault.
@@ -866,7 +868,7 @@ impl Servers {
                 })?;
                 Ok((r, conn, kinds.into_inner()))
             };
-            let got = look().map_err(|e| format!("{e:#}"));
+            let got = look().map_err(|e| if offline(&e) { format!("{} does not answer", s.name) } else { format!("{}: {e:#}", s.name) });
             seen.lock().insert(s.id.clone(), got);
         });
         let seen = seen.into_inner();
@@ -886,17 +888,22 @@ impl Servers {
                 t.name = name_of(kind, &b.config);
                 let (r0, conn0, kinds) = match seen.get(&t.note.server) {
                     None => return Ok(Stand::Gone),
-                    Some(Err(e)) => return Ok(Stand::Failed(format!("{}: {e}", t.from_server))),
+                    Some(Err(e)) => return Ok(Stand::Failed(e.clone())),
                     Some(Ok(s)) => s,
                 };
                 let Some(first) = kinds[kind].iter().find(|i| i.id == t.note.item) else { return Ok(Stand::Gone) };
                 let open = [first, item].into_iter().filter_map(|i| i.owner.as_ref()).find(|o| !o.here);
                 let a = self.side_of(ctx, kind, r0.clone(), conn0.clone(), first.clone())?;
                 t.from_name = name_of(kind, &a.config);
-                if let Some(Owner { pc, mine, .. }) = open {
+                t.newer = way_of(kind, &t.note, &a, &b);
+                if let Some(o @ Owner { pc, mine, .. }) = open {
+                    if t.newer == Way::Same {
+                        // What is written in it now is not seen yet.
+                        t.newer = if first.owner.as_ref().is_some_and(|f| std::ptr::eq(f, o)) { Way::There } else { Way::Back };
+                    }
                     return Ok(Stand::Open(if *mine { String::new() } else { pc.clone() }));
                 }
-                Ok(match way_of(kind, &t.note, &a, &b) {
+                Ok(match t.newer {
                     Way::Same => Stand::Same,
                     Way::Both => Stand::Conflict,
                     _ => Stand::Changed,

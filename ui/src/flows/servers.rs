@@ -67,7 +67,11 @@ pub fn rename_folder(d: &Desk, s: &At, f: &VaultInfo) {
     let (s, f) = (s.clone(), f.clone());
     d.flow(move |d| {
         let Some(name) = d.prompt(t!("Rename vault"), &f.name, "", t!("Rename")).filter(|n| !n.is_empty() && *n != f.name) else { return };
-        d.run("", |a| a.servers.rename_vault(&a.ctx, &s.id, &f.id, &name));
+        let mut all = vec![(s.id.clone(), f.id.clone())];
+        all.extend(copies::places(d, VAULTS, &s.id, &f.id).iter().flat_map(|p| p.others(&s.id, &f.id)).map(|p| (p.at.id, p.id)));
+        for (server, id) in &all {
+            d.run("", |a| a.servers.rename_vault(&a.ctx, server, id, &name));
+        }
         d.turn(Topic::Servers);
     });
 }
@@ -75,6 +79,17 @@ pub fn rename_folder(d: &Desk, s: &At, f: &VaultInfo) {
 pub fn delete_folder(d: &Desk, s: &At, f: &VaultInfo) {
     let (s, f) = (s.clone(), f.clone());
     d.flow(move |d| {
+        if let Some(p) = copies::places(d, VAULTS, &s.id, &f.id) {
+            let Some(list) = p.ask_delete(d, &f.name, &s.id, &f.id) else { return };
+            let gone = |p: &copies::Place| d.open_and("", "", |a| a.servers.delete_vault(&a.ctx, &p.at.id, &p.id)).is_some();
+            let n = list.len();
+            let done: Vec<_> = list.into_iter().take_while(gone).collect();
+            p.deleted(d, &done);
+            if done.len() == n {
+                d.toast(&t!("{0} deleted", f.name));
+            }
+            return d.turn(Topic::Servers);
+        }
         let why = t!("Every file in this vault is deleted from the server, for all computers. This cannot be undone.");
         if !d.ask(ask(t!("Delete {0}?", f.name), why, t!("Delete")).danger()) {
             return;

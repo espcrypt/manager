@@ -71,8 +71,10 @@ pub fn lock_all(d: &Desk) {
 }
 
 /// Deleting asks once more when a program or another computer still has it.
-fn remove(d: &Desk, job: &'static str, id: &str, name: &str, work: impl Fn(&App, bool) -> Result<Option<String>>) {
+/// Gives whether it is deleted.
+fn remove(d: &Desk, job: &'static str, id: &str, name: &str, work: impl Fn(&App, bool) -> Result<Option<String>>) -> bool {
     let blocked = std::cell::Cell::new("");
+    let done = std::cell::Cell::new(false);
     let attempt = |force: bool| {
         let _busy = d.busy(id);
         blocked.set("");
@@ -88,6 +90,7 @@ fn remove(d: &Desk, job: &'static str, id: &str, name: &str, work: impl Fn(&App,
                 }
             })
         });
+        done.set(left.is_some());
         match left {
             Some(Some(left)) if !left.is_empty() => d.toast(&t!("{0} is deleted; {1}", name, left)),
             Some(_) => d.toast(&t!("{0} is deleted", name)),
@@ -97,13 +100,14 @@ fn remove(d: &Desk, job: &'static str, id: &str, name: &str, work: impl Fn(&App,
     };
     attempt(false);
     let why = match blocked.get() {
-        "" => return,
+        "" => return done.get(),
         "VAULT_IN_USE" => t!("A program on this computer still has files of this vault open."),
         _ => t!("Another computer has this vault open. It loses the vault at once."),
     };
     if d.ask(ask(t!("{0} is still in use", name), why, t!("Delete anyway")).danger()) {
         attempt(true);
     }
+    done.get()
 }
 
 pub fn delete(d: &Desk, v: &View) {
@@ -296,7 +300,11 @@ pub fn rename_on_server(d: &Desk, s: &At, c: &DriveView) {
         let Some(name) = d.prompt(t!("Rename vault"), &c.item.name, "", t!("Save")).map(|n| n.trim().to_string()) else { return };
         if !name.is_empty() && name != c.item.name {
             let _busy = d.busy(&busy_key(&s, &c));
-            d.run("RenameVault", |a| a.drives_on(&s.id)?.rename(&a.ctx, &s.id, &c.item.id, &name));
+            let mut all = vec![(s.id.clone(), c.item.id.clone())];
+            all.extend(copies::places(d, CONTAINERS, &s.id, &c.item.id).iter().flat_map(|p| p.others(&s.id, &c.item.id)).map(|p| (p.at.id, p.id)));
+            for (server, id) in &all {
+                d.run("RenameVault", |a| a.drives_on(server)?.rename(&a.ctx, server, id, &name));
+            }
             d.changed();
         }
     });
@@ -305,6 +313,13 @@ pub fn rename_on_server(d: &Desk, s: &At, c: &DriveView) {
 pub fn delete_on_server(d: &Desk, s: &At, c: &DriveView) {
     let (s, c) = (s.clone(), c.clone());
     d.flow(move |d| {
+        if let Some(p) = copies::places(d, CONTAINERS, &s.id, &c.item.id) {
+            let Some(list) = p.ask_delete(d, &c.item.name, &s.id, &c.item.id) else { return };
+            let gone = |p: &copies::Place| remove(d, "DeleteServerVault", &format!("{}{}", p.at.id, p.id), &c.item.name, |a, force| a.delete_server_vault(&p.at.id, &p.id, force));
+            let done: Vec<_> = list.into_iter().take_while(gone).collect();
+            p.deleted(d, &done);
+            return d.changed();
+        }
         let away = elsewhere(&c);
         let what = t!("The vault is deleted from {0} and its keyfile from your espvault. Everything inside is gone for good, on every computer.", s.name);
         let what = if away { t!("It is open on {0} now, which loses it at once. {1}", owner(&c), what) } else { what };
@@ -326,7 +341,11 @@ pub fn bring_here(d: &Desk, s: &At, c: &DriveView) {
     let (s, c) = (s.clone(), c.clone());
     d.flow(move |d| {
         let name = &c.item.name;
-        let choices = vec![("move".into(), t!("Move it: only on this computer afterwards").into()), ("copy".into(), t!("Copy it: also stays on {0}", s.name))];
+        let mirrored = copies::places(d, CONTAINERS, &s.id, &c.item.id);
+        let mut choices = vec![("copy".into(), t!("Copy it: also stays on {0}", mirrored.as_ref().map_or(s.name.clone(), |p| p.names())))];
+        if mirrored.is_none() {
+            choices.insert(0, ("move".into(), t!("Move it: only on this computer afterwards").into()));
+        }
         let title = t!("Bring {0} to this computer", name);
         let Some(how) = d.choose(&title, choices, t!("The whole vault file is downloaded and checked."), t!("Choose place…")) else { return };
         let Some(path) = d.run("", |a| a.choose_vault_file(name)) else { return };

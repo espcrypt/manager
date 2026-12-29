@@ -12,6 +12,7 @@ pub use store::{Kind, Store};
 use super::remote::{Host, Remote};
 use crate::desk::{Desk, Phase, Tab, VaultTab};
 use crate::flows::vaults::{self, At};
+use crate::flows::copies::{self, InUse, Place};
 use crate::flows::{files, items};
 use crate::icon::{self, Icon};
 use crate::kit::*;
@@ -23,6 +24,7 @@ use crate::unlock::{self, Fields};
 use check::Check;
 use egui::{Align, Id, Key, Layout, Modifiers, Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use espcrypt_core::passwords::View as Login;
+use espcrypt_core::server::{CONTAINERS, VAULTS};
 use espcrypt_core::t;
 use line::{Asked, Thing};
 use std::collections::HashSet;
@@ -407,14 +409,35 @@ impl Lists {
         if !remote.error.is_empty() && remote.hosts.is_empty() {
             return out.push(bad("se".into(), t!("Servers"), t!("Could not read your servers: {0}", remote.error)));
         }
+        let twins = cx.d.app.twins();
+        let open = |s: &str, c: &str| local.iter().any(|v| v.server == s && v.server_item == c && v.own && (v.mounted || cx.d.is_busy(&v.id)));
+        let drive = |p: &Place| {
+            if open(&p.at.id, &p.id) {
+                return Some(InUse { here: true, away: false, well: true });
+            }
+            let (h, c) = (remote.host(&p.at.id)?, remote.drive(&p.at.id, &p.id)?);
+            Some(InUse { here: c.mounted || vaults::server_busy(cx.d, &p.at, c), away: vaults::elsewhere(c), well: h.error.is_empty() && c.item.error.is_empty() })
+        };
+        let folder = |p: &Place| {
+            let h = remote.host(&p.at.id)?;
+            let f = h.there.as_ref()?.folders.iter().find(|f| f.id == p.id)?;
+            Some(InUse { here: f.open, away: false, well: h.error.is_empty() && f.error.is_empty() })
+        };
         for h in &remote.hosts {
             let Host { s, there, error, loading } = h;
             match there {
                 Some(there) => {
                     let at = At { id: s.id.clone(), name: s.name.clone() };
-                    let shown = |c: &str| local.iter().any(|v| v.server == s.id && v.server_item == c && v.own && (v.mounted || cx.d.is_busy(&v.id)));
-                    out.extend(there.drives.iter().filter(|c| !shown(&c.item.id)).map(|c| Line::remote(cx, &at, c)));
-                    out.extend(there.folders.iter().map(|f| Line::folder(cx, &at, f)));
+                    for c in there.drives.iter().filter(|c| !open(&s.id, &c.item.id)) {
+                        if let Some(p) = copies::shown(&twins, CONTAINERS, &s.id, &c.item.id, drive) {
+                            out.push(Line::remote(cx, &at, c, p.as_ref()));
+                        }
+                    }
+                    for f in &there.folders {
+                        if let Some(p) = copies::shown(&twins, VAULTS, &s.id, &f.id, folder) {
+                            out.push(Line::folder(cx, &at, f, p.as_ref()));
+                        }
+                    }
                 }
                 None if *loading || error.is_empty() => out.push(look(format!("sl{}", s.id), &s.name, t!("Fetching vaults from the server…"))),
                 None => out.push(bad(format!("se{}", s.id), &s.name, t!("Could not get the vaults from this server: {0}", error))),

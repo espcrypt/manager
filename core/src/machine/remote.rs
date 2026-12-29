@@ -11,7 +11,7 @@ use super::runner::{Job, Note, RunState, find_run, forget, run_file, running, ru
 use super::uefi::{file_size, vars_file};
 use super::{Request, Vm, clean_name, folder, in_drive, new_id, usb};
 use crate::proc::Ctx;
-use crate::server::{Conn, Fail, How, Item, MACHINES, Owner, Record, Servers, is, new_key, new_session, offline};
+use crate::server::{Conn, Fail, How, Item, MACHINES, Owner, Record, Servers, is, new_key, new_session, now_ms, offline};
 use crate::{config, util, vault};
 use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::Mutex;
@@ -492,6 +492,24 @@ impl Remote {
         }
         self.commit(ctx, &at, &mut vm)?;
         self.remember(&vm);
+        self.hooks.changed();
+        Ok(())
+    }
+
+    /// Gives it another name and changes nothing else, so that a mirror is still
+    /// the same as its original. Vm leaves out what is not on this computer, such
+    /// as an installer disc, so this changes what is saved.
+    pub fn rename(&self, ctx: &Ctx, server: &str, id: &str, name: &str) -> Result<()> {
+        let (at, vm) = self.idle(ctx, server, id)?;
+        let name = clean_name(name);
+        if name.is_empty() || name == vm.name {
+            return Ok(());
+        }
+        self.taken(ctx, &at.0.id, &name, &vm.id)?;
+        let mut f: serde_json::Value = self.servers.read_config(ctx, &at.0, &at.1, MACHINES, id)?;
+        f["machine"]["name"] = name.into();
+        (f["rev"], f["changed"]) = ((vm.rev + 1).into(), now_ms().into());
+        self.servers.write_item(ctx, &at.0, &at.1, MACHINES, id, "0", &f)?;
         self.hooks.changed();
         Ok(())
     }

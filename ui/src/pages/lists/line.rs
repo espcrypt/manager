@@ -256,14 +256,15 @@ impl<'a> Line<'a> {
         }
     }
 
-    pub fn remote(cx: &Cx, s: &At, c: &'a DriveView) -> Line<'a> {
+    /// all: the places that this line stands for, when it is mirrored.
+    pub fn remote(cx: &Cx, s: &At, c: &'a DriveView, all: Option<&copies::Places>) -> Line<'a> {
         let busy = vaults::server_busy(cx.d, s, c);
         let elsewhere = vaults::elsewhere(c);
         let owner = if elsewhere { t!("open on {0}", vaults::owner(c)) } else { String::new() };
-        let place = if cx.on_servers { String::new() } else { t!("On {0}", s.name) };
+        let place = if cx.on_servers { String::new() } else { t!("On {0}", all.map_or(s.name.clone(), |p| p.names())) };
         let state = if c.mounted { t!("Unlocked") } else { "" };
         let name = if c.mounted { t!("Lock") } else if elsewhere { t!("Take over") } else { t!("Unlock") };
-        let (more, wrong) = copies::about(cx.d, CONTAINERS, &s.id, &c.item.id).unwrap_or_default();
+        let (more, wrong) = all.map(|p| p.stand(&s.id, &c.item.id)).or_else(|| copies::about(cx.d, CONTAINERS, &s.id, &c.item.id)).unwrap_or_default();
         Line {
             sub: if busy { t!("Working on the server…").into() } else { join([place, state.into(), bytes(c.item.size), owner, tr(&c.item.error).into_owned(), more]) },
             busy,
@@ -275,9 +276,9 @@ impl<'a> Line<'a> {
         }
     }
 
-    pub fn folder(cx: &Cx, s: &At, f: &'a VaultInfo) -> Line<'a> {
-        let place = if cx.on_servers { t!("Shared folder vault").into() } else { t!("Shared folder vault on {0}", s.name) };
-        let (more, wrong) = copies::about(cx.d, VAULTS, &s.id, &f.id).unwrap_or_default();
+    pub fn folder(cx: &Cx, s: &At, f: &'a VaultInfo, all: Option<&copies::Places>) -> Line<'a> {
+        let place = if cx.on_servers { t!("Shared folder vault").into() } else { t!("Shared folder vault on {0}", all.map_or(s.name.clone(), |p| p.names())) };
+        let (more, wrong) = all.map(|p| p.stand(&s.id, &f.id)).or_else(|| copies::about(cx.d, VAULTS, &s.id, &f.id)).unwrap_or_default();
         Line {
             sub: if f.error.is_empty() { join([place.as_str(), if f.open { t!("open") } else { "" }, &more]) } else { capital(&tr(&f.error)) },
             tone: if f.error.is_empty() && !wrong { MUTE } else { WARN },

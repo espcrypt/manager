@@ -175,7 +175,11 @@ pub fn to_server(d: &Desk, m: &ServerMachine) {
 pub fn bring_here(d: &Desk, m: &ServerMachine) {
     let m = m.clone();
     d.flow(move |d| {
-        let choices = vec![("move".into(), t!("Move it: only on this computer afterwards").into()), ("copy".into(), t!("Copy it: also stays on {0}", m.server_name))];
+        let mirrored = copies::places(d, MACHINES, &m.server, &m.id);
+        let mut choices = vec![("copy".into(), t!("Copy it: also stays on {0}", mirrored.as_ref().map_or(m.server_name.clone(), |p| p.names())))];
+        if mirrored.is_none() {
+            choices.insert(0, ("move".into(), t!("Move it: only on this computer afterwards").into()));
+        }
         let title = t!("Bring {0} to this computer", m.name);
         let Some(how) = d.choose(&title, choices, t!("Its whole disk is downloaded and checked."), t!("Choose folder…")) else { return };
         let Some(folder) = d.run("", |a| a.choose_drive_folder()) else { return };
@@ -201,7 +205,24 @@ pub fn delete(d: &Desk, m: &ServerMachine) {
     d.flow(move |d| if m.server.is_empty() { delete_here(d, &m) } else { delete_there(d, &m) });
 }
 
+/// The other places of a machine that is mirrored get its new name too; all
+/// other settings go along when it syncs.
+pub fn rename_mirrors(d: &Desk, m: &ServerMachine, name: &str) {
+    for p in copies::places(d, MACHINES, &m.server, &m.id).iter().flat_map(|p| p.others(&m.server, &m.id)) {
+        d.run("SaveMachine", |a| a.machines_on(&p.at.id)?.rename(&a.ctx, &p.at.id, &p.id, name));
+    }
+}
+
 fn delete_there(d: &Desk, m: &ServerMachine) {
+    if let Some(p) = copies::places(d, MACHINES, &m.server, &m.id) {
+        let Some(list) = p.ask_delete(d, &m.name, &m.server, &m.id) else { return };
+        let _busy = d.busy(&key(m));
+        let said = t!("{0} is deleted", m.name);
+        let gone = |p: &copies::Place| d.run_say("DeleteMachine", &said, |a| a.delete_server_machine(&p.at.id, &p.id, false)).is_some();
+        let done: Vec<_> = list.into_iter().take_while(gone).collect();
+        p.deleted(d, &done);
+        return d.changed();
+    }
     let away = elsewhere(m);
     let what = t!("Its disk is deleted from {0} for every computer. Everything inside is gone for good.", m.server_name);
     let what = if away { t!("It is in use on {0} now, which stops it at once. {1}", owner(m), what) } else { what };
