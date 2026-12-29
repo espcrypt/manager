@@ -5,6 +5,7 @@ use crate::common::*;
 use crate::link::{close_vaults_of, lock_board, manager};
 use crate::wireless::pick_usb;
 use anyhow::{Context, Result, anyhow, bail};
+use espcrypt_core::app::{remember_touch_board, touch_board_known};
 use espcrypt_core::board::Status;
 use espcrypt_core::errors::{Known, is};
 use espcrypt_core::esp::{self, PortInfo, Reset};
@@ -103,7 +104,7 @@ pub fn update(a: &[String], bs: &Boards) -> Result<()> {
         Ok(b) => b,
         Err(e) => {
             // A board whose update broke off waits in its recovery.
-            let Ok((rec, st)) = fw::find_recovery("", Duration::ZERO) else { return Err(e) };
+            let Ok((rec, st)) = fw::find_recovery("", touch_board_known(), Duration::ZERO) else { return Err(e) };
             say!("{} is in its recovery; putting the firmware back. Its data stays.", st.device_id);
             let done = fw::restore(&rec, &st, sending);
             end_report();
@@ -231,6 +232,7 @@ fn flash(port: &str, mode: Reset, baud: i64, name: &str, own: Option<Vec<u8>>, k
     } else if name == fw::CYD {
         report("Waiting for the board to start…", 0, 0);
         fw::wait_on_port(&port, Duration::from_secs(60)).context("written and verified, but")?;
+        remember_touch_board()?;
     } else {
         report("Waiting for the board to restart…", 0, 0);
         fw::wait_for_board(Duration::from_secs(20)).context("written and verified, but")?;

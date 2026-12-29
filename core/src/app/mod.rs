@@ -29,7 +29,7 @@ mod wireless;
 
 pub use agent::{AgentStatus, SshCertificate, SshItem, SshKind};
 pub use backups::{DailyBackups, Outline, RestoreChoice};
-pub use boards::{BoardView, Chosen, Entry};
+pub use boards::{BoardView, Chosen, Entry, remember_touch_board, touch_board_known};
 pub use browser::{BACKGROUND, browser_origin, run_host};
 pub use extension::{BrowserKind, Install};
 pub use files::*;

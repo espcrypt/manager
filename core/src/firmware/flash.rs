@@ -145,7 +145,7 @@ pub fn wait_for_answer(timeout: Duration) -> Result<()> {
     let end = Instant::now() + timeout;
     while Instant::now() < end {
         for p in list_ports().unwrap_or_default() {
-            if (p.vault || p.usb_jtag || p.bridge) && Device::usb(p.name).status().is_ok_and(|st| !st.initialized) {
+            if (p.vault || p.usb_jtag) && Device::usb(p.name).status().is_ok_and(|st| !st.initialized) {
                 return Ok(());
             }
         }
@@ -204,14 +204,15 @@ pub fn update(dev: &Device, st: &Status, image: &[u8], left: impl FnOnce(), prog
     }
     dev.start_recovery()?;
     left();
-    find_recovery(&st.device_id, secs(40))?.0.update_firmware(image, progress)
+    find_recovery(&st.device_id, st.screen, secs(40))?.0.update_firmware(image, progress)
 }
 
 /// Waits for a board in its recovery on USB: the one with this id, or any.
-pub fn find_recovery(id: &str, timeout: Duration) -> Result<(Arc<Device>, Status)> {
+/// `screen` also looks at the USB chip of the boards with a touch screen.
+pub fn find_recovery(id: &str, screen: bool, timeout: Duration) -> Result<(Arc<Device>, Status)> {
     let end = Instant::now() + timeout;
     loop {
-        for p in list_ports().unwrap_or_default().into_iter().filter(|p| p.usb_jtag || p.bridge) {
+        for p in list_ports().unwrap_or_default().into_iter().filter(|p| p.usb_jtag || screen && p.bridge) {
             let d = Device::usb(p.name);
             if let Ok(st) = d.status()
                 && st.recovery

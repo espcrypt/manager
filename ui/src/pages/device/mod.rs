@@ -129,6 +129,18 @@ impl Device {
                 };
                 let row = Row::new(name).explain(sub);
                 g.line(if phase == Phase::None { row } else { row.mark(Mark::Busy) });
+                // Not by itself: many other things have this USB chip.
+                for p in d.see(|s| s.ports.clone()).into_iter().filter(|p| p.bridge && !p.known) {
+                    let row = Row::new(t!("USB device on {0}", p.name)).icon(icon::CHIP).sub(t!("An espvault with a touch screen? Then connect it."));
+                    g.row(row, |ui| {
+                        if button(t!("Connect")).show(ui) {
+                            d.flow(move |d| {
+                                d.run("", |a| a.connect(&p.name));
+                                d.look();
+                            });
+                        }
+                    });
+                }
             });
             return;
         }

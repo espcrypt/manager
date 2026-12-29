@@ -477,7 +477,9 @@ pub(super) fn good_pin(pin: &str, screen: bool) -> Result<()> {
 // is still starting, or restarts a few times right after it is plugged in, is
 // then never shown as a new board that needs firmware.
 
-/// Known once a board with a touch screen was here.
+/// Known once a board with a touch screen was here. Printers and many other
+/// things have the same USB chip, and some of them restart when a program opens
+/// their port. So without this only somebody can choose to connect one.
 const BRIDGE: &str = "BRIDGE";
 
 fn board_key(serial: &str) -> String {
@@ -499,11 +501,30 @@ fn known_file() -> std::path::PathBuf {
     crate::config::dir().join("boards.json")
 }
 
+fn known_boards() -> Vec<String> {
+    std::fs::read(known_file()).ok().and_then(|b| crate::util::from_json(&b).ok()).unwrap_or_default()
+}
+
+/// Whether a board with a touch screen was on this computer before.
+pub fn touch_board_known() -> bool {
+    known_boards().iter().any(|k| k == BRIDGE)
+}
+
+pub fn remember_touch_board() -> Result<()> {
+    let mut known = known_boards();
+    if !known.iter().any(|k| k == BRIDGE) {
+        known.push(BRIDGE.into());
+        crate::config::make()?;
+        std::fs::write(known_file(), serde_json::to_vec_pretty(&known)?)?;
+    }
+    Ok(())
+}
+
 impl App {
     fn with_known<T>(&self, f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
         let mut k = self.known.lock();
         f(k.get_or_insert_with(|| {
-            let mut list: Vec<String> = std::fs::read(known_file()).ok().and_then(|b| crate::util::from_json(&b).ok()).unwrap_or_default();
+            let mut list = known_boards();
             let s: Settings = self.settings();
             list.extend([s.active, s.mirror.main, s.mirror.backup].into_iter().filter(|v| !v.to_lowercase().starts_with("port:")));
             list.iter().map(|v| board_key(v)).filter(|k| k.len() >= 6).collect()
@@ -550,6 +571,8 @@ struct PortWatch {
     failed: HashMap<String, Instant>,
     /// How often something behind a common USB chip did not answer.
     strangers: HashMap<String, u32>,
+    /// Ports where a board with a touch screen answered.
+    screens: HashSet<String>,
     /// Boards that are plugged in but say nothing: since when, and how often
     /// they were restarted.
     silent: HashMap<String, (Instant, u64)>,
@@ -576,6 +599,7 @@ impl App {
         self.drop_unplugged(&present, &mut w.missing);
         w.silent.retain(|p, _| present.contains(p));
         w.strangers.retain(|p, _| present.contains(p));
+        w.screens.retain(|p| present.contains(p));
         self.boards.lock().refused.retain(|p| present.contains(p));
         if !self.settings().auto_connect {
             return;
@@ -595,12 +619,16 @@ impl App {
                 }
                 w.failed.remove(&port);
                 w.silent.remove(&port);
+                if p.bridge {
+                    w.strangers.remove(&port);
+                    w.screens.insert(port);
+                }
                 continue;
             }
-            // Printers and many other things have the same USB chip. One that says
-            // nothing is soon left alone, unless such an espvault was here before.
+            // One that says nothing is soon left alone, unless it is a board that
+            // turned itself off. On Windows a look does not restart anything.
             let tries = if p.bridge { w.strangers.get(&port).copied().unwrap_or(0) } else { 0 };
-            if tries >= 4 && !self.is_known(BRIDGE) {
+            if p.bridge && !w.screens.contains(&port) && (!self.is_known(BRIDGE) || tries >= 4 && !cfg!(windows)) {
                 continue;
             }
             if w.failed.get(&port).is_some_and(|t| t.elapsed() < secs(if tries >= 4 { 15 } else { 4 })) {

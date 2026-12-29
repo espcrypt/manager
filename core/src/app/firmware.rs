@@ -217,7 +217,7 @@ impl App {
         let id = self.rescue.lock().as_ref().map(|r| r.id.clone()).context("no espvault is in its recovery")?;
         let _rom = self.use_rom();
         self.rescue_step(RescueStep::Busy(0.0));
-        match fw::find_recovery(&id, secs(15)) {
+        match fw::find_recovery(&id, touch_board_known(), secs(15)) {
             Ok((d, st)) => {
                 let done = self.put_back(&d, &st);
                 d.close();

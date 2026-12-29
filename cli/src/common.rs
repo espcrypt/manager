@@ -2,6 +2,7 @@
 //! of the terminal use it too.
 
 use anyhow::{Result, anyhow, bail};
+use espcrypt_core::app::touch_board_known;
 use espcrypt_core::board::{Device, Status, supported_chip};
 use espcrypt_core::proc::Ctx;
 use espcrypt_core::{esp, quick_unlock, time, util};
@@ -113,7 +114,11 @@ pub fn close_extra() {
 
 pub fn boards() -> Result<Vec<Arc<Board>>> {
     let (mut out, mut busy) = (Vec::new(), false);
-    for p in esp::list_ports()?.into_iter().filter(|p| p.usb_jtag || p.vault || p.bridge) {
+    // Other things have the USB chip of a board with a touch screen too: only
+    // when such a board was here before, or when somebody names the port.
+    let (known, named) = (touch_board_known(), selection().board);
+    let may = |p: &esp::PortInfo| p.usb_jtag || p.vault || p.bridge && (known || p.name.eq_ignore_ascii_case(&named));
+    for p in esp::list_ports()?.into_iter().filter(may) {
         let dev = Device::usb(&p.name);
         match dev.status() {
             Ok(st) if supported_chip(&st.chip) && !st.recovery => out.push(Board::new(p.name, dev, st)),
