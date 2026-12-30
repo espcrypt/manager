@@ -86,6 +86,12 @@ pub struct Searching {
     pub on_ble: bool,
 }
 
+/// For so long after the start, and after a board went away, it is looked for on
+/// Bluetooth all the time, and after that only now and then. There is one radio:
+/// while a computer looks, others hardly get through, and a Mac then does not
+/// let headphones connect.
+const OFTEN: Duration = secs(30);
+
 #[derive(Default)]
 pub(super) struct Search {
     now: bool,
@@ -392,17 +398,41 @@ impl App {
     /// Looks for the paired boards on Bluetooth. Apart from the network, because
     /// this takes longer.
     fn watch_bluetooth(&self) {
+        let gone = || -> HashSet<String> { self.missing().1.iter().map(|p| up(&p.pairing.device_id)).collect() };
+        let mut known = gone();
+        let (mut quick, mut seen) = (Instant::now(), true);
         for round in 0.. {
             if !self.rom_busy() {
                 // Another computer may have set a board to Bluetooth, so now and
                 // then all of them are looked for. On a Mac this first asks the
                 // user for permission, so not for nothing there. A board that
                 // changes with its button can be on it at any moment.
-                let all = round % 6 == 5 && !cfg!(target_os = "macos");
+                let all = round % 3 == 2 && !cfg!(target_os = "macos");
                 self.look_on_bluetooth(all, round % 2 == 1);
             }
-            if !self.ctx.sleep(secs(5)) {
-                return;
+            let looked = Instant::now();
+            loop {
+                if !self.ctx.sleep(secs(1)) {
+                    return;
+                }
+                let now = gone();
+                let new = !now.is_subset(&known);
+                known = now;
+                if new {
+                    quick = Instant::now();
+                }
+                let before = std::mem::replace(&mut seen, self.in_view());
+                // Somebody who comes back to the app may want one now.
+                let pause = if quick.elapsed() < OFTEN || seen && !before {
+                    secs(5)
+                } else if seen {
+                    secs(40)
+                } else {
+                    secs(60)
+                };
+                if new || looked.elapsed() >= pause {
+                    break;
+                }
             }
         }
     }
