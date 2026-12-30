@@ -190,7 +190,7 @@ enum Failed {
 
 /// These only read, so they can be sent again when their answer got lost.
 fn only_reads(command: &str) -> bool {
-    matches!(command, "status" | "read" | "slot_list" | "radio_get" | "led_get" | "pw_read")
+    matches!(command, "status" | "read" | "list" | "ssh_list" | "rsa_list" | "slot_list" | "radio_get" | "led_get" | "pw_read")
 }
 
 fn reply_timeout(command: &str) -> Duration {

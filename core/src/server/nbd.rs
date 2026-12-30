@@ -8,8 +8,9 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf, split};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
 pub const MAGIC: u64 = 0x4e42444d41474943;
@@ -17,6 +18,13 @@ pub const OPTION: u64 = 0x49484156454f5054;
 pub const OPTION_REPLY: u64 = 0x3e889045565a9;
 pub const REQUEST: u32 = 0x25609513;
 pub const REPLY: u32 = 0x67446698;
+
+/// Requests up to this size go out together with others that wait.
+const SMALL: usize = 16 << 10;
+/// While somebody reads, no more of large writes is on its way than this. All
+/// that is on its way is in front of what is asked for next.
+const POLITE: usize = 512 << 10;
+const READS: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -42,14 +50,22 @@ pub fn refused(e: &anyhow::Error) -> Option<Refused> {
     inner(e).chain().find_map(|c| c.downcast_ref()).copied()
 }
 
-type Answer = oneshot::Sender<Result<Vec<u8>>>;
+struct Call {
+    /// How many bytes go there, and come back.
+    sent: usize,
+    back: usize,
+    tell: oneshot::Sender<Result<Vec<u8>>>,
+}
 
 #[derive(Default)]
 struct Calls {
     last: u64,
-    /// By handle: how many bytes the answer has, and who waits for it.
-    open: HashMap<u64, (usize, Answer)>,
+    /// By handle.
+    open: HashMap<u64, Call>,
     broken: Option<String>,
+    /// Bytes of writes that were not answered yet.
+    on_way: usize,
+    read: Option<Instant>,
 }
 
 impl Calls {
@@ -62,16 +78,27 @@ impl Calls {
 
     fn fail(&mut self, why: String) {
         self.broken.get_or_insert(why);
-        for (_, (_, tell)) in std::mem::take(&mut self.open) {
-            let _ = tell.send(Err(self.broke()));
+        for (_, call) in std::mem::take(&mut self.open) {
+            let _ = call.tell.send(Err(self.broke()));
         }
+    }
+
+    /// Whether a large write has to wait for those before it.
+    fn hold_back(&self) -> bool {
+        self.broken.is_none() && self.on_way > POLITE && self.read.is_some_and(|r| r.elapsed() < READS)
     }
 }
 
 pub struct Nbd {
     pub size: u64,
     to: tokio::sync::Mutex<Option<WriteHalf<Stream>>>,
+    /// Large writes wait here for each other. What is small, such as asking for
+    /// a read, only waits for the one that is going out.
+    large: tokio::sync::Mutex<()>,
+    /// Small requests that whoever sends next takes along.
+    small: Mutex<Vec<u8>>,
     calls: Arc<Mutex<Calls>>,
+    answered: Arc<Notify>,
     listen: JoinHandle<()>,
 }
 
@@ -85,20 +112,26 @@ impl Drop for Nbd {
     }
 }
 
-async fn hear(mut from: BufReader<ReadHalf<Stream>>, calls: Arc<Mutex<Calls>>) {
+async fn hear(mut from: BufReader<ReadHalf<Stream>>, calls: Arc<Mutex<Calls>>, answered: Arc<Notify>) {
     let run = async {
         loop {
             if from.read_u32().await? != REPLY {
                 bail!("the disk service gave an unknown answer");
             }
             let (code, handle) = (from.read_u32().await?, from.read_u64().await?);
-            let call = calls.lock().open.remove(&handle);
-            let Some((len, tell)) = call else { bail!("the disk service answered something that was not asked") };
+            let call = {
+                let mut c = calls.lock();
+                let call = c.open.remove(&handle);
+                c.on_way = c.on_way.saturating_sub(call.as_ref().map_or(0, |c| c.sent));
+                call
+            };
+            let Some(call) = call else { bail!("the disk service answered something that was not asked") };
+            answered.notify_one();
             let answer = match code {
                 0 => {
-                    let mut b = vec![0; len];
+                    let mut b = vec![0; call.back];
                     if let Err(e) = from.read_exact(&mut b).await {
-                        let _ = tell.send(Err(Fail::Gone.into()));
+                        let _ = call.tell.send(Err(Fail::Gone.into()));
                         return Err(e.into());
                     }
                     Ok(b)
@@ -107,11 +140,12 @@ async fn hear(mut from: BufReader<ReadHalf<Stream>>, calls: Arc<Mutex<Calls>>) {
                 5 => Err(Refused::Broken.into()),
                 n => Err(Refused::Other(n).into()),
             };
-            let _ = tell.send(answer);
+            let _ = call.tell.send(answer);
         }
     };
     let Err::<(), _>(e) = run.await else { return };
     calls.lock().fail(format!("{e:#}"));
+    answered.notify_one();
 }
 
 impl Nbd {
@@ -149,8 +183,10 @@ impl Nbd {
             }
         }
         let calls = Arc::<Mutex<Calls>>::default();
-        let listen = tokio::spawn(hear(from, calls.clone()));
-        Ok(Nbd { size, to: tokio::sync::Mutex::new(Some(to)), calls, listen })
+        let answered = Arc::<Notify>::default();
+        let listen = tokio::spawn(hear(from, calls.clone(), answered.clone()));
+        let (large, small) = Default::default();
+        Ok(Nbd { size, to: tokio::sync::Mutex::new(Some(to)), large, small, calls, answered, listen })
     }
 
     async fn send(&self, what: Do, handle: u64, at: u64, len: u32, data: &[u8]) -> std::io::Result<()> {
@@ -162,7 +198,25 @@ impl Nbd {
         b.extend(at.to_be_bytes());
         b.extend(len.to_be_bytes());
         b.extend(data);
+        let large = b.len() > SMALL;
+        let _turn = if large { Some(self.large.lock().await) } else { None };
+        if large {
+            while self.calls.lock().hold_back() {
+                self.answered.notified().await;
+            }
+        }
+        self.calls.lock().on_way += data.len();
+        if !large {
+            self.small.lock().append(&mut b);
+        }
         let mut to = self.to.lock().await;
+        if !large {
+            b = std::mem::take(&mut *self.small.lock());
+        }
+        if b.is_empty() {
+            // Somebody took it along.
+            return Ok(());
+        }
         let to = to.as_mut().ok_or(std::io::ErrorKind::NotConnected)?;
         to.write_all(&b).await?;
         to.flush().await
@@ -176,12 +230,16 @@ impl Nbd {
                 return Err(c.broke());
             }
             c.last += 1;
-            let (handle, back) = (c.last, if what == Do::Read { len as usize } else { 0 });
-            c.open.insert(handle, (back, tell));
+            if what == Do::Read {
+                c.read = Some(Instant::now());
+            }
+            let back = if what == Do::Read { len as usize } else { 0 };
+            let handle = c.last;
+            c.open.insert(handle, Call { sent: data.len(), back, tell });
             handle
         };
         if let Err(e) = self.send(what, handle, at, len, data).await {
-            self.calls.lock().fail(e.to_string());
+            self.fail(e.to_string());
         }
         answer.await.unwrap_or_else(|_| Err(Fail::Gone.into()))
     }
@@ -201,7 +259,12 @@ impl Nbd {
     /// Fails everything that still waits, and everything after it.
     pub fn break_now(&self) {
         self.listen.abort();
-        self.calls.lock().fail(String::new());
+        self.fail(String::new());
+    }
+
+    fn fail(&self, why: String) {
+        self.calls.lock().fail(why);
+        self.answered.notify_one();
     }
 
     pub async fn close(&self) {

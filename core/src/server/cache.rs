@@ -10,14 +10,19 @@ use super::session::Later;
 use super::ssh::runtime;
 use anyhow::Result;
 use parking_lot::{Condvar, Mutex};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::RangeInclusive;
 use std::sync::{Arc, Weak};
 
-pub const BLOCK: u64 = 64 << 10;
+/// Small, because a program that reads here and there needs nothing else of it,
+/// and what comes along takes the place of what the others ask for.
+const BLOCK: u64 = 16 << 10;
 /// 64 MB
-const KEPT: usize = 1024;
+const KEPT: usize = 4096;
 /// 4 MB
-const AHEAD: usize = 64;
+const AHEAD: u64 = 256;
+/// Blocks next to each other are asked for together, up to 256 KB.
+const TOGETHER: usize = 16;
 
 pub type Fetch = Box<dyn Fn(u64, usize) -> Later<Result<Vec<u8>>> + Send + Sync>;
 pub type Waiting = Box<dyn Fn(u64, usize) -> Vec<Patch> + Send + Sync>;
@@ -46,13 +51,17 @@ pub struct ReadCache {
 
 #[derive(Default)]
 struct Now {
-    blocks: HashMap<u64, Arc<Block>>,
+    /// With when each was used last.
+    blocks: HashMap<u64, (u64, Arc<Block>)>,
+    /// The same the other way around, so the one to forget is in front.
+    ages: BTreeMap<u64, u64>,
     clock: u64,
-    /// Reads ahead that are on their way.
-    ahead: usize,
-    streams: [Stream; 8],
+    /// Blocks that are read ahead and on their way.
+    ahead: u64,
+    streams: [Stream; 32],
 }
 
+#[derive(Default)]
 struct Block {
     now: Mutex<BlockNow>,
     ready: Condvar,
@@ -61,11 +70,9 @@ struct Block {
 #[derive(Default)]
 struct BlockNow {
     data: Vec<u8>,
-    used: u64,
     done: Option<Result<(), Common>>,
     /// Written while the block was on its way.
     late: Vec<Patch>,
-    ahead: bool,
 }
 
 /// A place where a program reads on.
@@ -78,6 +85,18 @@ struct Stream {
     used: u64,
 }
 
+impl Now {
+    /// Forgets the block that was not used for the longest time. Those on their
+    /// way stay: somebody waits for them.
+    fn forget_one(&mut self) {
+        let here = |i: &u64| self.blocks.get(i).is_none_or(|(_, b)| b.now.lock().done.is_some());
+        if let Some((used, i)) = self.ages.iter().map(|(u, i)| (*u, *i)).find(|(_, i)| here(i)) {
+            self.ages.remove(&used);
+            self.blocks.remove(&i);
+        }
+    }
+}
+
 impl ReadCache {
     pub fn new(size: u64, fetch: Fetch, waiting: Waiting) -> Arc<ReadCache> {
         Arc::new_cyclic(|me| ReadCache { size, fetch, waiting, now: Mutex::default(), me: me.clone() })
@@ -88,10 +107,9 @@ impl ReadCache {
             return Ok(());
         }
         let (first, last) = (at / BLOCK, (at + out.len() as u64 - 1) / BLOCK);
-        let blocks: Vec<_> = {
+        let blocks = {
             let mut now = self.now.lock();
-            now.clock += 1;
-            let blocks = (first..=last).map(|i| self.get(&mut now, i, false)).collect();
+            let blocks = self.get(&mut now, first..=last, false);
             self.read_ahead(&mut now, first, last);
             blocks
         };
@@ -108,95 +126,114 @@ impl ReadCache {
         Ok(())
     }
 
-    /// Reads what somebody is going to ask for soon, without waiting for it.
-    pub fn expect(&self, places: &[u64]) {
+    /// Reads what somebody is going to ask for soon, without waiting for it: this
+    /// much at each of these places.
+    pub fn expect(&self, places: &[u64], len: u64) {
         let mut now = self.now.lock();
-        now.clock += 1;
         for at in places.iter().filter(|at| **at < self.size) {
-            if !now.blocks.contains_key(&(at / BLOCK)) {
-                now.ahead += 1;
-                self.get(&mut now, at / BLOCK, true);
-            }
+            self.get(&mut now, at / BLOCK..=((at + len).min(self.size) - 1) / BLOCK, true);
         }
     }
 
-    /// Gives a block, and starts reading it when it is not here.
-    fn get(&self, now: &mut Now, i: u64, ahead: bool) -> Arc<Block> {
-        if let Some(b) = now.blocks.get(&i) {
-            b.now.lock().used = now.clock;
-            return b.clone();
-        }
-        if now.blocks.len() >= KEPT {
-            let oldest = now.blocks.iter().filter_map(|(i, b)| {
-                let b = b.now.lock();
-                b.done.is_some().then_some((b.used, *i))
-            });
-            if let Some((_, i)) = oldest.min() {
-                now.blocks.remove(&i);
-            }
-        }
-        let b = Arc::new(Block { now: Mutex::new(BlockNow { used: now.clock, ahead, ..Default::default() }), ready: Condvar::new() });
-        now.blocks.insert(i, b.clone());
-        if let Some(me) = self.me.upgrade() {
-            runtime().spawn(me.load(b.clone(), i));
-        }
-        b
-    }
-
-    async fn load(self: Arc<Self>, b: Arc<Block>, i: u64) {
-        let at = i * BLOCK;
-        let len = BLOCK.min(self.size - at) as usize;
-        // The block is in the list already: a write that is not in here will
-        // find it there, and is added below.
-        let before = (self.waiting)(at, len);
-        let got = (self.fetch)(at, len).await;
-        let mut now = self.now.lock();
-        let mut x = b.now.lock();
-        now.ahead -= usize::from(x.ahead);
-        match got {
-            Ok(mut data) => {
-                for p in before.iter().chain(&x.late) {
-                    overlay(&p.data, p.at, &mut data, at);
+    /// Gives these blocks, and starts reading those that are not here.
+    fn get(&self, now: &mut Now, which: RangeInclusive<u64>, ahead: bool) -> Vec<Arc<Block>> {
+        let (mut all, mut missing) = (Vec::new(), Vec::new());
+        for i in which {
+            now.clock += 1;
+            let used = now.clock;
+            let b = if let Some((old, b)) = now.blocks.get_mut(&i) {
+                now.ages.remove(old);
+                *old = used;
+                b.clone()
+            } else {
+                if now.blocks.len() >= KEPT {
+                    now.forget_one();
                 }
-                (x.data, x.done) = (data, Some(Ok(())));
-            }
-            Err(e) => {
-                now.blocks.remove(&i);
-                x.done = Some(Err(Common::new(e)));
+                let b = Arc::<Block>::default();
+                now.blocks.insert(i, (used, b.clone()));
+                missing.push((i, b.clone()));
+                b
+            };
+            now.ages.insert(used, i);
+            all.push(b);
+        }
+        if ahead {
+            now.ahead += missing.len() as u64;
+        }
+        for run in missing.chunk_by(|a, b| a.0 + 1 == b.0).flat_map(|r| r.chunks(TOGETHER)) {
+            if let Some(me) = self.me.upgrade() {
+                runtime().spawn(me.load(run.to_vec(), ahead));
             }
         }
-        x.late = Vec::new();
-        b.ready.notify_all();
+        all
+    }
+
+    /// Reads blocks that are next to each other.
+    async fn load(self: Arc<Self>, run: Vec<(u64, Arc<Block>)>, ahead: bool) {
+        let at = run[0].0 * BLOCK;
+        let len = (run.len() as u64 * BLOCK).min(self.size - at) as usize;
+        // The blocks are in the list already: a write that is not in here will
+        // find them there, and is added below.
+        let before = (self.waiting)(at, len);
+        let got = (self.fetch)(at, len).await.map_err(Common::new).map(|mut data| {
+            for p in &before {
+                overlay(&p.data, p.at, &mut data, at);
+            }
+            data.chunks(BLOCK as usize).map(Vec::from).collect::<Vec<_>>()
+        });
+        let (mut parts, bad) = match got {
+            Ok(parts) => (parts.into_iter(), None),
+            Err(e) => (Vec::new().into_iter(), Some(e)),
+        };
+        let mut now = self.now.lock();
+        if ahead {
+            now.ahead -= run.len() as u64;
+        }
+        for (i, b) in run {
+            let mut x = b.now.lock();
+            let late = std::mem::take(&mut x.late);
+            if let Some(e) = &bad {
+                if let Some((used, _)) = now.blocks.remove(&i) {
+                    now.ages.remove(&used);
+                }
+                x.done = Some(Err(e.clone()));
+            } else {
+                x.data = parts.next().unwrap_or_default();
+                for p in late {
+                    overlay(&p.data, p.at, &mut x.data, i * BLOCK);
+                }
+                x.done = Some(Ok(()));
+            }
+            b.ready.notify_all();
+        }
     }
 
     /// Asks for what comes next when a program reads on. The further it reads,
     /// the more is asked at once.
     fn read_ahead(&self, now: &mut Now, first: u64, last: u64) {
-        let on = |s: &Stream| s.used > 0 && (s.last..=s.last + 2).contains(&first);
+        // Windows asks for a few parts at the same time, and those can come in
+        // another order.
+        let (clock, near) = (now.clock, (last - first + 1) * 8);
+        let on = |s: &Stream| s.used > 0 && first + near > s.last && first <= s.last + near;
         let found = now.streams.iter().position(on);
         let Some(k) = found else {
             if let Some(s) = now.streams.iter_mut().min_by_key(|s| s.used) {
-                *s = Stream { last, sent: last, used: now.clock, window: 0 };
+                *s = Stream { last, sent: last, used: clock, window: 0 };
             }
             return;
         };
         let mut s = now.streams[k];
-        s.used = now.clock;
+        s.used = clock;
         if last > s.last {
             (s.last, s.sent) = (last, s.sent.max(last));
-            s.window = (s.window * 2).clamp(4, AHEAD as u64);
+            s.window = (s.window * 2).clamp(4, AHEAD);
             // Ask again when half is used, so that the next blocks are always
             // near.
             if s.sent - last <= s.window / 2 {
-                for i in s.sent + 1..=last + s.window {
-                    if i * BLOCK >= self.size || now.ahead >= AHEAD {
-                        break;
-                    }
-                    s.sent = i;
-                    if !now.blocks.contains_key(&i) {
-                        now.ahead += 1;
-                        self.get(now, i, true);
-                    }
+                let end = (last + s.window).min(s.sent + AHEAD.saturating_sub(now.ahead)).min((self.size - 1) / BLOCK);
+                if end > s.sent {
+                    self.get(now, s.sent + 1..=end, true);
+                    s.sent = end;
                 }
             }
         }
@@ -209,14 +246,16 @@ impl ReadCache {
         if data.is_empty() {
             return;
         }
+        let end = at + data.len() as u64;
         let now = self.now.lock();
-        for i in at / BLOCK..=(at + data.len() as u64 - 1) / BLOCK {
-            let Some(b) = now.blocks.get(&i) else { continue };
+        for i in at / BLOCK..=(end - 1) / BLOCK {
+            let Some((_, b)) = now.blocks.get(&i) else { continue };
             let mut x = b.now.lock();
             if x.done.is_some() {
                 overlay(data, at, &mut x.data, i * BLOCK);
             } else {
-                x.late.push(Patch { at, data: data.to_vec() });
+                let (from, to) = (at.max(i * BLOCK), end.min((i + 1) * BLOCK));
+                x.late.push(Patch { at: from, data: data[(from - at) as usize..(to - at) as usize].to_vec() });
             }
         }
     }

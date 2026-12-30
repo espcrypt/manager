@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 /// Many small writes in different places, as when a drive is closed, take one
 /// round trip together. Of big ones no more than MEMORY is on its way.
 const DEPTH: usize = 64;
-const MERGE: usize = 1 << 20;
+const MERGE: usize = 256 << 10;
 const MEMORY: usize = 16 << 20;
 /// No more waits than goes out in this time: macOS gives up on a disk that is
 /// silent for long.
@@ -35,7 +35,8 @@ const LONGEST: f64 = 3.;
 /// How many writes wait at most when they go one at a time.
 const IN_ORDER: usize = 32;
 
-pub type Send1 = Box<dyn Fn(Arc<Vec<u8>>, u64) -> Later<Result<()>> + Send + Sync>;
+/// The data, its place and its epoch.
+pub type Send1 = Box<dyn Fn(Arc<Vec<u8>>, u64, u64) -> Later<Result<()>> + Send + Sync>;
 
 pub struct WriteBack {
     send: Send1,
@@ -220,12 +221,12 @@ impl WriteBack {
         q.failed()
     }
 
-    fn take(&self) -> Option<(u64, Arc<Vec<u8>>, u64)> {
+    fn take(&self) -> Option<(u64, Arc<Vec<u8>>, u64, u64)> {
         let mut q = self.now.lock();
         let dead = q.dead.is_some();
         let next = q.next().filter(|_| !dead).map(|p| {
             p.sent = true;
-            (p.seq, p.data.clone(), p.at)
+            (p.seq, p.data.clone(), p.at, p.epoch)
         });
         match &next {
             Some(_) => self.start(&mut q),
@@ -236,9 +237,9 @@ impl WriteBack {
     }
 
     async fn work(self: Arc<Self>) {
-        while let Some((seq, data, at)) = self.take() {
+        while let Some((seq, data, at, epoch)) = self.take() {
             let n = data.len();
-            while let Err(e) = (self.send)(data.clone(), at).await {
+            while let Err(e) = (self.send)(data.clone(), at, epoch).await {
                 {
                     let mut q = self.now.lock();
                     let last = q.ending || is(&e, Fail::Lost) || is(&e, Fail::Closed);

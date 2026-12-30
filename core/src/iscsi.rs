@@ -2,25 +2,37 @@
 //! Windows. It listens on 127.0.0.1 only and asks for a secret (CHAP), because
 //! other programs and users of this computer can reach it there too. It does
 //! one connection per session, error recovery level 0, and the SCSI commands
-//! that Windows uses for a data disk.
+//! that Windows uses for a data disk. It does many commands at a time: with one
+//! at a time, every block would wait for the network and hold up the rest.
 
 use crate::util::end_now;
 use crate::veracrypt::Disk;
 use anyhow::{Context, Result, bail};
 use md5::{Digest, Md5};
-use parking_lot::{Mutex, RwLock};
-use std::collections::{HashMap, VecDeque};
-use std::io::{ErrorKind, Read, Write, copy, sink};
+use parking_lot::{Condvar, Mutex, RwLock};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::io::{BufReader, ErrorKind, IoSlice, Read, Write, copy, sink};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::thread::JoinHandle;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::thread::{JoinHandle, Scope};
 use std::time::Duration;
 use subtle::ConstantTimeEq;
 
 const BLOCK: usize = 512;
 const MAX_RECV: usize = 256 << 10;
 const MAX_BURST: usize = 256 << 10;
+/// So many commands are done at the same time, and so many may be here.
+const WORKERS: usize = 32;
+const WINDOW: u32 = 64;
 const NO_TAG: u32 = !0;
+/// The most blocks that one command moves.
+const MOST: u64 = (64 << 20) / BLOCK as u64;
+/// Parts of an answer that are sent in one go; others can go in between.
+const TOGETHER: usize = 8;
+/// Smaller answers go together with those of other commands.
+const SMALL: usize = 16 << 10;
 
 mod op {
     pub const NOP_OUT: u8 = 0x00;
@@ -54,6 +66,8 @@ pub struct Target {
     pub disk: RwLock<Option<Arc<dyn Disk>>>,
     pub read_only: bool,
     pub log: Arc<dyn Fn(String) + Send + Sync>,
+    /// Held by the connection that uses the disk.
+    pub turn: Mutex<()>,
 }
 
 /// A target that is being served, until this is dropped.
@@ -89,10 +103,11 @@ impl Target {
                 }
                 let Ok(c) = c else { continue };
                 now.last += 1;
-                let wire = Arc::new(Wire { c, now: Mutex::default() });
+                let wire = Arc::new(Wire { c, now: Mutex::default(), soon: Mutex::default(), change: Condvar::new(), over: AtomicBool::new(false) });
                 let (n, t, all, w) = (now.last, t.clone(), all.clone(), wire.clone());
                 let run = std::thread::spawn(move || {
-                    if let Err(e) = Conn::new(&t, &w).run() {
+                    let older = || all.lock().conns.iter().filter(|(k, _)| **k < n).map(|(_, (w, _))| w.clone()).collect();
+                    if let Err(e) = Conn::new(&t, &w).run(older) {
                         let usual = [ErrorKind::UnexpectedEof, ErrorKind::ConnectionAborted, ErrorKind::ConnectionReset];
                         if !all.lock().end && !e.downcast_ref::<std::io::Error>().is_some_and(|e| usual.contains(&e.kind())) {
                             (t.log)(format!("iSCSI connection ended: {e:#}"));
@@ -157,28 +172,42 @@ fn ack_at_once(c: &TcpStream) {
 #[cfg(not(windows))]
 fn ack_at_once(_: &TcpStream) {}
 
-struct Pdu {
+struct Pdu<'a> {
     head: [u8; 48],
-    data: Vec<u8>,
+    data: Cow<'a, [u8]>,
 }
 
-impl Pdu {
+impl<'a> Pdu<'a> {
     /// An answer to p, with its tag.
-    fn to(p: &Pdu, op: u8, flags: u8, data: Vec<u8>) -> Pdu {
-        let mut r = Pdu { head: [0; 48], data };
+    fn to(p: &Pdu, op: u8, flags: u8, data: impl Into<Cow<'a, [u8]>>) -> Pdu<'a> {
+        let mut r = Pdu { head: [0; 48], data: data.into() };
         (r.head[0], r.head[1]) = (op, flags);
         r.head[16..20].copy_from_slice(&p.head[16..20]);
         r
     }
 
     /// The same, for the same disk.
-    fn with_lun(mut self, p: &Pdu) -> Pdu {
+    fn with_lun(mut self, p: &Pdu) -> Pdu<'a> {
         self.head[8..16].copy_from_slice(&p.head[8..16]);
         self
     }
 
     fn op(&self) -> u8 {
         self.head[0] & 0x3f
+    }
+
+    /// Whether it uses up a status number, going out.
+    fn numbered(&self) -> bool {
+        match self.op() {
+            op::ASK_DATA => false,
+            op::DATA_IN => self.head[1] & 1 != 0,
+            _ => true,
+        }
+    }
+
+    /// Goes before the others, and has no number of its own.
+    fn urgent(&self) -> bool {
+        self.head[0] & 0x40 != 0
     }
 
     fn u32(&self, at: usize) -> u32 {
@@ -199,6 +228,11 @@ fn be(b: &[u8]) -> u64 {
 struct Wire {
     c: TcpStream,
     now: Mutex<Numbers>,
+    soon: Mutex<Soon>,
+    /// A command is done.
+    change: Condvar,
+    /// Windows made another connection after this one.
+    over: AtomicBool,
 }
 
 #[derive(Default)]
@@ -206,26 +240,65 @@ struct Numbers {
     status: u32,
     command: u32,
     signed_in: bool,
+    /// Commands with a number that were not answered yet. Windows sends no more
+    /// than there is room for.
+    open: u32,
+    /// Commands that are being done.
+    busy: usize,
+}
+
+/// Small answers that wait for whoever sends them.
+#[derive(Default)]
+struct Soon {
+    all: Vec<Pdu<'static>>,
+    sending: bool,
 }
 
 impl Wire {
-    /// Fills in the numbers that every PDU has, and sends it.
-    fn write(&self, p: Pdu, status: bool) -> Result<()> {
-        self.write_in(&mut self.now.lock(), p, status)
+    fn write(&self, p: Pdu) -> Result<()> {
+        self.write_in(&mut self.now.lock(), &mut [p])
     }
 
-    fn write_in(&self, now: &mut Numbers, mut p: Pdu, status: bool) -> Result<()> {
-        p.put(24, now.status);
-        now.status = now.status.wrapping_add(status.into());
-        p.put(28, now.command);
-        p.put(32, now.command.wrapping_add(31));
-        let n = p.data.len();
-        p.head[5..8].copy_from_slice(&(n as u32).to_be_bytes()[1..]);
-        let mut out = Vec::with_capacity(48 + n + 3);
-        out.extend(p.head);
-        out.append(&mut p.data);
-        out.resize(out.len().next_multiple_of(4), 0);
-        Ok((&self.c).write_all(&out)?)
+    /// Sends a small answer. What others have to send meanwhile goes along: each
+    /// time that something is sent costs more than what is in it.
+    fn write_soon(&self, p: Pdu<'static>) -> Result<()> {
+        let mut soon = self.soon.lock();
+        soon.all.push(p);
+        if std::mem::replace(&mut soon.sending, true) {
+            return Ok(());
+        }
+        while !soon.all.is_empty() {
+            let mut all = std::mem::take(&mut soon.all);
+            drop(soon);
+            self.write_in(&mut self.now.lock(), &mut all)?;
+            soon = self.soon.lock();
+        }
+        soon.sending = false;
+        Ok(())
+    }
+
+    /// Fills in the numbers that every PDU has, and sends them in one go.
+    fn write_in(&self, now: &mut Numbers, all: &mut [Pdu]) -> Result<()> {
+        for p in all.iter_mut() {
+            p.put(24, now.status);
+            now.status = now.status.wrapping_add(p.numbered().into());
+            p.put(28, now.command);
+            p.put(32, now.command.wrapping_add(WINDOW - 1).wrapping_sub(now.open));
+            p.head[5..8].copy_from_slice(&(p.data.len() as u32).to_be_bytes()[1..]);
+        }
+        let mut out: Vec<IoSlice> = Vec::with_capacity(3 * all.len());
+        for p in &*all {
+            let fill = p.data.len().next_multiple_of(4) - p.data.len();
+            out.extend([&p.head[..], &p.data, &[0; 3][..fill]].into_iter().filter(|b| !b.is_empty()).map(IoSlice::new));
+        }
+        let mut left = &mut out[..];
+        while !left.is_empty() {
+            match (&self.c).write_vectored(left)? {
+                0 => return Err(std::io::Error::from(ErrorKind::WriteZero).into()),
+                n => IoSlice::advance_slices(&mut left, n),
+            }
+        }
+        Ok(())
     }
 
     /// Makes Windows ask again which disks there are.
@@ -234,10 +307,10 @@ impl Wire {
         if !now.signed_in {
             return Ok(());
         }
-        let mut p = Pdu { head: [0; 48], data: OTHER_DISKS.data() };
+        let mut p = Pdu { head: [0; 48], data: OTHER_DISKS.data().into() };
         p.head[..2].copy_from_slice(&[op::NEWS, 0x80]);
         p.put(16, NO_TAG);
-        self.write_in(&mut now, p, true)
+        self.write_in(&mut now, &mut [p])
     }
 }
 
@@ -260,14 +333,41 @@ const PROTECTED: Sense = Sense(7, 0x27, 0);
 /// Not an error: the list of disks is another one now.
 const OTHER_DISKS: Sense = Sense(6, 0x3f, 0x0e);
 
+/// A command with its data, when it has all of it.
+struct Job {
+    cmd: Pdu<'static>,
+    data: Vec<u8>,
+}
+
+/// A write that waits for its data.
+struct Coming {
+    job: Job,
+    got: usize,
+    /// Where the part that was asked for ends.
+    end: usize,
+    round: u32,
+}
+
 struct Conn<'a> {
     t: &'a Target,
     w: &'a Wire,
     their_max: usize,
     max_burst: usize,
+    from: Mutex<Incoming<'a>>,
+    /// Who waits to read the next command, and how many there are.
+    idle: AtomicUsize,
+    workers: AtomicUsize,
+    failed: Mutex<Option<anyhow::Error>>,
+}
+
+/// What comes in. Who holds it reads the next command, and lets go of it before
+/// doing what that asks.
+struct Incoming<'a> {
+    c: BufReader<&'a TcpStream>,
     asked: u32,
-    /// Commands that came while a write waited for its data.
-    queued: VecDeque<Pdu>,
+    /// By the tag of the command.
+    writes: HashMap<u32, Coming>,
+    end: bool,
 }
 
 fn pairs(data: &[u8]) -> Vec<(String, String)> {
@@ -279,71 +379,269 @@ fn text_of(kv: &[(String, String)]) -> Vec<u8> {
     kv.iter().map(|(k, v)| format!("{k}={v}\0")).collect::<String>().into_bytes()
 }
 
-impl<'a> Conn<'a> {
-    fn new(t: &'a Target, w: &'a Wire) -> Self {
-        Conn { t, w, their_max: 8192, max_burst: MAX_BURST, asked: 0, queued: VecDeque::new() }
-    }
-
-    fn read(&mut self) -> Result<Pdu> {
-        let mut c = &self.w.c;
-        let mut p = Pdu { head: [0; 48], data: vec![] };
-        c.read_exact(&mut p.head)?;
+impl Incoming<'_> {
+    /// The next PDU without its data, and how much that is.
+    fn head(&mut self) -> Result<(Pdu<'static>, usize)> {
+        let mut p = Pdu { head: [0; 48], data: Cow::default() };
+        self.c.read_exact(&mut p.head)?;
         let n = be(&p.head[5..8]) as usize;
         if n > MAX_RECV + 4096 {
             bail!("a PDU of {n} bytes is too large");
         }
-        copy(&mut c.take(u64::from(p.head[4]) * 4), &mut sink())?;
-        p.data.resize(n.next_multiple_of(4), 0);
-        c.read_exact(&mut p.data)?;
-        p.data.truncate(n);
+        self.skip(usize::from(p.head[4]) * 4)?;
+        Ok((p, n))
+    }
+
+    fn skip(&mut self, n: usize) -> Result<()> {
+        copy(&mut (&mut self.c).take(n as u64), &mut sink())?;
+        Ok(())
+    }
+
+    fn read(&mut self) -> Result<Pdu<'static>> {
+        let (mut p, n) = self.head()?;
+        self.rest(&mut p, n)?;
         Ok(p)
     }
 
-    fn run(&mut self) -> Result<()> {
+    fn rest(&mut self, p: &mut Pdu, n: usize) -> Result<()> {
+        let mut b = vec![0; n];
+        self.c.read_exact(&mut b)?;
+        p.data = b.into();
+        self.skip(n.next_multiple_of(4) - n)
+    }
+
+    /// Puts data in the write that asked for it, and tells its tag when that
+    /// was all of what it asked.
+    fn data_out(&mut self, p: &Pdu, n: usize) -> Result<Option<u32>> {
+        let (tag, at) = (p.u32(16), p.u32(40) as usize);
+        let Some(w) = self.writes.get_mut(&tag) else {
+            // Data outside a write that asked for it.
+            self.skip(n.next_multiple_of(4))?;
+            return Ok(None);
+        };
+        let to = w.job.data.get_mut(at..at + n).context("write data falls outside the command")?;
+        self.c.read_exact(to)?;
+        w.got = w.got.max(at + n);
+        let all = w.got >= w.end || p.head[1] & 0x80 != 0;
+        self.skip(n.next_multiple_of(4) - n)?;
+        Ok(all.then_some(tag))
+    }
+}
+
+/// How many bytes come with a command, or None when it is not a write.
+fn written(cmd: &Pdu) -> Option<usize> {
+    let sent = cmd.u32(20) as usize;
+    if !matches!(cmd.head[32], 0x0a | 0x2a | 0x8a) {
+        return None;
+    }
+    let (_, count) = place(&cmd.head[32..48]);
+    let most = MOST as usize * BLOCK;
+    Some(if count <= MOST { sent.min(count as usize * BLOCK) } else if sent <= most { sent } else { 0 })
+}
+
+/// The first block and how many there are.
+fn place(c: &[u8]) -> (u64, u64) {
+    match c[0] {
+        0x08 | 0x0a => (be(&c[1..4]) & 0x1f_ffff, if c[4] == 0 { 256 } else { c[4].into() }),
+        0x28 | 0x2a => (be(&c[2..6]), be(&c[7..9])),
+        _ => (be(&c[2..10]), be(&c[10..14])),
+    }
+}
+
+impl<'a> Conn<'a> {
+    fn new(t: &'a Target, w: &'a Wire) -> Self {
+        let from = Incoming { c: BufReader::with_capacity(64 << 10, &w.c), asked: 0, writes: HashMap::new(), end: false };
+        Conn { t, w, their_max: 8192, max_burst: MAX_BURST, from: from.into(), idle: 0.into(), workers: 1.into(), failed: Mutex::default() }
+    }
+
+    /// older gives the connections from before this one.
+    fn run(&mut self, older: impl Fn() -> Vec<Arc<Wire>>) -> Result<()> {
         let _ = self.w.c.set_nodelay(true);
         ack_at_once(&self.w.c);
         self.login()?;
+        // Windows sends again what was not answered on the connection before.
+        // What that one still does ends first: it would undo later writes.
+        for w in older() {
+            w.over.store(true, SeqCst);
+            let _ = end_now(&w.c);
+        }
+        let _mine = loop {
+            match self.t.turn.try_lock_for(Duration::from_millis(100)) {
+                Some(g) => break g,
+                None if self.w.over.load(SeqCst) => return Ok(()),
+                None => {}
+            }
+        };
         self.w.now.lock().signed_in = true;
+        let me = &*self;
+        std::thread::scope(|s| me.work(s));
+        self.failed.get_mut().take().map_or(Ok(()), Err)
+    }
+
+    /// Reads a command and does it, over and over. While it does that, another
+    /// one reads the next.
+    fn work<'s>(&'s self, s: &'s Scope<'s, '_>) {
+        let mut room = Vec::new();
         loop {
-            let p = match self.queued.pop_front() {
-                Some(p) => p,
-                None => self.read()?,
+            self.idle.fetch_add(1, SeqCst);
+            let mut from = self.from.lock();
+            let idle = self.idle.fetch_sub(1, SeqCst) - 1;
+            if from.end {
+                return;
+            }
+            let job = match self.next(&mut from) {
+                Ok(Some(job)) => job,
+                end => {
+                    from.end = true;
+                    return self.fail(end.err());
+                }
             };
-            let urgent = p.head[0] & 0x40 != 0;
-            if !urgent && ![op::DATA_OUT, op::NOP_OUT].contains(&p.op()) {
+            drop(from);
+            if idle == 0 && self.workers.load(SeqCst) < WORKERS {
+                self.workers.fetch_add(1, SeqCst);
+                s.spawn(move || self.work(s));
+            }
+            let done = self.command(&job, &mut room);
+            self.w.now.lock().busy -= 1;
+            self.w.change.notify_all();
+            if let Err(e) = done {
+                self.fail(Some(e));
+            }
+        }
+    }
+
+    /// Ends the connection; the first error is the one that counts.
+    fn fail(&self, e: Option<anyhow::Error>) {
+        if let Some(e) = e {
+            self.failed.lock().get_or_insert(e);
+        }
+        let _ = end_now(&self.w.c);
+    }
+
+    /// The next command that has all its data, or None at the end.
+    fn next(&self, from: &mut Incoming) -> Result<Option<Job>> {
+        loop {
+            let (mut p, n) = from.head()?;
+            if p.op() == op::DATA_OUT {
+                if let Some(tag) = from.data_out(&p, n)?
+                    && let Some(job) = self.ask_more(from, tag)?
+                {
+                    return Ok(Some(job));
+                }
+                continue;
+            }
+            from.rest(&mut p, n)?;
+            if !p.urgent() && p.op() != op::NOP_OUT {
                 let mut now = self.w.now.lock();
-                now.command = now.command.wrapping_add(u32::from(p.u32(24) == now.command));
+                if p.u32(24) == now.command {
+                    now.command = now.command.wrapping_add(1);
+                    now.open += 1;
+                }
             }
             match p.op() {
                 op::NOP_OUT => self.nop(p)?,
-                op::COMMAND => self.command(&p)?,
-                op::TASK => self.w.write(Pdu::to(&p, op::TASK_DONE, 0x80, vec![]), true)?,
-                op::LOGOUT => return self.w.write(Pdu::to(&p, op::LOGOUT_DONE, 0x80, vec![]), true),
-                // Data outside a write that asked for it.
-                op::DATA_OUT => {}
+                op::COMMAND => {
+                    let Some(len) = written(&p) else { return Ok(Some(self.begin(Job { cmd: p, data: vec![] }))) };
+                    // Small writes come along with their command.
+                    let mut data = std::mem::take(&mut p.data).into_owned();
+                    let got = data.len().min(len);
+                    data.resize(len, 0);
+                    let tag = p.u32(16);
+                    from.writes.insert(tag, Coming { job: Job { cmd: p, data }, got, end: got, round: 0 });
+                    if let Some(job) = self.ask_more(from, tag)? {
+                        return Ok(Some(job));
+                    }
+                }
+                op::TASK => {
+                    // Stops one write, or all of them. What has its data already
+                    // is finished instead.
+                    let one = p.u32(20);
+                    from.writes.retain(|tag, w| {
+                        let stays = p.head[1] & 0x7f == 1 && *tag != one;
+                        if !stays {
+                            self.answered(&w.job.cmd);
+                        }
+                        stays
+                    });
+                    self.settle();
+                    self.answer(&p, Pdu::to(&p, op::TASK_DONE, 0x80, vec![]))?;
+                }
+                op::LOGOUT => {
+                    self.settle();
+                    self.answer(&p, Pdu::to(&p, op::LOGOUT_DONE, 0x80, vec![]))?;
+                    return Ok(None);
+                }
                 _ => {
-                    let mut r = Pdu { head: [0; 48], data: p.head.to_vec() };
+                    let mut r = Pdu { head: [0; 48], data: p.head.to_vec().into() };
                     r.head[..3].copy_from_slice(&[op::REJECT, 0x80, 0x04]);
                     r.put(16, NO_TAG);
-                    self.w.write(r, true)?;
+                    self.answer(&p, r)?;
                 }
             }
         }
     }
 
-    fn nop(&mut self, p: Pdu) -> Result<()> {
+    fn begin(&self, job: Job) -> Job {
+        self.w.now.lock().busy += 1;
+        job
+    }
+
+    /// Waits until everything that is being done is done.
+    fn settle(&self) {
+        let mut now = self.w.now.lock();
+        while now.busy > 0 {
+            self.w.change.wait(&mut now);
+        }
+    }
+
+    /// Asks for the next part of the data of a write. When all of it is here,
+    /// the write can be done.
+    fn ask_more(&self, from: &mut Incoming, tag: u32) -> Result<Option<Job>> {
+        let Some(w) = from.writes.get_mut(&tag) else { return Ok(None) };
+        let len = w.job.data.len();
+        if w.got >= len {
+            return Ok(from.writes.remove(&tag).map(|w| self.begin(w.job)));
+        }
+        from.asked = from.asked.wrapping_add(1);
+        let want = (len - w.got).min(self.max_burst);
+        let mut r = Pdu::to(&w.job.cmd, op::ASK_DATA, 0x80, vec![]).with_lun(&w.job.cmd);
+        r.put(20, from.asked);
+        r.put(36, w.round);
+        r.put(40, w.got as u32);
+        r.put(44, want as u32);
+        w.round += 1;
+        w.end = w.got + want;
+        self.w.write(r)?;
+        Ok(None)
+    }
+
+    /// Makes room for another command.
+    fn answered(&self, cmd: &Pdu) {
+        if !cmd.urgent() {
+            let mut now = self.w.now.lock();
+            now.open = now.open.saturating_sub(1);
+        }
+    }
+
+    /// Sends the last PDU of a command.
+    fn answer(&self, cmd: &Pdu, r: Pdu) -> Result<()> {
+        self.answered(cmd);
+        self.w.write(r)
+    }
+
+    fn nop(&self, p: Pdu) -> Result<()> {
         if p.u32(16) == NO_TAG {
             return Ok(());
         }
-        let mut r = Pdu::to(&p, op::NOP_IN, 0x80, p.data.clone()).with_lun(&p);
+        let mut r = Pdu::to(&p, op::NOP_IN, 0x80, &*p.data).with_lun(&p);
         r.put(20, NO_TAG);
-        self.w.write(r, true)
+        self.w.write(r)
     }
 
     /// Ends a login that may not go on.
     fn refuse(&mut self, mut r: Pdu, why: &str) -> Result<()> {
         (r.head[36], r.head[37]) = (2, 1);
-        self.w.write(r, true)?;
+        self.w.write(r)?;
         bail!("{why}")
     }
 
@@ -354,11 +652,11 @@ impl<'a> Conn<'a> {
         let mut told = false;
         let mut pending = Vec::new();
         loop {
-            let mut p = self.read()?;
+            let p = self.from.get_mut().read()?;
             if p.op() != op::LOGIN {
                 bail!("expected a login, got opcode {:#x}", p.op());
             }
-            pending.append(&mut p.data);
+            pending.extend_from_slice(&p.data);
             if pending.len() > 64 << 10 {
                 bail!("a login of {} bytes is too large", pending.len());
             }
@@ -373,7 +671,7 @@ impl<'a> Conn<'a> {
             }
             if flags & 0x40 != 0 {
                 // More text follows.
-                self.w.write(r, true)?;
+                self.w.write(r)?;
                 continue;
             }
             let mut reply = Vec::new();
@@ -440,15 +738,15 @@ impl<'a> Conn<'a> {
             if done {
                 r.head[15] = 1;
             }
-            r.data = text_of(&reply);
-            self.w.write(r, true)?;
+            r.data = text_of(&reply).into();
+            self.w.write(r)?;
             if done {
                 return Ok(());
             }
         }
     }
 
-    fn respond(&mut self, cmd: &Pdu, r: std::result::Result<usize, Sense>) -> Result<()> {
+    fn respond(&self, cmd: &Pdu, r: std::result::Result<usize, Sense>) -> Result<()> {
         let mut p = Pdu::to(cmd, op::RESPONSE, 0x80, vec![]);
         match r {
             Ok(0) => {}
@@ -458,80 +756,45 @@ impl<'a> Conn<'a> {
             }
             Err(sense) => {
                 p.head[3] = 2;
-                p.data = sense.data();
+                p.data = sense.data().into();
             }
         }
-        self.w.write(p, true)
+        self.answered(cmd);
+        self.w.write_soon(p)
     }
 
     /// Sends data for a command, ending with its status.
-    fn data_in(&mut self, cmd: &Pdu, mut data: Vec<u8>) -> Result<()> {
+    fn data_in(&self, cmd: &Pdu, data: &[u8]) -> Result<()> {
         let want = cmd.u32(20) as usize;
-        data.truncate(want);
+        let data = &data[..data.len().min(want)];
         let short = want - data.len();
         if data.is_empty() {
             return self.respond(cmd, Ok(short));
         }
-        let (size, count) = (self.their_max, data.len().div_ceil(self.their_max));
-        for (i, part) in data.chunks(size).enumerate() {
-            let last = i + 1 == count;
-            let mut r = Pdu::to(cmd, op::DATA_IN, 0, part.to_vec()).with_lun(cmd);
-            if last {
-                r.head[1] = 0x81;
-                if short > 0 {
-                    r.head[1] |= 2;
-                    r.put(44, short as u32);
-                }
-            }
+        let size = self.their_max;
+        let part = |(i, part): (usize, _)| {
+            let mut r = Pdu::to(cmd, op::DATA_IN, 0, part).with_lun(cmd);
             r.put(20, NO_TAG);
             r.put(36, i as u32);
             r.put(40, (i * size) as u32);
-            self.w.write(r, last)?;
-        }
-        Ok(())
-    }
-
-    /// Asks for the data of a write command and collects it.
-    fn data_out(&mut self, cmd: &Pdu, len: usize) -> Result<Vec<u8>> {
-        let mut b = cmd.data.clone();
-        b.resize(len, 0);
-        let mut got = cmd.data.len().min(len);
-        let mut round = 0;
-        while got < len {
-            self.asked = self.asked.wrapping_add(1);
-            let want = (len - got).min(self.max_burst);
-            let mut r = Pdu::to(cmd, op::ASK_DATA, 0x80, vec![]).with_lun(cmd);
-            r.put(20, self.asked);
-            r.put(36, round);
-            r.put(40, got as u32);
-            r.put(44, want as u32);
-            round += 1;
-            self.w.write(r, false)?;
-            let end = got + want;
-            while got < end {
-                let p = self.read()?;
-                match p.op() {
-                    op::DATA_OUT => {}
-                    op::NOP_OUT => {
-                        self.nop(p)?;
-                        continue;
-                    }
-                    op::COMMAND | op::TASK | op::LOGOUT => {
-                        self.queued.push_back(p);
-                        continue;
-                    }
-                    n => bail!("opcode {n:#x} arrived in the middle of a write"),
-                }
-                let at = p.u32(40) as usize;
-                let to = b.get_mut(at..at + p.data.len()).context("write data falls outside the command")?;
-                to.copy_from_slice(&p.data);
-                got = got.max(at + p.data.len());
-                if p.head[1] & 0x80 != 0 {
-                    break;
-                }
+            r
+        };
+        let mut all: Vec<Pdu> = data.chunks(size).enumerate().map(part).collect();
+        if let Some(r) = all.last_mut() {
+            r.head[1] = 0x81;
+            if short > 0 {
+                r.head[1] |= 2;
+                r.put(44, short as u32);
             }
         }
-        Ok(b)
+        self.answered(cmd);
+        if data.len() <= SMALL && all.len() == 1 {
+            return all.pop().map_or(Ok(()), |p| self.w.write_soon(Pdu { head: p.head, data: p.data.into_owned().into() }));
+        }
+        for some in all.chunks_mut(TOGETHER) {
+            self.w.write_in(&mut self.w.now.lock(), some)?;
+        }
+        Ok(())
     }
 
     fn flush(&self, disk: &dyn Disk) -> std::result::Result<usize, Sense> {
@@ -541,7 +804,9 @@ impl<'a> Conn<'a> {
         })
     }
 
-    fn command(&mut self, cmd: &Pdu) -> Result<()> {
+    /// room is kept for the next command.
+    fn command(&self, job: &Job, room: &mut Vec<u8>) -> Result<()> {
+        let cmd = &job.cmd;
         let c = &cmd.head[32..48];
         let lun = be(&cmd.head[8..16]);
         let last = self.t.size / BLOCK as u64 - 1;
@@ -556,12 +821,12 @@ impl<'a> Conn<'a> {
         if c[0] == 0xa0 {
             // The list of disks.
             let all = if inside.is_some() { [&[0, 0, 0, 8][..], &[0; 12]].concat() } else { vec![0; 8] };
-            return self.data_in(cmd, cut(all, be(&c[6..10])));
+            return self.data_in(cmd, &cut(all, be(&c[6..10])));
         }
-        let disk = inside.as_deref().filter(|_| lun == 0);
+        let disk = inside.as_ref().filter(|_| lun == 0);
         if c[0] == 0x12 {
             return match self.inquiry(c, disk.is_some()) {
-                Some(b) => self.data_in(cmd, cut(b, be(&c[3..5]))),
+                Some(b) => self.data_in(cmd, &cut(b, be(&c[3..5]))),
                 None => self.respond(cmd, Err(BAD_FIELD)),
             };
         }
@@ -585,59 +850,59 @@ impl<'a> Conn<'a> {
                 cut([&[0, 6 + page.len() as u8, 0, how, 0, 0, 0, 0][..], &page].concat(), be(&c[7..9]))
             }
             0x35 | 0x91 => {
-                let r = self.flush(disk);
+                let r = self.flush(&**disk);
+                drop(inside);
                 return self.respond(cmd, r);
             }
-            0x08 | 0x28 | 0x88 | 0x0a | 0x2a | 0x8a => return self.move_blocks(cmd, disk),
+            0x08 | 0x28 | 0x88 => {
+                let r = self.read_blocks(cmd, &**disk, room);
+                drop(inside);
+                return match r {
+                    Ok(()) => self.data_in(cmd, room),
+                    Err(e) => self.respond(cmd, Err(e)),
+                };
+            }
+            0x0a | 0x2a | 0x8a => {
+                let r = self.write_blocks(cmd, &**disk, &job.data);
+                drop(inside);
+                return self.respond(cmd, r);
+            }
             _ => return self.respond(cmd, Err(BAD_COMMAND)),
         };
-        self.data_in(cmd, data)
+        self.data_in(cmd, &data)
     }
 
-    fn move_blocks(&mut self, cmd: &Pdu, disk: &dyn Disk) -> Result<()> {
-        let c = &cmd.head[32..48];
-        let (first, count) = match c[0] {
-            0x08 | 0x0a => (be(&c[1..4]) & 0x1f_ffff, if c[4] == 0 { 256 } else { c[4].into() }),
-            0x28 | 0x2a => (be(&c[2..6]), be(&c[7..9])),
-            _ => (be(&c[2..10]), be(&c[10..14])),
-        };
-        let write = matches!(c[0], 0x0a | 0x2a | 0x8a);
-        let sent = cmd.u32(20) as usize;
+    /// Where the blocks of a command are in bytes, and how many.
+    fn bytes(&self, cmd: &Pdu) -> std::result::Result<(u64, usize), Sense> {
+        let (first, count) = place(&cmd.head[32..48]);
         let fits = first.checked_add(count).is_some_and(|end| end <= self.t.size / BLOCK as u64);
-        if !fits || count > (64 << 20) / BLOCK as u64 {
-            if write && sent <= 64 << 20 {
-                self.data_out(cmd, sent)?;
-            }
-            return self.respond(cmd, Err(BAD_PLACE));
-        }
-        let (at, len) = (first * BLOCK as u64, count as usize * BLOCK);
-        if !write {
-            let mut b = vec![0; len];
-            return match disk.read_at(&mut b, at) {
-                Ok(()) => self.data_in(cmd, b),
-                Err(e) => {
-                    (self.t.log)(format!("read at block {first} failed: {e:#}"));
-                    self.respond(cmd, Err(READ_FAILED))
-                }
-            };
-        }
-        let b = self.data_out(cmd, len.min(sent))?;
-        if b.len() < len {
-            return self.respond(cmd, Err(BAD_FIELD));
+        if fits && count <= MOST { Ok((first * BLOCK as u64, count as usize * BLOCK)) } else { Err(BAD_PLACE) }
+    }
+
+    fn read_blocks(&self, cmd: &Pdu, disk: &dyn Disk, to: &mut Vec<u8>) -> std::result::Result<(), Sense> {
+        let (at, len) = self.bytes(cmd)?;
+        to.resize(len, 0);
+        disk.read_at(to, at).map_err(|e| {
+            (self.t.log)(format!("read at block {} failed: {e:#}", at / BLOCK as u64));
+            READ_FAILED
+        })
+    }
+
+    fn write_blocks(&self, cmd: &Pdu, disk: &dyn Disk, data: &[u8]) -> std::result::Result<usize, Sense> {
+        let (at, len) = self.bytes(cmd)?;
+        if data.len() < len {
+            return Err(BAD_FIELD);
         }
         if self.t.read_only {
-            return self.respond(cmd, Err(PROTECTED));
+            return Err(PROTECTED);
         }
-        let now = c[0] != 0x0a && c[1] & 8 != 0;
-        let r = match disk.write_at(&b, at) {
-            Ok(()) if now => self.flush(disk),
-            Ok(()) => Ok(0),
-            Err(e) => {
-                (self.t.log)(format!("write at block {first} failed: {e:#}"));
-                Err(WRITE_FAILED)
-            }
-        };
-        self.respond(cmd, r)
+        disk.write_at(data, at).map_err(|e| {
+            (self.t.log)(format!("write at block {} failed: {e:#}", at / BLOCK as u64));
+            WRITE_FAILED
+        })?;
+        // Some writes are to be saved at once.
+        let c = &cmd.head[32..48];
+        if c[0] != 0x0a && c[1] & 8 != 0 { self.flush(disk) } else { Ok(0) }
     }
 
     /// Who this disk is.

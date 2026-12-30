@@ -3,7 +3,7 @@
 //! uploaded as a whole. The data is encrypted by VeraCrypt on this computer;
 //! the server only sees encrypted blocks.
 
-use super::cache::{BLOCK, ReadCache};
+use super::cache::ReadCache;
 use super::containers::ContainerConfig;
 use super::fail::{Common, Fail, is};
 use super::keeper::Early;
@@ -22,14 +22,19 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
+use tokio::task::JoinSet;
 
 /// The server saves this long after a write, or when so much is waiting for its
 /// disk. Windows asks for a save a few times for every small file; a wait for
 /// the disk of the server each time made those take for ever.
 const SAVE_SOON: Duration = Duration::from_secs(1);
-const SAVE_AHEAD: u64 = 8 << 20;
+/// Half of what is kept, so that writing goes on while the server saves the
+/// other half. A hard disk is slow at many small saves.
+const SAVE_AHEAD: u64 = KEEP_MOST as u64 / 2;
 /// No more than this is kept to send again; then the writes wait.
 const KEEP_MOST: usize = 64 << 20;
+/// What is read before anybody asks for it, at each place.
+const READY: u64 = 64 << 10;
 /// A laptop that slept or changed networks needs a while to get back.
 const RETRY: Duration = Duration::from_secs(300);
 /// Closing waits less long: the user is waiting for it.
@@ -46,8 +51,12 @@ enum Ask {
 }
 
 struct Kept {
+    /// They count up.
+    nr: u64,
     data: Arc<Vec<u8>>,
     at: u64,
+    /// Writes of a later epoch build on this one.
+    epoch: u64,
     /// The server answered.
     done: AtomicBool,
 }
@@ -57,14 +66,16 @@ struct Loose {
     /// What the server may not have on its disk yet, oldest first. When it was
     /// gone, it gets these again: its power may have failed.
     list: Vec<Arc<Kept>>,
+    last: u64,
     bytes: usize,
     /// What a save said, for the next flush.
     lost: Option<Common>,
 }
 
 impl Loose {
-    fn drop_if(&mut self, f: impl Fn(&Arc<Kept>) -> bool) {
-        self.list.retain(|k| !f(k));
+    /// Forgets the writes with these numbers, which count up.
+    fn forget(&mut self, which: &[u64]) {
+        self.list.retain(|k| which.binary_search(&k.nr).is_err());
         self.bytes = self.list.iter().map(|k| k.data.len()).sum();
     }
 }
@@ -105,18 +116,43 @@ impl Wire {
         self.tries.load(SeqCst) >= 8 && start.elapsed() > RETRY
     }
 
-    async fn connect(&self, again: bool) -> Result<Nbd> {
+    async fn connect(&self, again: bool) -> Result<Arc<Nbd>> {
         let pipe = (self.dial)(again).await?;
-        let c = Nbd::open(Box::new(Counted(pipe, self.moved.clone())), &self.export).await?;
+        let c = Arc::new(Nbd::open(Box::new(Counted(pipe, self.moved.clone())), &self.export).await?);
         if again {
-            // Every write that the server may not have saved, in order.
-            let kept = self.loose.lock().list.clone();
-            for k in kept {
-                c.write(k.at, &k.data).await?;
-            }
+            self.send_again(&c).await?;
             (self.log)("info", format!("[Server] {} is connected again", self.name));
         }
         Ok(c)
+    }
+
+    /// Sends every write that the server may not have saved, in order. Those
+    /// that do not need each other go together: one by one, many small ones
+    /// would take longer than the server gets for this.
+    async fn send_again(&self, c: &Arc<Nbd>) -> Result<()> {
+        let kept = self.loose.lock().list.clone();
+        let (mut busy, mut together) = (JoinSet::<Result<()>>::new(), Vec::<Arc<Kept>>::new());
+        for k in kept {
+            let end = |k: &Kept| k.at + k.data.len() as u64;
+            if together.iter().any(|o| o.epoch != k.epoch || (o.at < end(&k) && k.at < end(o))) {
+                while let Some(r) = busy.join_next().await {
+                    r??;
+                }
+                together.clear();
+            }
+            if busy.len() >= 64
+                && let Some(r) = busy.join_next().await
+            {
+                r??;
+            }
+            let (c, one) = (c.clone(), k.clone());
+            busy.spawn(async move { c.write(one.at, &one.data).await });
+            together.push(k);
+        }
+        while let Some(r) = busy.join_next().await {
+            r??;
+        }
+        Ok(())
     }
 
     /// Gives the connection to the disk, making it again when it is gone. One
@@ -134,7 +170,6 @@ impl Wire {
             let made = tokio::time::timeout(Duration::from_secs(20), self.connect(true)).await;
             match made.unwrap_or_else(|_| Err(Fail::Offline.into())) {
                 Ok(c) => {
-                    let c = Arc::new(c);
                     *link = Some(c.clone());
                     return Ok(c);
                 }
@@ -186,18 +221,28 @@ impl Wire {
         }
     }
 
-    async fn send(self: Arc<Self>, data: Arc<Vec<u8>>, at: u64) -> Result<()> {
-        if self.loose.lock().bytes >= KEEP_MOST {
-            let _ = self.save().await;
+    fn full(&self) -> bool {
+        self.loose.lock().bytes >= KEEP_MOST
+    }
+
+    async fn send(self: Arc<Self>, data: Arc<Vec<u8>>, at: u64, epoch: u64) -> Result<()> {
+        if self.full() {
+            let _one = self.saving.lock().await;
+            // The save that this waited for was enough for all who waited.
+            if self.full() {
+                let _ = self.save_now().await;
+            }
         }
-        let k = Arc::new(Kept { data: data.clone(), at, done: AtomicBool::new(false) });
-        {
+        let k = {
             let mut l = self.loose.lock();
+            l.last += 1;
+            let k = Arc::new(Kept { nr: l.last, data: data.clone(), at, epoch, done: AtomicBool::new(false) });
             l.bytes += data.len();
             l.list.push(k.clone());
-        }
+            k
+        };
         if let Err(e) = self.ask(Ask::Write(at, data.clone())).await {
-            self.loose.lock().drop_if(|x| Arc::ptr_eq(x, &k));
+            self.loose.lock().forget(&[k.nr]);
             return Err(e);
         }
         k.done.store(true, SeqCst);
@@ -228,7 +273,7 @@ impl Wire {
     }
 
     async fn save_now(&self) -> Result<()> {
-        let there: Vec<_> = self.loose.lock().list.iter().filter(|k| k.done.load(SeqCst)).cloned().collect();
+        let there: Vec<_> = self.loose.lock().list.iter().filter(|k| k.done.load(SeqCst)).map(|k| k.nr).collect();
         if there.is_empty() {
             return Ok(());
         }
@@ -238,7 +283,7 @@ impl Wire {
         self.saves.fetch_add(1, SeqCst);
         self.save_ms.fetch_add(start.elapsed().as_millis() as u64, SeqCst);
         let Err(e) = r else {
-            self.loose.lock().drop_if(|k| there.iter().any(|t| Arc::ptr_eq(t, k)));
+            self.loose.lock().forget(&there);
             return Ok(());
         };
         let bad = refused(&e).is_some();
@@ -246,7 +291,7 @@ impl Wire {
         if bad {
             // The server tells only once that saving failed.
             let mut l = self.loose.lock();
-            l.drop_if(|k| there.iter().any(|t| Arc::ptr_eq(t, k)));
+            l.forget(&there);
             l.lost = Some(e.clone());
         }
         Err(e.into())
@@ -288,9 +333,10 @@ impl LiveDisk {
         // The size is in the sealed settings; the server does not get to say it.
         let size = u64::try_from(size).ok().filter(|s| *s > 0 && c.size >= *s);
         let size = size.ok_or_else(|| anyhow!("the vault file on the server is not complete"))?;
-        *wire.link.blocking_lock() = Some(Arc::new(c));
+        *wire.link.blocking_lock() = Some(c);
         let w = wire.clone();
-        let writes = WriteBack::new(Box::new(move |data, at| Box::pin(w.clone().send(data, at))), in_order);
+        let send = move |data, at, epoch| -> Later<Result<()>> { Box::pin(w.clone().send(data, at, epoch)) };
+        let writes = WriteBack::new(Box::new(send), in_order);
         let (w, q) = (wire.clone(), writes.clone());
         let fetch = move |at, len| -> Later<Result<Vec<u8>>> {
             let w = w.clone();
@@ -307,9 +353,9 @@ impl LiveDisk {
     /// Reads what every vault needs first while its key is still being made:
     /// the headers, and where a file system begins and ends.
     pub fn get_ready(&self) {
-        let end = |n: u64| self.size.saturating_sub(n * BLOCK);
-        let start = |i: u64| i * BLOCK;
-        self.reads.expect(&[0, end(2), start(1), end(1), start(2), start(3), start(4), start(5), start(6), start(7), end(3)]);
+        let end = |n: u64| self.size.saturating_sub(n * READY);
+        let start = |i: u64| i * READY;
+        self.reads.expect(&[0, end(2), start(1), end(1), start(2), start(3), start(4), start(5), start(6), start(7), end(3)], READY);
     }
 
     pub fn moved(&self) -> &Moved {

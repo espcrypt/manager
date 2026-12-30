@@ -7,6 +7,12 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 
 pub const WIFI_PORT: u16 = 7531;
+/// A board that starts again does not end its connection, and whoever only
+/// waits for its answer would never hear of it. So the system asks after some
+/// silence, and then again and again; a board that is there answers that also
+/// while it is busy.
+const SILENT: Duration = secs(5);
+const ASK_EVERY: Duration = secs(2);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -350,6 +356,8 @@ impl WifiDialer {
         let addr = (host, WIFI_PORT).to_socket_addrs()?.next().ok_or_else(|| anyhow!("cannot find {host}"))?;
         let c = TcpStream::connect_timeout(&addr, secs(4))?;
         let _ = c.set_nodelay(true);
+        let alive = socket2::TcpKeepalive::new().with_time(SILENT).with_interval(ASK_EVERY);
+        let _ = socket2::SockRef::from(&c).set_tcp_keepalive(&alive);
         Session::handshake(Box::new(Tcp { r: BufReader::with_capacity(64 * 1024, c) }), &self.pairing, secs(10))
     }
 }

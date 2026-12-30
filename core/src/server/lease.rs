@@ -320,6 +320,10 @@ pub fn seal_config(key: &[u8], kind: &str, id: &str, from: &impl Serialize) -> R
 // and whose process is gone (a crash, an update, a lost connection) is stale:
 // nothing uses it, so espcrypt may take it again without asking.
 
+/// A keeper tries for twelve hours at most to close a vault. The number of its
+/// process can be that of another program after that.
+const CLOSING_MOST: Duration = Duration::from_secs(13 * 3600);
+
 static HELD: parking_lot::Mutex<Option<HashSet<String>>> = parking_lot::Mutex::new(None);
 
 fn holding(session: &str) -> bool {
@@ -385,8 +389,10 @@ impl Servers {
         if session.is_empty() {
             return false;
         }
-        let (pid, closing) = std::fs::read_to_string(self.held_file(session)).map(|b| held_by(&b)).unwrap_or_default();
-        closing && crate::util::process_alive(pid)
+        let f = self.held_file(session);
+        let (pid, closing) = std::fs::read_to_string(&f).map(|b| held_by(&b)).unwrap_or_default();
+        let old = || f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > CLOSING_MOST));
+        closing && !old() && crate::util::process_alive(pid)
     }
 
     /// Waits until a keeper has closed this; false when it takes too long.

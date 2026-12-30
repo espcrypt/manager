@@ -30,7 +30,7 @@ pub fn open(ctx: &Ctx, v: Volume, ask: &Ask, log: Log) -> Result<(String, Held)>
     let disk = Framed::new(Arc::new(v), len, id.as_bytes(), read_only);
     let (iqn, secret) = (format!("iqn.2026-12.nl.espcrypt:{id}-{}", hex::encode(random::<4>())), hex::encode(random::<8>()));
     let serial = format!("ESPV{}", id[..16].to_uppercase());
-    let target = Target { iqn: iqn.clone(), secret: secret.clone(), serial, size: disk.size(), read_only, disk: RwLock::new(Some(Arc::new(disk))), log };
+    let target = Target { iqn: iqn.clone(), secret: secret.clone(), serial, size: disk.size(), read_only, disk: RwLock::new(Some(Arc::new(disk))), log, turn: Default::default() };
     let target = target.serve()?;
     let ask = Request::Open { port: target.port, iqn, secret, letters: ask.target.clone(), format: ask.format.clone(), label: ask.name.clone() };
     let mut held = Held { pipe, target };

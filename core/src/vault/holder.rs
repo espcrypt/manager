@@ -114,7 +114,11 @@ fn take(path: &str, read_only: bool) -> Result<File> {
     let mut o = OpenOptions::new();
     o.read(true).write(!read_only);
     #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, FILE_SHARE_READ};
+        o.share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OVERLAPPED);
+    }
     let taken = "this vault is already open in another program, such as VeraCrypt; close it there first";
     let f = match o.open(path) {
         Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => bail!("{taken}"),
@@ -159,7 +163,11 @@ pub fn run_holder() -> i32 {
     let open = || {
         let f = Arc::new(take(&path, key.read_only)?);
         let size = f.metadata()?.len();
-        let (held, ready) = key.open(&asked, f.clone(), size, &path, Arc::new(move |text| say(&News::Log { text })))?;
+        #[cfg(windows)]
+        let disk = Arc::new(super::many::Many(f.clone()));
+        #[cfg(not(windows))]
+        let disk = f.clone();
+        let (held, ready) = key.open(&asked, disk, size, &path, Arc::new(move |text| say(&News::Log { text })))?;
         // Then the file is free for who hears that the vault is closed.
         held.at_close(move || {
             if !f.metadata().is_ok_and(|m| m.permissions().readonly()) {

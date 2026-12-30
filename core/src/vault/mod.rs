@@ -5,6 +5,8 @@ mod drive;
 mod expand;
 mod holder;
 mod keyfile;
+#[cfg(windows)]
+mod many;
 mod manager;
 
 pub use drive::{free_drive_letters, free_space};
