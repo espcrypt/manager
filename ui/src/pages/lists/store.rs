@@ -107,7 +107,7 @@ impl Store {
             };
         }
         let vaults = if wants.contains(&Kind::Vaults) || wants.contains(&Kind::Keyfiles) {
-            self.vaults.every(d, 0, (&serial, phase, &boards, turn, d.turns(&[Topic::Vaults])), Duration::from_secs(60), |a| Ok(a.list_vaults()))
+            self.vaults.every(d, &serial, (phase, &boards, turn, d.turns(&[Topic::Vaults])), Duration::from_secs(60), |a| Ok(a.list_vaults()))
         } else {
             none()
         };
@@ -121,11 +121,13 @@ impl Store {
             passkeys: see!(Kind::Passkeys, passkeys, &serial, (phase, turn), |a| {
                 let all = a.passkey_boards();
                 let port = a.active().map(|e| e.port.clone());
-                let Some(b) = all.iter().find(|b| Some(&b.at) == port.as_ref()).or(all.first()) else { return Ok(Default::default()) };
+                // One without a label is not known as a board, so it can be this one.
+                let maybe = || all.iter().find(|b| port.is_none() || b.label == b.at);
+                let Some(b) = all.iter().find(|b| Some(&b.at) == port.as_ref()).or_else(maybe) else { return Ok(Default::default()) };
                 anyhow::ensure!(b.error.is_empty(), "{}", b.error);
                 Ok((b.at.clone(), a.passkeys(&b.at)?))
             }),
-            sealed: see!(Kind::Files, sealed, 0, d.turns(&[Topic::Files]), |a| Ok(a.sealed_files())),
+            sealed: see!(Kind::Files, sealed, &serial, d.turns(&[Topic::Files]), |a| Ok(a.sealed_files())),
             // The vaults show when their keyfile was used last.
             objects: if phase == Phase::Unlocked && (want(Kind::Keyfiles) || want(Kind::Vaults)) { self.objects.see(d, who, turn, |a| a.data_objects()) } else { none() },
             machines: see!(Kind::Keyfiles, machines, who, turn, |a| Ok(a.machine_keyfiles())),

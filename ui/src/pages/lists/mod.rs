@@ -44,7 +44,6 @@ pub struct Lists {
     /// not show them; leaving the page folds them again.
     unfolded: HashSet<Kind>,
     groups: Groups,
-    others: bool,
     seen: Option<(Tab, VaultTab)>,
     fields: Fields,
     check: Check,
@@ -128,7 +127,6 @@ impl Lists {
             self.unfolded.clear();
             self.groups.open.clear();
             self.groups.more = STEP;
-            self.others = false;
             self.fields = Fields::default();
         }
         let cx = Cx::new(d, &self.copied);
@@ -147,7 +145,7 @@ impl Lists {
         }
 
         let query = self.query.trim().to_lowercase();
-        let all = self.sections(&cx, &data, remote, tab, &wants);
+        let all = self.sections(&cx, &data, remote, &wants);
         let sections: Vec<Section> = all.into_iter().map(|(kind, lines)| {
             let mut lines: Vec<Line> = lines.into_iter().filter(|l| l.fits(&query)).collect();
             if tab == Tab::Home {
@@ -310,19 +308,18 @@ impl Lists {
         }
         match cx.asked.get() {
             Asked::Nothing => {}
-            Asked::Others => self.others = !self.others,
             Asked::Servers => remote.again(),
         }
     }
 
-    fn sections<'a>(&self, cx: &Cx, data: &'a Data, remote: &'a Remote, tab: Tab, wants: &[Kind]) -> Vec<(Kind, Vec<Line<'a>>)> {
+    fn sections<'a>(&self, cx: &Cx, data: &'a Data, remote: &'a Remote, wants: &[Kind]) -> Vec<(Kind, Vec<Line<'a>>)> {
         fn each<T>(l: &Option<std::sync::Arc<Vec<T>>>) -> &[T] {
             l.as_ref().map_or(&[], |l| l)
         }
         let by_tag = self.groups.by(cx.d) == By::Tag;
         wants.iter().map(|kind| {
             let lines: Vec<Line> = match kind {
-                Kind::Vaults => self.vault_lines(cx, data, remote, tab),
+                Kind::Vaults => self.vault_lines(cx, data, remote),
                 Kind::Accounts => data.accounts.data.iter().flat_map(|t| t.list.iter().map(|a| Line::login(t, a, by_tag))).collect(),
                 Kind::Codes => data.slots.data.iter().flat_map(|t| t.list.iter().map(|s| Line::slot(t, s))).collect(),
                 Kind::Static => each(&data.fixed.data).iter().map(|k| Line::fixed(cx, k)).collect(),
@@ -337,9 +334,9 @@ impl Lists {
                     let ours = each(&data.objects.data).iter().filter(|o| espcrypt_core::static_keys::is_keyfile(&o.app));
                     ours.map(|o| {
                         let machine = data.machines.data.as_ref().and_then(|m| m.get(&o.fid)).map(String::as_str);
-                        let mut used: Vec<String> = each(&data.vaults.data).iter().filter(|v| v.keyfile_fid == o.fid).map(|v| v.name.clone()).collect();
+                        let mut used: Vec<String> = each(&data.vaults.data).iter().filter(|v| v.own && v.keyfile_fid == o.fid).map(|v| v.name.clone()).collect();
                         let far = remote.hosts.iter().filter_map(|h| h.there.as_ref()).flat_map(|t| &t.drives);
-                        for c in far.filter(|c| c.keyfile_fid == o.fid) {
+                        for c in far.filter(|c| c.own && c.keyfile_fid == o.fid) {
                             if !used.contains(&c.item.name) {
                                 used.push(c.item.name.clone());
                             }
@@ -354,11 +351,11 @@ impl Lists {
         .collect()
     }
 
-    fn vault_lines<'a>(&self, cx: &Cx, data: &'a Data, remote: &'a Remote, tab: Tab) -> Vec<Line<'a>> {
+    fn vault_lines<'a>(&self, cx: &Cx, data: &'a Data, remote: &'a Remote) -> Vec<Line<'a>> {
         let all = data.vaults.data.as_ref().map_or(&[][..], |l| l);
         // One on a server that is not open here is shown from the list of the
         // server itself.
-        let known = || all.iter().filter(|v| v.server.is_empty() || v.mounted || cx.d.is_busy(&v.id));
+        let known = all.iter().filter(|v| v.own && (v.server.is_empty() || v.mounted || cx.d.is_busy(&v.id)));
         let line = |v: &'a espcrypt_core::vault::View| {
             let at = (!v.server.is_empty()).then(|| {
                 let name = remote.host(&v.server).map(|h| h.s.name.clone()).unwrap_or_default();
@@ -367,35 +364,9 @@ impl Lists {
             let last = each_used(data, &v.keyfile_fid);
             Line::vault(cx, v, at, last)
         };
-        let mut out: Vec<Line> = known().filter(|v| v.own).map(line).collect();
+        let mut out: Vec<Line> = known.map(line).collect();
         if cx.unlocked {
             self.server_lines(cx, remote, all, &mut out);
-        }
-        if tab != Tab::Vaults {
-            return out;
-        }
-        let mut boards: Vec<&str> = known().filter(|v| !v.own).map(|v| v.board.as_str()).collect();
-        boards.sort_unstable();
-        boards.dedup();
-        for b in boards {
-            let of: Vec<_> = known().filter(|v| !v.own && v.board == b).collect();
-            let open = of.iter().filter(|v| v.mounted).count();
-            let here = cx.board(b).is_some();
-            let mut sub = if of.len() == 1 { t!("1 vault").to_string() } else { t!("{0} vaults", of.len()) };
-            if open > 0 {
-                sub += &format!(" · {}", t!("{0} open", open));
-            }
-            if !here {
-                sub += &format!(" · {}", t!("not connected"));
-            }
-            let name = if here { t!("Choose") } else if self.others { t!("Hide") } else { t!("Show") };
-            let show = self.others && !here;
-            let mut l = Line::note(format!("ob{b}"), icon::CHIP, b, sub, Thing::Other(of.clone()));
-            l.button = Some(line::Do { name: name.into(), first: false, on: true });
-            out.push(l);
-            if show {
-                out.extend(of.into_iter().map(line));
-            }
         }
         out
     }
@@ -429,7 +400,7 @@ impl Lists {
             match there {
                 Some(there) => {
                     let at = At { id: s.id.clone(), name: s.name.clone() };
-                    for c in there.drives.iter().filter(|c| !open(&s.id, &c.item.id)) {
+                    for c in there.drives.iter().filter(|c| c.own && !open(&s.id, &c.item.id)) {
                         if let Some(p) = copies::shown(&twins, CONTAINERS, &s.id, &c.item.id, drive) {
                             out.push(Line::remote(cx, &at, c, p.as_ref()));
                         }

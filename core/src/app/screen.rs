@@ -234,6 +234,14 @@ impl App {
         }
     }
 
+    /// Something changed on a server, so the lists of the boards are old.
+    pub(super) fn look_again(&self, server: &str) {
+        for d in self.desks.lock().values_mut() {
+            d.far.get_mut(server).into_iter().for_each(|f| f.seen = None);
+            (d.soon, d.next) = (true, None);
+        }
+    }
+
     /// What this computer is busy with, as far as it is about things of this
     /// board.
     fn doing_for(&self, e: &Entry, now: &Things) -> Vec<Value> {
@@ -311,7 +319,7 @@ impl App {
             };
             out.server.push(Thing(s.id.clone(), short(&s.name, 48), short(&s.host, 48), state, ""));
             let Some(seen) = desks.get(&e.id).and_then(|d| d.far.get(&s.id)) else { continue };
-            for v in &seen.vaults {
+            for v in seen.vaults.iter().filter(|v| v.own) {
                 let id = far(&s.id, &v.item.id);
                 // The same one, as it is in the list of this computer.
                 if !shown.contains(&v.vault_id) {
@@ -350,7 +358,7 @@ impl App {
         self.go(move |a| {
             due.iter().for_each(|s| a.look_at(&e.id, s));
             if let Some(d) = a.desks.lock().get_mut(&e.id) {
-                d.looking = false;
+                (d.looking, d.soon, d.next) = (false, true, None);
             }
         });
     }
@@ -448,7 +456,12 @@ impl App {
             }
             let _busy = self.busy_for(Some((e.id.clone(), w.id)), VAULT, "", &w.name, "open");
             let server = Some(w.server.as_str()).filter(|s| !s.is_empty());
-            return self.make_vault(server, CreateRequest { name: w.name.clone(), size_mb: w.size, ..Default::default() });
+            self.make_vault(server, CreateRequest { name: w.name.clone(), size_mb: w.size, ..Default::default() })?;
+            // It is in the list of the board when that hears that it is made.
+            if let Some(s) = server {
+                self.look_at(&e.id, s);
+            }
+            return Ok(());
         }
         // It only shows the wizard: the rest is up to who sits here.
         if w.what == "tailnet" {

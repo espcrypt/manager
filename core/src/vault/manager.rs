@@ -1,4 +1,5 @@
 use super::drive::*;
+use super::keyfile::read_back;
 use super::*;
 use crate::errors::text;
 use crate::linuxsys::needs_password;
@@ -272,6 +273,17 @@ impl Manager {
 
     // The list.
 
+    /// Tells of a vault whether it belongs to the chosen espvault: that one, or
+    /// its mirror, made it, or it has the keyfile. Without one they all do.
+    pub fn of_chosen(&self) -> impl Fn(&Vault) -> bool + '_ {
+        let chosen = self.hooks.device();
+        let objs = chosen.as_ref().and_then(|d| d.list().ok()).unwrap_or_default();
+        move |v| {
+            let made = |d: &Store| v.device_serial.is_empty() || self.matches(d, &v.device_serial);
+            chosen.as_ref().is_none_or(made) || objs.iter().any(|o| maybe_keyfile(o) && named_for(o, v))
+        }
+    }
+
     pub fn list(&self) -> Vec<View> {
         let registered = self.registry();
         if registered.is_empty() {
@@ -351,6 +363,10 @@ impl Manager {
         }
         let key = self.keyfile_for(&d, &r.name, source.as_ref(), r.keyfile_size)?;
         let made = || -> Result<()> {
+            if source.is_none() {
+                // Without it nothing opens the vault.
+                read_back(&d, key.id, &key.data)?;
+            }
             let size = (r.size_mb as u64) << 20;
             let what = format!("Creating the vault of {}…", size_text(size as i64));
             self.progress(&what);
@@ -853,7 +869,13 @@ impl Manager {
         if v.next_keyfile_id != 0 && v.next_keyfile_id != v.keyfile_id && mine.iter().any(|o| o.id == v.next_keyfile_id) {
             let _ = d.delete(v.next_keyfile_id);
         }
-        let Some(o) = mine.iter().find(|o| o.id == v.keyfile_id).or(mine.iter().find(|o| o.id != v.next_keyfile_id)) else {
+        // Its mirror can have it under another number. On its own board another
+        // number is the keyfile of another vault with the same name.
+        let other = || match mine.iter().filter(|o| o.id != v.next_keyfile_id).collect::<Vec<_>>()[..] {
+            [one] if !v.device_serial.is_empty() && !has_serial(&d, &v.device_serial) => Some(one),
+            _ => None,
+        };
+        let Some(o) = mine.iter().find(|o| o.id == v.keyfile_id).or_else(other) else {
             return Some(format!("its keyfile was not found on {board}"));
         };
         d.delete(o.id).err().map(|_| format!("its keyfile could not be removed from {board}"))

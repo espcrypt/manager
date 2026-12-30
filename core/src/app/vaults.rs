@@ -46,12 +46,18 @@ impl App {
         self.make_vault(server, r)
     }
 
+    /// Another vault is on a server now, or one is gone.
+    fn changed_on(&self, server: &str) {
+        self.emit(Event::Servers);
+        self.look_again(server);
+    }
+
     pub(super) fn make_vault(&self, server: Option<&str>, r: CreateRequest) -> Result<()> {
         let _busy = self.busy(screen::VAULT, "", &r.name, "open");
         match server {
             Some(s) => {
                 self.drives_on(s)?.create(&self.ctx, s, r)?;
-                self.emit(Event::Servers);
+                self.changed_on(s);
             }
             None => self.reveal_open(&self.vaults.create(&self.ctx, r)?),
         }
@@ -96,7 +102,7 @@ impl App {
         match self.on_server(id) {
             Some((s, item)) => {
                 let r = self.drives_on(&s)?.rename(&self.ctx, &s, &item, name);
-                self.emit(Event::Servers);
+                self.changed_on(&s);
                 r
             }
             None => self.vaults.rename(id, name),
@@ -127,7 +133,7 @@ impl App {
         let _busy = self.busy(screen::VAULT, &screen::far(server, item), "", "delete");
         self.make_way(server::CONTAINERS, server, item);
         let left = self.drives_on(server)?.delete(&self.ctx, server, item, force);
-        self.emit(Event::Servers);
+        self.changed_on(server);
         in_use(left)
     }
 
@@ -167,13 +173,15 @@ impl App {
     }
 
     pub fn move_vault_to_server(&self, id: &str, server: &str, keep_old: bool) -> Result<()> {
-        in_use(self.drives_on(server)?.move_to_server(&self.ctx, id, server, keep_old)).map(drop)
+        let r = self.drives_on(server)?.move_to_server(&self.ctx, id, server, keep_old);
+        self.changed_on(server);
+        in_use(r).map(drop)
     }
 
     pub fn move_vault_here(&self, server: &str, item: &str, path: &str, keep_old: bool) -> Result<View> {
         self.make_way(server::CONTAINERS, server, item);
         let v = self.drives_on(server)?.move_to_computer(&self.ctx, server, item, path, keep_old);
-        self.emit(Event::Servers);
+        self.changed_on(server);
         in_use(v)
     }
 

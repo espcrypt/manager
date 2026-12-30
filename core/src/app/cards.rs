@@ -21,10 +21,10 @@ pub struct CardView {
 }
 
 impl App {
-    /// The cards in the boards with a screen, which are the ones with a place
-    /// for one.
+    /// The card in the chosen board, when that has a screen: those are the ones
+    /// with a place for one.
     pub fn cards(&self) -> Vec<CardView> {
-        let all = self.entries().into_iter().filter_map(|e| e.status(15).ok().filter(|s| s.screen).map(|s| (e, s)));
+        let all = self.active().into_iter().filter_map(|e| e.status(15).ok().filter(|s| s.screen).map(|s| (e, s)));
         all.map(|(e, s)| {
             let space = match s {
                 s if !s.card => Err(CardError::Unknown.into()),

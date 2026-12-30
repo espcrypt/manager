@@ -161,11 +161,11 @@ impl Edit {
     fn shares(&mut self, ui: &mut Ui, d: &Desk, remote: &Remote, all: &[&ServerMachine]) {
         let local = self.vaults.see(d, 0, d.turns(&[Topic::Vaults]), |a| Ok(a.list_vaults())).data;
         let mut list: Vec<(String, String)> = Vec::new();
-        for v in local.iter().flat_map(|l| l.iter()).filter(|v| v.server.is_empty() && !all.iter().any(|m| m.vault_id == v.id)) {
+        for v in local.iter().flat_map(|l| l.iter()).filter(|v| v.own && v.server.is_empty() && !all.iter().any(|m| m.vault_id == v.id)) {
             list.push((machine::share_key(v), format!("{} · {}", v.name, t!("this computer"))));
         }
         for h in &remote.hosts {
-            for c in h.there.iter().flat_map(|t| t.drives.iter()) {
+            for c in h.there.iter().flat_map(|t| t.drives.iter()).filter(|c| c.own) {
                 list.push((format!("{}/{}", h.s.id, c.item.id), format!("{} · {}", c.item.name, h.s.name)));
             }
         }

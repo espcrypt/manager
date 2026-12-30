@@ -35,7 +35,6 @@ pub struct Machines {
     form: Option<Form>,
     edit: Option<Edit>,
     /// Machines of a board that is not here are shown too.
-    others: bool,
     serial: String,
     fields: Fields,
 }
@@ -76,7 +75,6 @@ fn about(m: &ServerMachine, all: Option<&Places>) -> String {
             _ if m.running => t!("running").into(),
             _ if !m.exists => t!("file not found").into(),
             _ if m.unlocked => t!("drive open").into(),
-            _ if m.other_board => t!("of {0}", m.board),
             _ => t!("locked").into(),
         }
     };
@@ -98,14 +96,14 @@ impl Machines {
         let phase = d.phase();
         let ready = phase == Phase::Unlocked;
         let serial = d.see(|s| s.serial());
-        if ready && serial != self.serial {
+        if !serial.is_empty() && serial != self.serial {
             if !self.serial.is_empty() {
-                (self.form, self.edit, self.others) = (None, None, false);
+                (self.form, self.edit) = (None, None);
             }
             self.serial.clone_from(&serial);
         }
         let stamp = d.turns(&[Topic::Machines, Topic::Vaults]);
-        let here = self.here.every(d, 0, stamp, Duration::from_secs(4), |a| Ok(Overview::read(a))).data;
+        let here = self.here.every(d, &serial, stamp, Duration::from_secs(4), |a| Ok(Overview::read(a))).data;
         self.there.retain(|id, _| remote.host(id).is_some());
         let mut far: Vec<(&str, Option<Arc<Vec<ServerMachine>>>, String)> = Vec::new();
         // The servers that did not answer the last time.
@@ -140,19 +138,6 @@ impl Machines {
             return;
         }
 
-        // A board that is connected but not chosen has its machines behind "Choose".
-        let boards = d.see(|s| s.boards.iter().map(|b| (b.board.label.clone(), b.board.id.clone())).collect::<Vec<_>>());
-        let mut others: Vec<(String, Option<String>, usize)> = Vec::new();
-        for m in ov.machines.iter().filter(|m| !m.own && !m.running) {
-            match others.iter_mut().find(|o| o.0 == m.board) {
-                Some(o) => o.2 += 1,
-                None => {
-                    let id = boards.iter().find(|(label, _)| *label == m.board).map(|b| b.1.clone());
-                    others.push((m.board.clone(), id, 1));
-                }
-            }
-        }
-        let gone = |board: &str| others.iter().any(|o| o.0 == board && o.1.is_none());
         let twins = d.app.twins();
         let seen = |p: &Place| {
             let m = all.iter().find(|m| m.server == p.at.id && m.id == p.id)?;
@@ -163,7 +148,7 @@ impl Machines {
         for m in &all {
             if !m.server.is_empty() {
                 shown.extend(copies::shown(&twins, MACHINES, &m.server, &m.id, seen).map(|p| (*m, p)));
-            } else if m.own || m.running || m.unlocked || self.others && gone(&m.board) {
+            } else if m.own {
                 shown.push((m, None));
             }
         }
@@ -211,34 +196,10 @@ impl Machines {
                 self.machine(ui, d, meters, m, places.as_ref(), ready);
                 gap(ui, 12.0);
             }
-            for (board, id, n) in &others {
-                self.other(ui, d, board, id.as_deref(), *n);
-            }
         });
         if make {
             self.form = Some(Form::new(&ov));
         }
-    }
-
-    fn other(&mut self, ui: &mut Ui, d: &Desk, board: &str, id: Option<&str>, n: usize) {
-        let text = if n == 1 { t!("1 machine of another espvault: {0}.", board) } else { t!("{0} machines of another espvault: {1}.", n, board) };
-        let name = if id.is_some() { t!("Choose") } else if self.others { t!("Hide") } else { t!("Show") };
-        centered(ui, |ui| {
-            hint(text).one().show(ui);
-            ui.add_space(6.0);
-            if link(ui, name, 12.5) {
-                match id {
-                    Some(id) => {
-                        let id = id.to_string();
-                        d.flow(move |d| {
-                            d.run("", |a| a.choose(&id));
-                            d.changed();
-                        });
-                    }
-                    None => self.others = !self.others,
-                }
-            }
-        });
     }
 
     fn machine(&mut self, ui: &mut Ui, d: &Desk, meters: &mut Meters, m: &ServerMachine, places: Option<&Places>, ready: bool) {

@@ -291,7 +291,8 @@ impl App {
         Ok(k)
     }
 
-    /// The newest first; what is open but not on the list before those.
+    /// Those of the chosen board, and what is open. The newest first; what is
+    /// open but not on the list before those.
     pub fn sealed_files(&self) -> Vec<SealedFile> {
         let l = {
             let _one = self.files.disk.lock();
@@ -305,6 +306,7 @@ impl App {
                 open: open.iter().position(|o| same_path(&o.path.to_string_lossy(), &item.path)).map(|i| open.remove(i)),
                 item,
             })
+            .filter(|f| f.open.is_some() || l.boards.get(&f.item.key).is_none_or(|b| self.is_own(b)))
             .collect();
         // Saved somewhere else than it came from.
         for o in open {

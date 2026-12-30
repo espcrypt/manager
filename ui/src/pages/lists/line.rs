@@ -75,8 +75,6 @@ pub struct Cx<'a> {
 pub enum Asked {
     #[default]
     Nothing,
-    /// Show or hide the vaults of boards that are not here.
-    Others,
     /// Ask the servers again.
     Servers,
 }
@@ -126,8 +124,6 @@ pub enum Thing<'a> {
     Vault(&'a Vault, Option<(At, Option<&'a DriveView>)>),
     Remote(At, &'a DriveView),
     Folder(At, &'a VaultInfo),
-    /// The vaults of a board that is not the chosen one.
-    Other(Vec<&'a Vault>),
     /// Something to know about a server.
     Server,
     Login(&'a Login),
@@ -477,9 +473,7 @@ impl<'a> Line<'a> {
         };
         let mut pushed = false;
         let r = g.row(row, |ui| {
-            if self.has_menu() {
-                menu(ui, |m| self.menu(m, cx));
-            }
+            menu(ui, |m| self.menu(m, cx));
             if let Some(b) = &self.button {
                 let look = if b.first { Look::Primary } else { Look::Plain };
                 let wide = button(&b.name).size(ui).x.max(84.0);
@@ -553,17 +547,6 @@ impl<'a> Line<'a> {
             Thing::Sealed(f) if f.item.folder || d.web => files::sheet(d, Handed::Decrypt, vec![f.item.path.clone()]),
             Thing::Sealed(f) => files::open(d, &f.item.path),
             Thing::Keyfile(..) => d.go("machines"),
-            Thing::Other(l) => match l.first().and_then(|v| cx.board(&v.board)) {
-                Some(id) => {
-                    let id = id.to_string();
-                    d.flow(move |d| {
-                        let _busy = d.busy("board");
-                        d.run("", |a| a.choose(&id));
-                        d.changed();
-                    });
-                }
-                None => cx.asked.set(Asked::Others),
-            },
             Thing::Server => cx.asked.set(Asked::Servers),
             _ => {}
         }
@@ -575,13 +558,6 @@ impl<'a> Line<'a> {
 
     fn copy_text(&self, cx: &Cx, text: String) {
         cx.copied.copy(cx.d, &self.id, move |a| a.copy(&text));
-    }
-
-    fn has_menu(&self) -> bool {
-        match &self.what {
-            Thing::Other(l) => l.iter().any(|v| v.mounted),
-            _ => true,
-        }
     }
 
     fn menu(&self, m: &mut Menu, cx: &Cx) {
@@ -631,13 +607,6 @@ impl<'a> Line<'a> {
             Thing::Server => {
                 if m.item(icon::SERVER, t!("Show on Servers page")) {
                     d.go("servers");
-                }
-            }
-            Thing::Other(l) => {
-                for v in l.iter().filter(|v| v.mounted) {
-                    if m.item(icon::LOCK, t!("Lock {0}", v.name)) {
-                        vaults::lock(d, v);
-                    }
                 }
             }
             Thing::Login(a) => self.login_menu(m, cx, a),

@@ -27,7 +27,7 @@ pub struct Home<'a> {
     pub save: Save<'a>,
 }
 
-fn read_back(d: &Store, id: i64, want: &[u8]) -> Result<()> {
+pub(super) fn read_back(d: &Store, id: i64, want: &[u8]) -> Result<()> {
     let got = Zeroizing::new(d.read(id).context("the new keyfile could not be read back from your espvault")?);
     if *got != want {
         bail!("your espvault did not store the new keyfile correctly");

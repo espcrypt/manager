@@ -99,7 +99,8 @@ impl Tray {
             None => {}
         }
         m.push(Item::Line);
-        let vaults = self.app.vaults.list();
+        let mut vaults = self.app.vaults.list();
+        vaults.retain(|v| v.own || v.mounted);
         if !vaults.is_empty() {
             let line = |v: &espcrypt_core::vault::View| {
                 let text = if v.mounted { t!("Lock {0}", v.name) } else { t!("Unlock {0}", v.name) };

@@ -195,7 +195,7 @@ impl Pane for NewVault {
         if let Some(l) = self.servers.see(d, 0, 0, |a| a.servers.list()).data {
             all.extend(l.iter().map(|s| (s.id.clone(), server_title(s))));
         }
-        if let Some(l) = self.cards.see(d, 0, 0, |a| Ok(a.cards())).data {
+        if let Some(l) = self.cards.see(d, d.see(|s| s.serial()), 0, |a| Ok(a.cards())).data {
             all.extend(l.iter().filter(|c| c.error.is_empty()).map(|c| (c.place.clone(), t!("SD card in {0}", card_board(d, c)))));
         }
         if all.len() > 1 {

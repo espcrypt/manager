@@ -168,6 +168,8 @@ impl Live {
 pub struct DriveView {
     #[serde(flatten)]
     pub item: ContainerView,
+    /// It belongs to the chosen espvault.
+    pub own: bool,
     pub has_password: bool,
     /// See Vault::exposed.
     pub exposed: bool,
@@ -267,11 +269,13 @@ impl Drives {
     pub fn list(&self, ctx: &Ctx, server: &str) -> Result<Vec<DriveView>> {
         let list = self.servers.containers(ctx, server)?;
         let local = if list.is_empty() { vec![] } else { self.vaults.list() };
+        let own = self.vaults.of_chosen();
         let view = |item: ContainerView| {
             let meta = vault_meta(&item.meta).unwrap_or_default();
             let mut mine = local.iter().filter(|l| l.server == item.server && l.server_item == item.id);
             let l = mine.clone().find(|l| l.mounted).or_else(|| mine.next_back());
             DriveView {
+                own: own(&meta),
                 has_password: meta.has_password,
                 exposed: meta.exposed,
                 keyfile_fid: meta.keyfile_fid,

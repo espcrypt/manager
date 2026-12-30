@@ -82,7 +82,7 @@ impl ServersPage {
     }
 
     fn follow(&mut self, d: &Desk, remote: &Remote) {
-        let serial = d.see(|s| if s.phase() == Phase::Unlocked { s.serial() } else { String::new() });
+        let serial = d.see(|s| s.serial());
         if !serial.is_empty() && serial != self.serial {
             if !self.serial.is_empty() {
                 if self.wizard.take().is_some() {
@@ -180,10 +180,10 @@ impl ServersPage {
         });
     }
 
-    /// The SD cards in the boards that are open.
+    /// The SD card in the chosen board.
     fn cards(&mut self, ui: &mut Ui, d: &Desk) {
         let boards: Vec<(String, String, bool)> = d.see(|s| s.boards.iter().map(|b| (b.board.id.clone(), b.board.port.clone(), b.unlocked)).collect());
-        let cards = self.cards.every(d, 0, boards, Duration::from_secs(30), |a| Ok(a.cards())).data.unwrap_or_default();
+        let cards = self.cards.every(d, d.see(|s| s.serial()), boards, Duration::from_secs(30), |a| Ok(a.cards())).data.unwrap_or_default();
         if cards.is_empty() {
             return;
         }
@@ -302,7 +302,7 @@ impl ServersPage {
                     remote.again();
                 }
             }
-            Some(there) if there.drives.is_empty() && there.folders.is_empty() => {
+            Some(there) if !there.drives.iter().any(|c| c.own) && there.folders.is_empty() => {
                 card(ui, |ui| {
                     hint(t!("None yet.")).show(ui);
                 });
@@ -311,7 +311,7 @@ impl ServersPage {
                 let mut cx = Cx::new(d, &self.copied);
                 cx.on_servers = true;
                 group(ui, |g| {
-                    for c in &there.drives {
+                    for c in there.drives.iter().filter(|c| c.own) {
                         Line::remote(&cx, &at, c, None).show(g, &cx, m, false, false);
                     }
                     for f in &there.folders {
