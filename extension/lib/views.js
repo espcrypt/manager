@@ -12,6 +12,14 @@ export const who = (a) => a.username || a.email || ''
 export const found = (a, query) => `${a.title} ${a.username} ${a.email} ${a.folder ?? ''} ${a.urls.join(' ')}`.toLowerCase().includes(query)
 export const foundKey = (c, query) => `${c.rpId} ${c.userName ?? ''} ${c.displayName ?? ''}`.toLowerCase().includes(query)
 
+// ---- a new version
+
+// Waits until nobody has a page open. The line of the page tells that.
+export function newVersion(restart) {
+  chrome.runtime.connect({ name: 'page' })
+  return el('div', { class: 'strip', hidden: true }, el('span', {}, 'A new version is ready'), button('Restart', { onclick: restart }))
+}
+
 // ---- a code, with a ring that runs empty
 
 export const codeBox = (id) => el('span', { class: 'code' }, el('span', { class: 'ring', 'data-ring': id }), el('span', { 'data-code': id }, '••• •••'))

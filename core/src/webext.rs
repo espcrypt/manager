@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use sha2::Digest;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Browser {
@@ -45,20 +46,25 @@ pub fn brands() -> [Value; 3] {
     std::array::from_fn(|_| tables.next().unwrap_or_default())
 }
 
-/// Every file of the extension for a browser by its name. An empty version keeps
-/// the one in the manifest. For Chrome the manifest also has a mark of all
-/// files: with it the extension that runs in the browser sees that the app wrote
-/// a newer one.
-pub fn files(b: Browser, version: &str) -> Result<BTreeMap<String, Vec<u8>>> {
+/// Every file of the extension for a browser by its name. The number of a
+/// release goes behind the version in the manifest, so that it goes up with each
+/// one; without it that version stays. For Chrome the manifest also has a mark
+/// of all files: with it the extension that runs in the browser sees that the
+/// app wrote a newer one.
+pub fn files(b: Browser, release: &str) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut out = all();
+    // Only for who works on it.
+    out.retain(|name, _| !name.ends_with(".md"));
     let mut sum = sha2::Sha256::new();
     for (name, data) in &out {
+        // The same on every computer: git gives the lines another end on Windows.
+        let data: Vec<u8> = data.iter().copied().filter(|b| *b != b'\r').collect();
         sum.update(format!("{name} {}\n", data.len()));
         sum.update(data);
     }
     let mut m: Value = serde_json::from_slice(&out[MANIFEST]).context("the manifest of the extension")?;
-    if !version.is_empty() {
-        m["version"] = version.into();
+    if let Some(n) = release.rsplit('.').next().filter(|n| !n.is_empty()) {
+        m["version"] = format!("{}.{n}", m["version"].as_str().unwrap_or("0")).into();
     }
     match b {
         Browser::Chrome => {
@@ -73,7 +79,6 @@ pub fn files(b: Browser, version: &str) -> Result<BTreeMap<String, Vec<u8>>> {
         out.remove("usb.html");
         out.remove("usb.js");
     }
-    out.remove("README.md");
     let mut text = serde_json::to_vec_pretty(&m)?;
     text.push(b'\n');
     out.insert(MANIFEST.into(), text);
@@ -82,8 +87,8 @@ pub fn files(b: Browser, version: &str) -> Result<BTreeMap<String, Vec<u8>>> {
 
 /// Writes the files in a folder. A browser can have it open, so it is never
 /// without files, and the manifest goes last: with that one the rest is there.
-pub fn write(b: Browser, version: &str, dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
-    let all = files(b, version)?;
+pub fn write(b: Browser, release: &str, dir: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+    let all = files(b, release)?;
     let last = |name: &str| name == MANIFEST;
     for (name, data) in all.iter().filter(|f| !last(f.0)).chain(all.iter().filter(|f| last(f.0))) {
         let to = dir.join(name);
@@ -94,6 +99,31 @@ pub fn write(b: Browser, version: &str, dir: &Path) -> Result<BTreeMap<String, V
         std::fs::write(to, data)?;
     }
     Ok(all)
+}
+
+/// The extension in this app, as "0.5.2 (a mark of its files)".
+static OWN: LazyLock<String> = LazyLock::new(|| {
+    let m = files(Browser::Chrome, "").ok().and_then(|f| serde_json::from_slice::<Value>(&f[MANIFEST]).ok());
+    m.and_then(|m| Some(m["version_name"].as_str()?.to_string())).unwrap_or_default()
+});
+
+/// The version of the extension in this app.
+pub fn version() -> &'static str {
+    number(&OWN)
+}
+
+/// The version, out of what an extension says of itself.
+pub fn number(says: &str) -> &str {
+    says.split(' ').next().unwrap_or("")
+}
+
+/// Whether the extension in a browser is older than the one in this app. Before
+/// 0.5.2 it did not say which one it is.
+pub fn is_old(origin: &str, says: &str) -> bool {
+    let (now, own) = (number(says), version());
+    // Only this app writes in the folder, so there any other files are old ones.
+    let changed = origin == CHROME && now == own && says != now && says != *OWN;
+    changed || crate::firmware::newer(own, now)
 }
 
 /// Makes the background a page. Firefox has no other kind, and in Safari it can

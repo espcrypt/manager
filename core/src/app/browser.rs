@@ -30,7 +30,26 @@ pub(super) struct Browsers {
     /// The account that the board allowed last, and when: its code comes right
     /// after its password.
     allowed: Option<(i64, Instant)>,
+    /// Which extension each browser had, the last time that it asked something.
+    copies: Vec<BrowserCopy>,
 }
+
+/// The extension in a browser, as it says itself.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowserCopy {
+    pub browser: String,
+    pub origin: String,
+    /// Empty for one of before 0.5.2, which does not say it.
+    pub version: String,
+}
+
+fn copies_file() -> PathBuf {
+    config::dir().join("extensions.json")
+}
+
+/// The browsers that have the same extension, by the name that it gives.
+const NAMES: [&str; 5] = ["Chrome", "Edge", "Brave", "Opera", "Chromium"];
 
 /// Where the app listens, in a file for run_host.
 #[derive(Serialize, Deserialize)]
@@ -76,6 +95,9 @@ struct Params {
     data: String,
     /// Only these passkeys, when there are any.
     ids: Vec<String>,
+    /// Which extension asks, and in which browser.
+    version: String,
+    browser: String,
 }
 
 fn door_file() -> PathBuf {
@@ -109,6 +131,7 @@ impl App {
         };
         self.register_host();
         self.refresh_extension();
+        self.browsers.lock().copies = std::fs::read(copies_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         self.go(move |a| {
             for c in l.incoming().flatten() {
                 let token = token.clone();
@@ -164,12 +187,61 @@ impl App {
     /// One of them has to ask again.
     pub fn forget_browser(&self, name: &str) -> Result<()> {
         self.change(|s| s.browsers.retain(|b| name_of(b) != name))?;
+        self.keep_copies(|all| all.retain(|c| name_of(&c.origin) != name));
         say!(self, "info", "The browser extension in {name} may no longer use this app");
         Ok(())
     }
 
-    /// What the extension shows about the app and the boards.
-    fn browser_state(&self, origin: &str) -> Value {
+    /// The extensions of the browsers with this name, see trusted_browsers.
+    pub fn browser_copies(&self, name: &str) -> Vec<BrowserCopy> {
+        self.browsers.lock().copies.iter().filter(|c| name_of(&c.origin) == name).cloned().collect()
+    }
+
+    fn keep_copies(&self, change: impl FnOnce(&mut Vec<BrowserCopy>)) {
+        let mut b = self.browsers.lock();
+        change(&mut b.copies);
+        if let Err(e) = serde_json::to_vec(&b.copies).map_err(Into::into).and_then(|t| crate::util::write_file(&copies_file(), &t)) {
+            say!(self, "warn", "Could not save which browser extensions there are: {e:#}");
+        }
+    }
+
+    /// Remembers which extension a browser has.
+    fn note_copy(&self, origin: &str, p: Params) {
+        let all = name_of(origin);
+        let browser = if NAMES.contains(&p.browser.as_str()) { p.browser } else { all.into() };
+        let now = BrowserCopy { browser, origin: origin.into(), version: p.version };
+        if self.browsers.lock().copies.contains(&now) {
+            return;
+        }
+        // One without a name of its browser is an old one. This can be the same
+        // browser with the new one; otherwise it soon asks again.
+        self.keep_copies(|list| {
+            list.retain(|c| c.browser != now.browser && c.browser != all);
+            list.push(now);
+        });
+    }
+
+    /// Writes the extension in the folder of this app, for a browser that got an
+    /// old one from the store.
+    pub fn extension_in_folder(&self) -> Result<Install> {
+        let dir = config::dir().join("extension");
+        crate::webext::write(Browser::Chrome, "", &dir)?;
+        Ok(Install::Folder(dir.to_string_lossy().into()))
+    }
+
+    /// What the extension shows about the app and the boards, and whether there
+    /// is a newer extension.
+    fn browser_state(&self, origin: &str, p: Params) -> Value {
+        let extension = json!({ "version": crate::webext::version(), "old": crate::webext::is_old(origin, &p.version) });
+        let mut state = self.boards_state(origin);
+        state["extension"] = extension;
+        if self.browser_may(origin) {
+            self.note_copy(origin, p);
+        }
+        state
+    }
+
+    fn boards_state(&self, origin: &str) -> Value {
         let asking = self.browsers.lock().asking == origin;
         if !self.browser_may(origin) {
             return json!({ "state": "approval", "app": crate::release::VERSION, "asking": asking });
@@ -260,7 +332,7 @@ impl App {
     fn answer_browser(&self, origin: &str, ask: Ask) -> Result<Value> {
         match ask.op.as_str() {
             "hello" => return Ok(json!({ "app": "espcrypt" })),
-            "state" => return Ok(self.browser_state(origin)),
+            "state" => return Ok(self.browser_state(origin, ask.params.unwrap_or_default())),
             "approve" => return self.let_browser_in(origin).map(|()| Value::Null),
             _ => {}
         }

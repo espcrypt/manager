@@ -15,6 +15,15 @@ export async function openPages(...kinds) {
   return kinds.reduce((n, kind) => n + (chrome.extension.getViews?.({ type: kind.toLowerCase() }).length ?? 0), 0)
 }
 
+// The browser this is in, as the app names it. The app tells them apart only by
+// this: Chrome, Edge and Brave have the same extension.
+const BRANDS = { 'Microsoft Edge': 'Edge', Brave: 'Brave', Opera: 'Opera', 'Google Chrome': 'Chrome', Chromium: 'Chromium' }
+export function browserName() {
+  if (SAFARI || FIREFOX) return ''
+  const all = (navigator.userAgentData?.brands ?? []).map((b) => b.brand)
+  return BRANDS[Object.keys(BRANDS).find((b) => all.includes(b))] ?? ''
+}
+
 // A document stays what it was when the page goes on; an older browser only
 // knows the frame, and then the script in it checks where it is.
 export const inFrame = ({ documentId, frameId }) => (documentId ? { documentId } : { frameId })

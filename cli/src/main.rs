@@ -128,6 +128,7 @@ fn extension(a: &[String]) -> Result<()> {
         ("safari", d) if !d.is_empty() => (Browser::Safari, d),
         _ => bail!("use: espcrypt extension <chrome|firefox|safari> <folder>"),
     };
+    // "0.0.161" makes version 0.5.2 of the extension 0.5.2.161.
     webext::write(b, if VERSION == "dev" { "" } else { VERSION }, dir.as_ref()).map(drop)
 }
 

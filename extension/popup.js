@@ -4,7 +4,7 @@ import { liveCodes } from './lib/codes.js'
 import { matches, passkeyMatches, registrable, hostOf } from './lib/domain.js'
 import { el, button, iconButton, spinner, empty, avatar, toast, copy } from './lib/ui.js'
 import { icon } from './lib/icons.js'
-import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, gate, connection, closed } from './lib/views.js'
+import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, gate, connection, closed, newVersion } from './lib/views.js'
 
 const view = document.getElementById('view')
 const top = document.getElementById('top')
@@ -25,6 +25,8 @@ const lock = iconButton('lock', 'Lock', () => act(async () => { await backend.lo
 const full = iconButton('expand', 'Open the full page', () => openFull())
 const gear = iconButton('cog', 'Settings', () => openFull('#settings'))
 document.querySelector('header').append(lock, full, gear)
+const fresh = newVersion(() => act(() => backend.restart()))
+document.querySelector('header').after(fresh)
 const connected = () => sheet('Connection', connection(state, { act, done: async () => { sub = ''; await look() } }))
 chip.addEventListener('click', () => {
   if (state?.state !== 'unlocked') return
@@ -59,7 +61,7 @@ function render(...nodes) {
 let timer = 0
 async function look() { await show(await backend.state()) }
 
-const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking', 'board', 'via', 'quick', 'others'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]))
+const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking', 'board', 'via', 'quick', 'others', 'update'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]))
 function watch() {
   clearTimeout(timer)
   // What is waited for can happen in the app or by plugging it in.
@@ -73,6 +75,7 @@ function watch() {
 async function show(now) {
   if (state?.board !== now.board) { accounts = []; keys = null; sub = '' }
   state = now
+  fresh.hidden = !now.update
   const open = now.state === 'unlocked'
   chip.textContent = open ? ['Unlocked', now.via].filter(Boolean).join(' · ') : now.state === 'locked' ? 'Locked' : now.state === 'approval' ? 'Not allowed yet' : now.state === 'setup' ? 'Not set up' : 'Not connected'
   chip.className = open ? 'unlocked' : now.state === 'locked' || now.state === 'approval' ? 'locked' : ''
@@ -252,7 +255,7 @@ async function start() {
 // In Firefox and Safari an extension can be there and still not be allowed on
 // websites, and then nothing is filled in.
 function sites() {
-  const bar = el('div', { class: 'sites' }, el('span', {}, 'Not allowed on every website yet'), button('Allow', { onclick: () => act(async () => { if (await askEverySite()) bar.remove() }) }))
+  const bar = el('div', { class: 'strip' }, el('span', {}, 'Not allowed on every website yet'), button('Allow', { onclick: () => act(async () => { if (await askEverySite()) bar.remove() }) }))
   document.querySelector('header').after(bar)
 }
 start().catch((error) => { render(gate('alert', 'Something went wrong', error.message, button('Try again', { class: 'primary', onclick: () => location.reload() }))) })

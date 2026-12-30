@@ -5,7 +5,7 @@ import { liveCodes } from './lib/codes.js'
 import { hostOf } from './lib/domain.js'
 import { el, button, iconButton, spinner, empty, avatar, toast, copy, confirmed } from './lib/ui.js'
 import { icon } from './lib/icons.js'
-import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, toggle, gate, connection, closed } from './lib/views.js'
+import { NEW, who, found, foundKey, codeBox, paintCode, accountDetail, accountForm, tagsOf, generatorPanel, toggle, gate, connection, closed, newVersion } from './lib/views.js'
 
 const codes = liveCodes(() => backend.codes())
 let state = null
@@ -42,10 +42,11 @@ const add = iconButton('plus', 'New account', () => leave(() => { view = 'logins
 const list = el('div', { class: 'col' })
 const pane = el('div', { class: 'pane' })
 const body = el('div', { class: 'body' }, list, pane)
+const fresh = newVersion(() => leave(() => act(() => backend.restart())))
 document.getElementById('root').append(
   el('nav', { class: 'rail' }, el('div', { class: 'brand' }, el('img', { src: 'icons/128.png', alt: '' }), 'espcrypt'), PAGES.slice(0, 4).map(([id]) => nav[id]), el('div', { class: 'grow' }), nav.settings,
     el('div', { class: 'status' }, dot, el('div', { class: 'grow' }, says, how), lock)),
-  el('div', { class: 'main' }, el('header', { class: 'bar' }, title, searchBox, add), body))
+  el('div', { class: 'main' }, el('header', { class: 'bar' }, title, searchBox, add), fresh, body))
 
 // Something that was typed is not thrown away by a click next to it.
 async function leave(run) {
@@ -64,7 +65,7 @@ let timer = 0
 let looking = false
 async function look() { await show(await backend.state()) }
 
-const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking', 'board', 'via', 'quick', 'app', 'others'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]))
+const same = (a, b) => a && b && ['state', 'mode', 'error', 'asking', 'board', 'via', 'quick', 'app', 'others', 'update'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k]))
 function watch() {
   clearTimeout(timer)
   timer = setTimeout(async () => {
@@ -84,6 +85,7 @@ async function show(now) {
   const before = state
   if (before && before.board !== now.board) { accounts = []; keys = null; selected = 0 }
   state = now
+  fresh.hidden = !now.update
   const open = now.state === 'unlocked'
   dot.className = `dot ${now.state}`
   says.textContent = open ? 'Unlocked' : now.state === 'locked' ? 'Locked' : now.state === 'approval' ? 'Not allowed yet' : now.state === 'setup' ? 'Not set up' : 'Not connected'

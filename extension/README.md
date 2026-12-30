@@ -8,6 +8,9 @@ can and says what is left to do there.
 
 - **Chrome, Edge, Brave:** `chrome://extensions`, developer mode, "Load unpacked", and the folder the
   app opens. After an update of the app the extension sees the new files and starts again by itself.
+  The one of the Chrome Web Store is renewed by the browser. Both wait until nobody uses the extension;
+  the panel then says "A new version is ready". The settings of the app show which version each browser
+  has. `STORE.md` tells how a release gets in the store.
 - **Firefox** (140 or newer): load `manifest.json` from the folder the app opens at `about:debugging`.
   It is gone when Firefox closes: the normal Firefox only keeps extensions that Mozilla signed, and
   this one does not go to Mozilla. Firefox Developer Edition, Nightly and ESR can keep it: set

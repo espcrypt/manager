@@ -159,9 +159,11 @@ jobs:
           work/espcrypt extension firefox work/firefox
           (cd work && zip -qr ../dist/espcrypt-extension.zip espcrypt-extension)
           (cd work/firefox && zip -qr ../../dist/espcrypt-extension-firefox.zip .)
-          # Where a copy that Firefox keeps looks for a newer one.
+          # Where a copy that Firefox keeps looks for a newer one. Its version is
+          # that of the extension with the number of this release behind it.
+          have=$(jq -r .version work/firefox/manifest.json)
           sum=$(sha256sum dist/espcrypt-extension-firefox.zip | cut -d' ' -f1)
-          jq -n --arg v "$v" --arg sum "sha256:$sum" --arg link "https://github.com/${{ github.repository }}/releases/download/v$v/espcrypt-extension-firefox.zip" \
+          jq -n --arg v "$have" --arg sum "sha256:$sum" --arg link "https://github.com/${{ github.repository }}/releases/download/v$v/espcrypt-extension-firefox.zip" \
             '{addons: {"extension@espcrypt.org": {updates: [{version: $v, update_link: $link, update_hash: $sum}]}}}' > dist/espcrypt-firefox-updates.json
       - name: Fixed download names
         run: |
@@ -188,3 +190,101 @@ jobs:
         with:
           tag_name: v${{ needs.version.outputs.version }}
           files: dist/SHA256SUMS
+
+  # The Chrome Web Store gets the extension too, when it changed. It needs two
+  # secrets, see extension/STORE.md, and never stops a release.
+  store:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions: { contents: read }
+    env:
+      HAS_KEY: ${{ secrets.CHROME_STORE_KEY != '' && secrets.CHROME_STORE_PUBLISHER != '' }}
+    steps:
+      - if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - if: env.HAS_KEY == 'true'
+        uses: actions/download-artifact@v4
+        with: { name: dist-linux, path: dist }
+      - name: The extension for the store
+        if: env.HAS_KEY == 'true'
+        run: |
+          mkdir work && tar -xzf "dist/espcrypt-cli-${{ needs.version.outputs.version }}-linux-x64.tar.gz" -C work
+          work/espcrypt extension chrome work/store
+          # The store has a key of its own. This one is of the copy that the app
+          # writes in a folder, and gives another id.
+          jq 'del(.key)' work/store/manifest.json > work/manifest.json && mv work/manifest.json work/store/manifest.json
+          (cd work/store && zip -qr ../store.zip .)
+      - name: Chrome Web Store
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.CHROME_STORE_KEY }}
+          PUBLISHER: ${{ secrets.CHROME_STORE_PUBLISHER }}
+        run: |
+          cat > work/store.mjs <<'EOF'
+          import { execFileSync } from 'node:child_process'
+          import { createSign } from 'node:crypto'
+          import { readFileSync } from 'node:fs'
+
+          const STORE = 'https://chromewebstore.googleapis.com'
+          const TOKEN = 'https://oauth2.googleapis.com/token'
+          const item = `publishers/${process.env.PUBLISHER.trim()}/items/ocfofjmiimibbdpkgjckoemlcnflpcgd`
+          const fresh = JSON.parse(readFileSync('work/store/manifest.json')).version
+          const wait = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000))
+
+          // The key of the service account gives a token for ten minutes.
+          async function signIn() {
+            let key
+            // The mistake itself would show a part of the key.
+            try { key = JSON.parse(process.env.KEY) } catch { throw new Error('CHROME_STORE_KEY is not the whole JSON file') }
+            const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
+            const now = Math.floor(Date.now() / 1000)
+            const text = `${part({ alg: 'RS256', typ: 'JWT' })}.${part({ iss: key.client_email, scope: 'https://www.googleapis.com/auth/chromewebstore', aud: TOKEN, iat: now, exp: now + 600 })}`
+            const assertion = `${text}.${createSign('RSA-SHA256').update(text).sign(key.private_key, 'base64url')}`
+            const answer = await fetch(TOKEN, { method: 'POST', body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }) }).then((r) => r.json())
+            if (!answer.access_token) throw new Error(`Google does not take CHROME_STORE_KEY: ${answer.error_description ?? answer.error}`)
+            console.log(`::add-mask::${answer.access_token}`)
+            return answer.access_token
+          }
+
+          let token = ''
+          async function ask(path, more = {}) {
+            const r = await fetch(STORE + path, { ...more, headers: { ...more.headers, Authorization: `Bearer ${token}` } })
+            const answer = await r.json().catch(() => ({}))
+            if (!r.ok) throw new Error(`the store answered ${r.status}: ${answer.error?.message ?? 'nothing'}`)
+            return answer
+          }
+
+          const parts = (v) => v.split('.').map(Number)
+          const newer = (a, b) => { const [x, y] = [parts(a), parts(b)]; for (let i = 0; i < 4; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false }
+
+          // Behind the version is the number of the release that it came from.
+          function changedSince(version) {
+            const n = version.split('.')[3]
+            if (!n) return true
+            try { execFileSync('git', ['diff', '--quiet', `v0.0.${n}`, 'HEAD', '--', 'extension', ':!extension/*.md'], { stdio: 'ignore' }); return false } catch { return true }
+          }
+
+          async function send() {
+            token = await signIn()
+            const now = await ask(`/v2/${item}:fetchStatus`)
+            if (now.submittedItemRevisionStatus?.state === 'PENDING_REVIEW') return 'Google still looks at the version before this one; a later release takes this one along'
+            const all = [now.publishedItemRevisionStatus, now.submittedItemRevisionStatus].flatMap((s) => s?.distributionChannels ?? []).map((c) => c.crxVersion).filter(Boolean)
+            const have = all.reduce((a, b) => (newer(b, a) ? b : a), '0')
+            if (!newer(fresh, have) || !changedSince(have)) return `the store has ${have}, and nothing changed since`
+            let up = await ask(`/upload/v2/${item}:upload`, { method: 'POST', body: readFileSync('work/store.zip') })
+            const state = () => up.uploadState ?? up.lastAsyncUploadState ?? ''
+            for (let i = 0; i < 30 && state().endsWith('IN_PROGRESS'); i++) { await wait(10); up = await ask(`/v2/${item}:fetchStatus`) }
+            if (state() !== 'SUCCEEDED') throw new Error(`the store did not take version ${fresh}: ${state() || 'no answer'}`)
+            const out = await ask(`/v2/${item}:publish`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+            return `version ${fresh} went to the store: ${out.state}`
+          }
+
+          const line = (text) => text.replaceAll('%', '%25').replaceAll('\r', '').replaceAll('\n', ' ')
+          await send().then(
+            (text) => console.log(`::notice title=Chrome Web Store::${line(text)}`),
+            (error) => console.log(`::warning title=Chrome Web Store::${line(error.message)}. See extension/STORE.md`))
+          EOF
+          node work/store.mjs

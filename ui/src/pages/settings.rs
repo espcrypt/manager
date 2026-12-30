@@ -12,7 +12,7 @@ use espcrypt_core::app::{BrowserKind, Install, QuickUnlock, Settings, Update};
 use espcrypt_core::i18n::{self, tr};
 use espcrypt_core::release::VERSION;
 use espcrypt_core::t;
-use espcrypt_core::webext::Browser;
+use espcrypt_core::webext::{self, Browser};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -165,6 +165,23 @@ impl SettingsPage {
                         d.flow(move |d| _ = d.run("", |a| a.forget_browser(name)));
                     }
                 });
+                for c in d.app.browser_copies(name) {
+                    let old = webext::is_old(&c.origin, &c.version);
+                    // The one of the store is only as new as the store is.
+                    let store = old && c.origin == webext::STORE;
+                    let text = match c.origin.as_str() {
+                        _ if !old => t!("Up to date"),
+                        webext::STORE => t!("This is an old version. Load the new one from the folder of this app, then remove the old one"),
+                        webext::CHROME => t!("This is an old version. Close the pages of the extension, or restart the browser"),
+                        _ => t!("This is an old version. Restart the browser, or add the extension again below"),
+                    };
+                    let row = Row::new(t!("Extension in {0}", tr(&c.browser))).value(webext::number(&c.version)).explain(text);
+                    g.row(row, |ui| {
+                        if store && button(t!("Load")).small().on(!self.browsers.work.busy()).show(ui) {
+                            self.browsers.load(d);
+                        }
+                    });
+                }
             }
         });
         gap(ui, 14.0);
@@ -313,6 +330,12 @@ pub struct Browsers {
 }
 
 impl Browsers {
+    /// The extension of the app itself, in the place of an old one.
+    fn load(&mut self, d: &Desk) {
+        self.now = None;
+        self.work.start(d, "", |a| a.extension_in_folder());
+    }
+
     pub fn show(&mut self, ui: &mut Ui, d: &Desk) {
         match self.work.take() {
             Some(Ok(Install::Steps(l))) => (*self.steps.lock(), self.done) = (l, true),

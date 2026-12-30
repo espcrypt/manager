@@ -51,6 +51,7 @@ async function current(recent = false) {
       if (next.constructor !== before?.constructor) state = await next.state()
     }
     if (state.state !== 'unlocked') keys = null
+    if (state.extension?.old) told()
     seen = { state, at: Date.now() }
     return state
   })().finally(() => { asking = null })
@@ -78,7 +79,7 @@ function passkeys() {
 }
 
 const OPS = {
-  state: async () => ({ ...(await current()), asking: !!approving }),
+  state: async () => ({ ...(await current()), asking: !!approving, update: !!waiting }),
   approve: async (windowId) => { await approve(); checkTyped(); comeBack(windowId) },
   // close: a website asked for it, so that is where somebody goes on.
   unlock: async (passphrase, board) => {
@@ -107,6 +108,8 @@ const OPS = {
   generate: async (length, options) => generatePassword(await ready(), length, options),
   refresh: async () => { keys = null; await dropCache() },
   reset: async () => { await dropCache(); await drop() },
+  // The answer goes first: the page that asked closes with it.
+  restart: async () => { setTimeout(restart, 100) },
 }
 
 async function forPages({ op, args = [] }) {
@@ -514,7 +517,9 @@ async function doPasskey(run, q, sender) {
   }
 }
 
+let asked = 0 // when a website last wanted something
 async function forWebsite(message, sender) {
+  asked = Date.now()
   const url = sender.url || ''
   const tabId = sender.tab?.id
   switch (message.type) {
@@ -648,27 +653,77 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 
 // ---- a new version
 
-// The app writes a new version in the folder the browser loaded this from.
-// Pages would then be new and this background old, so all of it starts again.
+// A copy out of a store is renewed by the browser: it has the new one ready and
+// waits until this one stops, which the connection with the app never does. In
+// the folder of the other copy the app writes a new version. Pages would then be
+// new and this background old. Both ways all of it starts again.
 const CHECK_VERSION = 'check-version'
-async function newVersion() {
-  const have = chrome.runtime.getManifest()
-  const disk = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
-  if (!disk?.version || (disk.version === have.version && disk.version_name === have.version_name)) return
-  const name = `${disk.version} ${disk.version_name ?? ''}`
+const TRY_AGAIN = 'try-again'
+const MINUTE = 60000
+const own = chrome.runtime.getManifest()
+const nameOf = (m) => `${m.version} ${m.version_name ?? ''}`
+let waiting = '' // the new version that is ready
+let restarting = false
+
+async function found(name) {
   const { reloadedFor } = await chrome.storage.local.get('reloadedFor')
-  if (reloadedFor === name) return // it was tried
-  // Not while somebody is busy with it.
-  if (working || approving || (await typed('pendingSave')) || (await anyChange()) || (await openPages('POPUP', 'TAB'))) return
-  await chrome.storage.local.set({ reloadedFor: name })
+  if (reloadedFor !== name) waiting = name // otherwise it was tried
+}
+
+async function lookInFolder() {
+  const disk = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' }).then((r) => r.json()).catch(() => null)
+  if (disk?.version && nameOf(disk) !== nameOf(own)) await found(nameOf(disk))
+}
+
+// Somebody is in the panel, saves something, or just clicked in a login field.
+const busy = async () => working || approving || Date.now() - asked < MINUTE / 3 || (await typed('pendingSave')) || (await anyChange()) || (await openPages('POPUP', 'TAB'))
+
+async function restart() {
+  if (!waiting || restarting) return
+  restarting = true
+  await chrome.storage.local.set({ reloadedFor: waiting })
   chrome.runtime.reload()
 }
+
+async function renew() {
+  if (!waiting) await lookInFolder()
+  if (!waiting) return
+  if (await busy()) await chrome.alarms.create(TRY_AGAIN, { delayInMinutes: 1 })
+  else await restart()
+}
+
+// The browser looks in the store by itself a few times a day. It does not like
+// to be asked often. Only a copy of the store has an address for it.
+async function askStore(every) {
+  if (!own.update_url || !chrome.runtime.requestUpdateCheck) return
+  const { askedStore = 0 } = await chrome.storage.local.get('askedStore')
+  if (Math.abs(Date.now() - askedStore) < every) return
+  await chrome.storage.local.set({ askedStore: Date.now() })
+  await chrome.runtime.requestUpdateCheck().catch(() => {})
+}
+
+// The app has a newer one. It says so with every answer about the state.
+let toldAt = 0
+function told() {
+  if (waiting || Date.now() - toldAt < MINUTE) return
+  toldAt = Date.now()
+  renew()
+  askStore(30 * MINUTE)
+}
+
+chrome.runtime.onUpdateAvailable?.addListener(async ({ version }) => { await found(version); await renew() })
 chrome.alarms.get(CHECK_VERSION).then((set) => set ?? chrome.alarms.create(CHECK_VERSION, { delayInMinutes: 5, periodInMinutes: 15 }))
+
+// Each page keeps a line open, so this hears it when the last one closes.
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'page' && ownPage(port.sender)) port.onDisconnect.addListener(() => setTimeout(renew, 500))
+})
 
 chrome.alarms.onAlarm.addListener(async ({ name }) => {
   if (name === WIPE_CACHE) await dropCache()
   if (name === WIPE_TYPED) await forgetTyped()
-  if (name === CHECK_VERSION) await newVersion()
+  if (name === CHECK_VERSION) { await renew(); await askStore(240 * MINUTE) }
+  if (name === TRY_AGAIN) await renew()
 })
 
 chrome.runtime.onInstalled.addListener(async () => {

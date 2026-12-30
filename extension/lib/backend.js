@@ -2,7 +2,7 @@ import { b64, unb64, oneByOne, sleep, withTimeout } from './util.js'
 import { decode, encode, addAccount, removeAccount, normalize } from './codec.js'
 import { code as totpCode } from './totp.js'
 import { WifiLink, UsbLink, NO_PORT } from './transport.js'
-import { SAFARI, nativePort } from './browser.js'
+import { SAFARI, nativePort, browserName } from './browser.js'
 
 export const HOST_NAME = 'com.espcrypt.manager'
 // menu: show the logins under a field. ask: offer to save a login that was
@@ -319,11 +319,14 @@ export class Manager {
   }
 
   // One connection does one thing at a time. While an account is written to
-  // the board the state has to wait, and is still what it was.
+  // the board the state has to wait, and is still what it was. The app hears
+  // which version this is, and says whether it has a newer one; an app of
+  // before that does neither.
   async state() {
     if (this.saving && this.last) return this.last
+    const { version, version_name } = chrome.runtime.getManifest()
     try {
-      this.last = { mode: 'manager', ...(await this.call('state', {}, 8000)) }
+      this.last = { mode: 'manager', ...(await this.call('state', { version: version_name ?? version, browser: browserName() }, 8000)) }
     } catch (error) {
       this.last = { mode: 'manager', state: 'offline', error: error.message }
     }
@@ -394,7 +397,7 @@ export class Manager {
 }
 
 // The background of the extension keeps the one connection; its pages use that.
-export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'choose', 'show', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'change', 'unfinished', 'settle', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset'].map((op) => [op, async (...args) => {
+export const shared = Object.fromEntries(['state', 'approve', 'unlock', 'lock', 'choose', 'show', 'list', 'reveal', 'code', 'codes', 'copy', 'fill', 'used', 'change', 'unfinished', 'settle', 'save', 'remove', 'passkeys', 'generate', 'refresh', 'reset', 'restart'].map((op) => [op, async (...args) => {
   const reply = await chrome.runtime.sendMessage({ target: 'backend', op, args }).catch(() => null)
   if (!reply?.ok) throw new Error(reply?.error || 'The extension did not answer')
   return reply.result
