@@ -760,6 +760,7 @@
  "the password store cannot be opened with this passphrase": "de wachtwoorden gaan niet open met deze wachtzin",
  "the password store is damaged": "de opslag van de wachtwoorden is beschadigd",
  "the password store is too large for the encrypted storage of the espvault": "er staan te veel wachtwoorden op voor de opslag van de espvault",
+ "the passwords were changed in the meantime": "de wachtwoorden zijn intussen ergens anders gewijzigd; probeer het opnieuw",
  "the port is a number from 1 to 65535": "de poort is een getal van 1 tot 65535",
  "the processor model may only contain letters, digits and . , = + - _": "het processormodel mag alleen letters, cijfers en . , = + - _ bevatten",
  "the processor type cannot change: the system on its drive is made for {0}. Make a new machine for another type": "het processortype kan niet veranderen: het systeem op de schijf is gemaakt voor {0}. Maak voor een ander type een nieuwe machine",

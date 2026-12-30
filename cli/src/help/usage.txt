@@ -108,6 +108,7 @@ Wi-Fi and Bluetooth (one at a time)
   wifi [board]                    wireless settings and paired computers
   wifi on [network]|off           --keep-password keeps the saved one
   ble on|off                      Bluetooth instead: cooler, slower, no network needed
+  wifi spare [network]            for when that one is not there; empty for none
   wifi name|retry                 new radio name; on again after safe mode
   wifi remove <computer>          take a paired computer off the board
   pair [board]                    pair this computer with a board on USB,

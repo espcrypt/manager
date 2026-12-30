@@ -5,7 +5,7 @@ use crate::desk::{Desk, Doing, OnBoard, Res, ask, clean_text};
 use crate::icon;
 use crate::kit::*;
 use egui::Ui;
-use espcrypt_core::app::{Wireless, WirelessChange};
+use espcrypt_core::app::{Network, Wireless, WirelessChange};
 use espcrypt_core::board::{BLUETOOTH, Radio, RadioClient, WIFI};
 use espcrypt_core::i18n::tr;
 use espcrypt_core::t;
@@ -20,8 +20,11 @@ pub struct WirelessPage {
     ssid: String,
     password: String,
     typed: bool,
+    /// The same for the network for when that one is not there.
+    spare: Network,
+    spare_typed: bool,
     /// What was read when the fields were filled.
-    from: Option<(String, &'static str, String)>,
+    from: Option<(String, &'static str, String, Option<String>)>,
     /// The code on the screen of a board.
     code: String,
     doing: Doing,
@@ -43,6 +46,12 @@ impl WirelessPage {
             }
             done
         });
+    }
+
+    /// Whether the second network is another one now, or has another password.
+    /// It is saved with its password, so a new name needs that too.
+    fn other_spare(&self, r: &Radio) -> bool {
+        r.spare.as_ref().is_some_and(|spare| self.spare.ssid.trim() != spare || self.spare_typed && !spare.is_empty())
     }
 
     pub fn show(&mut self, ui: &mut Ui, d: &Desk) {
@@ -81,10 +90,12 @@ impl WirelessPage {
                 return note(ui, Tone::Warn, if air { t!("Plug the espvault in by USB to see these settings.") } else { t!("This firmware has no Wi-Fi or Bluetooth.") });
             };
             // Not over what is being typed.
-            let from = (b.id.clone(), r.mode(), r.ssid.clone());
+            let from = (b.id.clone(), r.mode(), r.ssid.clone(), r.spare.clone());
             if self.from.as_ref() != Some(&from) {
                 (self.on, self.ssid, self.typed) = (from.1, from.2.clone(), false);
                 self.password.clear();
+                self.spare = Network { ssid: from.3.clone().unwrap_or_default(), ..Default::default() };
+                self.spare_typed = false;
                 self.from = Some(from);
             }
             let can = !busy && !air;
@@ -106,7 +117,7 @@ impl WirelessPage {
             _ => format!(" · {}", t!("weak signal, put it closer to the router")),
         };
         let state = if r.wifi_connected {
-            t!("On {0} · {1}", r.ssid, r.ip) + &signal
+            t!("On {0} · {1}", r.network(), r.ip) + &signal
         } else if ble && r.ble_connected {
             t!("Bluetooth on, connected").to_string() + &signal
         } else if ble {
@@ -175,12 +186,22 @@ impl WirelessPage {
                 }
                 if self.on == WIFI {
                     input(&mut self.ssid).id("ssid").hint(t!("Network name (2.4 GHz)")).show(ui);
-                    let r = password(&mut self.password).id("wifi").hint(if r.ssid.is_empty() { t!("Wi-Fi password") } else { t!("Password unchanged") }).show(ui);
-                    self.typed |= r.changed();
-                    save = entered(ui, &r);
+                    let field = password(&mut self.password).id("wifi").hint(if r.ssid.is_empty() { t!("Wi-Fi password") } else { t!("Password unchanged") }).show(ui);
+                    self.typed |= field.changed();
+                    save = entered(ui, &field);
+                    if let Some(spare) = &r.spare {
+                        gap(ui, 4.0);
+                        label(t!("Spare network or hotspot")).show(ui);
+                        hint(t!("The espvault uses this one when the first network is not there, such as the hotspot of your phone. Leave the name empty for none.")).show(ui);
+                        input(&mut self.spare.ssid).id("spare").hint(t!("Network name (2.4 GHz)")).show(ui);
+                        let same = !spare.is_empty() && self.spare.ssid.trim() == spare;
+                        let field = password(&mut self.spare.password).id("spare-wifi").hint(if same { t!("Password unchanged") } else { t!("Wi-Fi password") }).show(ui);
+                        self.spare_typed |= field.changed();
+                        save |= entered(ui, &field);
+                    }
                 }
             });
-            let changed = self.on != r.mode() || self.on == WIFI && (self.ssid.trim() != r.ssid || self.typed);
+            let changed = self.on != r.mode() || self.on == WIFI && (self.ssid.trim() != r.ssid || self.typed || self.other_spare(r));
             if changed {
                 let on = can && (self.on != WIFI || !self.ssid.trim().is_empty());
                 save = primary(t!("Save")).spin(self.doing.is("save")).on(on).full(ui).show(ui) || save && on;
@@ -196,6 +217,7 @@ impl WirelessPage {
                 features: r.only(self.on),
                 ssid: (self.on == WIFI).then(|| self.ssid.clone()),
                 password: (self.on == WIFI && self.typed).then(|| self.password.clone()),
+                spare: (self.on == WIFI && self.other_spare(r)).then(|| self.spare.clone()),
                 new_name: false,
             };
             self.change(d, "save", id.into(), change, t!("Saved; the espvault restarts"));

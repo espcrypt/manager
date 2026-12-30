@@ -33,8 +33,17 @@ pub struct WirelessChange {
     pub ssid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// The network for when the first one is not there; without a name none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spare: Option<Network>,
     #[serde(skip_serializing_if = "crate::util::no")]
     pub new_name: bool,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct Network {
+    pub ssid: String,
+    pub password: String,
 }
 
 /// Why the last search did not end with a connection.
@@ -194,6 +203,7 @@ impl App {
     pub fn set_wireless(&self, id: &str, mut change: WirelessChange) -> Result<()> {
         let e = self.usb_board(id)?;
         change.ssid = change.ssid.map(|s| s.trim().into());
+        change.spare = change.spare.map(|n| Network { ssid: n.ssid.trim().into(), ..n });
         say!(self, "info", "[Wireless] Saving settings on {}", e.label);
         e.device.tell("radio_set", "", &serde_json::to_string(&change)?)?;
         // Known at once: the board may not come back over USB to tell it, and

@@ -681,9 +681,15 @@ impl Device {
             total: usize,
             rev: u32,
         }
-        let mut out: Vec<u8> = Vec::new();
+        let (mut out, mut rev, mut again) = (Vec::<u8>::new(), 0, 3);
         loop {
             let p: Part = self.ask(Request { offset: Some(out.len()), ..req(command) })?;
+            // Somebody changed it halfway: the parts would not fit together.
+            if !out.is_empty() && p.rev != rev && again > 0 {
+                (out, again) = (Vec::new(), again - 1);
+                continue;
+            }
+            rev = p.rev;
             let b = crate::util::unb64(&p.data).map_err(|_| anyhow!(bad))?;
             if p.offset != out.len() || (b.is_empty() && out.len() < p.total) {
                 bail!(bad);

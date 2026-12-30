@@ -166,6 +166,10 @@ pub struct Radio {
     pub name: String,
     pub features: BTreeMap<String, bool>,
     pub ssid: String,
+    /// The network for when that one is not there, or empty. None on firmware
+    /// that does not know of a second one.
+    pub spare: Option<String>,
+    pub on_spare: bool,
     pub wifi_connected: bool,
     pub ip: String,
     pub port: i64,
@@ -195,6 +199,11 @@ impl Radio {
     /// Whether this is turned on.
     pub fn on(&self, feature: &str) -> bool {
         self.features.get(feature).copied().unwrap_or_default()
+    }
+
+    /// The network it is on.
+    pub fn network(&self) -> &str {
+        self.spare.as_deref().filter(|_| self.on_spare).unwrap_or(&self.ssid)
     }
 
     /// Older firmware only has Wi-Fi.

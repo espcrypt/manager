@@ -760,6 +760,7 @@
  "the password store cannot be opened with this passphrase": "les mots de passe ne s’ouvrent pas avec cette phrase secrète",
  "the password store is damaged": "le stockage des mots de passe est endommagé",
  "the password store is too large for the encrypted storage of the espvault": "il y a trop de mots de passe pour le stockage de l’espvault",
+ "the passwords were changed in the meantime": "les mots de passe ont été modifiés ailleurs entre-temps ; réessaie",
  "the port is a number from 1 to 65535": "le port est un nombre de 1 à 65535",
  "the processor model may only contain letters, digits and . , = + - _": "le modèle de processeur ne peut contenir que des lettres, des chiffres et . , = + - _",
  "the processor type cannot change: the system on its drive is made for {0}. Make a new machine for another type": "le type de processeur ne peut pas changer : le système du disque est fait pour {0}. Pour un autre type, créez une nouvelle machine",

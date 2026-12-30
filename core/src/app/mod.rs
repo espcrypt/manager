@@ -45,7 +45,7 @@ pub use passkeys::PasskeyBoard;
 pub use servers::Probed;
 pub use settings::{MirrorConfig, ServerBackup, Settings, WirelessPairing};
 pub use update::Update;
-pub use wireless::{Problem, Searching, Wireless, WirelessChange};
+pub use wireless::{Network, Problem, Searching, Wireless, WirelessChange};
 
 use crate::proc::Ctx;
 use crate::{drive, firmware as fw, machine, server, time, vault};

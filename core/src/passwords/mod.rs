@@ -51,6 +51,8 @@ pub struct Account {
 pub struct Passwords {
     pub next_id: i64,
     pub accounts: Vec<Account>,
+    /// Which revision of those on the board this was read from; 0 for none.
+    pub rev: u32,
 }
 
 /// What adding an account that may be there already did.
@@ -122,11 +124,13 @@ impl Account {
 
 impl Passwords {
     pub fn load(d: &Device) -> Result<Passwords> {
-        Passwords::decode(&d.password_store_read()?.0)
+        let (data, rev) = d.password_store_read()?;
+        Ok(Passwords { rev, ..Passwords::decode(&data)? })
     }
 
     pub fn save(&mut self, d: &Device) -> Result<()> {
-        d.password_store_write(&self.encode()?)
+        self.rev = d.password_store_write(&self.encode()?, self.rev)?;
+        Ok(())
     }
 
     pub fn add(&mut self, mut a: Account, now: i64) -> i64 {

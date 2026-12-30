@@ -6,7 +6,7 @@ use super::super::style::{dim, warn};
 use super::super::{Model, Row};
 use super::serial;
 use anyhow::Context;
-use espcrypt_core::app::{App, WirelessChange, WirelessPairing};
+use espcrypt_core::app::{App, Network, WirelessChange, WirelessPairing};
 use espcrypt_core::board::{BLUETOOTH, Radio, WIFI, discover, search_ble};
 use std::rc::Rc;
 use std::time::Duration;
@@ -152,11 +152,15 @@ impl Model {
         let modes = MODES.iter().filter(|m| m.1 != BLUETOOTH || now.has_bluetooth());
         let is = MODES.iter().find(|m| m.1 == now.mode()).map_or("Off", |m| m.0);
         let on = |f: &Form| f.is(0, "Wi-Fi");
+        let knows = now.spare.is_some();
+        let second = move |f: &Form| knows && f.is(0, "Wi-Fi");
         let more = if now.button { " On a charger one click on BOOT changes it too." } else { "" };
         let fields = vec![
             Field::choice("Mode", modes.map(|m| m.0)).at(is),
             Field::text("Network (SSID)", "your Wi-Fi name").with(&now.ssid).when(on),
             Field::secret("Wi-Fi password", "empty = keep the saved one").when(on),
+            Field::text("Spare network", "for when that one is not there; empty = none").with(now.spare.as_deref().unwrap_or_default()).when(second),
+            Field::secret("Its password", "empty = keep the saved one").when(second),
         ];
         let id = b.id.clone();
         let form = Form::new(format!("Wireless for {}", b.label()), fields, move |m, v| {
@@ -165,10 +169,13 @@ impl Model {
             if on && ssid.is_empty() {
                 return m.fail("Enter the network name");
             }
+            let spare = Network { ssid: v[3].trim().into(), password: v[4].clone() };
+            let other = now.spare.as_ref().is_some_and(|was| *was != spare.ssid || !was.is_empty() && !spare.password.is_empty());
             let change = WirelessChange {
                 features: now.only(MODES.iter().find(|m| m.0 == v[0]).map_or("", |m| m.1)),
                 ssid: on.then(|| ssid.into()),
                 password: (on && !v[2].is_empty()).then(|| v[2].clone()),
+                spare: (on && other).then_some(spare),
                 new_name: false,
             };
             m.set_radio(&id, change);

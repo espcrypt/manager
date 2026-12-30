@@ -463,7 +463,7 @@ pub fn ble(a: &[String], bs: &Boards) -> Result<()> {
 
 /// espcrypt wifi: the wireless settings of a board on USB.
 pub fn wifi(a: &[String], bs: &Boards) -> Result<()> {
-    let (cmd, rest) = sub(a, "on off name retry remove");
+    let (cmd, rest) = sub(a, "on off name retry remove spare");
     let f = parse_flags(rest, "", "keep-password")?;
     if cmd.is_empty() {
         return status(f.arg(0), bs);
@@ -474,6 +474,14 @@ pub fn wifi(a: &[String], bs: &Boards) -> Result<()> {
         "name" => json!({"features": {}, "newName": true}),
         "off" => json!({"features": radio(&b)?.only("")}),
         "retry" => json!({"features": radio(&b)?.features}),
+        "spare" => {
+            if radio(&b)?.spare.is_none() {
+                bail!("this firmware does not know a second network: update it first (espcrypt update)");
+            }
+            let ssid = f.args.join(" ");
+            let password = if ssid.is_empty() { Default::default() } else { secret(&format!("Password of {ssid}: "))? };
+            json!({"features": {}, "spare": {"ssid": ssid, "password": *password}})
+        }
         _ => {
             let r = radio(&b)?;
             let mut change = json!({"features": r.only(WIFI)});

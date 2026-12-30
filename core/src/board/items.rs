@@ -177,15 +177,17 @@ impl Device {
         self.read_parts("pw_read", "invalid password data from the espvault").map_err(|e| or_unknown(e, Known::NoPasswordStore))
     }
 
-    fn password_begin(&self, size: usize) -> Result<()> {
-        self.run(Request { size: size as i64, ..req("pw_write_begin") }).map_err(|e| or_unknown(e, Known::NoPasswordStore))
+    /// The board refuses it when they changed since that revision. 0 is any.
+    fn password_begin(&self, size: usize, rev: u32) -> Result<()> {
+        self.run(Request { size: size as i64, rev: rev.into(), ..req("pw_write_begin") }).map_err(|e| or_unknown(e, Known::NoPasswordStore))
     }
 
-    pub fn password_store_write(&self, data: &[u8]) -> Result<()> {
+    /// `rev` is the revision that was read before this change. Gives the new one.
+    pub fn password_store_write(&self, data: &[u8], rev: u32) -> Result<u32> {
         self.changes(|| {
-            self.password_begin(data.len())?;
+            self.password_begin(data.len(), rev)?;
             self.send_parts("pw_write", data, PART)?;
-            self.run(req("pw_write_end"))
+            self.ask::<Out>(req("pw_write_end")).map(|o| o.rev)
         })
     }
 
@@ -209,7 +211,7 @@ impl Device {
 
     pub fn import_passwords(&self, joined: &str, total: usize) -> Result<()> {
         self.changes(|| {
-            self.password_begin(total)?;
+            self.password_begin(total, 0)?;
             for (i, part) in joined.split(',').enumerate() {
                 self.run(Request { label: "wrap", offset: Some(i * PART), data: part.into(), ..req("pw_write") })?;
             }

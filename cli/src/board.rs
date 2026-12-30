@@ -561,7 +561,7 @@ fn forget(b: &Board) -> Result<()> {
 pub fn radio_line(r: &espcrypt_core::board::Radio) -> String {
     let on = r.on(espcrypt_core::board::WIFI);
     let mut parts = vec![match () {
-        _ if on && r.wifi_connected => format!("Wi-Fi on {} ({})", r.ssid, r.ip),
+        _ if on && r.wifi_connected => format!("Wi-Fi on {} ({})", r.network(), r.ip),
         _ if on => "Wi-Fi on, not on the network".into(),
         _ if r.on(espcrypt_core::board::BLUETOOTH) => if r.ble_connected { "Bluetooth on, connected" } else { "Bluetooth on" }.into(),
         _ => "wireless off".into(),
@@ -571,6 +571,9 @@ pub fn radio_line(r: &espcrypt_core::board::Radio) -> String {
     }
     if !r.clients.is_empty() {
         parts.push(format!("{} paired computer(s)", r.clients.len()));
+    }
+    if let Some(spare) = r.spare.as_ref().filter(|spare| on && !spare.is_empty()) {
+        parts.push(format!("spare network {spare}"));
     }
     if r.safe_mode {
         parts.push("safe mode".into());

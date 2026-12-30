@@ -8,33 +8,37 @@ use zeroize::Zeroizing;
 
 #[derive(Default)]
 pub(super) struct Open {
-    /// As they are on a board, with its serial number and the revision then.
-    now: Option<(Passwords, String, u32)>,
+    /// As they are on a board, with its serial number and what it counted then.
+    now: Option<(Passwords, String, (u32, Option<u32>))>,
     /// Read from a file, for the user to choose from.
     found: Option<import::Found>,
 }
 
 impl App {
     /// Does something with the passwords. They are read again only when the board
-    /// has changed since.
-    fn with_passwords<T>(&self, f: impl FnOnce(&mut Open, &Device) -> Result<T>) -> Result<T> {
+    /// has changed since, also on its own screen. For a change the board is
+    /// asked itself: what is known of it can be some seconds old.
+    fn with_passwords<T>(&self, change: bool, f: impl FnOnce(&mut Open, &Device) -> Result<T>) -> Result<T> {
         let mut open = self.passwords.lock();
         self.key_store()?;
         let e = self.chosen_board()?;
-        let rev = e.status(2)?.rev;
-        if rev == 0 || open.now.as_ref().is_none_or(|(_, serial, r)| *serial != e.serial || *r != rev) {
+        let st = if change { e.device.status()? } else { e.status(2)? };
+        let rev = (st.rev, st.slot_rev);
+        let old = open.now.as_ref().is_none_or(|(_, serial, r)| *serial != e.serial || *r != rev);
+        // Older firmware does not count the changes to passwords.
+        if old || rev.0 == 0 || rev.1.is_none() {
             open.now = Some((Passwords::load(&e.device)?, e.serial.clone(), rev));
         }
         f(&mut open, &e.device)
     }
 
     fn read_passwords<T>(&self, f: impl FnOnce(&Passwords) -> Result<T>) -> Result<T> {
-        self.with_passwords(|open, _| f(&open.now.as_ref().context("the espvault is locked")?.0))
+        self.with_passwords(false, |open, _| f(&open.now.as_ref().context("the espvault is locked")?.0))
     }
 
     /// Changes them on the board too.
     fn change_passwords<T>(&self, f: impl FnOnce(&mut Passwords, Option<&import::Found>) -> Result<T>) -> Result<T> {
-        self.with_passwords(|open, d| {
+        self.with_passwords(true, |open, d| {
             // Whatever comes of it, they are read again after this.
             let (mut db, ..) = open.now.take().context("the espvault is locked")?;
             let was = db.clone();

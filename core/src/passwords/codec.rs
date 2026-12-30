@@ -246,7 +246,7 @@ impl Passwords {
             bail!("this is not an espvault password store, or it was made by a newer version");
         };
         let mut r = Reader(rest);
-        let mut db = Passwords { next_id: r.number()? as i64, accounts: Vec::new() };
+        let mut db = Passwords { next_id: r.number()? as i64, ..Default::default() };
         let count = r.number()? as usize;
         let mut list = Vec::new();
         if count > 0 {
