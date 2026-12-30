@@ -79,6 +79,8 @@ pub struct Status {
     pub air_packed: bool,
     /// It can be reached through the Tailscale network of its owner.
     pub tailnet: bool,
+    /// The app can use its memory card, for files and small vaults.
+    pub card: bool,
     /// The longest firmware that the board has room for; 0 when it is an older
     /// one, which does not say.
     pub slot_bytes: usize,

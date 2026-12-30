@@ -12,7 +12,7 @@ pub use rules::{Doubt, allowed, doubt, usual_pim};
 pub use header::{BadHeader, Disk, Header, ROOM, Secret, bad_header};
 #[cfg(windows)]
 pub use kdf::crc;
-pub use volume::{Volume, create};
+pub use volume::{Volume, create, fill_in};
 
 use std::path::PathBuf;
 

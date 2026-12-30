@@ -73,6 +73,11 @@ impl Fail {
         Said { kind: self, hasty: false, text: format!("{self}{more}") }.into()
     }
 
+    /// The same, in words of its own.
+    pub fn says(self, text: impl fmt::Display) -> anyhow::Error {
+        Said { kind: self, hasty: false, text: text.to_string() }.into()
+    }
+
     pub fn hasty(self, more: impl fmt::Display) -> anyhow::Error {
         Said { kind: self, hasty: true, text: format!("{self}{more}") }.into()
     }

@@ -30,6 +30,15 @@ Servers
   server list|add|test|remove     your own Linux servers: files, vaults and disks of machines
                                   over SSH; espcrypt server for details
 
+SD card in a board with a screen; add --board or --host when it is not the only one
+  card                            how much is free on it
+  card ls [folder]                what is on it
+  card get <path>... [--to <folder>]   to this computer; over Wi-Fi count on a minute for 2 to 4 MB
+  card get <path>... --vault <name>    into a vault that is open here; --move removes the original
+                                  from the card after the copy was compared with it
+  card put <file>... [--to <folder>]   and back; --replace, --keep-both or --skip for what is there
+  card mkdir|rm <path>, card mv <path> <new path>
+
 On the board
   passwords                       your logins: list, show, copy, add, edit, delete, import,
                                   check for weak or leaked ones, generate;

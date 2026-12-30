@@ -61,12 +61,22 @@ impl Open {
         match said.context("the part of espcrypt that holds this vault does not answer")?.as_slice() {
             b"closed" => Ok(true),
             b"busy" => Ok(false),
-            e => bail!("{}", String::from_utf8_lossy(e)),
+            e => match String::from_utf8_lossy(e).strip_prefix(LOST) {
+                Some(why) => Err(NotSaved(why.into()).into()),
+                None => bail!("{}", String::from_utf8_lossy(e)),
+            },
         }
     }
 }
 
-type Last = Box<dyn FnOnce() + Send>;
+type Last = Box<dyn FnOnce() -> Result<()> + Send>;
+
+/// The drive is closed, but what was written in it last is not saved, and why.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct NotSaved(String);
+
+const LOST: &str = "lost: ";
 
 /// A drive of this process.
 pub struct Held {
@@ -94,6 +104,7 @@ impl Held {
             Reply(200, match me.upgrade().map_or(Ok(true), |h| h.close(q.query == "force=1")) {
                 Ok(true) => b"closed".to_vec(),
                 Ok(false) => b"busy".to_vec(),
+                Err(e) if e.is::<NotSaved>() => format!("{LOST}{e}").into_bytes(),
                 Err(e) => format!("{e:#}").into_bytes(),
             })
         })?;
@@ -127,7 +138,7 @@ impl Held {
     }
 
     /// Does this when it closes, before anybody hears that it is closed.
-    pub fn at_close(&self, f: impl FnOnce() + Send + 'static) {
+    pub fn at_close(&self, f: impl FnOnce() -> Result<()> + Send + 'static) {
         *self.last.lock() = Some(Box::new(f));
     }
 
@@ -144,16 +155,14 @@ impl Held {
         if !drive.close(force)? {
             return Ok(false);
         }
-        if let Some(f) = self.last.lock().take() {
-            f();
-        }
+        let saved = self.last.lock().take().map_or(Ok(()), |f| f());
         #[cfg(unix)]
         // The empty folder where it was.
         let _ = std::fs::remove_dir(&self.target);
         let _ = std::fs::remove_file(&self.file);
         *self.closed.lock() = true;
         self.change.notify_all();
-        Ok(true)
+        saved.map(|()| true).map_err(|e| NotSaved(format!("{e:#}")).into())
     }
 }
 

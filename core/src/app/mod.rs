@@ -7,6 +7,7 @@ mod away;
 mod backups;
 mod boards;
 mod browser;
+mod cards;
 mod copies;
 mod extension;
 mod files;
@@ -33,6 +34,7 @@ pub use agent::{AgentStatus, SshCertificate, SshItem, SshKind};
 pub use backups::{DailyBackups, Outline, RestoreChoice};
 pub use boards::{BoardView, Chosen, Entry, remember_touch_board, touch_board_known};
 pub use browser::{BACKGROUND, browser_origin, run_host};
+pub use cards::CardView;
 pub use extension::{BrowserKind, Install};
 pub use files::*;
 pub use firmware::{ChipInfo, FlashPort, Rescue, RescueStep};
@@ -260,6 +262,8 @@ impl App {
         self.close_server_setup();
         // Vaults of a server first, by force if needed: their disk is espcrypt itself.
         self.close_servers("", false);
+        // Those on an SD card as well.
+        self.vaults.close_cards();
         if let (_, Err(e)) = self.vaults.lock_all(&Ctx::new()) {
             say!(self, "error", "Could not lock open vaults during shutdown: {e:#}");
         }
@@ -417,6 +421,9 @@ impl vault::Hooks for Hooks {
                 a.guard(&v.name);
             }
         });
+    }
+    fn servers(&self) -> Option<Arc<server::Servers>> {
+        self.0.upgrade().map(|a| a.servers.clone())
     }
     fn used_elsewhere(&self, v: &vault::Vault) -> Option<String> {
         self.0.upgrade()?.drives.uses_keyfile(v)

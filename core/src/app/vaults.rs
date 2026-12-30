@@ -17,6 +17,12 @@ impl App {
         }
     }
 
+    /// The vaults that are a drive on this computer now: the name and where it is.
+    pub fn open_vaults(&self) -> Vec<(String, String)> {
+        let open = self.vaults.list().into_iter().filter(|v| v.mounted && !v.mount_point.is_empty());
+        open.map(|v| (v.vault.name, v.mount_point)).collect()
+    }
+
     /// The vaults, without the drives of machines.
     pub fn list_vaults(&self) -> Vec<View> {
         let machines: HashSet<String> = self.machines.store.all().into_iter().map(|m| m.vault_id).collect();

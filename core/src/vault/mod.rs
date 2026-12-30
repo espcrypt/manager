@@ -13,10 +13,11 @@ pub use drive::{free_drive_letters, free_space};
 pub use expand::copy_tree;
 pub use holder::{HOLDER, Key, Ready, Why, run_holder};
 pub use keyfile::{Home, KEYFILE_SIZES};
-pub use manager::{Manager, still_mounted};
+pub use manager::{Manager, not_on_card, still_mounted};
 
 use crate::board::{DataObject, Device};
 use crate::proc::Ctx;
+use crate::server::Servers;
 use crate::util;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -263,6 +264,10 @@ pub trait Hooks: Send + Sync {
         Ok(())
     }
     fn after_open(&self, _v: &Vault) {}
+    /// For vaults on the SD card of an espvault.
+    fn servers(&self) -> Option<Arc<Servers>> {
+        None
+    }
     /// Why the keyfile of v must stay: a vault on a server uses it too.
     fn used_elsewhere(&self, _v: &Vault) -> Option<String> {
         None

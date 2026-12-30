@@ -3,12 +3,14 @@
 use crate::desk::{Desk, Flag, Res};
 use crate::flows::vaults::{At, sure_of};
 use crate::flows::{folder_of, name_of, server_title};
+use crate::pages::servers::card_board;
 use crate::kit::*;
 use crate::pane::Pane;
 use anyhow::anyhow;
 use egui::Ui;
 use espcrypt_core::machine::{self, free_gb};
-use espcrypt_core::server::{DriveView, View as Server};
+use espcrypt_core::app::CardView;
+use espcrypt_core::server::{CARD_SIZES, DriveView, View as Server, card_of};
 use espcrypt_core::vault::{self, CreateRequest, KeyfileChoice, View};
 use espcrypt_core::{t, time, util, veracrypt};
 use parking_lot::Mutex;
@@ -43,6 +45,7 @@ pub struct NewVault {
     pim: String,
     full: bool,
     servers: Res<Vec<Server>>,
+    cards: Res<Vec<CardView>>,
     free: Res<Option<i64>>,
     busy: Flag,
 }
@@ -67,9 +70,15 @@ impl NewVault {
             pim: String::new(),
             full: false,
             servers: Res::default(),
+            cards: Res::default(),
             free: Res::default(),
             busy: Flag::default(),
         }
+    }
+
+    /// The SD card that was chosen, instead of a server.
+    fn on_card(&self) -> bool {
+        card_of(&self.server).is_some()
     }
 
     fn title(&self) -> &str {
@@ -93,18 +102,18 @@ impl NewVault {
         }
         let r = CreateRequest {
             name: self.title().into(),
-            path: self.path.lock().clone(),
+            path: if self.on_card() { format!("{}:/{}{}", self.server, vault::safe_name(self.title()), vault::EXT) } else { self.path.lock().clone() },
             size_mb: self.mb(),
             password: Zeroizing::new(if self.use_password { self.password.clone() } else { String::new() }),
             encryption: self.encryption.clone(),
             hash: self.hash.clone(),
             filesystem: self.filesystem.clone(),
             pim: self.pim.parse().unwrap_or(0),
-            full_format: self.full,
+            full_format: self.full && !self.on_card(),
             keyfile_size: self.keyfile,
             ..Default::default()
         };
-        let server = self.server.clone();
+        let server = if self.on_card() { String::new() } else { self.server.clone() };
         self.busy.flow(d, move |d, sheet| {
             if !sure_of(d, &r.password, r.pim, &r.hash) {
                 return;
@@ -146,8 +155,17 @@ impl Pane for NewVault {
         field(ui, t!("Name"), |ui| {
             input(&mut self.name).hint(&self.today).show(ui);
         });
+        // A card behind an espvault is slow, so what is on it is small.
+        let small = self.on_card();
+        if small != CARD_SIZES.contains(&self.size) {
+            self.size = if small { CARD_SIZES[1] } else { 1024 };
+        }
         field(ui, t!("Size"), |ui| {
-            seg(ui, &mut self.size, &[(100, "100 MB".into()), (1024, "1 GB".into()), (5120, "5 GB".into()), (20480, "20 GB".into()), (0, t!("Custom").into())]);
+            if small {
+                seg(ui, &mut self.size, &CARD_SIZES.map(|mb| (mb, format!("{mb} MB"))));
+            } else {
+                seg(ui, &mut self.size, &[(100, "100 MB".into()), (1024, "1 GB".into()), (5120, "5 GB".into()), (20480, "20 GB".into()), (0, t!("Custom").into())]);
+            }
         });
         if self.size == 0 {
             let (server, folder) = (self.server.clone(), folder_of(&self.path.lock()).to_string());
@@ -173,14 +191,20 @@ impl Pane for NewVault {
             password(&mut self.again).hint(t!("Repeat password")).show(ui);
         }
         key_length(ui, &mut self.keyfile);
-        let servers = self.servers.see(d, 0, 0, |a| a.servers.list()).data;
-        if let Some(l) = servers.filter(|l| !l.is_empty()) {
+        let mut all = vec![(String::new(), t!("This computer").to_string())];
+        if let Some(l) = self.servers.see(d, 0, 0, |a| a.servers.list()).data {
+            all.extend(l.iter().map(|s| (s.id.clone(), server_title(s))));
+        }
+        if let Some(l) = self.cards.see(d, 0, 0, |a| Ok(a.cards())).data {
+            all.extend(l.iter().filter(|c| c.error.is_empty()).map(|c| (c.place.clone(), t!("SD card in {0}", card_board(d, c)))));
+        }
+        if all.len() > 1 {
             field(ui, t!("Keep it on"), |ui| {
-                let mut all = vec![(String::new(), t!("This computer").to_string())];
-                all.extend(l.iter().map(|s| (s.id.clone(), server_title(s))));
                 select(ui, &mut self.server, &all);
             });
-            if !self.server.is_empty() {
+            if self.on_card() {
+                hint(t!("It stays on the SD card and opens through the espvault, on one computer at a time. That is slow, so it is small and for a few documents: making it takes half a minute to a few minutes, and saving 1 MB 15 seconds to a minute.")).show(ui);
+            } else if !self.server.is_empty() {
                 hint(t!("It stays on the server and opens live as a drive, on one computer at a time; others see who has it.")).show(ui);
             }
         }
@@ -219,7 +243,9 @@ impl Pane for NewVault {
             if self.pim.parse().is_ok_and(|p: i64| p > veracrypt::usual_pim(&self.hash)) {
                 hint(t!("This PIM is larger than usual, so the vault opens much slower.")).show(ui);
             }
-            check(ui, &mut self.full, t!("Full format (slower)"));
+            if !self.on_card() {
+                check(ui, &mut self.full, t!("Full format (slower)"));
+            }
         }
     }
 

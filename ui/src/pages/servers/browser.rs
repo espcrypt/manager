@@ -1,13 +1,15 @@
-//! The files of a vault on a server.
+//! The files of a vault on a server, or of the SD card in an espvault.
 
 use super::transfers::Transfers;
 use crate::desk::{Desk, Topic, ask, clean_text};
 use crate::flows::servers::transfer;
+use crate::flows::vaults::open_path;
 use crate::icon;
 use crate::kit::*;
 use crate::theme::*;
 use egui::{Align2, Event, Id, Key, Modifiers, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
-use espcrypt_core::server::{Entry, LOCAL, TransferRequest, What};
+use espcrypt_core::server::{Entry, LOCAL, TransferRequest, What, card_of};
+use espcrypt_core::vault::EXT;
 use espcrypt_core::{errors, t};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
@@ -73,6 +75,8 @@ struct Folder {
     /// To choose when it is read, and to give another name.
     choose: Option<(String, bool)>,
     moved: bool,
+    /// How much still goes on a card.
+    free: Option<i64>,
 }
 
 /// What was cut or copied, for every place.
@@ -125,11 +129,12 @@ fn load(d: &Desk, place: &str, folder: &Arc<Mutex<Folder>>, to: Option<String>, 
             let dir = if dir.is_empty() { "/".into() } else { dir };
             anyhow::Ok((d.app.list_folder(&place, &dir), dir))
         })();
+        let free = card_of(&place).and_then(|_| d.app.card_space(&place).ok()).map(|s| s.free);
         let mut f = folder.lock();
         if f.round != round {
             return;
         }
-        f.loading = false;
+        (f.loading, f.free) = (false, free);
         let (dir, r) = match r {
             Ok((l, dir)) => (Some(dir), l),
             Err(e) => (None, Err(e)),
@@ -213,6 +218,10 @@ impl Browser {
         self.upload(d, paths, to);
     }
 
+    fn on_card(&self) -> bool {
+        card_of(&self.place).is_some()
+    }
+
     fn send(&self, d: &Desk, r: TransferRequest) {
         d.flow(move |d| {
             transfer(d, r);
@@ -251,6 +260,38 @@ impl Browser {
         });
     }
 
+    /// Into a vault that is open on this computer.
+    fn to_vault(&self, d: &Desk, l: &[&Entry]) {
+        let (from, paths) = (self.place.clone(), self.paths(l));
+        let what = match l {
+            [] => return,
+            [one] => one.name.clone(),
+            _ => items(l.len()),
+        };
+        d.flow(move |d| {
+            let mut open = d.app.open_vaults();
+            if open.is_empty() {
+                return d.toast(t!("Open a vault on this computer first. Then these files can go into it."));
+            }
+            let mut at = 0;
+            if open.len() > 1 {
+                let all = open.iter().enumerate().map(|(i, v)| (i.to_string(), format!("{} · {}", v.0, v.1))).collect();
+                let Some(chosen) = d.choose(&t!("Put {0} in a vault", what), all, t!("These vaults are open on this computer."), t!("Continue")) else { return };
+                at = chosen.parse().unwrap_or(0);
+            }
+            let (name, dir) = open.swap_remove(at);
+            let ways = [("copy", t!("Copy: the original stays on the SD card")), ("move", t!("Move: the original is removed from the SD card"))];
+            let about = t!("The copy is read again and compared with what came from the SD card. Only when it is the same does moving remove the original.");
+            let how = d.choose(&t!("Put {0} in {1}", what, name), ways.map(|(k, n)| (k.into(), n.into())).to_vec(), about, t!("Continue"));
+            let kind = match how.as_deref() {
+                Some("move") => What::Move,
+                Some(_) => What::Copy,
+                None => return,
+            };
+            transfer(d, TransferRequest { kind, from, paths, to: LOCAL.into(), dir, ..Default::default() });
+        });
+    }
+
     fn remove(&self, d: &Desk, l: &[&Entry]) {
         let (place, paths, dir) = (self.place.clone(), self.paths(l), self.dir());
         let what = match l {
@@ -258,8 +299,12 @@ impl Browser {
             [one] => one.name.clone(),
             _ => items(l.len()),
         };
+        let why = if self.on_card() {
+            t!("It is deleted from the SD card for good. Folders are deleted with everything in them.")
+        } else {
+            t!("It is deleted from the server for good. Folders are deleted with everything in them.")
+        };
         d.flow(move |d| {
-            let why = t!("It is deleted from the server for good. Folders are deleted with everything in them.");
             if d.ask(ask(t!("Delete {0}?", what), why, t!("Delete")).danger()) {
                 transfer(d, TransferRequest { kind: What::Delete, from: place.clone(), paths, to: place, dir, ..Default::default() });
             }
@@ -304,6 +349,14 @@ impl Browser {
         let path = join(&self.dir(), &e.name);
         if e.dir {
             return self.go(d, path);
+        }
+        // From a slow card there is no working copy that is saved back.
+        if self.on_card() && e.name.to_lowercase().ends_with(EXT) {
+            let path = format!("{}:{path}", self.place);
+            return d.flow(move |d| open_path(d, &path));
+        }
+        if self.on_card() {
+            return self.download(d, &[e]);
         }
         let (place, name) = (self.place.clone(), e.name.clone());
         d.flow(move |d| {
@@ -477,7 +530,7 @@ impl Browser {
             load(d, &self.place, &self.folder, None, None);
         }
         self.after_transfers(d, transfers);
-        let (dir, all, error, loading) = {
+        let (dir, all, error, loading, free) = {
             let mut f = self.folder.lock();
             if std::mem::take(&mut f.moved) {
                 self.chosen.clear();
@@ -492,7 +545,7 @@ impl Browser {
                 }
             }
             self.chosen.retain(|n| f.list.iter().any(|e| e.name == *n));
-            (f.dir.clone(), f.list.clone(), f.error.clone(), f.loading)
+            (f.dir.clone(), f.list.clone(), f.error.clone(), f.loading, f.free)
         };
         let mut l: Vec<&Entry> = all.iter().collect();
         l.sort_by(|a, b| {
@@ -520,6 +573,9 @@ impl Browser {
             if icon_button(icon::DOWNLOAD, t!("Download the selection")).look(Look::Quiet).on(some).show(ui) {
                 self.download(d, &chosen);
             }
+            if self.on_card() && icon_button(icon::LOCK, t!("Put in a vault")).look(Look::Quiet).on(some).show(ui) {
+                self.to_vault(d, &chosen);
+            }
             if icon_button(icon::REFRESH, t!("Refresh")).look(Look::Quiet).show(ui) {
                 self.again(d);
             }
@@ -542,7 +598,7 @@ impl Browser {
         let mut inside = ui.new_child(egui::UiBuilder::new().id_salt("files").max_rect(card.shrink(1.0)));
         inside.spacing_mut().item_spacing = Vec2::ZERO;
         inside.shrink_clip_rect(card);
-        self.table(&mut inside, d, &dir, &l, &chosen, &all, &error, loading);
+        self.table(&mut inside, d, &dir, &l, &chosen, &all, &error, loading, free);
         ui.advance_cursor_after_rect(card);
         if below > 0.0 {
             body(ui, "transfers", |ui| transfers.show(ui, d));
@@ -555,7 +611,7 @@ impl Browser {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn table(&mut self, ui: &mut Ui, d: &Desk, dir: &str, l: &[&Entry], chosen: &[&Entry], all: &[Entry], error: &str, loading: bool) {
+    fn table(&mut self, ui: &mut Ui, d: &Desk, dir: &str, l: &[&Entry], chosen: &[&Entry], all: &[Entry], error: &str, loading: bool, free: Option<i64>) {
         let wide = ui.available_width();
         let mut over = None;
         let pointer = ui.input(|i| i.pointer.latest_pos());
@@ -765,6 +821,9 @@ impl Browser {
         let size: i64 = chosen.iter().filter(|e| !e.dir).map(|e| e.size).sum();
         if chosen.iter().any(|e| !e.dir) {
             text += &format!(" · {}", bytes(size));
+        }
+        if let Some(free) = free {
+            text += &format!(" · {}", t!("{0} free", bytes(free)));
         }
         let inner = bottom.shrink2(vec2(14.0, 0.0));
         let g = words(text).size(11.5).color(MUTE).one().paint(ui, inner);

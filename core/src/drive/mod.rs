@@ -18,7 +18,7 @@ mod service;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod system;
 
-pub use held::{Held, Open, all, find};
+pub use held::{Held, NotSaved, Open, all, find};
 #[cfg(windows)]
 pub use system::get_ready;
 pub use system::{is_helper, remove_helper, run_helper, there};

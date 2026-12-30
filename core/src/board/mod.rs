@@ -3,6 +3,7 @@
 
 mod ble;
 mod cable;
+mod card;
 mod items;
 mod keys;
 mod more;
@@ -13,6 +14,7 @@ mod watch;
 mod wifi;
 
 pub use ble::{BleBoard, BleDialer, search_ble};
+pub use card::*;
 pub use items::*;
 pub use keys::*;
 pub use more::*;
@@ -82,6 +84,8 @@ struct Line {
     retired: bool,
     /// When the last question went out, without the time to connect first.
     asked: Option<Instant>,
+    /// When the last answer came over the air.
+    heard: Option<Instant>,
     /// The number of the last piece that went over the cable.
     piece: u8,
 }
@@ -196,6 +200,25 @@ fn only_reads(command: &str) -> bool {
     matches!(command, "status" | "read" | "list" | "ssh_list" | "rsa_list" | "slot_list" | "radio_get" | "led_get" | "pw_read")
 }
 
+/// How many questions are on their way at once over a network.
+const AHEAD: usize = 4;
+
+/// What the board itself said when it did not do something.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{0}")]
+struct Refusal(String);
+
+/// How long a command can take; what it is about counts for the memory card.
+fn patience(q: &Request) -> Duration {
+    match (q.command, q.label) {
+        // Only a few sectors: a drive of this computer waits for it.
+        ("card", "get" | "put" | "read" | "write" | "look") => secs(15),
+        // All that is in a folder.
+        ("card", "delete" | "move") => secs(180),
+        _ => reply_timeout(q.command),
+    }
+}
+
 fn reply_timeout(command: &str) -> Duration {
     match command {
         "status" => secs(3),
@@ -233,7 +256,7 @@ fn match_response(line: &[u8], id: u64) -> Option<Result<Value>> {
     Some(Err(match r.error.as_deref().unwrap_or("") {
         "" => anyhow!("device rejected the command"),
         "locked" => anyhow!("VAULT_LOCKED: unlock your espvault with its PIN"),
-        e => anyhow!("{e}"),
+        e => anyhow!(Refusal(e.into())),
     }))
 }
 
@@ -335,12 +358,7 @@ impl Device {
     }
 
     fn call(&self, mut q: Request) -> Result<Value> {
-        let Some(mut line) = self.lock_within(reply_timeout(q.command) + secs(15)) else {
-            if self.gone() {
-                bail!("the espvault was unplugged");
-            }
-            bail!("the espvault is still busy with an earlier command and does not answer; unplug it and plug it back in");
-        };
+        let mut line = self.my_turn(patience(&q))?;
         q.id = REQUEST.fetch_add(1, SeqCst) + 1;
         let out = self.call_line(&mut line, &q);
         let took = line.asked.take().map(|t| t.elapsed());
@@ -361,6 +379,78 @@ impl Device {
             self.cache.lock().last.unlocked = false;
         }
         out
+    }
+
+    fn my_turn(&self, most: Duration) -> Result<MutexGuard<'_, Line>> {
+        self.lock_within(most + secs(15)).ok_or_else(|| {
+            if self.gone() {
+                return anyhow!("the espvault was unplugged");
+            }
+            anyhow!("the espvault is still busy with an earlier command and does not answer; unplug it and plug it back in")
+        })
+    }
+
+    /// Several questions in one go. Over a network the next ones leave before
+    /// the answer to the first is there: the way there and back takes as long as
+    /// what the board does for them, and it does them one by one in this order.
+    /// Gives the answers up to the first that is an error.
+    fn call_many(&self, all: Vec<Request>) -> Vec<Result<Value>> {
+        let mut out: Vec<Result<Value>> = Vec::new();
+        let mut line = match self.my_turn(secs(30)) {
+            Ok(line) => line,
+            Err(e) => return vec![Err(e)],
+        };
+        let mut all = all.into_iter().map(|q| Request { id: REQUEST.fetch_add(1, SeqCst) + 1, ..q });
+        let network = || matches!(self.transport(), "wifi" | "tailnet");
+        // A session that was quiet may be gone; the first question finds out.
+        let mut warm = network() && line.sess.is_some() && line.heard.is_some_and(|t| t.elapsed() < secs(5));
+        while !warm && let Some(q) = all.next() {
+            let r = self.call_line(&mut line, &q);
+            let bad = r.is_err();
+            out.push(r);
+            if bad {
+                return out;
+            }
+            warm = network();
+        }
+        if let Err(e) = self.call_ahead(&mut line, all, &mut out) {
+            self.close_line(&mut line);
+            out.push(Err(e));
+        }
+        let end = out.iter().position(Result::is_err).map_or(out.len(), |i| i + 1);
+        out.truncate(end);
+        out
+    }
+
+    fn call_ahead<'q>(&self, line: &mut Line, mut all: impl Iterator<Item = Request<'q>>, out: &mut Vec<Result<Value>>) -> Result<()> {
+        let mut waits = std::collections::VecDeque::new();
+        loop {
+            // After an error the rest is not worth asking; what is on its way
+            // is still answered.
+            while waits.len() < AHEAD && out.last().is_none_or(Result::is_ok) && let Some(q) = all.next() {
+                if self.gone() {
+                    bail!("the espvault is no longer connected");
+                }
+                let sess = line.sess.as_mut().ok_or_else(|| anyhow!("the connection was closed"))?;
+                sess.write_line(&serde_json::to_vec(&q)?)?;
+                waits.push_back((q.id, patience(&q)));
+            }
+            let Some((id, most)) = waits.pop_front() else { return Ok(()) };
+            let end = Instant::now() + most;
+            let answer = loop {
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    bail!("ESP32 did not respond over {}", way(self.transport()));
+                }
+                let got = line.sess.as_mut().ok_or_else(|| anyhow!("the connection was closed"))?.read_line(left)?;
+                self.watch.lock().alive();
+                line.heard = Some(Instant::now());
+                if let Some(answer) = match_response(&got, id) {
+                    break answer;
+                }
+            };
+            out.push(answer);
+        }
     }
 
     fn ask<T: DeserializeOwned>(&self, q: Request) -> Result<T> {
@@ -419,7 +509,7 @@ impl Device {
                 }
             }
         }
-        let end = Instant::now() + reply_timeout(q.command);
+        let end = Instant::now() + patience(q);
         while Instant::now() < end {
             if let Some(answer) = self.next_line(port, &mut pending)?.and_then(|l| match_response(&l, q.id)) {
                 return answer.map_err(Failed::Board);
@@ -495,7 +585,7 @@ impl Device {
                 bail!("sending command over {} failed: {e:#}", way(link.transport()));
             }
             let sent = Instant::now();
-            let end = sent + if q.command == "status" { secs(15) } else { reply_timeout(q.command) };
+            let end = sent + if q.command == "status" { secs(15) } else { patience(q) };
             loop {
                 let left = end.saturating_duration_since(Instant::now());
                 if left.is_zero() {
@@ -520,6 +610,7 @@ impl Device {
                     }
                 };
                 self.watch.lock().alive();
+                line.heard = Some(Instant::now());
                 if let Some(answer) = match_response(&got, q.id) {
                     return answer;
                 }

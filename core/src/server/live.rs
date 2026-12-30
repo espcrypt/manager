@@ -3,7 +3,8 @@
 //! uploaded as a whole. The data is encrypted by VeraCrypt on this computer;
 //! the server only sees encrypted blocks.
 
-use super::cache::ReadCache;
+use super::cache::{CARD, ReadCache, SERVER, Shape};
+use super::card_disk::CardFile;
 use super::containers::ContainerConfig;
 use super::fail::{Common, Fail, is};
 use super::keeper::Early;
@@ -33,8 +34,8 @@ const SAVE_SOON: Duration = Duration::from_secs(1);
 const SAVE_AHEAD: u64 = KEEP_MOST as u64 / 2;
 /// No more than this is kept to send again; then the writes wait.
 const KEEP_MOST: usize = 64 << 20;
-/// What is read before anybody asks for it, at each place.
-const READY: u64 = 64 << 10;
+/// The headers of a vault are this far apart.
+const STEP: u64 = 64 << 10;
 /// A laptop that slept or changed networks needs a while to get back.
 const RETRY: Duration = Duration::from_secs(300);
 /// Closing waits less long: the user is waiting for it.
@@ -43,6 +44,59 @@ const RETRY_CLOSING: Duration = Duration::from_secs(30);
 /// Makes a connection to the disk service; true when there was one before.
 pub type Redial = Box<dyn Fn(bool) -> Later<Result<Stream>> + Send + Sync>;
 pub type Log = Arc<dyn Fn(&str, String) + Send + Sync>;
+
+type Reach = Box<dyn Fn(bool) -> Later<Result<Far>> + Send + Sync>;
+
+/// What has the disk: the disk service of a server, or an espvault with the file
+/// on its SD card.
+enum Far {
+    Server(Nbd),
+    Card(Arc<CardFile>),
+}
+
+impl Far {
+    fn size(&self) -> u64 {
+        match self {
+            Far::Server(c) => c.size,
+            Far::Card(c) => c.size,
+        }
+    }
+
+    async fn read(&self, at: u64, len: usize) -> Result<Vec<u8>> {
+        match self {
+            Far::Server(c) => c.read(at, len).await,
+            Far::Card(c) => c.read(at, len).await,
+        }
+    }
+
+    async fn write(&self, at: u64, data: &Arc<Vec<u8>>) -> Result<()> {
+        match self {
+            Far::Server(c) => c.write(at, data).await,
+            Far::Card(c) => c.write(at, data.clone()).await,
+        }
+    }
+
+    /// What the espvault answered is on its card already.
+    async fn flush(&self) -> Result<()> {
+        match self {
+            Far::Server(c) => c.flush().await,
+            Far::Card(_) => Ok(()),
+        }
+    }
+
+    fn break_now(&self) {
+        if let Far::Server(c) = self {
+            c.break_now();
+        }
+    }
+
+    async fn close(&self) {
+        match self {
+            Far::Server(c) => c.close().await,
+            Far::Card(c) => c.free().await,
+        }
+    }
+}
 
 enum Ask {
     Read(u64, usize),
@@ -83,11 +137,12 @@ impl Loose {
 /// The connection to the disk, which comes back by itself.
 struct Wire {
     name: String,
-    export: String,
-    dial: Redial,
+    reach: Reach,
     log: Log,
     moved: Arc<Moved>,
-    link: tokio::sync::Mutex<Option<Arc<Nbd>>>,
+    link: tokio::sync::Mutex<Option<Arc<Far>>>,
+    /// How many requests are on their way at most.
+    depth: usize,
     /// Failed since the last request that worked.
     tries: AtomicU64,
     closed: AtomicBool,
@@ -116,9 +171,8 @@ impl Wire {
         self.tries.load(SeqCst) >= 8 && start.elapsed() > RETRY
     }
 
-    async fn connect(&self, again: bool) -> Result<Arc<Nbd>> {
-        let pipe = (self.dial)(again).await?;
-        let c = Arc::new(Nbd::open(Box::new(Counted(pipe, self.moved.clone())), &self.export).await?);
+    async fn connect(&self, again: bool) -> Result<Arc<Far>> {
+        let c = Arc::new((self.reach)(again).await?);
         if again {
             self.send_again(&c).await?;
             (self.log)("info", format!("[Server] {} is connected again", self.name));
@@ -129,7 +183,7 @@ impl Wire {
     /// Sends every write that the server may not have saved, in order. Those
     /// that do not need each other go together: one by one, many small ones
     /// would take longer than the server gets for this.
-    async fn send_again(&self, c: &Arc<Nbd>) -> Result<()> {
+    async fn send_again(&self, c: &Arc<Far>) -> Result<()> {
         let kept = self.loose.lock().list.clone();
         let (mut busy, mut together) = (JoinSet::<Result<()>>::new(), Vec::<Arc<Kept>>::new());
         for k in kept {
@@ -140,7 +194,7 @@ impl Wire {
                 }
                 together.clear();
             }
-            if busy.len() >= 64
+            if busy.len() >= self.depth
                 && let Some(r) = busy.join_next().await
             {
                 r??;
@@ -157,7 +211,7 @@ impl Wire {
 
     /// Gives the connection to the disk, making it again when it is gone. One
     /// caller does that; the others wait for it.
-    async fn client(&self, start: Instant) -> Result<Arc<Nbd>> {
+    async fn client(&self, start: Instant) -> Result<Arc<Far>> {
         let mut link = self.link.lock().await;
         let mut pause = Duration::from_millis(250);
         loop {
@@ -311,13 +365,39 @@ impl LiveDisk {
     /// Connects to the disk service of a vault. In order means that the server
     /// gets every write after the one before it, which is slow for many.
     pub fn open(ctx: &Ctx, name: &str, export: &str, size: i64, in_order: bool, dial: Redial, log: Log) -> Result<Arc<LiveDisk>> {
+        let (moved, export): (Arc<Moved>, Arc<str>) = (Arc::default(), export.into());
+        let count = moved.clone();
+        let reach = move |again| -> Later<Result<Far>> {
+            let (pipe, count, export) = (dial(again), count.clone(), export.clone());
+            Box::pin(async move { Ok(Far::Server(Nbd::open(Box::new(Counted(pipe.await?, count)), &export).await?)) })
+        };
+        Self::start(ctx, name, size, in_order, SERVER, Box::new(reach), moved, log)
+    }
+
+    /// A vault on the SD card of an espvault, that this computer took.
+    pub(super) fn on_card(ctx: &Ctx, name: &str, file: Arc<CardFile>, log: Log) -> Result<Arc<LiveDisk>> {
+        let size = file.size as i64;
+        let reach = move |again| -> Later<Result<Far>> {
+            let file = file.clone();
+            Box::pin(async move {
+                if again {
+                    file.still_mine().await?;
+                }
+                Ok(Far::Card(file))
+            })
+        };
+        Self::start(ctx, name, size, false, CARD, Box::new(reach), Arc::default(), log)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start(ctx: &Ctx, name: &str, size: i64, in_order: bool, shape: Shape, reach: Reach, moved: Arc<Moved>, log: Log) -> Result<Arc<LiveDisk>> {
         let wire = Arc::new(Wire {
             name: name.into(),
-            export: export.into(),
-            dial,
+            reach,
             log,
-            moved: Arc::default(),
+            moved,
             link: tokio::sync::Mutex::default(),
+            depth: shape.depth,
             tries: AtomicU64::default(),
             closed: AtomicBool::default(),
             loose: Mutex::default(),
@@ -331,18 +411,18 @@ impl LiveDisk {
         });
         let c = wait(ctx, wire.connect(false))?;
         // The size is in the sealed settings; the server does not get to say it.
-        let size = u64::try_from(size).ok().filter(|s| *s > 0 && c.size >= *s);
+        let size = u64::try_from(size).ok().filter(|s| *s > 0 && c.size() >= *s);
         let size = size.ok_or_else(|| anyhow!("the vault file on the server is not complete"))?;
         *wire.link.blocking_lock() = Some(c);
         let w = wire.clone();
         let send = move |data, at, epoch| -> Later<Result<()>> { Box::pin(w.clone().send(data, at, epoch)) };
-        let writes = WriteBack::new(Box::new(send), in_order);
+        let writes = WriteBack::new(Box::new(send), shape, in_order);
         let (w, q) = (wire.clone(), writes.clone());
         let fetch = move |at, len| -> Later<Result<Vec<u8>>> {
             let w = w.clone();
             Box::pin(async move { w.ask(Ask::Read(at, len)).await })
         };
-        let reads = ReadCache::new(size, Box::new(fetch), Box::new(move |at, len| q.waiting(at, len)));
+        let reads = ReadCache::new(size, shape, Box::new(fetch), Box::new(move |at, len| q.waiting(at, len)));
         Ok(Arc::new(LiveDisk { size, wire, writes, reads, order: Mutex::new(()) }))
     }
 
@@ -353,9 +433,9 @@ impl LiveDisk {
     /// Reads what every vault needs first while its key is still being made:
     /// the headers, and where a file system begins and ends.
     pub fn get_ready(&self) {
-        let end = |n: u64| self.size.saturating_sub(n * READY);
-        let start = |i: u64| i * READY;
-        self.reads.expect(&[0, end(2), start(1), end(1), start(2), start(3), start(4), start(5), start(6), start(7), end(3)], READY);
+        let end = |n: u64| self.size.saturating_sub(n * STEP);
+        let start = |i: u64| i * STEP;
+        self.reads.expect(&[0, end(2), start(1), end(1), start(2), start(3), start(4), start(5), start(6), start(7), end(3)]);
     }
 
     pub fn moved(&self) -> &Moved {

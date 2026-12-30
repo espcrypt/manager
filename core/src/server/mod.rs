@@ -7,6 +7,8 @@ mod ahead;
 mod backups;
 mod between;
 mod cache;
+mod card_disk;
+mod card_files;
 mod conn;
 mod containers;
 mod crypt;
@@ -38,8 +40,11 @@ pub use add_key::{AddKeyRequest, AddedKey};
 pub use address::{Address, probe};
 pub use ahead::Ahead;
 pub use backups::BackupFile;
+pub use card_disk::{CARD_SIZES, card_vault, vault_on_card};
+pub use card_files::{CardFiles, card_of, card_place};
 pub use between::{How, Mirror, Stand, Tell, Twin, Way};
 pub use conn::Conn;
+pub use live::LiveDisk;
 pub use containers::{ContainerConfig, ContainerView, human};
 pub use drives::{DriveView, Drives};
 pub use fail::{Fail, Said, is, offline, plain};
@@ -440,7 +445,10 @@ impl Servers {
     pub fn close_for(&self, serial: &str) {
         let of = |r: &Record| serial.is_empty() || r.serial == serial;
         let mine: HashSet<String> = self.now.lock().known.iter().filter(|(_, r)| of(r)).map(|(id, _)| id.clone()).collect();
-        self.stop_transfers(&mine);
+        // What goes to and from the card of a board that is only gone for a
+        // moment waits for it.
+        let here = self.hooks.boards().into_iter().map(|b| b.serial()).filter(|s| serial.is_empty() || s == serial);
+        self.stop_transfers(&here.chain(mine.iter().cloned()).collect());
         self.shelve_work(&mine);
         let mut now = self.now.lock();
         now.leases.retain(|k, stop| {

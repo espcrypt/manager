@@ -2,12 +2,14 @@ use super::drive::*;
 use super::*;
 use crate::errors::text;
 use crate::linuxsys::needs_password;
-use crate::drive::{self, Ask, Open};
+use crate::drive::{self, Ask, Held, NotSaved, Open};
+use crate::server::{LiveDisk, Servers, card_of, vault_on_card};
 use crate::util::{base, clean_path, ext, same_path, size_text, stem};
 use crate::veracrypt::{self, CreateOptions, Disk, FILESYSTEMS, Header, Secret, bad_header};
 use crate::{config, time};
 use anyhow::{Context, anyhow, bail};
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -18,6 +20,8 @@ pub struct Manager {
     pub(super) hooks: Arc<dyn Hooks>,
     file: PathBuf,
     one: Mutex<()>,
+    /// The vaults on SD cards that are open now, by id.
+    cards: Mutex<HashMap<String, Arc<Held>>>,
 }
 
 pub(super) struct Keyfile {
@@ -70,7 +74,7 @@ pub(super) use log;
 
 impl Manager {
     pub fn new(hooks: Arc<dyn Hooks>) -> Manager {
-        let m = Manager { hooks, file: config::dir().join("vaults.json"), one: Mutex::new(()) };
+        let m = Manager { hooks, file: config::dir().join("vaults.json"), one: Mutex::new(()), cards: Mutex::default() };
         if !m.file.exists() {
             m.migrate();
         }
@@ -284,7 +288,7 @@ impl Manager {
             let meta = fs::metadata(&v.path).ok();
             let mount_point = open.iter().find(|o| same_path(&o.path, &v.path)).map(mount_point).unwrap_or_default();
             View {
-                exists: meta.is_some() || is_live(&v.path),
+                exists: meta.is_some() || is_live(&v.path) || vault_on_card(&v.path).is_some(),
                 size: meta.map_or(0, |m| m.len() as i64),
                 mounted: !mount_point.is_empty(),
                 mount_point,
@@ -326,11 +330,14 @@ impl Manager {
             r.path += EXT;
         }
         let path = PathBuf::from(&r.path);
+        let card = vault_on_card(&r.path).is_some();
         if path.exists() {
             bail!("{} already exists; choose another name", base(&r.path));
         }
         let dir = path.parent().unwrap_or(Path::new("."));
-        let _ = fs::create_dir_all(dir);
+        if !card {
+            let _ = fs::create_dir_all(dir);
+        }
         let or = |s: String, usual: &str| if s.is_empty() { usual.to_string() } else { s };
         r.encryption = or(r.encryption, "AES");
         r.hash = or(r.hash, "sha512");
@@ -356,16 +363,17 @@ impl Manager {
                 hash: r.hash.clone(),
                 filesystem: r.filesystem.clone(),
                 // Windows would fill the file with zeros instead.
-                fill: r.full_format || cfg!(windows) && !(r.passing && can_sparse(dir)),
+                fill: !card && r.full_format || !card && cfg!(windows) && !(r.passing && can_sparse(dir)),
             };
             let mut told = Instant::now();
-            veracrypt::create(ctx, &o, |done| {
+            let tell = |done| {
                 if told.elapsed() > Duration::from_millis(500) {
                     told = Instant::now();
                     self.hooks.step((done >> 20) as i64, r.size_mb, &what);
                 }
-            })
-            .inspect_err(|e| log!(self, "error", "[Vault] Create failed: {}", text(e)))
+            };
+            let made = if card { self.card_servers()?.make_on_card(ctx, &r.path, &o, tell) } else { veracrypt::create(ctx, &o, tell) };
+            made.inspect_err(|e| log!(self, "error", "[Vault] Create failed: {}", text(e)))
         };
         if let Err(e) = made() {
             if source.is_none() {
@@ -398,7 +406,7 @@ impl Manager {
         let open = self.unlock(ctx, &v.id, &r.password);
         if open.is_err() && later {
             // Without its file system it is of no use.
-            let _ = fs::remove_file(&v.path);
+            let _ = self.remove(&v.path);
             if source.is_none() {
                 let _ = self.drop_keyfile(&v);
             }
@@ -438,6 +446,9 @@ impl Manager {
             let _ = self.update(id, |x| note_target(x, &o.target));
             return self.get(id);
         }
+        if vault_on_card(&v.path).is_some() {
+            return self.open_on_card(ctx, v, password, read_only);
+        }
         if !Path::new(&v.path).exists() {
             bail!("vault file not found: {}", v.path);
         }
@@ -460,6 +471,56 @@ impl Manager {
         let log = move |t| hooks.log("warn", format!("[Vault] {name:?}: {t}"));
         let ready = holder::start(ctx, &v.path, &key, log).map_err(|e| self.explain(&v, e))?;
         self.opened(id, &ready)
+    }
+
+    fn card_servers(&self) -> Result<Arc<Servers>> {
+        self.hooks.servers().context("a vault on an SD card opens in the app of espcrypt, while that runs")
+    }
+
+    /// The app itself holds a vault on a card, as it has the espvault.
+    fn open_on_card(&self, ctx: &Ctx, mut v: Vault, password: &str, read_only: bool) -> Result<View> {
+        let servers = self.card_servers()?;
+        self.progress(&format!("Unlocking {}…", v.name));
+        let disk = servers.open_on_card(ctx, &v.path)?;
+        disk.get_ready();
+        let mut open = || {
+            v = self.settle(&v, password, || Ok((disk.size(), Box::new(Through(disk.clone())))))?;
+            let key = self.key(&v, password, read_only)?;
+            let (hooks, name) = (self.hooks.clone(), v.name.clone());
+            let log = Arc::new(move |t| hooks.log("warn", format!("[Vault] {name:?}: {t}")));
+            key.open(ctx, disk.clone(), disk.size(), &v.path, log)
+        };
+        let (held, ready) = match open() {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = disk.close();
+                return Err(self.explain(&v, e));
+            }
+        };
+        let (hooks, name) = (self.hooks.clone(), v.name.clone());
+        held.at_close(move || disk.close().inspect_err(|e| hooks.log("error", format!("[Vault] not everything of {name:?} is on the SD card: {}", text(e)))));
+        self.cards.lock().insert(v.id.clone(), held);
+        self.opened(&v.id, &ready)
+    }
+
+    /// Closes the vaults on SD cards, also when something still uses them: they
+    /// are gone with this process.
+    pub fn close_cards(&self) {
+        let all = std::mem::take(&mut *self.cards.lock());
+        for c in all.into_values() {
+            let _ = c.close(true);
+        }
+    }
+
+    /// Deletes the file of a vault.
+    fn remove(&self, path: &str) -> Result<()> {
+        if vault_on_card(path).is_some() {
+            return self.card_servers()?.delete_on_card(&Ctx::new().within(Duration::from_secs(60)), path);
+        }
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     /// The vault as it opens here. When its own espvault is not connected, the
@@ -574,9 +635,14 @@ impl Manager {
         self.hooks.before_lock(ctx, id)?;
         if let Some(o) = drive::find(&v.path) {
             self.progress(&format!("Locking {}…", v.name));
-            if !o.close(force).with_context(|| format!("could not lock {}", v.name))? {
+            let closed = o.close(force).map_err(|e| {
+                let what = if e.is::<NotSaved>() { "{} is locked, but what was saved in it last did not reach the SD card" } else { "could not lock {}" };
+                e.context(what.replace("{}", &v.name))
+            });
+            if !closed? {
                 return Err(InUse(v.name.clone()).into());
             }
+            self.cards.lock().remove(id);
         }
         if !v.letter.is_empty() || !v.mount_dir.is_empty() {
             let _ = self.update(id, |x| (x.letter, x.mount_dir) = Default::default());
@@ -603,7 +669,7 @@ impl Manager {
     }
 
     pub fn lock_for_device(&self, ctx: &Ctx, serial: &str) -> (usize, Result<()>) {
-        self.lock_where(ctx, |v| v.uses_device(serial))
+        self.lock_where(ctx, |v| v.uses_device(serial) || on_card_of(v, serial))
     }
 
     /// Closes the vaults of a board that is gone: its own, and those of its sync
@@ -612,6 +678,7 @@ impl Manager {
         self.lock_where(ctx, |v| {
             let s = &v.device_serial;
             v.uses_device(serial)
+                || on_card_of(v, serial)
                 || !s.is_empty() && !serial.is_empty() && self.hooks.same_data(s, serial) && self.own_device(s).is_none()
         })
     }
@@ -633,6 +700,7 @@ impl Manager {
         if v.mounted {
             bail!("lock {} first", v.name);
         }
+        not_on_card(&v)?;
         if fs::symlink_metadata(path).is_ok() {
             bail!("{} already exists", base(path));
         }
@@ -648,11 +716,7 @@ impl Manager {
     pub fn destroy(&self, ctx: &Ctx, id: &str) -> Result<Option<String>> {
         let v = self.find(id)?;
         self.lock(ctx, id, false)?;
-        if let Err(e) = fs::remove_file(&v.path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(e.into());
-        }
+        self.remove(&v.path)?;
         let left = self.drop_keyfile(&v);
         match &left {
             None => log!(self, "info", "[Vault] {:?} and its keyfile were deleted", v.name),
@@ -666,6 +730,7 @@ impl Manager {
 
     pub fn change_password(&self, ctx: &Ctx, id: &str, old: &str, new: &str) -> Result<()> {
         let v = self.get(id)?;
+        not_on_card(&v)?;
         self.key_device(&v)?;
         self.lock(ctx, id, false)?;
         if let Err(e) = self.home_of(&v).and_then(|home| self.change_header(&v, &home, old, new)) {
@@ -685,7 +750,7 @@ impl Manager {
 
     /// Opens a vault file. keyfile says which keyfile, when that is known.
     pub fn open_file(&self, ctx: &Ctx, path: &str, password: &str, keyfile: Option<i64>, has_password: bool) -> Result<Opened> {
-        if !Path::new(path).exists() {
+        if vault_on_card(path).is_none() && !Path::new(path).exists() {
             bail!("file not found: {path}");
         }
         if let Some(v) = self.find_by_path(path) {
@@ -792,6 +857,33 @@ impl Manager {
 
     pub fn log(&self, level: &str, text: String) {
         self.hooks.log(level, text);
+    }
+}
+
+/// Its file is on the SD card of this board, wherever its keyfile is.
+fn on_card_of(v: &Vault, serial: &str) -> bool {
+    vault_on_card(&v.path).and_then(|(place, _)| card_of(place)).is_some_and(|s| s == serial)
+}
+
+/// What changes the file of a vault works on one of this computer.
+pub fn not_on_card(v: &Vault) -> Result<()> {
+    if vault_on_card(&v.path).is_some() {
+        bail!("this does not work for a vault on an SD card; make a new vault and copy the files");
+    }
+    Ok(())
+}
+
+struct Through(Arc<LiveDisk>);
+
+impl Disk for Through {
+    fn read_at(&self, b: &mut [u8], at: u64) -> Result<()> {
+        self.0.read_at(b, at)
+    }
+    fn write_at(&self, b: &[u8], at: u64) -> Result<()> {
+        self.0.write_at(b, at)
+    }
+    fn flush(&self) -> Result<()> {
+        self.0.flush()
     }
 }
 

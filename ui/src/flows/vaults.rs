@@ -6,7 +6,8 @@ use crate::kit::ago;
 use crate::sheets;
 use anyhow::{Result, anyhow};
 use espcrypt_core::app::{App, Cancelled};
-use espcrypt_core::server::{CONTAINERS, DriveView};
+use espcrypt_core::board::CardError;
+use espcrypt_core::server::{CONTAINERS, DriveView, vault_on_card};
 use espcrypt_core::t;
 use espcrypt_core::vault::{Opened, View};
 use espcrypt_core::veracrypt::{self, Doubt};
@@ -113,7 +114,7 @@ fn remove(d: &Desk, job: &'static str, id: &str, name: &str, work: impl Fn(&App,
 pub fn delete(d: &Desk, v: &View) {
     let v = v.clone();
     d.flow(move |d| {
-        let what = t!("The vault file {0} and its keyfile on your espvault are deleted. Everything inside is gone for good.", v.path);
+        let what = t!("The vault file {0} and its keyfile on your espvault are deleted. Everything inside is gone for good.", vault_on_card(&v.path).map_or(v.path.as_str(), |(_, name)| name));
         if d.ask(ask(t!("Delete {0}?", v.name), what, t!("Delete")).danger()) {
             remove(d, "DeleteVault", &v.id, &v.name, |a, force| a.delete_vault(&v.id, force));
         }
@@ -222,6 +223,7 @@ pub fn try_open(d: &Desk, path: &str, password: &str, keyfile: Option<i64>) {
         Ok(Some(Opened::Choose(l))) => return d.open(sheets::Chooser::vault(path, password, l)),
         Ok(Some(Opened::Vault(v))) => return d.toast(&t!("{0} is open", v.name)),
         Ok(None) => {}
+        Err(e) if e.is::<CardError>() => return d.failed(&e),
         Err(_) if password.is_empty() => {}
         Err(e) => d.failed(&e),
     }

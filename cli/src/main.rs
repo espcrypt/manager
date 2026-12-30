@@ -3,6 +3,7 @@
 mod backups;
 mod between;
 mod board;
+mod card;
 mod certs;
 mod codes;
 mod common;
@@ -168,6 +169,7 @@ fn with_boards(bs: &Boards, words: &[String]) -> Result<()> {
         "unpair" => wireless::unpair,
         "vm" => vm::command,
         "server" => server::command,
+        "card" => card::command,
         "mirror" => mirror::command,
         "sync" => mirror::sync,
         "backup" => backups::command,

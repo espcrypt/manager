@@ -173,6 +173,7 @@ pub fn run_holder() -> i32 {
             if !f.metadata().is_ok_and(|m| m.permissions().readonly()) {
                 let _ = f.sync_all();
             }
+            Ok(())
         });
         Ok((held, ready))
     };

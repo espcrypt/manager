@@ -18,7 +18,7 @@ use espcrypt_core::i18n::tr;
 use espcrypt_core::passkey::Credential;
 use espcrypt_core::passwords::View as Login;
 use espcrypt_core::sealed::State as Open;
-use espcrypt_core::server::{CONTAINERS, DriveView, VAULTS, VaultInfo};
+use espcrypt_core::server::{CONTAINERS, DriveView, VAULTS, VaultInfo, vault_on_card};
 use espcrypt_core::slots::Slot;
 use espcrypt_core::static_keys::Key as Static;
 use espcrypt_core::vault::View as Vault;
@@ -235,6 +235,9 @@ impl<'a> Line<'a> {
                 join([first + &c.map(|c| size(c.item.size)).unwrap_or_default(), more])
             }
             None if !v.exists => t!("File missing").into(),
+            None if vault_on_card(&v.path).is_some() => {
+                join([if v.mounted { t!("Unlocked") } else { "" }, t!("On an SD card"), if v.has_password { t!("password") } else { "" }])
+            }
             None if v.mounted => t!("Unlocked").to_string() + &size(v.size),
             None => {
                 let opened = last.filter(|_| cx.st.usage).map(|at| t!("opened {0}", ago(at))).unwrap_or_default();
@@ -902,10 +905,12 @@ pub fn show_server(d: &Desk, server: &str, folder: Option<&str>) {
 
 fn local_menu(m: &mut Menu, cx: &Cx, v: &Vault) {
     let d = cx.d;
+    // Of one on an SD card the file stays as it is.
+    let file = v.exists && vault_on_card(&v.path).is_none();
     if v.mounted && m.item(icon::FOLDER, t!("Open folder")) {
         open_folder(d, &v.mount_point);
     }
-    if v.exists && m.item(icon::FILE, t!("Show file")) {
+    if file && m.item(icon::FILE, t!("Show file")) {
         let id = v.id.clone();
         d.flow(move |d| {
             d.run("", |a| a.reveal_vault(&id));
@@ -914,7 +919,7 @@ fn local_menu(m: &mut Menu, cx: &Cx, v: &Vault) {
     if m.item(icon::EDIT, t!("Rename")) {
         vaults::rename(d, v);
     }
-    if v.exists {
+    if file {
         if m.item(icon::PASSWORD, if v.has_password { t!("Change password") } else { t!("Add password") }) {
             vaults::change_password(d, v);
         }

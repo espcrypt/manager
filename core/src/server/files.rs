@@ -64,6 +64,10 @@ pub trait Fs: Send + Sync {
     fn rename(&self, ctx: &Ctx, from: &str, to: &str, replace: bool) -> Result<()>;
     fn copy(&self, ctx: &Ctx, from: &str, to: &str) -> Result<()>;
     fn remove(&self, ctx: &Ctx, name: &str, dir: bool) -> Result<()>;
+    /// Says no before anything is sent, where finding out takes long.
+    fn has_room(&self, _bytes: i64) -> Result<()> {
+        Ok(())
+    }
 }
 
 pub fn sorted(mut list: Vec<Entry>) -> Vec<Entry> {

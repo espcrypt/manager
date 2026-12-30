@@ -1,6 +1,6 @@
 //! Giving a vault another password or another keyfile.
 
-use super::manager::log;
+use super::manager::{log, not_on_card};
 use super::*;
 use crate::veracrypt::{Disk, Header, Secret, bad_header};
 use anyhow::{Context, anyhow, bail};
@@ -37,6 +37,7 @@ fn read_back(d: &Store, id: i64, want: &[u8]) -> Result<()> {
 
 impl Manager {
     pub(super) fn home_of(&self, v: &Vault) -> Result<Home<'_>> {
+        not_on_card(v)?;
         let f = OpenOptions::new().read(true).write(true).open(&v.path)?;
         let id = v.id.clone();
         let save = move |n: &Vault| {

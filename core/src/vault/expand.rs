@@ -4,7 +4,7 @@
 //! whatever goes wrong before that leaves the old vault as it was.
 
 use super::drive::*;
-use super::manager::{Watch, log};
+use super::manager::{Watch, log, not_on_card};
 use super::*;
 use crate::errors::text;
 use crate::util::{ext, real_path, size_text};
@@ -21,6 +21,7 @@ impl Manager {
         if !v.server.is_empty() {
             bail!("a vault on a server cannot be made larger");
         }
+        not_on_card(&v)?;
         if !v.exists {
             bail!("vault file not found: {}", v.path);
         }

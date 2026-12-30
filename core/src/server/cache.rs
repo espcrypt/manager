@@ -14,15 +14,34 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Weak};
 
-/// Small, because a program that reads here and there needs nothing else of it,
-/// and what comes along takes the place of what the others ask for.
-const BLOCK: u64 = 16 << 10;
-/// 64 MB
-const KEPT: usize = 4096;
-/// 4 MB
-const AHEAD: u64 = 256;
-/// Blocks next to each other are asked for together, up to 256 KB.
-const TOGETHER: usize = 16;
+/// How much goes at once. A server far away wants a lot; the card behind a small
+/// board little, as everything else waits for it.
+#[derive(Clone, Copy)]
+pub struct Shape {
+    /// Small, because a program that reads here and there needs nothing else of
+    /// it, and what comes along takes the place of what the others ask for.
+    pub block: u64,
+    /// How many of those stay here, how many are read ahead at most, and how
+    /// many next to each other are asked for together.
+    pub kept: usize,
+    pub ahead: u64,
+    pub together: usize,
+    /// What is read before anybody asks for it, at each place where a vault or a
+    /// file system begins.
+    pub ready: u64,
+    /// How much is written at once, how much waits for that, and how many are on
+    /// their way together.
+    pub merge: usize,
+    pub memory: usize,
+    pub depth: usize,
+}
+
+/// Many small writes in different places, as when a drive is closed, take one
+/// round trip together. Of big ones no more than the memory is on its way.
+pub const SERVER: Shape = Shape { block: 16 << 10, kept: 4096, ahead: 256, together: 16, ready: 64 << 10, merge: 256 << 10, memory: 16 << 20, depth: 64 };
+/// What waits here is saved in a few seconds, so whoever copies something sees
+/// how fast it really goes.
+pub const CARD: Shape = Shape { block: 8 << 10, kept: 8192, ahead: 8, together: 1, ready: 8 << 10, merge: 32 << 10, memory: 512 << 10, depth: 2 };
 
 pub type Fetch = Box<dyn Fn(u64, usize) -> Later<Result<Vec<u8>>> + Send + Sync>;
 pub type Waiting = Box<dyn Fn(u64, usize) -> Vec<Patch> + Send + Sync>;
@@ -42,6 +61,7 @@ fn overlay(from: &[u8], from_at: u64, to: &mut [u8], to_at: u64) {
 
 pub struct ReadCache {
     size: u64,
+    shape: Shape,
     fetch: Fetch,
     /// The writes that are not on the server yet.
     waiting: Waiting,
@@ -98,15 +118,16 @@ impl Now {
 }
 
 impl ReadCache {
-    pub fn new(size: u64, fetch: Fetch, waiting: Waiting) -> Arc<ReadCache> {
-        Arc::new_cyclic(|me| ReadCache { size, fetch, waiting, now: Mutex::default(), me: me.clone() })
+    pub fn new(size: u64, shape: Shape, fetch: Fetch, waiting: Waiting) -> Arc<ReadCache> {
+        Arc::new_cyclic(|me| ReadCache { size, shape, fetch, waiting, now: Mutex::default(), me: me.clone() })
     }
 
     pub fn read(&self, out: &mut [u8], at: u64) -> Result<()> {
         if out.is_empty() {
             return Ok(());
         }
-        let (first, last) = (at / BLOCK, (at + out.len() as u64 - 1) / BLOCK);
+        let block = self.shape.block;
+        let (first, last) = (at / block, (at + out.len() as u64 - 1) / block);
         let blocks = {
             let mut now = self.now.lock();
             let blocks = self.get(&mut now, first..=last, false);
@@ -121,17 +142,18 @@ impl ReadCache {
             if let Some(Err(e)) = &now.done {
                 return Err(e.clone().into());
             }
-            overlay(&now.data, i * BLOCK, out, at);
+            overlay(&now.data, i * block, out, at);
         }
         Ok(())
     }
 
-    /// Reads what somebody is going to ask for soon, without waiting for it: this
-    /// much at each of these places.
-    pub fn expect(&self, places: &[u64], len: u64) {
+    /// Reads what somebody is going to ask for soon at each of these places,
+    /// without waiting for it.
+    pub fn expect(&self, places: &[u64]) {
+        let Shape { block, ready, .. } = self.shape;
         let mut now = self.now.lock();
         for at in places.iter().filter(|at| **at < self.size) {
-            self.get(&mut now, at / BLOCK..=((at + len).min(self.size) - 1) / BLOCK, true);
+            self.get(&mut now, at / block..=((at + ready).min(self.size) - 1) / block, true);
         }
     }
 
@@ -146,7 +168,7 @@ impl ReadCache {
                 *old = used;
                 b.clone()
             } else {
-                if now.blocks.len() >= KEPT {
+                if now.blocks.len() >= self.shape.kept {
                     now.forget_one();
                 }
                 let b = Arc::<Block>::default();
@@ -160,7 +182,7 @@ impl ReadCache {
         if ahead {
             now.ahead += missing.len() as u64;
         }
-        for run in missing.chunk_by(|a, b| a.0 + 1 == b.0).flat_map(|r| r.chunks(TOGETHER)) {
+        for run in missing.chunk_by(|a, b| a.0 + 1 == b.0).flat_map(|r| r.chunks(self.shape.together)) {
             if let Some(me) = self.me.upgrade() {
                 runtime().spawn(me.load(run.to_vec(), ahead));
             }
@@ -170,8 +192,9 @@ impl ReadCache {
 
     /// Reads blocks that are next to each other.
     async fn load(self: Arc<Self>, run: Vec<(u64, Arc<Block>)>, ahead: bool) {
-        let at = run[0].0 * BLOCK;
-        let len = (run.len() as u64 * BLOCK).min(self.size - at) as usize;
+        let block = self.shape.block;
+        let at = run[0].0 * block;
+        let len = (run.len() as u64 * block).min(self.size - at) as usize;
         // The blocks are in the list already: a write that is not in here will
         // find them there, and is added below.
         let before = (self.waiting)(at, len);
@@ -179,7 +202,7 @@ impl ReadCache {
             for p in &before {
                 overlay(&p.data, p.at, &mut data, at);
             }
-            data.chunks(BLOCK as usize).map(Vec::from).collect::<Vec<_>>()
+            data.chunks(block as usize).map(Vec::from).collect::<Vec<_>>()
         });
         let (mut parts, bad) = match got {
             Ok(parts) => (parts.into_iter(), None),
@@ -200,7 +223,7 @@ impl ReadCache {
             } else {
                 x.data = parts.next().unwrap_or_default();
                 for p in late {
-                    overlay(&p.data, p.at, &mut x.data, i * BLOCK);
+                    overlay(&p.data, p.at, &mut x.data, i * block);
                 }
                 x.done = Some(Ok(()));
             }
@@ -226,11 +249,11 @@ impl ReadCache {
         s.used = clock;
         if last > s.last {
             (s.last, s.sent) = (last, s.sent.max(last));
-            s.window = (s.window * 2).clamp(4, AHEAD);
+            s.window = (s.window * 2).clamp(4, self.shape.ahead);
             // Ask again when half is used, so that the next blocks are always
             // near.
             if s.sent - last <= s.window / 2 {
-                let end = (last + s.window).min(s.sent + AHEAD.saturating_sub(now.ahead)).min((self.size - 1) / BLOCK);
+                let end = (last + s.window).min(s.sent + self.shape.ahead.saturating_sub(now.ahead)).min((self.size - 1) / self.shape.block);
                 if end > s.sent {
                     self.get(now, s.sent + 1..=end, true);
                     s.sent = end;
@@ -246,15 +269,15 @@ impl ReadCache {
         if data.is_empty() {
             return;
         }
-        let end = at + data.len() as u64;
+        let (block, end) = (self.shape.block, at + data.len() as u64);
         let now = self.now.lock();
-        for i in at / BLOCK..=(end - 1) / BLOCK {
+        for i in at / block..=(end - 1) / block {
             let Some((_, b)) = now.blocks.get(&i) else { continue };
             let mut x = b.now.lock();
             if x.done.is_some() {
-                overlay(data, at, &mut x.data, i * BLOCK);
+                overlay(data, at, &mut x.data, i * block);
             } else {
-                let (from, to) = (at.max(i * BLOCK), end.min((i + 1) * BLOCK));
+                let (from, to) = (at.max(i * block), end.min((i + 1) * block));
                 x.late.push(Patch { at: from, data: data[(from - at) as usize..(to - at) as usize].to_vec() });
             }
         }

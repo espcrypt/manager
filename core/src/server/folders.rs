@@ -1,6 +1,7 @@
 //! Vaults on a server that are a folder of encrypted files: the files in them
 //! open one by one.
 
+use super::card_files::{CardFiles, card_of};
 use super::files::{Fs, Local, Plain, Remote};
 use super::lease::seal_config;
 use super::record::{Record, new_id, valid_id};
@@ -207,8 +208,12 @@ impl Servers {
         Ok(VaultKey { folder: r.path(&[VAULTS, id, "data"]), password: r.vault_password(id) })
     }
 
-    /// The files behind a place: "local", "files:server" or "vault:server:id".
+    /// The files behind a place: "local", "files:server", "vault:server:id", or
+    /// "card:" with the serial number of an espvault.
     pub fn place(&self, place: &str) -> Result<Arc<dyn Fs>> {
+        if card_of(place).is_some() {
+            return Ok(Arc::new(CardFiles::new(self.me.upgrade().ok_or(Fail::Closed)?, place)));
+        }
         match place.split(':').collect::<Vec<_>>()[..] {
             [LOCAL] => Ok(Arc::new(Local)),
             ["files", server] => {

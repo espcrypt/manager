@@ -1,17 +1,19 @@
 //! Copying, moving and deleting files on servers and in vaults, while the
 //! screen shows how far it is.
 
+use super::card_files::card_of;
 use super::fail::{Fail, is, offline, plain};
 use super::files::{Entry, Expect, Fs, TEMP};
 use super::folders::{LOCAL, server_of};
 use super::record::new_id;
-use super::sftp::each;
+use super::sftp::{Stopping, each};
 use super::{Servers, path};
 use crate::proc::Ctx;
 use crate::util;
 use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::io::Read;
 use std::sync::Arc;
@@ -149,12 +151,17 @@ struct Counter<'a> {
     r: super::files::Body,
     job: &'a Job,
     n: i64,
+    /// Of all that went through.
+    sum: Option<Sha256>,
 }
 
 impl Read for Counter<'_> {
     fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
         let n = self.r.read(b)?;
         self.n += n as i64;
+        if let Some(sum) = &mut self.sum {
+            sum.update(&b[..n]);
+        }
         self.job.change(false, |s| s.done += n as i64);
         Ok(n)
     }
@@ -252,6 +259,14 @@ impl Servers {
         Ok(t.look())
     }
 
+    /// Tells at what goes to or from this place that it waits for it.
+    pub(super) fn waits_for(&self, place: &str, on: bool) {
+        let all = self.now.lock().transfers.clone();
+        for t in all.iter().filter(|t| !t.ended.load(SeqCst) && (t.req.from == place || t.req.to == place)) {
+            t.waits(on);
+        }
+    }
+
     pub(super) fn busy_with(&self, place: &str) -> bool {
         self.transfers().iter().any(|t| t.state == State::Running && (t.from == place || t.to == place))
     }
@@ -313,8 +328,20 @@ impl Job {
     }
 
     fn again<T>(&self, f: impl Fn() -> Result<T>) -> Result<T> {
-        let waiting = |on| self.change(on, |s| s.note = if on { "Waiting for the server".into() } else { String::new() });
-        again(&self.ctx, waiting, f)
+        again(&self.ctx, |on| self.waits(on), f)
+    }
+
+    fn on_card(&self) -> bool {
+        [&self.req.from, &self.req.to].iter().any(|p| card_of(p).is_some())
+    }
+
+    fn waits(&self, on: bool) {
+        let text = match on {
+            false => "",
+            true if self.on_card() => "Waiting for the espvault",
+            true => "Waiting for the server",
+        };
+        self.change(on, |s| s.note = text.into());
     }
 
     fn fail(&self, name: &str, e: &anyhow::Error) {
@@ -475,6 +502,10 @@ impl Job {
             self.named(name.clone());
             self.scan(&*src, &*dst, p.clone(), dst.join(&self.req.dir, &name), &e, &mut all)?;
         }
+        // What is there already may be skipped, so then only the largest counts.
+        let sizes = all.iter().filter(|n| !n.dir).map(|n| n.size);
+        let need = if self.req.policy == Policy::Keep { sizes.sum() } else { sizes.max().unwrap_or(0) };
+        self.again(|| dst.has_room(need))?;
         let mut bad = HashSet::new();
         let mut files = Vec::new();
         for n in &all {
@@ -489,7 +520,7 @@ impl Job {
                 continue;
             }
             let made = self.again(|| match dst.mkdir(ctx, &n.to) {
-                Err(e) if is(&e, Fail::Exists) && dst.stat(ctx, &n.to).is_ok_and(|e| e.dir) => Ok(()),
+                Err(e) if is(&e, Fail::Exists) => if dst.stat(ctx, &n.to)?.dir { Ok(()) } else { Err(e) },
                 r => r,
             });
             ctx.check()?;
@@ -498,7 +529,8 @@ impl Job {
                 self.fail(&n.base, &e);
             }
         }
-        each(files, AT_ONCE, |n| {
+        // A board does one thing at a time.
+        each(files, if self.on_card() { 1 } else { AT_ONCE }, |n| {
             if !ctx.done()
                 && let Err(e) = self.file(n)
             {
@@ -508,7 +540,7 @@ impl Job {
         ctx.check()?;
         if self.req.kind == What::Move {
             for n in all.iter().rev().filter(|n| n.dir) {
-                if src.list(ctx, &n.from).is_ok_and(|l| l.is_empty()) {
+                if self.again(|| src.list(ctx, &n.from)).is_ok_and(|l| l.is_empty()) {
                     let _ = src.remove(ctx, &n.from, true);
                 }
             }
@@ -531,6 +563,22 @@ impl Job {
         })
     }
 
+    /// The SHA-256 of a file that was just written.
+    fn sum_of(&self, fs: &dyn Fs, name: &str) -> Result<Vec<u8>> {
+        if self.req.to == LOCAL {
+            // First on the disk, as the original may go after this.
+            std::fs::OpenOptions::new().write(true).open(name)?.sync_all()?;
+        }
+        let (mut file, _) = fs.open(&self.ctx, name)?;
+        let (mut file, mut sum, mut part) = (Stopping(&self.ctx, &mut file), Sha256::new(), vec![0; 256 << 10]);
+        loop {
+            match file.read(&mut part)? {
+                0 => return Ok(sum.finalize().to_vec()),
+                n => sum.update(&part[..n]),
+            }
+        }
+    }
+
     fn file_once(&self, n: &Node, to: &mut String) -> Result<()> {
         let (ctx, src, dst) = (&self.ctx, self.from()?, self.to()?);
         let mut expect = Expect::Nothing;
@@ -550,17 +598,29 @@ impl Job {
         let moving = self.req.kind == What::Move;
         let version = if moving { src.version(ctx, &n.from)? } else { String::new() };
         let (r, e) = src.open(ctx, &n.from)?;
-        let mut c = Counter { r, job: self, n: 0 };
+        // Reading a file of this computer or a server again takes no time next to
+        // the card; reading the card again does, so only when the original goes.
+        let compare = card_of(&self.req.from).is_some() || moving && self.on_card();
+        let mut c = Counter { r, job: self, n: 0, sum: compare.then(Sha256::new) };
         let r = dst.write(ctx, to, &mut c, Some(e.modified), &expect);
-        let count = c.n;
+        let (count, sum) = (c.n, c.sum.take());
         drop(c);
         if let Err(e) = r {
             self.change(false, |s| s.done -= count);
             return Err(e);
         }
+        if let Some(sum) = sum {
+            self.change(true, |s| s.note = "Comparing the copy with the original".into());
+            let same = self.again(|| self.sum_of(&*dst, to));
+            self.change(true, |s| s.note.clear());
+            if same? != sum.finalize()[..] {
+                let _ = if self.req.to == LOCAL { Ok(std::fs::remove_file(&*to)?) } else { dst.remove(ctx, to, false) };
+                bail!("the copy was not the same as the original, so it was removed; the original is still there");
+            }
+        }
         self.change(false, |s| (s.files_done, s.total) = (s.files_done + 1, s.total + count - n.size));
         if moving {
-            if !src.version(ctx, &n.from).is_ok_and(|v| v == version) {
+            if self.again(|| src.version(ctx, &n.from))? != version {
                 return Err(Fail::Changed.with(", so it was copied but not removed"));
             }
             return src.remove(ctx, &n.from, false);

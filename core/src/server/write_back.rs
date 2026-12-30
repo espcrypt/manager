@@ -14,7 +14,7 @@
 //! Nothing is dropped when the server is gone for long: the callers get the
 //! error, and the writes stay here and go out when the server is back.
 
-use super::cache::Patch;
+use super::cache::{Patch, Shape};
 use super::fail::{Common, Fail, is};
 use super::session::Later;
 use super::ssh::runtime;
@@ -24,11 +24,6 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-/// Many small writes in different places, as when a drive is closed, take one
-/// round trip together. Of big ones no more than MEMORY is on its way.
-const DEPTH: usize = 64;
-const MERGE: usize = 256 << 10;
-const MEMORY: usize = 16 << 20;
 /// No more waits than goes out in this time: macOS gives up on a disk that is
 /// silent for long.
 const LONGEST: f64 = 3.;
@@ -40,6 +35,7 @@ pub type Send1 = Box<dyn Fn(Arc<Vec<u8>>, u64, u64) -> Later<Result<()>> + Send 
 
 pub struct WriteBack {
     send: Send1,
+    shape: Shape,
     in_order: bool,
     now: Mutex<Now>,
     change: Condvar,
@@ -84,10 +80,10 @@ impl Waiting {
 
     /// Takes a write in that overlaps or touches this one, and tells how much
     /// that added.
-    fn join(&mut self, data: &[u8], at: u64) -> Option<usize> {
+    fn join(&mut self, data: &[u8], at: u64, most: usize) -> Option<usize> {
         let end = at + data.len() as u64;
         let (from, size) = (self.at.min(at), (self.end().max(end) - self.at.min(at)) as usize);
-        if self.sent || at > self.end() || end < self.at || size > MERGE {
+        if self.sent || at > self.end() || end < self.at || size > most {
             return None;
         }
         let all = Arc::make_mut(&mut self.data);
@@ -102,8 +98,8 @@ impl Waiting {
 
 impl Now {
     /// How much may wait.
-    fn room(&self) -> usize {
-        if self.speed == 0. { MEMORY / 2 } else { ((self.speed * LONGEST) as usize).clamp(MEMORY / 4, MEMORY) }
+    fn room(&self, most: usize) -> usize {
+        if self.speed == 0. { most / 2 } else { ((self.speed * LONGEST) as usize).clamp(most / 4, most) }
     }
 
     fn measure(&mut self, n: usize) {
@@ -128,8 +124,8 @@ impl Now {
 }
 
 impl WriteBack {
-    pub fn new(send: Send1, in_order: bool) -> Arc<WriteBack> {
-        Arc::new_cyclic(|me| WriteBack { send, in_order, now: Mutex::default(), change: Condvar::new(), me: me.clone() })
+    pub fn new(send: Send1, shape: Shape, in_order: bool) -> Arc<WriteBack> {
+        Arc::new_cyclic(|me| WriteBack { send, shape, in_order, now: Mutex::default(), change: Condvar::new(), me: me.clone() })
     }
 
     pub fn write(&self, data: &[u8], at: u64) -> Result<()> {
@@ -142,7 +138,7 @@ impl WriteBack {
             if self.in_order {
                 // It never gets further ahead of the server than this.
                 if q.waiting.front().is_none_or(|p| p.born.elapsed().as_secs_f64() < LONGEST) {
-                    if let Some(more) = q.waiting.back_mut().and_then(|p| p.join(data, at)) {
+                    if let Some(more) = q.waiting.back_mut().and_then(|p| p.join(data, at, self.shape.merge)) {
                         q.bytes += more;
                         return Ok(());
                     }
@@ -172,7 +168,7 @@ impl WriteBack {
             }
             // The server may do two writes in any order, so writes to the same
             // place go one after the other.
-            if !clash && (q.bytes == 0 || q.bytes + data.len() <= q.room()) {
+            if !clash && (q.bytes == 0 || q.bytes + data.len() <= q.room(self.shape.memory)) {
                 break;
             }
             if let Some(e) = &q.stuck {
@@ -189,7 +185,7 @@ impl WriteBack {
             && !p.sent
             && p.epoch == epoch
             && p.end() == at
-            && p.data.len() + data.len() <= MERGE
+            && p.data.len() + data.len() <= self.shape.merge
         {
             Arc::make_mut(&mut p.data).extend_from_slice(data);
             return Ok(());
@@ -203,7 +199,7 @@ impl WriteBack {
 
     /// Adds a worker when there is something for it to do.
     fn start(&self, q: &mut Now) {
-        if q.busy < DEPTH
+        if q.busy < self.shape.depth
             && q.next().is_some()
             && let Some(me) = self.me.upgrade()
         {

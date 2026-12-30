@@ -1,6 +1,7 @@
 //! `espcrypt server`: your own Linux servers, with their files and vaults.
 
 use crate::between;
+use crate::card::open_vault;
 use crate::common::*;
 use crate::link::Link;
 use crate::vaults;
@@ -9,7 +10,7 @@ use anyhow::{Result, anyhow, bail};
 use espcrypt_core::proc::{Ctx, find};
 use espcrypt_core::server::{
     self, Address, Ask, DriveView, Fs, LOCAL, Method, Owner, Policy, RemoveOptions, SetupRequest, Speed, StepState, TransferRequest, TransferState, VaultInfo, View,
-    What, WorkState,
+    What, WorkState, card_of,
 };
 use espcrypt_core::util::size_text;
 use espcrypt_core::{time, vault};
@@ -256,9 +257,17 @@ fn list(l: &Link) -> Result<()> {
 
 // ---- Files ----
 
-/// Where the files are: on the server, or in one of its shared vaults. The last
-/// is where a path without a / starts.
-fn place(l: &Link, ctx: &Ctx, s: &View, f: &Flags) -> Result<(String, Arc<dyn Fs>, String)> {
+/// Somewhere with files.
+pub struct Place {
+    pub place: String,
+    pub fs: Arc<dyn Fs>,
+    /// Where a path without a / starts.
+    pub home: String,
+    pub name: String,
+}
+
+/// On the server, or in one of its shared vaults.
+fn place(l: &Link, ctx: &Ctx, s: &View, f: &Flags) -> Result<Place> {
     let (place, home) = if f.has("vault") {
         let v = shared_vault(l, ctx, s, f.val("vault"))?;
         (l.servers.open_vault(ctx, &s.id, &v.id)?.place, "/".to_string())
@@ -266,7 +275,7 @@ fn place(l: &Link, ctx: &Ctx, s: &View, f: &Flags) -> Result<(String, Arc<dyn Fs
         (server::files_place(&s.id), l.servers.files(&s.id)?.home(ctx)?)
     };
     let fs = l.servers.place(&place)?;
-    Ok((place, fs, home))
+    Ok(Place { place, fs, home, name: s.name.clone() })
 }
 
 fn remote_path(home: &str, p: &str) -> String {
@@ -306,7 +315,12 @@ fn files(l: &Link, ctx: &Ctx, cmd: &str, s: &View, args: &[String], f: &Flags) -
     if cmd != "ls" && args.is_empty() {
         bail!("name a file or folder (espcrypt server for the commands)");
     }
-    let (place, fs, home) = place(l, ctx, s, f)?;
+    files_in(l, ctx, cmd, place(l, ctx, s, f)?, args, f)
+}
+
+/// Does a command for files; ls can do without a path.
+pub fn files_in(l: &Link, ctx: &Ctx, cmd: &str, at: Place, args: &[String], f: &Flags) -> Result<()> {
+    let Place { place, fs, home, name } = at;
     let there = |p: &String| remote_path(&home, p);
     let on_server = || args.iter().map(there).collect::<Vec<_>>();
     match cmd {
@@ -317,9 +331,10 @@ fn files(l: &Link, ctx: &Ctx, cmd: &str, s: &View, args: &[String], f: &Flags) -
             }
         }
         "get" => {
-            let dir = whole_path(f.get("to", "."));
+            let dir = if f.has("vault") && card_of(&place).is_some() { open_vault(l, f.val("vault"))? } else { whole_path(f.get("to", ".")) };
             std::fs::create_dir_all(&dir)?;
-            return transfer(l, TransferRequest { from: place, paths: on_server(), to: LOCAL.into(), dir, ..Default::default() }, f);
+            let kind = if f.has("move") { What::Move } else { What::Copy };
+            return transfer(l, TransferRequest { kind, from: place, paths: on_server(), to: LOCAL.into(), dir, ..Default::default() }, f);
         }
         "put" => {
             let paths: Vec<String> = args.iter().map(|p| whole_path(p)).collect();
@@ -331,12 +346,12 @@ fn files(l: &Link, ctx: &Ctx, cmd: &str, s: &View, args: &[String], f: &Flags) -
         }
         "mkdir" => fs.mkdir(ctx, &there(&args[0]))?,
         "mv" => {
-            let [from, to] = args else { bail!("usage: espcrypt server mv <server> <path> <new path>") };
+            let [from, to] = args else { bail!("mv needs a path and the new path") };
             fs.rename(ctx, &there(from), &there(to), f.has("replace"))?;
         }
         "edit" => return edit(l, ctx, &place, &there(&args[0])),
         _ => {
-            sure_on(None, &format!("{} is deleted from {}. This cannot be undone.", args.join(", "), s.name))?;
+            sure_on(None, &format!("{} is deleted from {}. This cannot be undone.", args.join(", "), name))?;
             return transfer(l, TransferRequest { kind: What::Delete, from: place, paths: on_server(), ..Default::default() }, f);
         }
     }

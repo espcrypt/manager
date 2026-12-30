@@ -1,4 +1,5 @@
-//! The servers of the board, and what is on them.
+//! The servers of the board, and what is on them. Also the SD cards in
+//! espvaults with a screen, as their files are used in the same way.
 
 pub mod browser;
 pub mod transfers;
@@ -6,10 +7,11 @@ pub mod wizard;
 
 use super::lists::{Copied, Cx, Line};
 use super::remote::{Host, Remote};
-use crate::desk::{Desk, Phase, Topic};
+use crate::desk::{Desk, Phase, Res, Topic};
 use crate::flows::servers as flow;
 use crate::flows::vaults::At;
 use crate::flows::{server_address, server_addresses};
+use crate::frame::board_name;
 use crate::icon;
 use crate::kit::*;
 use crate::live::Meters;
@@ -18,10 +20,12 @@ use crate::theme::*;
 use crate::unlock::{Fields, locked, locked_line};
 use browser::Browser;
 use egui::{Rect, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use espcrypt_core::app::CardView;
 use espcrypt_core::i18n::tr;
 use espcrypt_core::t;
 use parking_lot::Mutex;
 use std::sync::Arc;
+use std::time::Duration;
 use transfers::Transfers;
 use wizard::Wizard;
 
@@ -36,8 +40,14 @@ pub struct ServersPage {
     /// A vault that has to be opened before it can be shown.
     opened: Arc<Mutex<Option<(At, String, String)>>>,
     pub transfers: Transfers,
+    pub cards: Res<Vec<CardView>>,
     copied: Copied,
     fields: Fields,
+}
+
+/// The name of the espvault that a card is in.
+pub fn card_board(d: &Desk, c: &CardView) -> String {
+    d.see(|s| s.boards.iter().find(|b| b.board.id == c.board).map(|b| board_name(&b.board))).unwrap_or_default()
 }
 
 impl ServersPage {
@@ -165,8 +175,34 @@ impl ServersPage {
                     self.server(ui, d, m, h, open, remote);
                 }
             }
+            self.cards(ui, d);
             self.transfers.show(ui, d);
         });
+    }
+
+    /// The SD cards in the boards that are open.
+    fn cards(&mut self, ui: &mut Ui, d: &Desk) {
+        let boards: Vec<(String, String, bool)> = d.see(|s| s.boards.iter().map(|b| (b.board.id.clone(), b.board.port.clone(), b.unlocked)).collect());
+        let cards = self.cards.every(d, 0, boards, Duration::from_secs(30), |a| Ok(a.cards())).data.unwrap_or_default();
+        if cards.is_empty() {
+            return;
+        }
+        head(ui, t!("SD cards"));
+        group(ui, |g| {
+            for c in cards.iter() {
+                let title = t!("SD card in {0}", card_board(d, c));
+                let sub = if c.error.is_empty() { t!("{0} free of {1} · {2}", bytes(c.space.free), bytes(c.space.total), c.way) } else { capital(&tr(&c.error)) };
+                g.row(Row::new(&title).icon(icon::CARD).sub(sub).tone(if c.error.is_empty() || c.calm { MUTE } else { WARN }), |ui| {
+                    if c.error.is_empty() && button(t!("Files")).icon(icon::FOLDER).show(ui) {
+                        self.browser = Some((At::default(), Browser::new(&c.place, &title)));
+                    }
+                });
+            }
+        });
+        if cards.iter().all(|c| !c.error.is_empty()) {
+            return;
+        }
+        below(ui, t!("Files go through the espvault, which is slow: count on about a minute for 1 to 4 MB. For many photos or films, put the card in this computer."));
     }
 
     fn server(&mut self, ui: &mut Ui, d: &Desk, m: &mut Meters, h: &Host, open: bool, remote: &Remote) {

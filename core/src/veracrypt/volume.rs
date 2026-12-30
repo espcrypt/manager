@@ -97,38 +97,42 @@ impl Disk for Volume {
 /// Makes a new vault file. told hears how many bytes are written. Its file
 /// system is still to be made when that is not exFAT.
 pub fn create(ctx: &Ctx, o: &CreateOptions, mut told: impl FnMut(u64)) -> Result<()> {
+    let f = OpenOptions::new().read(true).write(true).create_new(true).open(&o.path)?;
+    let mut make = || {
+        room(&f, o)?;
+        fill_in(ctx, Arc::new(f.try_clone()?), o, &mut told)
+    };
+    make().inspect_err(|_| drop(std::fs::remove_file(&o.path)))
+}
+
+/// Makes a vault of a disk with nothing in it.
+pub fn fill_in(ctx: &Ctx, f: Arc<dyn Disk>, o: &CreateOptions, mut told: impl FnMut(u64)) -> Result<()> {
     if o.secret.password.is_empty() && o.secret.keyfiles.is_empty() {
         bail!("use a password and/or keyfile");
     }
     let h = Header::new(o.size, &o.encryption, &o.hash)?;
-    let f = OpenOptions::new().read(true).write(true).create_new(true).open(&o.path)?;
-    let mut make = || {
-        room(&f, o)?;
-        // Nobody can see which part is in use, nor whether there is a hidden
-        // vault, when everything looks the same.
-        let ends = [(0, ROOM), (o.size - ROOM, ROOM)];
-        let all = [(0, o.size)];
-        let mut noise = vec![0; 4 << 20];
-        for (from, len) in if o.fill { &all[..] } else { &ends } {
-            let mut done = 0;
-            while done < *len {
-                ctx.check()?;
-                let n = (len - done).min(noise.len() as u64) as usize;
-                fill_random(&mut noise[..n]);
-                f.write_at(&noise[..n], from + done)?;
-                done += n as u64;
-                if o.fill {
-                    told(done);
-                }
+    // Nobody can see which part is in use, nor whether there is a hidden vault,
+    // when everything looks the same.
+    let ends = [(0, ROOM), (o.size - ROOM, ROOM)];
+    let all = [(0, o.size)];
+    let mut noise = vec![0; 4 << 20];
+    for (from, len) in if o.fill { &all[..] } else { &ends } {
+        let mut done = 0;
+        while done < *len {
+            ctx.check()?;
+            let n = (len - done).min(noise.len() as u64) as usize;
+            fill_random(&mut noise[..n]);
+            f.write_at(&noise[..n], from + done)?;
+            done += n as u64;
+            if o.fill {
+                told(done);
             }
         }
-        let f: Arc<dyn Disk> = Arc::new(f.try_clone()?);
-        if o.filesystem.eq_ignore_ascii_case("exfat") {
-            exfat::format(&Volume::new(f.clone(), &h, false)?, h.size(), &o.name)?;
-        }
-        h.write(&*f, o.size, &o.secret)
-    };
-    make().inspect_err(|_| drop(std::fs::remove_file(&o.path)))
+    }
+    if o.filesystem.eq_ignore_ascii_case("exfat") {
+        exfat::format(&Volume::new(f.clone(), &h, false)?, h.size(), &o.name)?;
+    }
+    h.write(&*f, o.size, &o.secret)
 }
 
 /// Gives the file its size.
