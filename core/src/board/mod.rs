@@ -627,7 +627,10 @@ impl Device {
     }
 
     pub fn pin_verified(self: &Arc<Self>) -> bool {
-        PinStatus::from(self.cached_status(secs(3)).ok().as_ref()).verified
+        // One answer that does not come, such as while it is busy with something
+        // long, does not make it locked: its servers would be gone for a moment.
+        let last = || self.last_status(secs(60)).filter(|_| !self.link_broken());
+        PinStatus::from(self.cached_status(secs(3)).ok().or_else(last).as_ref()).verified
     }
 
     pub fn link_quality(&self) -> LinkQuality {
