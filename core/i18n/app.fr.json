@@ -877,6 +877,7 @@
  "this file was shared with another espvault; only that one can open it": "ce fichier a été partagé avec un autre espvault ; lui seul peut l'ouvrir",
  "this firmware cannot do this yet; update it first": "ce micrologiciel ne sait pas encore le faire ; mettez-le d’abord à jour",
  "this firmware cannot export private keys yet; update it first": "ce micrologiciel ne peut pas encore exporter de clés privées ; mettez-le d’abord à jour",
+ "this firmware does not fit next to what is on this espvault. Install version 0.1.93 first, which makes room for it": "ce micrologiciel ne tient pas à côté de ce que contient cet espvault. Installez d’abord la version 0.1.93, qui fait de la place",
  "this firmware file is damaged": "ce fichier de firmware est endommagé",
  "this firmware file is not whole": "ce fichier de firmware n'est pas complet",
  "this firmware is too old for this board, or not made for it": "ce micrologiciel est trop ancien pour cette carte, ou pas fait pour elle",

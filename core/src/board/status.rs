@@ -126,6 +126,11 @@ pub struct ChipKey {
 }
 
 impl Status {
+    /// Whether its layout is that with more room for firmware.
+    pub fn wide(&self) -> bool {
+        self.slot_bytes > crate::firmware::SMALL_SLOT
+    }
+
     /// How warm the chip is, in whole degrees Celsius.
     pub fn temperature(&self) -> Option<i64> {
         // Outside of this the sensor did not measure anything.

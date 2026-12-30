@@ -89,7 +89,7 @@ pub fn releases() -> Result<()> {
 
 /// The newest release for a board, if it can be installed.
 fn latest_for(list: Vec<Release>, st: &Status) -> Option<Release> {
-    list.into_iter().find(|r| r.chip == st.chip && r.firmware == fw::of(st) && r.bootable)
+    fw::release_for(&list, &st.chip, st).filter(|r| r.bootable).cloned()
 }
 
 fn sending(done: usize, total: usize) {
@@ -143,7 +143,7 @@ fn send(bs: &Boards, b: &Board, own: Option<Vec<u8>>) -> Result<String> {
     if own.is_none() {
         report("Getting the update…", 0, 0);
     }
-    let data = own.or_else(|| fw::image(&st.chip, fw::of(&st), "ota"));
+    let data = own.or_else(|| fw::update_for(&st));
     let data = data.with_context(|| format!("no {name} update for {} could be downloaded", st.chip))?;
     esp::check_image(&data, &st.chip)?;
     if !fw::has_app_descriptor(&data) {
@@ -218,7 +218,7 @@ fn flash(port: &str, mode: Reset, baud: i64, name: &str, own: Option<Vec<u8>>, k
     let write = |l: &mut esp::Loader| -> Result<String> {
         fw::check_loader(l, keep, own.is_some())?;
         report("Getting the firmware…", 0, 0);
-        let (data, name) = fw::factory_for(l, name, own)?;
+        let (data, name) = fw::factory_for(l, name, own, keep)?;
         let text = format!("Writing {}…", fw::display_name(&name));
         fw::write_factory(l, &data, keep, |n, all| report(&text, n as i64, all as i64))?;
         Ok(name)

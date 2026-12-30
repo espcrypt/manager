@@ -103,7 +103,7 @@ impl App {
         if st.firmware != fw::PASSKEY || st.combined {
             bail!("select a standalone Passkey device; combined devices use the Vault firmware updater");
         }
-        let image = fw::image(&st.chip, fw::PASSKEY, "ota")
+        let image = fw::image(&st.chip, fw::PASSKEY, false, "ota")
             .with_context(|| format!("no Passkey OTA firmware is available for {} in the latest firmware release", st.chip))?;
         esp::check_image(&image, &st.chip)?;
         self.progress("passkeyupdate", 0, image.len() as i64, TEXT);

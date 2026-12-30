@@ -43,8 +43,7 @@ fn press_optional(a: &App) {
 impl Model {
     /// The version that a board can be updated to.
     pub(super) fn newer_firmware(&self, b: &Board) -> Option<String> {
-        let own = |r: &&firmware::Release| r.chip == b.st.chip && r.firmware == firmware::of(&b.st);
-        let r = self.releases.iter().find(own)?;
+        let r = firmware::release_for(&self.releases, &b.st.chip, &b.st)?;
         (r.ota && firmware::newer(&r.version, &b.st.version)).then(|| r.version.clone())
     }
 

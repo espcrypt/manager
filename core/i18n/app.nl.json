@@ -877,6 +877,7 @@
  "this file was shared with another espvault; only that one can open it": "dit bestand is met een andere espvault gedeeld; alleen die kan het openen",
  "this firmware cannot do this yet; update it first": "deze firmware kan dit nog niet; werk hem eerst bij",
  "this firmware cannot export private keys yet; update it first": "deze firmware kan nog geen privésleutels exporteren; werk die eerst bij",
+ "this firmware does not fit next to what is on this espvault. Install version 0.1.93 first, which makes room for it": "deze firmware past niet naast wat er op deze espvault staat. Installeer eerst versie 0.1.93, die er plaats voor maakt",
  "this firmware file is damaged": "dit firmwarebestand is beschadigd",
  "this firmware file is not whole": "dit firmwarebestand is niet compleet",
  "this firmware is too old for this board, or not made for it": "deze firmware is te oud voor dit board, of er niet voor gemaakt",

@@ -97,11 +97,19 @@ pub fn default_for(chip: &str) -> &'static str {
 }
 
 /// The factory image to install: data when given, else the release image of fw
-/// ("" picks the one that belongs on the chip).
-pub fn factory_for(l: &Loader, fw: &str, data: Option<Vec<u8>>) -> Result<(Vec<u8>, String)> {
+/// ("" picks the one that belongs on the chip). With keep_data it is one that
+/// has the layout of what is on the board.
+pub fn factory_for(l: &mut Loader, fw: &str, data: Option<Vec<u8>>, keep_data: bool) -> Result<(Vec<u8>, String)> {
     let fw = if fw.is_empty() { default_for(&l.chip) } else { fw };
-    let data = match data.or_else(|| image(&l.chip, fw, "factory")) {
+    let own_file = data.is_some();
+    let usual = image(&l.chip, fw, false, "factory");
+    let data = match data.or_else(|| image(&l.chip, fw, true, "factory")) {
+        Some(d) if keep_data && has_wide_table(&d) && !same_table(l, &d)? => match usual {
+            Some(d) if !own_file => d,
+            _ => bail!("this firmware does not fit next to what is on this espvault. Install version 0.1.93 first, which makes room for it"),
+        },
         Some(d) => d,
+        None if usual.is_some() => usual.unwrap_or_default(),
         None if fw == CYD && l.chip != "ESP32" => bail!("espcrypt CYD is for the ESP32 board with a touch screen; this board is an {}", l.chip),
         None if fw != CYD && l.chip == "ESP32" => bail!("this board is an ESP32: it only runs espcrypt CYD, for the board with a touch screen"),
         None if fw == FULL => bail!("{} needs an ESP32-S3; this board is an {}", display_name(fw), l.chip),
@@ -115,6 +123,11 @@ pub fn factory_for(l: &Loader, fw: &str, data: Option<Vec<u8>>) -> Result<(Vec<u
         bail!("factory image is {} MB but this board has {} MB flash", data.len().div_ceil(1 << 20), l.flash_len >> 20);
     }
     Ok((data, fw.into()))
+}
+
+fn same_table(l: &mut Loader, image: &[u8]) -> Result<bool> {
+    let table = image.get(0x8000..0x9000).context("factory image is too small")?;
+    Ok(l.flash_md5(0x8000, table.len())? == hex::encode(<md5::Md5 as md5::Digest>::digest(table)))
 }
 
 /// Says that the first slot starts, as the firmware writes it. A board without
@@ -249,8 +262,9 @@ pub fn find_recovery(id: &str, screen: bool, timeout: Duration) -> Result<(Arc<D
 
 /// Puts the newest firmware back on a board that is in its recovery.
 pub fn restore(dev: &Device, st: &Status, progress: impl FnMut(usize, usize)) -> Result<()> {
-    let fw = default_for(&st.chip);
-    let img = image(&st.chip, fw, "ota").ok_or_else(|| anyhow!("no {} firmware for {} could be downloaded", display_name(fw), st.chip))?;
+    // A recovery tells no firmware: it is the one that belongs on the chip.
+    let st = &Status { firmware: default_for(&st.chip).into(), ..st.clone() };
+    let img = update_for(st).ok_or_else(|| anyhow!("no {} firmware for {} could be downloaded", display_name(&st.firmware), st.chip))?;
     check_image(&img, &st.chip)?;
     reads(st, &img)?;
     dev.update_firmware(&img, false, progress)

@@ -112,7 +112,7 @@ impl App {
         let mut l = fw::connect(&port, mode, at.baud, &log).inspect_err(|e| say!(self, "error", "[ESP32] {e:#}"))?;
         let write = |l: &mut esp::Loader| -> Result<String> {
             fw::check_loader(l, keep, is_own)?;
-            let (data, name) = fw::factory_for(l, firmware, own)?;
+            let (data, name) = fw::factory_for(l, firmware, own, keep)?;
             if keep && name == fw::PASSKEY {
                 bail!("data can only be kept when installing a Vault firmware");
             }
@@ -270,7 +270,7 @@ impl App {
             bail!("firmware updates only go over USB: plug the espvault in with a cable");
         }
         let own = file.map(std::fs::read).transpose()?;
-        let image = own.or_else(|| fw::image(&st.chip, fw::of(&st), "ota"));
+        let image = own.or_else(|| fw::update_for(&st));
         let image = image.with_context(|| format!("no Vault firmware for {} could be downloaded", st.chip))?;
         esp::check_image(&image, &st.chip)?;
         if !fw::has_app_descriptor(&image) {

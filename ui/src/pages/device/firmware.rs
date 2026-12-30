@@ -11,7 +11,7 @@ use egui::Ui;
 use espcrypt_core::app::{App, ChipInfo, FlashPort, Harden, HardenStep};
 use espcrypt_core::board::Status;
 use espcrypt_core::esp::{PortInfo, Reset};
-use espcrypt_core::firmware::{CYD, FULL, LITE, Release, default_for, newer, of};
+use espcrypt_core::firmware::{CYD, FULL, LITE, Release, default_for, newer, release_for};
 use espcrypt_core::i18n::tr;
 use espcrypt_core::t;
 use parking_lot::Mutex;
@@ -174,7 +174,7 @@ impl FirmwarePage {
 
     fn yours(&mut self, ui: &mut Ui, d: &Desk, chip: &str, st: &Status, list: Option<&Vec<Release>>, busy: bool) {
         let own = self.files.lock().update.clone();
-        let release = list.and_then(|l| l.iter().find(|r| r.firmware == of(st) && r.chip == chip));
+        let release = list.and_then(|l| release_for(l, chip, st));
         let better = release.is_some_and(|r| !r.version.is_empty() && newer(&r.version, &st.version));
         let boots = release.is_some_and(|r| r.bootable);
         let air = over_air(d);

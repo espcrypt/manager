@@ -49,6 +49,16 @@ pub struct Release {
     /// False for images the ESP-IDF bootloader would refuse; the app never
     /// installs those.
     pub bootable: bool,
+    /// For a board with a screen that has the layout with more room for it.
+    pub wide: bool,
+}
+
+/// The release for a board. The firmware for boards with a screen only fits in
+/// the layout with more room; one that does not have that yet first gets the
+/// last version from before, which goes over to it.
+pub fn release_for<'a>(list: &'a [Release], chip: &str, st: &Status) -> Option<&'a Release> {
+    let own = |wide| list.iter().find(|r| r.chip == chip && r.firmware == of(st) && r.wide == wide);
+    own(st.wide()).or_else(|| own(false))
 }
 
 #[derive(Default)]
@@ -226,10 +236,10 @@ fn verify_signature(img: &[u8]) -> Result<()> {
     let mut off = 0x1000;
     while off + 1216 <= img.len() {
         let b = &img[off..];
-        let digest = [0, app].into_iter().filter(|from| *from < off).map(|from| Sha256::digest(&img[from..off])).find(|d| d[..] == b[4..36]);
-        if b[0] == 0xE7
-            && b[1] == 0x02
-            && let Some(digest) = digest
+        // Only where a signature can be: all of it before that is hashed then.
+        let digest = || [0, app].into_iter().filter(|from| *from < off).map(|from| Sha256::digest(&img[from..off])).find(|d| d[..] == b[4..36]);
+        if b[..2] == [0xE7, 0x02]
+            && let Some(digest) = digest()
         {
             let n: Vec<u8> = back(&b[36..420]).into_iter().skip_while(|x| *x == 0).collect();
             if hex::encode(Sha256::digest(&n)) != SIGNING_KEY {
@@ -250,13 +260,21 @@ pub fn check_signature(name: &str, b: &[u8]) -> Result<()> {
     verify_signature(b).with_context(|| name.to_string())
 }
 
+/// The update for a board, of the newest release.
+pub fn update_for(st: &Status) -> Option<Vec<u8>> {
+    let image = |wide| image(&st.chip, of(st), wide, "ota");
+    image(st.wide()).or_else(|| image(false))
+}
+
 /// An image of the newest release; kind is "factory" or "ota".
-pub fn image(chip: &str, firmware: &str, kind: &str) -> Option<Vec<u8>> {
+pub fn image(chip: &str, firmware: &str, wide: bool, kind: &str) -> Option<Vec<u8>> {
     let (dir, _) = dir().ok()?;
     let asset = match firmware {
         LITE => "espcrypt-lite",
         FULL => "espcrypt",
+        CYD if wide => "espcrypt-cyd-wide",
         CYD => "espcrypt-cyd",
+        _ if wide => return None,
         other => other,
     };
     let name = format!("{}-{asset}-{kind}.bin", chip_file(chip));
@@ -303,6 +321,8 @@ const CHIP_KEY_C3: &[u8] = b"espcrypt:chip-key-c3:ok!";
 const LAYOUT: &[u8] = b"espcrypt:one-slot:v1:ok!";
 /// For a board that has more room for firmware than those before.
 const BIG: &[u8] = b"espcrypt:big-slot:v1:ok!";
+/// No layout of before has more room for firmware than this.
+pub const SMALL_SLOT: usize = 0x1C_0000;
 const ITEM_STORE: &[u8] = b"espcrypt:item-store:ok!!";
 
 pub const TOO_OLD_FOR_SEALED: &str = "this firmware is too old for this espvault: its data is sealed with its chip, and older firmware cannot read it. Install the newest version";
@@ -319,7 +339,7 @@ pub fn reads(st: &Status, app: &[u8]) -> Result<()> {
     if st.item_store && st.initialized && !contains(app, ITEM_STORE) {
         bail!("this firmware is too old for this espvault: it could not open the keys and keyfiles on it. Install the newest version");
     }
-    let layout = if st.slot_bytes > 0x1C_0000 { BIG } else { LAYOUT };
+    let layout = if st.wide() { BIG } else { LAYOUT };
     if (st.recovery_updates || st.recovery) && !contains(app, layout) {
         bail!("this firmware is too old for this espvault: it does not know its storage. Install the newest version");
     }
@@ -360,6 +380,12 @@ pub fn factory_app_offset(img: &[u8]) -> usize {
     0x80000
 }
 
+/// Whether a factory image has the layout with more room for the firmware.
+pub fn has_wide_table(img: &[u8]) -> bool {
+    let table = img.get(0x8000..0x9000.min(img.len())).unwrap_or(&[]);
+    table.chunks_exact(32).any(|e| e[..4] == [0xAA, 0x50, 0, 0x10] && le32(e, 8) as usize > SMALL_SLOT)
+}
+
 /// Whether version a is newer than b (v1.2.3 or 1.2.3).
 pub fn newer(a: &str, b: &str) -> bool {
     let parts = |v: &str| v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect::<Vec<u64>>();
@@ -374,10 +400,10 @@ pub fn newer(a: &str, b: &str) -> bool {
 pub fn list() -> Result<Vec<Release>> {
     let (_, release) = dir()?;
     let mut out = Vec::new();
-    for fw in [LITE, FULL, CYD] {
+    for (fw, wide) in [(LITE, false), (FULL, false), (CYD, true), (CYD, false)] {
         for chip in ["ESP32", "ESP32-C3", "ESP32-C6", "ESP32-S3"] {
-            let Some(factory) = image(chip, fw, "factory") else { continue };
-            let ota = image(chip, fw, "ota");
+            let Some(factory) = image(chip, fw, wide, "factory") else { continue };
+            let ota = image(chip, fw, wide, "ota");
             let (version, built) = app_description(factory.get(factory_app_offset(&factory)..).unwrap_or(&[]));
             out.push(Release {
                 firmware: fw.into(),
@@ -388,6 +414,7 @@ pub fn list() -> Result<Vec<Release>> {
                 release: release.clone(),
                 bootable: factory_bootable(&factory) && ota.as_ref().is_none_or(|o| has_app_descriptor(o)),
                 ota: ota.is_some(),
+                wide,
             });
         }
     }
