@@ -117,6 +117,21 @@ pub fn factory_for(l: &Loader, fw: &str, data: Option<Vec<u8>>) -> Result<(Vec<u
     Ok((data, fw.into()))
 }
 
+/// Says that the first slot starts, as the firmware writes it. A board without
+/// it takes an empty first part of its storage for one that was just erased,
+/// and then erases the other parts too.
+const CHOSEN: [u8; 32] = {
+    let mut entry = [0xFF; 32];
+    let (first, sum) = (1u32.to_le_bytes(), 0x4743_989Au32.to_le_bytes());
+    let mut i = 0;
+    while i < 4 {
+        entry[i] = first[i];
+        entry[28 + i] = sum[i];
+        i += 1;
+    }
+    entry
+};
+
 /// Writes a factory image. With keep_data the NVS partition is left as it is.
 /// Without it all of the flash that espcrypt uses is erased.
 pub fn write_factory(l: &mut Loader, data: &[u8], keep_data: bool, mut progress: impl FnMut(usize, usize)) -> Result<()> {
@@ -136,7 +151,9 @@ pub fn write_factory(l: &mut Loader, data: &[u8], keep_data: bool, mut progress:
         bail!("factory image is too small");
     }
     l.write_flash(&data[..NVS.start], 0, |_, _| {})?;
-    l.write_flash(&data[NVS.end..], NVS.end, &mut progress)
+    let mut rest = data[NVS.end..].to_vec();
+    rest[..CHOSEN.len()].copy_from_slice(&CHOSEN);
+    l.write_flash(&rest, NVS.end, &mut progress)
 }
 
 /// Waits until a board answers as an espvault. After an install in secure
