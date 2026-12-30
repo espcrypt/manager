@@ -2,6 +2,8 @@
   <img src="docs/banner.png" alt="espcrypt" width="100%">
 </p>
 
+
+
 # espcrypt
 
 espcrypt turns a cheap ESP32 board into a hardware key for your computer:
