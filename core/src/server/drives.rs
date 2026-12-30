@@ -13,7 +13,7 @@ use crate::drive::{self, Held};
 use crate::proc::Ctx;
 use crate::util;
 use crate::vault::{self, CreateRequest, EXT, Home, Manager, PASSWORD_REQUIRED, Ready, Vault, is_live, live_path, still_mounted};
-use crate::veracrypt::Disk;
+use crate::veracrypt::{Disk, Fresh};
 use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::{Condvar, Mutex};
 use serde::Serialize;
@@ -783,6 +783,31 @@ impl Drives {
             }
         }
         left
+    }
+
+    /// Gives a server vault another key for its data. All of it is written again.
+    pub fn renew(&self, ctx: &Ctx, server: &str, id: &str, password: &str) -> Result<()> {
+        let _turn = self.soon(ctx, server, id)?;
+        let v = self.meta(ctx, server, id)?;
+        self.vaults.ready(&v)?;
+        if v.has_password && password.is_empty() {
+            bail!("{PASSWORD_REQUIRED}: this vault also has a password");
+        }
+        let (v, was_open) = self.lock_for(ctx, server, id)?;
+        let work = || {
+            let here = self.vaults.settle(&v, password, || Heads::of(self.servers.headers(ctx, server, id)?))?;
+            let s = self.vaults.secret(&here, password)?;
+            self.servers.renew_container(ctx, server, id, &s, &|disk, size| Fresh::new(disk, size, &s, &v.hash, &v.encryption))?;
+            self.log("info", format!("{} has a new key", v.name));
+            let v = Vault { exposed: false, ..v.clone() };
+            self.servers.save_meta(ctx, server, id, serde_json::to_value(v.portable())?).context("the vault is safe now, but that could not be noted")
+        };
+        let done = work();
+        if was_open {
+            let again = self.open_now(&Ctx::new(), server, id, false, password);
+            return done.and(again.map(drop).map_err(|e| e.context("the vault is safe now, but did not open again")));
+        }
+        done
     }
 
     #[allow(clippy::too_many_arguments)]

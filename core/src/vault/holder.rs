@@ -116,7 +116,7 @@ enum News {
 
 /// Opens a vault file for as long as it is a drive. Others can still read it,
 /// to make a copy.
-fn take(path: &str, read_only: bool) -> Result<File> {
+pub(super) fn take(path: &str, read_only: bool) -> Result<File> {
     let mut o = OpenOptions::new();
     o.read(true).write(!read_only);
     #[cfg(windows)]
@@ -148,6 +148,14 @@ fn take(path: &str, read_only: bool) -> Result<File> {
     Ok(f)
 }
 
+/// What take gives, as the disk of a vault.
+pub(super) fn disk_of(f: Arc<File>) -> Arc<dyn Disk> {
+    #[cfg(windows)]
+    return Arc::new(super::many::Many(f));
+    #[cfg(not(windows))]
+    f
+}
+
 /// The main function of the process that holds a vault.
 pub fn run_holder() -> i32 {
     let mut from = BufReader::new(std::io::stdin());
@@ -169,10 +177,7 @@ pub fn run_holder() -> i32 {
     let open = || {
         let f = Arc::new(take(&path, key.read_only)?);
         let size = f.metadata()?.len();
-        #[cfg(windows)]
-        let disk = Arc::new(super::many::Many(f.clone()));
-        #[cfg(not(windows))]
-        let disk = f.clone();
+        let disk = disk_of(f.clone());
         let (held, ready) = key.open(&asked, disk, size, &path, Arc::new(move |text| say(&News::Log { text })))?;
         // Then the file is free for who hears that the vault is closed.
         held.at_close(move || {

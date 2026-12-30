@@ -99,7 +99,7 @@ impl Disk for Volume {
 pub fn create(ctx: &Ctx, o: &CreateOptions, mut told: impl FnMut(u64)) -> Result<()> {
     let f = OpenOptions::new().read(true).write(true).create_new(true).open(&o.path)?;
     let mut make = || {
-        room(&f, o)?;
+        room(&f, o.size, o.fill)?;
         fill_in(ctx, Arc::new(f.try_clone()?), o, &mut told)
     };
     make().inspect_err(|_| drop(std::fs::remove_file(&o.path)))
@@ -135,10 +135,10 @@ pub fn fill_in(ctx: &Ctx, f: Arc<dyn Disk>, o: &CreateOptions, mut told: impl Fn
     h.write(&*f, o.size, &o.secret)
 }
 
-/// Gives the file its size.
-fn room(f: &File, o: &CreateOptions) -> Result<()> {
+/// Gives a new file its size. Without all, it may leave out what is empty.
+pub fn room(f: &File, size: u64, all: bool) -> Result<()> {
     #[cfg(windows)]
-    if !o.fill {
+    if !all {
         // Otherwise Windows fills everything before the last header with zeros.
         super::leave_out_empty(f)?;
     }
@@ -146,7 +146,8 @@ fn room(f: &File, o: &CreateOptions) -> Result<()> {
     {
         use std::os::fd::AsRawFd;
         // SAFETY: the file is open. Not every file system can do this.
-        unsafe { libc::fallocate(f.as_raw_fd(), 0, 0, o.size as libc::off_t) };
+        unsafe { libc::fallocate(f.as_raw_fd(), 0, 0, size as libc::off_t) };
     }
-    Ok(f.set_len(o.size)?)
+    let _ = all;
+    Ok(f.set_len(size)?)
 }

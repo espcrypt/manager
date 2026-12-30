@@ -154,6 +154,8 @@ pub struct Line<'a> {
     pub note: bool,
     /// The server and the id there, of what is open and has a speed.
     pub live: Option<(String, String)>,
+    /// A vault that has to get another key.
+    pub unsafe_key: bool,
     pub what: Thing<'a>,
 }
 
@@ -209,6 +211,7 @@ impl<'a> Line<'a> {
             busy: false,
             note: false,
             live: None,
+            unsafe_key: false,
             what,
         }
     }
@@ -241,8 +244,14 @@ impl<'a> Line<'a> {
             }
         };
         let again = v.exposed && !busy;
+        let card = vault_on_card(&v.path).is_some();
         Line {
-            sub: if again { join([t!("Not safe: make this vault again"), &sub]) } else { sub },
+            sub: match again {
+                true if card => join([t!("Not safe: make this vault again"), &sub]),
+                true => join([t!("Not safe yet"), &sub]),
+                false => sub,
+            },
+            unsafe_key: again && !card && v.exists | at.is_some() && cx.connected,
             busy,
             tone: if !v.exists || again { WARN } else if v.mounted { ACCENT } else { MUTE },
             button: if v.mounted {
@@ -263,7 +272,7 @@ impl<'a> Line<'a> {
         let owner = if elsewhere { t!("open on {0}", vaults::owner(c)) } else { String::new() };
         let place = if cx.on_servers { String::new() } else { t!("On {0}", all.map_or(s.name.clone(), |p| p.names())) };
         let state = if c.mounted { t!("Unlocked") } else { "" };
-        let again = if c.exposed { t!("Not safe: make this vault again") } else { "" };
+        let again = if c.exposed { t!("Not safe yet") } else { "" };
         let name = if c.mounted { t!("Lock") } else if elsewhere { t!("Take over") } else { t!("Unlock") };
         let (more, wrong) = all.map(|p| p.stand(&s.id, &c.item.id)).or_else(|| copies::about(cx.d, CONTAINERS, &s.id, &c.item.id)).unwrap_or_default();
         Line {
@@ -272,6 +281,7 @@ impl<'a> Line<'a> {
             tone: if elsewhere || wrong || c.exposed || !c.item.error.is_empty() { WARN } else if c.mounted { ACCENT } else { MUTE },
             button: Some(Do { name: name.into(), first: !elsewhere && !c.mounted, on: c.mounted || cx.connected && !cx.unlocking }),
             press: (c.mounted || cx.connected) && !busy,
+            unsafe_key: c.exposed && !busy && cx.connected,
             live: (c.mounted && !busy).then(|| (s.id.clone(), c.item.id.clone())),
             ..Line::new(format!("sv{}{}", s.id, c.item.id), if c.mounted { Mark::Icon(icon::UNLOCK) } else { Mark::Dim(icon::DISK) }, &c.item.name, Thing::Remote(s.clone(), c))
         }
@@ -471,13 +481,17 @@ impl<'a> Line<'a> {
             Some(said) => row.sub(said).tone(ACCENT),
             None => row.sub(&self.sub).tone(self.tone),
         };
-        let mut pushed = false;
+        let (mut pushed, mut safer) = (false, false);
         let r = g.row(row, |ui| {
             menu(ui, |m| self.menu(m, cx));
             if let Some(b) = &self.button {
                 let look = if b.first { Look::Primary } else { Look::Plain };
                 let wide = button(&b.name).size(ui).x.max(84.0);
                 pushed = button(&b.name).look(look).width(wide).on(b.on && !self.busy).show(ui);
+            }
+            // It is in the menu too.
+            if self.unsafe_key && ui.available_width() > 320.0 {
+                safer = button(t!("Make safe")).show(ui);
             }
             if let Some(c) = &self.code {
                 let color = if c.left <= 0.0 { FAINT } else if c.left < 0.2 { WARN } else { INK };
@@ -499,7 +513,9 @@ impl<'a> Line<'a> {
                 g.under(44.0, |ui| now.show(ui));
             }
         }
-        if pushed {
+        if safer {
+            self.make_safe(cx.d);
+        } else if pushed {
             self.push(cx);
         } else if r.clicked() {
             self.press(cx);
@@ -534,6 +550,14 @@ impl<'a> Line<'a> {
         }
     }
 
+    fn make_safe(&self, d: &Desk) {
+        match &self.what {
+            Thing::Vault(_, Some((s, Some(c)))) | Thing::Remote(s, c) => d.open(sheets::Safer::on_server(s, c)),
+            Thing::Vault(v, _) => d.open(sheets::Safer::new(v)),
+            _ => {}
+        }
+    }
+
     /// The button at the end.
     fn push(&self, cx: &Cx) {
         let d = cx.d;
@@ -562,6 +586,9 @@ impl<'a> Line<'a> {
 
     fn menu(&self, m: &mut Menu, cx: &Cx) {
         let d = cx.d;
+        if self.unsafe_key && m.item(icon::SHIELD, t!("Make safe")) {
+            self.make_safe(d);
+        }
         match &self.what {
             Thing::Vault(v, None) => local_menu(m, cx, v),
             Thing::Vault(v, Some((s, c))) => {

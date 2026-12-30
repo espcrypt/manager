@@ -3,6 +3,7 @@
 
 mod drive;
 mod expand;
+mod fresh;
 mod holder;
 mod keyfile;
 #[cfg(windows)]
@@ -43,7 +44,10 @@ pub const DEVICE_MISMATCH: &str = "VAULT_DEVICE_MISMATCH";
 pub const DEVICE_LOCKED: &str = "VAULT_DEVICE_LOCKED";
 
 /// What to do with a vault that was made by an espcrypt with a fault in it.
-const EXPOSED: &str = "Versions 0.0.166 to 0.0.170 saved this vault so that who has the file can open it without your keyfile. That is repaired now, but a copy from before still opens. Make a new vault, move your files to it and delete this one.";
+const EXPOSED: &str = "Versions 0.0.166 to 0.0.170 saved this vault so that who has the file can open it without your keyfile. Press Make safe with this vault in the list: it then gets a new key, and your files, keyfile and password stay the same.";
+
+/// The same, for one on an SD card, which cannot get a new key there.
+const EXPOSED_ON_CARD: &str = "Versions 0.0.166 to 0.0.170 saved this vault so that who has the file can open it without your keyfile. That is repaired now, but a copy from before still opens. Make a new vault, move your files to it and delete this one.";
 
 /// Something still has files of the vault open.
 #[derive(Debug, thiserror::Error)]

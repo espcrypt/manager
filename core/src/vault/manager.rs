@@ -626,7 +626,11 @@ impl Manager {
         let v = self.find(id)?;
         self.hooks.after_open(&v);
         if r.bare {
-            self.hooks.notice(&format!("Make {} again", v.name), EXPOSED);
+            let (title, text) = match vault_on_card(&v.path) {
+                Some(_) => (format!("Make {} again", v.name), EXPOSED_ON_CARD),
+                None => (format!("Make {} safe", v.name), EXPOSED),
+            };
+            self.hooks.notice(&title, text);
         }
         log!(self, "info", "[Vault] {:?} unlocked at {}", v.name, r.target);
         Ok(View {

@@ -28,4 +28,4 @@ pub use restore::Restore;
 pub use pgp::{PgpSign, PgpVerify};
 pub use server::{FolderKey, RemoveServer, ServerAddress, Where, port};
 pub use ssh::{AddToServer, GitSign, SshCert, SshNew, sign_in};
-pub use vault::{Chooser, Expand, NewVault, Rekey};
+pub use vault::{Chooser, Expand, NewVault, Rekey, Safer};

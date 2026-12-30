@@ -2,17 +2,19 @@
 //! new ones. They stay ordinary VeraCrypt files, which that program opens too.
 
 mod exfat;
+mod fresh;
 mod header;
 mod kdf;
 mod rules;
 mod volume;
 
 pub use espcrypt_ciphers::{ENCRYPTIONS, HASHES};
+pub use fresh::Fresh;
 pub use rules::{Doubt, allowed, doubt, usual_pim};
 pub use header::{BadHeader, Disk, Header, ROOM, Secret, bad_header};
 #[cfg(windows)]
 pub use kdf::crc;
-pub use volume::{Volume, create, fill_in};
+pub use volume::{Volume, create, fill_in, room};
 
 use std::path::PathBuf;
 

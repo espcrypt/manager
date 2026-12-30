@@ -164,12 +164,24 @@ impl Header {
         h.put(108, &ROOM.to_be_bytes());
         h.put(116, &(size - 2 * ROOM).to_be_bytes());
         h.put(128, &(SIZE as u32).to_be_bytes());
-        crate::util::fill_random(&mut h.plain[KEYS - SALT..][..key_size(encryption)]);
-        let keys = crc(&h.plain[KEYS - SALT..]);
-        h.put(72, &keys.to_be_bytes());
-        let all = crc(&h.plain[..252 - SALT]);
-        h.put(252, &all.to_be_bytes());
+        h.new_keys();
         Ok(h)
+    }
+
+    fn new_keys(&mut self) {
+        let len = key_size(self.encryption);
+        crate::util::fill_random(&mut self.plain[KEYS - SALT..][..len]);
+        let keys = crc(&self.plain[KEYS - SALT..]);
+        self.put(72, &keys.to_be_bytes());
+        let all = crc(&self.plain[..252 - SALT]);
+        self.put(252, &all.to_be_bytes());
+    }
+
+    /// The same vault, with new keys for its data.
+    pub fn fresh(&self) -> Header {
+        let mut h = Header { plain: self.plain.clone(), bare: None, ..*self };
+        h.new_keys();
+        h
     }
 
     fn put(&mut self, at: usize, b: &[u8]) {

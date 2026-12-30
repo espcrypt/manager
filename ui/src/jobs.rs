@@ -18,6 +18,7 @@ fn first_words(name: &str) -> &'static str {
         "RenameVault" => "Renaming the vault…",
         "PasswordVault" => "Changing the vault password…",
         "KeyfileVault" => "Making a new keyfile…",
+        "SaferVault" => "Giving the vault a new key…",
         "LargerVault" => "Making the vault larger…",
         "MakeServerVault" => "Making the vault on the server…",
         "DeleteServerVault" => "Deleting the vault from the server…",

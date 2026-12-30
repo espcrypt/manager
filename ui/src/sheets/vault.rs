@@ -458,6 +458,101 @@ impl Pane for Rekey {
     }
 }
 
+// ---- another key
+
+/// For a vault that a faulty version of espcrypt made.
+pub struct Safer {
+    server: String,
+    id: String,
+    name: String,
+    size: i64,
+    has_password: bool,
+    mounted: bool,
+    password: String,
+    busy: Flag,
+}
+
+impl Safer {
+    pub fn new(v: &View) -> Safer {
+        Safer { server: String::new(), id: v.id.clone(), name: v.name.clone(), size: v.size, has_password: v.has_password, mounted: v.mounted, password: String::new(), busy: Flag::default() }
+    }
+
+    pub fn on_server(s: &At, c: &DriveView) -> Safer {
+        let i = &c.item;
+        Safer { server: s.id.clone(), id: i.id.clone(), name: i.name.clone(), size: i.size, has_password: c.has_password, mounted: c.mounted, password: String::new(), busy: Flag::default() }
+    }
+
+    fn good(&self) -> bool {
+        !self.has_password || !self.password.is_empty()
+    }
+
+    fn save(&self, d: &Desk) {
+        if !self.good() {
+            return;
+        }
+        let (server, id, name, password) = (self.server.clone(), self.id.clone(), self.name.clone(), Zeroizing::new(self.password.clone()));
+        self.busy.flow(d, move |d, sheet| {
+            let _busy = d.busy(&id);
+            let done = d.open_and("SaferVault", &t!("Unlock your espvault to make {0} safe.", name), |a| {
+                if server.is_empty() { a.renew_vault(&id, &password) } else { a.renew_server_vault(&server, &id, &password) }
+            });
+            if done.is_some() {
+                d.toast(&t!("{0} is safe now", name));
+                d.close(sheet);
+            }
+            d.changed();
+        });
+    }
+}
+
+impl Pane for Safer {
+    fn title(&self) -> String {
+        t!("Make {0} safe", self.name)
+    }
+
+    fn body(&mut self, ui: &mut Ui, _: &Desk) {
+        roomy(ui);
+        if self.busy.on() {
+            ui.disable();
+        }
+        words(t!("An older version of espcrypt left the key of this vault readable in its file. The vault now gets a new key. Your files, keyfile and password stay the same.")).show(ui);
+        if self.has_password {
+            vault_password(ui, &mut self.password);
+        }
+        hint(if self.server.is_empty() {
+            t!("All {0} of it is written again next to the old one and checked, and only then it replaces the old one. A large vault takes a while.", bytes(self.size))
+        } else {
+            t!("All {0} of it comes to this computer and goes back, encrypted all the time. It is checked, and only then it replaces the old one. Over a slow connection that takes long.", bytes(self.size))
+        }).show(ui);
+        note(ui, Tone::Warn, t!("Copies from before, such as backups, still open with the old key. Delete those yourself."));
+        note(ui, Tone::Warn, t!("Did you make a hidden volume in this vault with VeraCrypt itself? Then do not do this: a hidden volume cannot be seen, and is lost."));
+        if self.mounted {
+            hint(t!("The vault is open. It locks while this runs and opens again afterwards, so save and close the files in it first.")).show(ui);
+        }
+    }
+
+    fn foot(&mut self, f: &mut Foot, d: &Desk) {
+        let busy = self.busy.on();
+        if f.show(button(if busy { t!("Run in background") } else { t!("Cancel") })) {
+            self.closed(d);
+            d.close_sheet();
+        }
+        if f.main(if busy { t!("Making it safe…") } else { t!("Make safe") }, self.good(), busy) {
+            self.save(d);
+        }
+    }
+
+    fn enter(&mut self, d: &Desk) {
+        self.save(d);
+    }
+
+    fn closed(&mut self, d: &Desk) {
+        if self.busy.on() {
+            d.toast(&t!("Still making {0} safe. You get a message when it is done.", self.name));
+        }
+    }
+}
+
 // ---- which keyfile
 
 pub struct Chooser {

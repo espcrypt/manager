@@ -282,7 +282,14 @@ impl Servers {
             return Err(match exit_code(&e) {
                 3 => r.busy(id, &out).into(),
                 5 => anyhow!("this is no longer on the server"),
-                _ => e,
+                _ => {
+                    // The answer never came, and the server may have given it:
+                    // known as ours, it can be taken again at once.
+                    if ctx.done() || is(&e, Fail::Gone) {
+                        self.remember(session);
+                    }
+                    e
+                }
             });
         }
         self.hold(session);
@@ -350,9 +357,12 @@ impl Servers {
 
     pub(super) fn hold(&self, session: &str) {
         HELD.lock().get_or_insert_default().insert(session.into());
-        let f = self.held_file(session);
+        self.remember(session);
+    }
+
+    fn remember(&self, session: &str) {
         let _ = crate::util::private_folder(&self.work_dir.join("sessions"));
-        let _ = std::fs::write(f, std::process::id().to_string());
+        let _ = std::fs::write(self.held_file(session), std::process::id().to_string());
     }
 
     /// Forgets a lease. When the server could not be told, the file stays, so

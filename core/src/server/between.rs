@@ -16,6 +16,7 @@ use super::{Conn, Servers, crypt, free_space, path, vault_meta};
 use crate::gocrypt::{self, CONFIG_NAME};
 use crate::proc::Ctx;
 use crate::util;
+use crate::veracrypt::{Disk, Fresh, Secret};
 use anyhow::{Context, Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -517,6 +518,29 @@ fn take_meta(kind: &str, from: &Value, to: &Value) -> Value {
     out
 }
 
+/// A file on a server as the disk of a vault.
+struct Sent(super::sftp::File);
+
+impl Disk for Sent {
+    fn read_at(&self, buf: &mut [u8], at: u64) -> Result<()> {
+        let b = self.0.read_at(at, buf.len())?;
+        if b.len() != buf.len() {
+            bail!("the file on the server ended too soon");
+        }
+        buf.copy_from_slice(&b);
+        Ok(())
+    }
+
+    fn write_at(&self, buf: &[u8], at: u64) -> Result<()> {
+        self.0.write_at(buf, at)
+    }
+
+    fn flush(&self) -> Result<()> {
+        self.0.sync();
+        Ok(())
+    }
+}
+
 fn no_longer() -> anyhow::Error {
     anyhow!("this is no longer on the server")
 }
@@ -772,6 +796,68 @@ impl Servers {
             self.close_vault(ctx, server, id)?;
         }
         self.copy_across(ctx, VAULTS, server, id, to, how, &|_, _, _, _| Ok(()))
+    }
+
+    // Another key.
+
+    /// Writes a vault again with another key, next to the old one, which it
+    /// replaces when all of it is right. It comes here and goes back encrypted.
+    /// fresh gets the headers of the vault, and its size.
+    pub fn renew_container(&self, ctx: &Ctx, server: &str, id: &str, s: &Secret, fresh: &dyn Fn(&dyn Disk, u64) -> Result<Fresh>) -> Result<()> {
+        let (r, conn) = self.open(server)?;
+        let claim = self.claim(ctx, CONTAINERS, &r.id, id)?;
+        let done = self.renew_claimed(&claim.ctx, (&r, &conn), id, &claim.lease, s, fresh);
+        claim.check(done)?;
+        self.hooks.changed();
+        Ok(())
+    }
+
+    fn renew_claimed(&self, ctx: &Ctx, (r, conn): (&Record, &Arc<Conn>), id: &str, lease: &Lease, s: &Secret, fresh: &dyn Fn(&dyn Disk, u64) -> Result<Fresh>) -> Result<()> {
+        let files = conn.files(ctx)?;
+        let (disk, tmp) = (r.path(&[CONTAINERS, id, &file_of("disk")]), r.path(&[".espcrypt", "tmp", &random_name(12)]));
+        let old = Sent(files.open(&disk)?);
+        let about = old.0.stat()?;
+        let size = about.size as i64;
+        let (free, _) = free_space(&conn.help(ctx, &["check"])?);
+        if free < size {
+            bail!("{} has {} free, and this needs {}", r.name, human(free), human(size));
+        }
+        let name = self.container_settings(ctx, r, conn, id)?.name;
+        let fresh = fresh(&old, about.size)?;
+        let work = || -> Result<()> {
+            let new = Sent(files.create(&tmp)?);
+            new.0.chmod(about.mode)?;
+            files.resize(&tmp, about.size)?;
+            let text = format!("Giving {name} a new key…");
+            let tell = |done, total| self.hooks.progress(&text, done, total);
+            let (step, want) = (InOrder::new(size, &tell), Mutex::new(HashMap::new()));
+            try_each(ctx, (0..blocks(size)).collect(), 6, |i| {
+                let (at, len) = ((i * BLOCK) as u64, block_len(size, i));
+                let mut b = old.0.read_at(at, len as usize)?;
+                if b.len() < len as usize {
+                    bail!("the file on the server is shorter than it has to be");
+                }
+                fresh.turn(at, &mut b);
+                // What is empty stays empty: the new file is zeros already.
+                if b.iter().any(|x| *x != 0) {
+                    new.0.write_at(&b, at)?;
+                }
+                want.lock().insert(i, sum(&b));
+                step.add(len);
+                Ok(())
+            })?;
+            new.flush()?;
+            let text = format!("Checking the new {name}…");
+            let tell = |done, total| self.hooks.progress(&text, done, total);
+            let got = sums(ctx, conn, &tmp, size, &(0..blocks(size)).collect::<Vec<_>>(), &InOrder::new(size, &tell))?;
+            if got != want.into_inner() {
+                bail!("what the server has is not what was sent");
+            }
+            fresh.finish(&new, s)?;
+            new.0.close()?;
+            lease.swap(ctx, &tmp, "disk")
+        };
+        work().inspect_err(|_| drop(conn.help(&Ctx::new(), &["rm", &tmp])))
     }
 
     // Keeping two the same.

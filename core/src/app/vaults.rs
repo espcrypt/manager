@@ -167,6 +167,23 @@ impl App {
         in_use(left)
     }
 
+    /// Gives a vault that others may be able to open another key for its data. An
+    /// open vault is closed meanwhile, and opened again afterwards.
+    pub fn renew_vault(&self, id: &str, password: &str) -> Result<()> {
+        match self.on_server(id) {
+            Some((s, item)) => self.renew_server_vault(&s, &item, password),
+            None => in_use(self.vaults.renew(&self.ctx, id, password)),
+        }
+    }
+
+    pub fn renew_server_vault(&self, server: &str, item: &str, password: &str) -> Result<()> {
+        let _busy = self.busy(screen::VAULT, &screen::far(server, item), "", "open");
+        self.make_way(server::CONTAINERS, server, item);
+        let r = self.drives_on(server)?.renew(&self.ctx, server, item, password);
+        self.changed_on(server);
+        in_use(r)
+    }
+
     /// An open vault is closed meanwhile, and opened again afterwards.
     pub fn expand_vault(&self, id: &str, password: &str, size_mb: i64) -> Result<()> {
         in_use(self.vaults.expand(&self.ctx, id, password, size_mb))
