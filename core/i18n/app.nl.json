@@ -904,6 +904,7 @@
  "this is not an SSH public key": "dit is geen openbare SSH-sleutel",
  "this is not an espvault backup file": "dit is geen back-upbestand van een espvault",
  "this is not kept the same as something on another server": "dit wordt niet gespiegeld met iets op een andere server",
+ "this is not on this computer any more": "dit staat niet meer op deze computer",
  "this is still open on {0}; close it there first": "dit is nog open op {0!}; sluit het daar eerst",
  "this is {0}; espcrypt needs a Linux server": "dit is {0}; espcrypt heeft een Linux-server nodig",
  "this key file has a passphrase; type it": "dit sleutelbestand heeft een wachtzin; typ die",

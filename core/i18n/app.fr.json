@@ -904,6 +904,7 @@
  "this is not an SSH public key": "ce n’est pas une clé publique SSH",
  "this is not an espvault backup file": "ce n’est pas un fichier de sauvegarde d’espvault",
  "this is not kept the same as something on another server": "ceci n’est pas en miroir avec un autre serveur",
+ "this is not on this computer any more": "ce n'est plus sur cet ordinateur",
  "this is still open on {0}; close it there first": "c’est encore ouvert sur {0!} ; fermez-le d’abord là-bas",
  "this is {0}; espcrypt needs a Linux server": "c’est {0} ; espcrypt a besoin d’un serveur Linux",
  "this key file has a passphrase; type it": "ce fichier de clé a une phrase secrète ; tapez-la",

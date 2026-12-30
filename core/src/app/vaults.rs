@@ -95,6 +95,10 @@ impl App {
     /// goes on when a program still uses it.
     pub fn delete_vault(&self, id: &str, force: bool) -> Result<Option<String>> {
         self.vault_allowed("vault_delete", &self.vaults.find(id)?)?;
+        self.remove_vault(id, force)
+    }
+
+    pub(super) fn remove_vault(&self, id: &str, force: bool) -> Result<Option<String>> {
         if let Some((s, item)) = self.on_server(id) {
             return self.delete_server_vault(&s, &item, force);
         }
