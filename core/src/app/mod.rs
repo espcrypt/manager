@@ -396,6 +396,9 @@ impl vault::Hooks for Hooks {
     fn log(&self, level: &str, text: String) {
         self.say(level, text);
     }
+    fn notice(&self, title: &str, body: &str) {
+        server::Hooks::notice(self, title, body);
+    }
     fn same_data(&self, a: &str, b: &str) -> bool {
         self.0.upgrade().is_some_and(|app| app.mirror_partners(a, b))
     }

@@ -601,6 +601,7 @@ impl Manager {
         self.update(id, |x| {
             note_target(x, &r.target);
             x.format.clear();
+            x.exposed |= r.bare;
             if r.which > 0 {
                 (x.keyfile_id, x.keyfile_fid) = (v.next_keyfile_id, v.next_keyfile_fid.clone());
                 (x.next_keyfile_id, x.next_keyfile_fid) = (0, String::new());
@@ -608,6 +609,9 @@ impl Manager {
         })?;
         let v = self.find(id)?;
         self.hooks.after_open(&v);
+        if r.bare {
+            self.hooks.notice(&format!("Make {} again", v.name), EXPOSED);
+        }
         log!(self, "info", "[Vault] {:?} unlocked at {}", v.name, r.target);
         Ok(View {
             exists: true,

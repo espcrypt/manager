@@ -79,6 +79,10 @@ impl vault::Hooks for Hooks {
         log(level, &text);
     }
 
+    fn notice(&self, title: &str, body: &str) {
+        log("warn", &format!("{title}. {body}"));
+    }
+
     fn same_data(&self, a: &str, b: &str) -> bool {
         mirror_partners(a, b)
     }

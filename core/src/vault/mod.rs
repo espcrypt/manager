@@ -42,6 +42,9 @@ pub const PASSWORD_REQUIRED: &str = "PASSWORD_REQUIRED";
 pub const DEVICE_MISMATCH: &str = "VAULT_DEVICE_MISMATCH";
 pub const DEVICE_LOCKED: &str = "VAULT_DEVICE_LOCKED";
 
+/// What to do with a vault that was made by an espcrypt with a fault in it.
+const EXPOSED: &str = "Versions 0.0.166 to 0.0.170 saved this vault so that who has the file can open it without your keyfile. That is repaired now, but a copy from before still opens. Make a new vault, move your files to it and delete this one.";
+
 /// Something still has files of the vault open.
 #[derive(Debug, thiserror::Error)]
 #[error("could not lock {0}: something still uses it (close open files and try again)")]
@@ -87,6 +90,9 @@ pub struct Vault {
     pub server: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub server_item: String,
+    /// Its key could be read by who had the file (see veracrypt::Bare).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub exposed: bool,
 }
 
 impl Vault {
@@ -252,6 +258,8 @@ pub trait Hooks: Send + Sync {
         self.progress(text);
     }
     fn log(&self, _level: &str, _text: String) {}
+    /// Something the user has to know, also when nobody looks at the app.
+    fn notice(&self, _title: &str, _body: &str) {}
     /// Whether two boards are kept the same.
     fn same_data(&self, _a: &str, _b: &str) -> bool {
         false

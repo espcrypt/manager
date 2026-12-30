@@ -244,10 +244,11 @@ impl<'a> Line<'a> {
                 join([bytes(v.size).as_str(), if v.has_password { t!("password") } else { "" }, &opened])
             }
         };
+        let again = v.exposed && !busy;
         Line {
-            sub,
+            sub: if again { join([t!("Not safe: make this vault again"), &sub]) } else { sub },
             busy,
-            tone: if !v.exists { WARN } else if v.mounted { ACCENT } else { MUTE },
+            tone: if !v.exists || again { WARN } else if v.mounted { ACCENT } else { MUTE },
             button: if v.mounted {
                 button_of(t!("Lock"))
             } else {
@@ -266,12 +267,13 @@ impl<'a> Line<'a> {
         let owner = if elsewhere { t!("open on {0}", vaults::owner(c)) } else { String::new() };
         let place = if cx.on_servers { String::new() } else { t!("On {0}", all.map_or(s.name.clone(), |p| p.names())) };
         let state = if c.mounted { t!("Unlocked") } else { "" };
+        let again = if c.exposed { t!("Not safe: make this vault again") } else { "" };
         let name = if c.mounted { t!("Lock") } else if elsewhere { t!("Take over") } else { t!("Unlock") };
         let (more, wrong) = all.map(|p| p.stand(&s.id, &c.item.id)).or_else(|| copies::about(cx.d, CONTAINERS, &s.id, &c.item.id)).unwrap_or_default();
         Line {
-            sub: if busy { t!("Working on the server…").into() } else { join([place, state.into(), bytes(c.item.size), owner, tr(&c.item.error).into_owned(), more]) },
+            sub: if busy { t!("Working on the server…").into() } else { join([again.into(), place, state.into(), bytes(c.item.size), owner, tr(&c.item.error).into_owned(), more]) },
             busy,
-            tone: if elsewhere || wrong || !c.item.error.is_empty() { WARN } else if c.mounted { ACCENT } else { MUTE },
+            tone: if elsewhere || wrong || c.exposed || !c.item.error.is_empty() { WARN } else if c.mounted { ACCENT } else { MUTE },
             button: Some(Do { name: name.into(), first: !elsewhere && !c.mounted, on: c.mounted || cx.connected && !cx.unlocking }),
             press: (c.mounted || cx.connected) && !busy,
             live: (c.mounted && !busy).then(|| (s.id.clone(), c.item.id.clone())),

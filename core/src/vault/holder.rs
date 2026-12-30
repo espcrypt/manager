@@ -41,6 +41,8 @@ pub struct Ready {
     pub target: String,
     /// Which of the secrets it was.
     pub which: usize,
+    /// Its key could be read by who has the file (see Bare).
+    pub bare: bool,
 }
 
 /// Why a vault did not open, for another process.
@@ -86,10 +88,14 @@ impl Key {
     pub fn open(&self, ctx: &Ctx, disk: Arc<dyn Disk>, size: u64, path: &str, log: crate::drive::Log) -> Result<(Arc<Held>, Ready)> {
         let (h, which) = self.header(&*disk, size)?;
         ctx.check()?;
+        if h.bare.is_some() && !self.read_only {
+            let done = h.repair(&*disk, size, &self.secrets[which]);
+            log(done.map_or_else(|e| format!("the header is still not encrypted: {e:#}"), |()| "the header was not encrypted, and is now".into()));
+        }
         let drive = Drive::open(ctx, Volume::new(disk, &h, self.read_only)?, &self.ask, log)?;
         let held = Held::new(drive, path)?;
         let target = held.target().to_string();
-        Ok((held, Ready { target, which }))
+        Ok((held, Ready { target, which, bare: h.bare.is_some() }))
     }
 }
 

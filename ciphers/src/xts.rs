@@ -10,6 +10,7 @@ use std::array::from_fn;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::thread::available_parallelism;
+use zeroize::Zeroizing;
 
 /// Also when the disk itself has larger sectors.
 pub const UNIT: usize = 512;
@@ -70,6 +71,8 @@ macro_rules! masked {
         impl $closure for Masked<'_> {
             #[inline(always)]
             fn call<K: $backend<BlockSize = U16>>(self, k: &K) {
+                // Blocks without a mask would be left as they are.
+                assert_eq!(self.0.len(), self.1.len());
                 let (groups, rest) = ParBlocks::<K>::slice_as_chunks_mut(self.0);
                 let (masks, last) = ParBlocks::<K>::slice_as_chunks(self.1);
                 for (b, m) in groups.iter_mut().zip(masks) {
@@ -128,6 +131,17 @@ impl One {
 
     fn decrypt(&self, b: &mut [B], masks: &[B]) {
         each!(self, b, masks, decrypt_with_backend, decrypt);
+    }
+
+    /// How many of the 28 blocks of a header the espcrypt of [Xts::bare] did
+    /// not encrypt, on the different processors.
+    fn skipped(&self) -> &'static [usize] {
+        match self {
+            One::Aes(_) => &[24, 0, 28, 16],
+            One::Twofish(_) => &[0],
+            One::Serpent(_) | One::Camellia(_) => &[28],
+            One::Kuznyechik(_) => &[28, 24, 27],
+        }
     }
 }
 
@@ -195,7 +209,7 @@ impl Xts {
         !matches!(self.0[..], [(One::Aes(_), _)])
     }
 
-    /// data is whole units, the first one is number unit.
+    /// data is units, the first one is number unit. The last one can be shorter.
     #[inline(never)]
     pub fn encrypt(&self, unit: u64, data: &mut [u8]) {
         divide(self.slow(), unit, data, |unit, data| {
@@ -213,6 +227,35 @@ impl Xts {
             }
         });
     }
+
+    /// Reads a header that espcrypt 0.0.166 to 0.0.170 wrote. That is less than
+    /// one unit, and of those it left the first blocks as they were and did not
+    /// mix the place into the others. It also gives how many of the ciphers did
+    /// something: without any it opens with every key, and when one did not,
+    /// another name would fit as well.
+    pub fn bare(&self, data: &[u8], right: impl Fn(&[u8]) -> bool) -> Option<(Zeroizing<Vec<u8>>, usize)> {
+        let mut all = vec![(Zeroizing::new(data.to_vec()), 0)];
+        for (k, _) in self.0.iter().rev() {
+            let mut next = Vec::new();
+            for (d, used) in &all {
+                for skip in k.skipped() {
+                    let mut d = d.clone();
+                    let b = blocks(d.get_mut(skip * 16..)?);
+                    k.decrypt(b, &vec![B::default(); b.len()]);
+                    let used = used + usize::from(!b.is_empty());
+                    next.push((d, used));
+                }
+            }
+            all = next;
+        }
+        all.into_iter().find(|(d, _)| right(d))
+    }
+}
+
+fn blocks(data: &mut [u8]) -> &mut [B] {
+    let (blocks, rest) = data.as_chunks_mut();
+    assert!(rest.is_empty(), "only whole blocks");
+    B::cast_slice_from_core_mut(blocks)
 }
 
 #[inline(always)]
@@ -221,8 +264,8 @@ fn apply(tweak: &One, unit: u64, data: &mut [u8], cipher: impl Fn(&mut [B], &[B]
     let mut masks = [B::default(); TOGETHER * BLOCKS];
     for (i, part) in data.chunks_mut(TOGETHER * UNIT).enumerate() {
         let mut first: [B; TOGETHER] = from_fn(|n| B::from(u128::from(unit + (i * TOGETHER + n) as u64).to_le_bytes()));
-        let units = part.len() / UNIT;
-        tweak.encrypt(&mut first[..units], &nothing);
+        let units = part.len().div_ceil(UNIT);
+        tweak.encrypt(&mut first[..units], &nothing[..units]);
         for (masks, first) in masks.chunks_mut(BLOCKS).zip(&first[..units]) {
             let mut t = u128::from_le_bytes(first.0);
             for m in masks {
@@ -230,7 +273,8 @@ fn apply(tweak: &One, unit: u64, data: &mut [u8], cipher: impl Fn(&mut [B], &[B]
                 t = t << 1 ^ (t >> 127) * 0x87;
             }
         }
-        let blocks = B::cast_slice_from_core_mut(part.as_chunks_mut().0);
-        cipher(blocks, &masks[..units * BLOCKS]);
+        let blocks = blocks(part);
+        let masks = &masks[..blocks.len()];
+        cipher(blocks, masks);
     }
 }

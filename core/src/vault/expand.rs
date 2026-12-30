@@ -97,7 +97,7 @@ impl Manager {
                 return Err(e);
             }
         };
-        let noted = self.update(&v.id, |x| (x.hash, x.encryption) = (hash.into(), cipher.into()));
+        let noted = self.update(&v.id, |x| (x.hash, x.encryption, x.exposed) = (hash.into(), cipher.into(), false));
         let gone = self.forget(&next.id);
         log!(self, "info", "[Vault] {:?} is {size_mb} MB now, it was {} MB", v.name, v.size >> 20);
         noted.and(gone)

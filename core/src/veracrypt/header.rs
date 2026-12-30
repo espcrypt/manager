@@ -68,6 +68,18 @@ pub struct Header {
     pub encryption: &'static str,
     /// Zero, or HIDDEN for a hidden vault.
     place: u64,
+    pub bare: Option<Bare>,
+}
+
+/// A header that espcrypt 0.0.166 to 0.0.170 wrote: the key of the data can be
+/// read in it without the password or the keyfile, or nearly so. The data is as
+/// it has to be. Who has seen such a file can open the vault for ever.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bare {
+    /// This one did open it.
+    Proven,
+    /// It opens with anything.
+    Any,
 }
 
 impl Drop for Header {
@@ -93,14 +105,45 @@ impl Try<'_> {
         let len = self.ciphers.iter().map(|c| key_size(c)).max().unwrap_or_default();
         let key = s.key(self.hash, salt, len, stop)?;
         for encryption in &self.ciphers {
-            let mut h = Header { plain: sealed.to_vec(), hash: self.hash, encryption, place: self.place };
-            Xts::new(encryption, &key)?.decrypt(0, &mut h.plain);
+            let mut h = Header { plain: sealed.to_vec(), hash: self.hash, encryption, place: self.place, bare: None };
+            let cipher = Xts::new(encryption, &key)?;
+            cipher.decrypt(0, &mut h.plain);
             if h.right() && h.fits(size) {
                 return Ok(h);
+            }
+            // More keys than these ciphers have are of other ones.
+            let ours = |p: &[u8]| right(p) && p[KEYS - SALT + key_size(encryption)..].iter().all(|b| *b == 0);
+            if let Some((plain, used)) = cipher.bare(sealed, ours)
+                // Otherwise nothing says which ciphers the data has.
+                && (self.ciphers.len() == 1 || used == cipher.keys().len())
+            {
+                h.plain.zeroize();
+                h.plain = plain.to_vec();
+                h.bare = Some(if used > 0 { Bare::Proven } else { Bare::Any });
+                if h.fits(size) {
+                    return Ok(h);
+                }
             }
         }
         Err(BadHeader.into())
     }
+}
+
+/// Whether this is what is in a header.
+fn right(p: &[u8]) -> bool {
+    let sum = |at: usize| u32::from_be_bytes(p[at - SALT..][..4].try_into().expect("4 bytes"));
+    p.starts_with(b"VERA") && sum(72) == crc(&p[KEYS - SALT..]) && sum(252) == crc(&p[..252 - SALT])
+}
+
+/// Whether nothing of what is in a header can be seen in it. Nearly all of it
+/// is zeros, so encryption that does not work shows at once.
+fn sealed(plain: &[u8], raw: &[u8]) -> bool {
+    let blocks = |b: &'_ [u8]| b.chunks(16).map(<[u8]>::to_vec).collect::<Vec<_>>();
+    let (mut all, count) = (blocks(raw), raw.len() / 16);
+    let apart = blocks(plain).iter().zip(&all).all(|(p, r)| p != r);
+    all.sort();
+    all.dedup();
+    apart && all.len() == count
 }
 
 impl Header {
@@ -112,7 +155,7 @@ impl Header {
         if size < 4 * ROOM || size % SIZE as u64 != 0 {
             bail!("a vault cannot have this size");
         }
-        let mut h = Header { plain: vec![0; SIZE - SALT], hash, encryption, place: 0 };
+        let mut h = Header { plain: vec![0; SIZE - SALT], hash, encryption, place: 0, bare: None };
         h.put(64, b"VERA");
         h.put(68, &5u16.to_be_bytes());
         // The first VeraCrypt that can open it.
@@ -133,17 +176,12 @@ impl Header {
         self.plain[at - SALT..][..b.len()].copy_from_slice(b);
     }
 
-    fn u32(&self, at: usize) -> u32 {
-        u32::from_be_bytes(self.plain[at - SALT..][..4].try_into().expect("4 bytes"))
-    }
-
     fn u64(&self, at: usize) -> u64 {
         u64::from_be_bytes(self.plain[at - SALT..][..8].try_into().expect("8 bytes"))
     }
 
     fn right(&self) -> bool {
-        let p = &self.plain;
-        p.starts_with(b"VERA") && self.u32(72) == crc(&p[KEYS - SALT..]) && self.u32(252) == crc(&p[..252 - SALT])
+        right(&self.plain)
     }
 
     /// Whether the data lies between the headers of a file of this size.
@@ -244,15 +282,29 @@ impl Header {
             let go_on = AtomicBool::new(false);
             let key = s.key(self.hash, &raw[..SALT], key_size(self.encryption), &go_on)?;
             Xts::new(self.encryption, &key)?.encrypt(0, &mut raw[SALT..]);
+            if !sealed(&self.plain, &raw[SALT..]) {
+                bail!("the header was not encrypted, so it is not written");
+            }
             disk.write_at(&raw, at)?;
             disk.flush()?;
             disk.read_at(&mut raw, at)?;
             let back = Try { raw: &raw, place: self.place, hash: self.hash, ciphers: vec![self.encryption] };
             let back = back.run(size, s, &go_on).context("the new header could not be read back")?;
-            if back.plain != self.plain {
+            if back.plain != self.plain || back.bare.is_some() {
                 bail!("the new header is not what was written");
             }
         }
         Ok(())
+    }
+
+    /// Encrypts a header that others can read. Without this the next espcrypt
+    /// could open the vault, but VeraCrypt could not.
+    pub fn repair(&self, disk: &dyn Disk, size: u64, s: &Secret) -> Result<()> {
+        match self.bare {
+            None => Ok(()),
+            // A password with a mistake in it would become the password.
+            Some(Bare::Any) if !s.password.is_empty() => bail!("it opens with any password"),
+            Some(_) => self.write(disk, size, s),
+        }
     }
 }

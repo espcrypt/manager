@@ -169,6 +169,8 @@ pub struct DriveView {
     #[serde(flatten)]
     pub item: ContainerView,
     pub has_password: bool,
+    /// See Vault::exposed.
+    pub exposed: bool,
     pub keyfile_fid: String,
     pub mounted: bool,
     pub mount_point: String,
@@ -271,6 +273,7 @@ impl Drives {
             let l = mine.clone().find(|l| l.mounted).or_else(|| mine.next_back());
             DriveView {
                 has_password: meta.has_password,
+                exposed: meta.exposed,
                 keyfile_fid: meta.keyfile_fid,
                 mounted: l.is_some_and(|l| l.mounted),
                 mount_point: l.map(|l| l.mount_point.clone()).unwrap_or_default(),
@@ -347,11 +350,11 @@ impl Drives {
             self.forget(server, id);
         })?;
         open.ready.store(true, SeqCst);
-        if first {
-            let v = Vault { format: String::new(), ..noted };
+        if first || ready.bare {
+            let v = Vault { format: String::new(), exposed: noted.exposed || ready.bare, ..noted };
             if let Err(e) = self.servers.save_meta(ctx, server, id, serde_json::to_value(v.portable())?) {
                 // It has one now, and that is seen the next time as well.
-                self.log("warn", format!("Noting that {} has a file system: {e:#}", v.name));
+                self.log("warn", format!("Noting how {} was opened: {e:#}", v.name));
             }
         }
         Ok(view)
