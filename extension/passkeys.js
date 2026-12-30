@@ -10,16 +10,25 @@
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const tell = (id, answer) => document.dispatchEvent(new CustomEvent('espcrypt-answer', { detail: JSON.stringify({ ...answer, id }) }))
   const send = (message) => new Promise((resolve) => {
+    const lost = () => resolve({ ok: false, error: chrome.runtime?.id ? 'espcrypt gave no answer.' : 'espcrypt was just updated. Load this page again.' })
     try {
-      chrome.runtime.sendMessage(message, (reply) => resolve(chrome.runtime.lastError ? { ok: false, error: chrome.runtime.lastError.message } : reply ?? { ok: false, error: 'No answer' }))
-    } catch (error) { resolve({ ok: false, error: error.message }) }
+      chrome.runtime.sendMessage(message, (reply) => (chrome.runtime.lastError || !reply ? lost() : resolve(reply)))
+    } catch { lost() }
   })
-  const about = ({ type, rpId, allow = [], exclude = [] }, fresh = false) => send({ type: 'passkey-look', what: type, rpId, ids: type === 'create' ? exclude : allow, fresh }).then((r) => (r.ok ? r.result : NATIVE))
+  // What to show for a question, or what went wrong. asks: somebody waits for it.
+  const about = ({ type, rpId, allow = [], exclude = [] }, { fresh = false, asks = false } = {}) => send({ type: 'passkey-look', what: type, rpId, ids: type === 'create' ? exclude : allow, fresh, asks }).then((r) => (r.ok ? r.result : { wrong: r.error }))
+
+  // Whether an espvault with passkeys was ever seen in this browser. Nobody else
+  // gets to see that something takes long or does not work.
+  const known = () => new Promise((resolve) => {
+    try { chrome.storage.local.get('passkeysKnown', (all) => resolve(!chrome.runtime.lastError && !!all?.passkeysKnown)) } catch { resolve(false) }
+  })
 
   // content.js comes when the page is there; a site can ask before that.
   async function screen() {
     for (let i = 0; i < 100; i++) {
       if (globalThis.__espcrypt?.showCard) return globalThis.__espcrypt
+      if (i === 2) send({ type: 'card' })
       await pause(100)
     }
     return null
@@ -45,7 +54,9 @@
       let mine = false // this puts another card there itself
       const it = open = {
         id: q.id,
+        known: null,
         get over() { return over },
+        say: (text) => ui.notice(text, 'shield'),
         finish(answer) {
           if (over) return
           over = true
@@ -66,18 +77,28 @@
 
   const another = (it) => ['Another way', 'q', () => it.finish(NATIVE)]
 
+  const looking = (it) => it.card({ title: 'Looking at your espvault…', sub: location.hostname, buttons: [another(it)] })
+
   async function go(q, it, key, fresh = false) {
-    const look = await Promise.race([about(q, fresh), pause(12000).then(() => NATIVE)])
+    it.known ??= await known()
     if (it.over) return
-    if (look.native) return it.finish(NATIVE)
-    const title = q.type === 'create' ? `Save a passkey for ${look.site}?` : `Sign in to ${look.site} with a passkey?`
-    if (look.state === 'approval') return approval(q, it, title)
-    if (look.state === 'offline') {
-      return it.card({ ico: 'alert', title, sub: look.why, buttons: [['Try again', 'p', () => {
-        it.card({ title: 'Looking for your espvault…', sub: look.site })
-        return go(q, it, key, true)
-      }], another(it)] })
+    if (fresh) looking(it)
+    // Over Wi-Fi, or while the espvault is busy, this takes a while.
+    const slow = setTimeout(() => { if (it.known && !fresh) looking(it) }, 400)
+    const look = await Promise.race([about(q, { fresh, asks: true }), pause(it.known ? 35000 : 12000).then(() => ({ wrong: 'Your espvault did not answer.' }))])
+    clearTimeout(slow)
+    if (it.over) return
+    // The browser has these pages of a new version, and still runs the old one.
+    if (look.wrong === 'Unknown request') return it.card({ ico: 'alert', title: 'espcrypt was just updated', sub: 'Close your browser and open it again to use your passkeys.', buttons: [another(it)] })
+    if (look.native || (look.wrong && !it.known)) {
+      it.finish(NATIVE)
+      if (look.none) it.say(`No passkey for ${look.site} on your espvault yet`)
+      return
     }
+    const site = look.site ?? location.hostname
+    const title = q.type === 'create' ? `Save a passkey for ${site}?` : `Sign in to ${site} with a passkey?`
+    if (look.state === 'approval') return approval(q, it, title)
+    if (look.wrong || look.state === 'offline') return it.card({ ico: 'alert', title, sub: look.wrong ?? look.why, buttons: [['Try again', 'p', () => go(q, it, key, true)], another(it)] })
     if (look.state === 'locked') return locked(q, it, look, title)
     if (q.type === 'create') {
       if (look.have) {
@@ -114,7 +135,8 @@
       // The panel of the extension asks for the passphrase.
       for (let i = 0; done.result.waiting && i < 180 && !it.over; i++) {
         await pause(1000)
-        if ((await about(q)).state !== 'locked') break
+        const now = await about(q)
+        if (now.state !== 'locked' && !now.wrong) break
       }
       if (!it.over) return go(q, it, null)
     }], another(it)] })

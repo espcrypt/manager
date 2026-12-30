@@ -72,6 +72,10 @@ the answer for that one website does. It goes over the connection there is, so a
 confirm with BOOT, or not when you turned that off for passkeys in the app. The same passkey works as
 a security key over USB, in a browser without this extension.
 
+When the espvault takes long, is away, or something goes wrong, the card says so, with "Try again" and
+"Another way". That is only in a browser that has seen an espvault with passkeys before. When there is
+no passkey for a site the browser goes on by itself; a short note says so once for each site.
+
 It needs an espvault with an ESP32-S3 and firmware 0.1.82 or newer that is unlocked. Left to the
 browser are: a page inside another website, keys that a site makes out of a passkey (`prf`), and a site
 that does not take ES256. `page.js` is in the website itself and knows nothing, `passkeys.js` asks,

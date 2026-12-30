@@ -685,6 +685,12 @@ impl Device {
         c.at.is_some_and(|at| at.elapsed() < max_age).then(|| c.last.clone())
     }
 
+    /// What the board said last, however long ago: for what it can do, which
+    /// stays the same. Empty when it never said anything.
+    pub fn known_status(&self) -> Status {
+        self.cache.lock().last.clone()
+    }
+
     pub fn last_status_at(&self) -> Option<Instant> {
         self.cache.lock().at
     }

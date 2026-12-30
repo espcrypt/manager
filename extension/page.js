@@ -4,6 +4,9 @@
 (() => {
   const all = navigator.credentials
   if (!isSecureContext || !all?.create || !window.PublicKeyCredential) return
+  // A new version of the extension comes in the pages that are open too. What is
+  // there of the one before finds the new passkeys.js; two would ask twice.
+  if (/\bthrough\('create'/.test(Function.prototype.toString.call(all.create))) return
   const theirs = { create: all.create.bind(all), get: all.get.bind(all) }
 
   const text = (data) => {

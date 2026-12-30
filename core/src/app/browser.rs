@@ -250,7 +250,8 @@ impl App {
             return json!({ "state": "offline", "app": crate::release::VERSION, "error": "No espvault is connected to the espcrypt app" });
         };
         let open = e.device.pin_verified();
-        let st = e.device.last_status(secs(600)).unwrap_or_default();
+        // One that is slow or busy for a while still has its passkeys.
+        let st = e.device.known_status();
         let state = match () {
             _ if open => "unlocked",
             _ if st.storage_ready && !st.initialized => "setup",
@@ -415,7 +416,7 @@ impl App {
     fn passkeys_for_browser(&self) -> Result<Vec<crate::passkey::Credential>> {
         let Some(e) = self.active() else { return Ok(vec![]) };
         // The board itself, without asking every USB port for its passkeys.
-        if e.status(15).is_ok_and(|s| s.passkey) {
+        if e.device.known_status().passkey {
             return self.passkeys(&e.port);
         }
         let mut good: Vec<_> = self.passkey_boards().into_iter().filter(|b| b.error.is_empty()).collect();
@@ -601,19 +602,48 @@ fn is_quick(op: &str) -> bool {
     ["hello", "state"].contains(&op)
 }
 
+/// Whether this is an extension of before 0.5.2 out of the store. The browser has
+/// a newer one ready but waits until this one stops, which it does not do for as
+/// long as it has a connection. From 0.5.2 on it starts again by itself.
+fn holds_on(origin: &str, ask: &Ask) -> bool {
+    origin == STORE && ask.op == "state" && ask.params.as_ref().is_none_or(|p| p.version.is_empty())
+}
+
+/// How many questions are not answered yet, and when the last one came.
+type Work = Arc<Mutex<(usize, Instant)>>;
+
+/// Ends the connection of an old extension when nothing was asked for a while.
+/// The extension makes a new one with its next question, and without one the
+/// browser stops it and puts the new version in its place.
+fn let_go(work: Work) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(secs(5));
+            // Kept until the end, so that no question comes in between.
+            let now = work.lock();
+            if now.0 == 0 && now.1.elapsed() > secs(20) {
+                std::process::exit(0);
+            }
+        }
+    });
+}
+
 /// Passes on what the extension asks, until the browser closes it. How it is
 /// has a line of its own to the app: a board that takes long over something, or
 /// is gone in the middle of it, does not keep the panel waiting.
 pub fn run_host(origin: &str) {
+    let work: Work = Arc::new(Mutex::new((0, Instant::now())));
+    let mut letting_go = false;
     let lane = || {
         let (tx, rx) = std::sync::mpsc::channel::<Asked>();
-        let origin = origin.to_string();
+        let (origin, work) = (origin.to_string(), work.clone());
         std::thread::spawn(move || {
             let mut line = None;
             for q in rx {
                 if !give(&pass_on(&mut line, &origin, &q)) {
                     std::process::exit(0);
                 }
+                work.lock().0 -= 1;
             }
         });
         tx
@@ -633,6 +663,14 @@ pub fn run_host(origin: &str) {
         let ask: Ask = crate::util::from_json(&body).unwrap_or_default();
         if ["approve", "show"].contains(&ask.op.as_str()) {
             let_app_show();
+        }
+        if !letting_go && holds_on(origin, &ask) {
+            letting_go = true;
+            let_go(work.clone());
+        }
+        {
+            let mut now = work.lock();
+            *now = (now.0 + 1, Instant::now());
         }
         let lane = if is_quick(&ask.op) { &quick } else { &rest };
         if lane.send(Asked { ask, body }).is_err() {

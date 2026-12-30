@@ -6,6 +6,7 @@ import { ownPage, openPages, inFrame } from './lib/browser.js'
 import { ownsPort } from './lib/transport.js'
 import { usbPort } from './lib/usbport.js'
 import { make, use, mayUse, idOf, idFor, isOurs } from './lib/passkey.js'
+import { sleep } from './lib/util.js'
 
 if (!chrome.offscreen) ownsPort(usbPort)
 
@@ -51,6 +52,7 @@ async function current(recent = false) {
       if (next.constructor !== before?.constructor) state = await next.state()
     }
     if (state.state !== 'unlocked') keys = null
+    if (state.passkeys) await knowPasskeys(true)
     if (state.extension?.old) told()
     seen = { state, at: Date.now() }
     return state
@@ -473,8 +475,9 @@ async function stepChange(tab, step) {
 const originOf = (sender) => (sender.origin && sender.origin !== 'null' ? sender.origin : new URL(sender.url).origin)
 
 // Whether an espvault with passkeys was ever seen here. Without one nobody is
-// told that it is not connected.
+// told that it is not connected, or takes long (passkeys.js).
 let known = null
+const noneHere = new Set() // the sites of which somebody heard that there is none
 async function knowPasskeys(there) {
   known ??= !!(await chrome.storage.local.get('passkeysKnown')).passkeysKnown
   if (there && !known) await chrome.storage.local.set({ passkeysKnown: known = true })
@@ -482,25 +485,35 @@ async function knowPasskeys(there) {
 }
 
 // lookPasskey: what to show for the question of a website, or that it is for
-// the browser. Of a locked espvault only whether there is one.
-async function lookPasskey({ what, rpId, ids = [], fresh }, sender) {
+// the browser. Of a locked espvault only whether there is one. asks: the site
+// does it now, and does not only offer it under a field.
+async function lookPasskey({ what, rpId, ids = [], fresh, asks }, sender) {
   const native = { native: true }
   if (!(await getSettings()).passkeys || !mayUse(rpId, originOf(sender))) return native
   // Those of another device: the browser finds that one.
   if (what !== 'create' && ids.length && !ids.some(isOurs)) return native
   const now = await current(!fresh)
   if (now.state === 'approval') return { state: 'approval', site: rpId }
-  const there = !!now.passkeys && ['locked', 'unlocked'].includes(now.state)
-  const before = await knowPasskeys(there)
-  if (now.state === 'offline' && before) return { state: 'offline', site: rpId, why: now.error || 'Your espvault is not connected' }
-  if (!there) return native
+  if (now.state === 'offline' && await knowPasskeys(false)) return { state: 'offline', site: rpId, why: now.error || 'Your espvault is not connected' }
+  if (!now.passkeys || !['locked', 'unlocked'].includes(now.state)) return native
   const look = { state: now.state, quick: now.quick ?? '', press: now.passkeys === 'button', screen: !!now.screen, site: rpId }
-  const wanted = ids.map(idOf)
-  if (now.state === 'locked') return what === 'create' || (await (await ready()).passkeyCount(rpId, wanted)) ? look : native
-  const own = (await passkeys()).filter((c) => c.rpId === rpId)
-  if (what === 'create') return { ...look, have: own.some((c) => wanted.includes(c.id)) }
-  const found = own.filter((c) => !wanted.length || wanted.includes(c.id)).sort((x, y) => y.created - x.created)
-  if (!found.length) return native
+  const wanted = ids.filter(isOurs).map(idOf)
+  const own = async () => (await passkeys()).filter((c) => c.rpId === rpId && (!ids.length || wanted.includes(c.id)))
+  if (what === 'create') {
+    // The espvault refuses a second one for the same account by itself, so this
+    // is not waited for long.
+    const have = now.state === 'unlocked' && wanted.length && (await Promise.race([own().catch(() => []), sleep(1500)]))?.length
+    return { ...look, have: !!have }
+  }
+  // Once for each site: it is only there to know that espcrypt looked.
+  const none = () => {
+    if (!asks || noneHere.has(rpId)) return native
+    noneHere.add(rpId)
+    return { native: true, none: true, site: rpId }
+  }
+  if (now.state === 'locked') return (await (await ready()).passkeyCount(rpId, wanted)) ? look : none()
+  const found = (await own()).sort((x, y) => y.created - x.created)
+  if (!found.length) return none()
   return { ...look, keys: found.map((c) => ({ id: idFor(c.id), name: c.userName || c.displayName || rpId, more: c.userName && c.displayName !== c.userName ? c.displayName : '' })) }
 }
 
@@ -569,12 +582,16 @@ async function forWebsite(message, sender) {
     case 'generate': return generatePassword(await ready(), 24)
     case 'unlock': return openFor(sender.tab)
     case 'passkey-look': return lookPasskey(message, sender)
+    // One that is away or busy for a moment still counts: the card says so.
     case 'passkey-ready': {
-      const { state, passkeys } = await current(true)
-      return { ready: !!passkeys && ['locked', 'unlocked'].includes(state) && (await getSettings()).passkeys }
+      if (!(await getSettings()).passkeys) return { ready: false }
+      const now = await Promise.race([current(true).catch(() => null), sleep(1500)])
+      return { ready: now && now.state !== 'offline' ? !!now.passkeys && ['locked', 'unlocked'].includes(now.state) : await knowPasskeys(false) }
     }
     case 'passkey-create': return doPasskey(make, message.q, sender)
     case 'passkey-get': return doPasskey(use, message.q, sender)
+    // The site asks for a passkey before the page is there.
+    case 'card': await chrome.scripting.executeScript({ target: { tabId, frameIds: [sender.frameId ?? 0] }, files: ['content.js'], injectImmediately: true }); return {}
     case 'popup': await openPanel(sender.tab); return {}
     // Something to tell from a frame of the page.
     case 'notice': chrome.tabs.sendMessage(tabId, { type: 'notice', text: String(message.text), ico: message.ico }, { frameId: 0 }).catch(() => {}); return {}
@@ -726,8 +743,11 @@ chrome.alarms.onAlarm.addListener(async ({ name }) => {
   if (name === TRY_AGAIN) await renew()
 })
 
+// The pages that are open do not get the scripts of a new version by themselves.
 chrome.runtime.onInstalled.addListener(async () => {
   for (const tab of await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'], discarded: false })) {
-    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] }).catch(() => {})
+    const target = { tabId: tab.id, allFrames: true }
+    chrome.scripting.executeScript({ target, files: ['content.js', 'passkeys.js'] })
+      .then(() => chrome.scripting.executeScript({ target, files: ['page.js'], world: 'MAIN' })).catch(() => {})
   }
 })

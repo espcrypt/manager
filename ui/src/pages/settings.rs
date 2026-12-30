@@ -171,7 +171,7 @@ impl SettingsPage {
                     let store = old && c.origin == webext::STORE;
                     let text = match c.origin.as_str() {
                         _ if !old => t!("Up to date"),
-                        webext::STORE => t!("This is an old version. Load the new one from the folder of this app, then remove the old one"),
+                        webext::STORE => t!("This is an old version. Close the browser completely and open it again. When it stays old, load the new one from the folder of this app, then remove the old one"),
                         webext::CHROME => t!("This is an old version. Close the pages of the extension, or restart the browser"),
                         _ => t!("This is an old version. Restart the browser, or add the extension again below"),
                     };
