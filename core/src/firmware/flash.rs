@@ -102,8 +102,8 @@ pub fn factory_for(l: &Loader, fw: &str, data: Option<Vec<u8>>) -> Result<(Vec<u
     let fw = if fw.is_empty() { default_for(&l.chip) } else { fw };
     let data = match data.or_else(|| image(&l.chip, fw, "factory")) {
         Some(d) => d,
-        None if fw == CYD && l.chip != "ESP32" => bail!("espcrypt cyd is for the ESP32 board with a touch screen; this board is an {}", l.chip),
-        None if fw != CYD && l.chip == "ESP32" => bail!("this board is an ESP32: it only runs espcrypt cyd, for the board with a touch screen"),
+        None if fw == CYD && l.chip != "ESP32" => bail!("espcrypt CYD is for the ESP32 board with a touch screen; this board is an {}", l.chip),
+        None if fw != CYD && l.chip == "ESP32" => bail!("this board is an ESP32: it only runs espcrypt CYD, for the board with a touch screen"),
         None if fw == FULL => bail!("{} needs an ESP32-S3; this board is an {}", display_name(fw), l.chip),
         None => bail!("no espcrypt firmware for {} could be downloaded (supported: ESP32, ESP32-C3, ESP32-C6 and ESP32-S3; it needs internet once)", l.chip),
     };

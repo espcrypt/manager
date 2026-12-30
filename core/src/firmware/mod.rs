@@ -31,7 +31,7 @@ pub const PASSKEY: &str = "passkey";
 pub fn display_name(fw: &str) -> &'static str {
     match fw {
         FULL | "vaultkey" => "espcrypt",
-        CYD => CYD,
+        CYD => "espcrypt CYD",
         PASSKEY => "legacy passkey",
         _ => "espcrypt lite",
     }

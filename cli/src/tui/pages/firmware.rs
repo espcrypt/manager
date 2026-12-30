@@ -17,7 +17,7 @@ use std::time::Duration;
 const BEST: &str = "best for the chip";
 const FULL: &str = "Full · S3";
 const LITE: &str = "Lite · C3, C6";
-const CYD: &str = "Cyd · touch screen";
+const CYD: &str = "CYD · touch screen";
 const RESETS: [(&str, Reset); 4] = [
     ("automatic", Reset::Auto),
     ("native USB", Reset::UsbJtag),
@@ -144,7 +144,7 @@ impl Model {
             });
             m.ask(if keep { ask } else { ask.typed("ERASE") });
         });
-        self.open(form.note("Full: espcrypt with passkeys and codes, for the ESP32-S3. Lite: espcrypt lite, for the ESP32-C3 and C6. Cyd: espcrypt cyd, for the ESP32 board with a touch screen."));
+        self.open(form.note("Full: espcrypt with passkeys and codes, for the ESP32-S3. Lite: espcrypt lite, for the ESP32-C3 and C6. CYD: espcrypt CYD, for the ESP32 board with a touch screen."));
     }
 
     /// Installs a signed update: the latest release, or a file.

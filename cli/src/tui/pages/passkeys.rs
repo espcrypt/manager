@@ -5,6 +5,7 @@ use super::super::snap::short;
 use super::super::style::{dim, warn};
 use super::super::{Model, Row};
 use espcrypt_core::app::PasskeyBoard;
+use espcrypt_core::firmware::display_name;
 use espcrypt_core::passkey::Credential;
 use espcrypt_core::time;
 use std::rc::Rc;
@@ -54,7 +55,7 @@ fn key_row(b: &PasskeyBoard) -> Row {
         return Row::new(name(b), "").part(&b.error, warn()).styled(warn());
     }
     let touch = st.touch == "button";
-    let row = Row::action(name(b), format!("{} {} · {}/{} passkeys · ", st.firmware, st.version, st.credentials, st.max_credentials), |_| {});
+    let row = Row::action(name(b), format!("{} {} · {}/{} passkeys · ", if st.firmware == espcrypt_core::firmware::CYD { display_name(&st.firmware) } else { &st.firmware }, st.version, st.credentials, st.max_credentials), |_| {});
     let row = if st.pin_set { row.also(format!("PIN set ({} tries left)", st.pin_retries)) } else { row.part("no PIN", warn()) };
     let b = Rc::new(b.clone());
     row.also(if touch { " · BOOT press required" } else { " · no BOOT press" })

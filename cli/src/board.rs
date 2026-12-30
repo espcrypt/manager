@@ -75,7 +75,7 @@ pub fn details(st: &Status, port: &str) -> String {
         format!("Serial        {}", st.device_id),
         format!("Chip          {}", st.chip),
         format!("Connection    {port}"),
-        format!("Firmware      {}", format!("{} {} {}", st.firmware, st.version, st.built).trim()),
+        format!("Firmware      {}", format!("{} {} {}", firmware::display_name(firmware::of(st)), st.version, st.built).trim()),
         format!("Unlocked      {}", yes_no(st.unlocked)),
         format!("Secure boot   {}", yes_no(st.secure_boot)),
         format!("Chip key      {}", chip_key_label(st)),

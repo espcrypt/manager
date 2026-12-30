@@ -413,7 +413,7 @@ impl FirmwarePage {
                 hint(t!("{0} · {1} MB flash", c.chip, c.flash_mb)).show(ui);
             }
             ui.add_enabled_ui(!busy, |ui| {
-                if seg(ui, &mut self.kind, &[(LITE, t!("Lite · C3, C6").to_string()), (FULL, t!("Full · S3").into()), (CYD, t!("Cyd · touch screen").into())]) {
+                if seg(ui, &mut self.kind, &[(LITE, t!("Lite · C3, C6").to_string()), (FULL, t!("Full · S3").into()), (CYD, t!("CYD · touch screen").into())]) {
                     self.by_hand = true;
                 }
             });
@@ -426,7 +426,7 @@ impl FirmwarePage {
                 check(ui, &mut self.touch, t!("BOOT press for every passkey sign-in"));
             }
             if wrong {
-                small(&t!("This board is an {0}: choose {1}.", chip, match belongs { FULL => "Full", CYD => "Cyd", _ => "Lite" })).color(WARN).show(ui);
+                small(&t!("This board is an {0}: choose {1}.", chip, match belongs { FULL => "Full", CYD => "CYD", _ => "Lite" })).color(WARN).show(ui);
             } else if list.is_some() && !chip.is_empty() && built.is_none() && custom.is_none() {
                 small(&t!("There is no build for {0}.", chip)).color(WARN).show(ui);
             } else if list.is_some() && !ready {
@@ -530,7 +530,7 @@ impl FirmwarePage {
             };
             why += " ";
             why += if name == CYD {
-                t!("Afterwards the board is an espvault running espcrypt cyd, which you use on its own touch screen, with or without this computer. No eFuses are programmed.")
+                t!("Afterwards the board is an espvault running espcrypt CYD, which you use on its own touch screen, with or without this computer. No eFuses are programmed.")
             } else if name == FULL {
                 t!("Afterwards the board is an espvault running espcrypt: vaults, SSH keys, slots and passkeys. No eFuses are programmed.")
             } else {

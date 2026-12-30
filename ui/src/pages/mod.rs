@@ -36,7 +36,7 @@ pub fn firmware_name(id: &str) -> &'static str {
     match id {
         "vaultkey" | "espcrypt" => "espcrypt",
         "passkey" => t!("legacy passkey firmware"),
-        "espcrypt cyd" => "espcrypt cyd",
+        "espcrypt cyd" => "espcrypt CYD",
         _ => "espcrypt lite",
     }
 }
