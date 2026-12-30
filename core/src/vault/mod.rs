@@ -312,10 +312,16 @@ pub fn default_path(name: &str) -> String {
     default_dir().join(safe_name(name) + EXT).to_string_lossy().into()
 }
 
+/// What people call a board with this chip. The ESP32 itself is only there on
+/// the one with a touch screen, and reads too much like an ESP32-S3.
+pub fn kind(chip: &str) -> &str {
+    if chip == "ESP32" { "CYD" } else { chip }
+}
+
 /// How a board is called: its chip and the end of its number.
 pub fn chip_label(serial: &str) -> String {
     match serial.trim().split_once(' ') {
-        Some((chip, id)) => format!("{chip} · {}", id.get(id.len().saturating_sub(6)..).unwrap_or(id)),
+        Some((chip, id)) => format!("{} · {}", kind(chip), id.get(id.len().saturating_sub(6)..).unwrap_or(id)),
         None => serial.into(),
     }
 }

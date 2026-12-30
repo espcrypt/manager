@@ -29,7 +29,7 @@ impl Entry {
         let port = device.link.as_ref().map_or_else(|| device.port.clone(), |l| format!("{}://{}", l.transport(), l.address()));
         Entry {
             id: id_of(st, &port),
-            label: format!("{} · {}", st.chip, if serial.is_empty() { &port } else { serial }),
+            label: format!("{} · {}", vault::kind(&st.chip), if serial.is_empty() { &port } else { serial }),
             port,
             chip: st.chip.clone(),
             serial: serial.clone(),
@@ -71,7 +71,21 @@ impl Entry {
     /// How old its status may be before it is asked again: asking every 1.5 s
     /// keeps a link busy, and every other command waits behind it.
     fn fresh(&self, usb: u64) -> Duration {
-        secs(if self.remote() { 15 } else { usb })
+        secs(match self.transport() {
+            "usb" => usb,
+            "wifi" => 5,
+            _ => 15,
+        })
+    }
+
+    /// How it is, for the pages. One missed status (the board busy with a long
+    /// command) is no reason to show it as locked for a moment.
+    fn said(&self, busy: bool) -> Option<Status> {
+        let last = || self.device.last_status(secs(600));
+        // Over Bluetooth it is known at once that a board is gone; what it said
+        // before is then not how it is.
+        let lost = !busy && self.device.link_broken();
+        if busy { last() } else if lost { None } else { self.status(5).ok().or_else(last) }
     }
 
     /// The status, from no longer ago than usb seconds.
@@ -121,6 +135,8 @@ pub struct BoardView {
     pub board: Arc<Entry>,
     pub active: bool,
     pub unlocked: bool,
+    /// It says how it is.
+    pub answers: bool,
     /// Its part in the mirror.
     pub role: Option<Side>,
 }
@@ -190,13 +206,7 @@ impl App {
     pub fn chosen(&self) -> Option<Chosen> {
         let board = self.active()?;
         let busy = self.rom_busy();
-        // One missed status (the board busy with a long command) is no reason to
-        // show it as locked for a moment.
-        let last = || board.device.last_status(secs(600));
-        // Over Bluetooth it is known at once that a board is gone; what it said
-        // before is then not how it is.
-        let lost = !busy && board.device.link_broken();
-        let st = if busy { last() } else if lost { None } else { board.status(5).ok().or_else(last) };
+        let st = board.said(busy);
         let pin = PinStatus::from(st.as_ref());
         let answers = st.is_some();
         let status = st.unwrap_or_default();
@@ -205,6 +215,7 @@ impl App {
 
     pub fn list_boards(&self) -> Vec<BoardView> {
         let active = self.active().map(|e| e.id.clone()).unwrap_or_default();
+        let busy = self.rom_busy();
         let c = self.settings().mirror;
         let role = |id: &str| match () {
             _ if same_board(id, &c.main) => Some(Side::Main),
@@ -214,7 +225,10 @@ impl App {
         let mut out: Vec<BoardView> = self
             .entries()
             .into_iter()
-            .map(|e| BoardView { active: e.id == active, unlocked: e.status(5).is_ok_and(|s| s.unlocked), role: role(&e.id), board: e })
+            .map(|e| {
+                let st = e.said(busy);
+                BoardView { active: e.id == active, unlocked: st.as_ref().is_some_and(|s| s.unlocked), answers: st.is_some(), role: role(&e.id), board: e }
+            })
             .collect();
         out.sort_by(|a, b| (!a.active, &a.board.label).cmp(&(!b.active, &b.board.label)));
         out

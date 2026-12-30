@@ -14,6 +14,7 @@ use egui::{Align, Color32, Context, CursorIcon, Frame, Id, Key, Layout, Modifier
 use espcrypt_core::app::{Confirmed, Searching};
 use espcrypt_core::i18n::tr;
 use espcrypt_core::t;
+use espcrypt_core::vault::kind;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -362,7 +363,7 @@ impl Screens {
         let state = if unlocking { t!("Unlocking") } else { phase.name(&search) };
         let text = Rect::from_min_max(pos2(whole.left() + 42.0, whole.top()), pos2(whole.right() - if any { 22.0 } else { 14.0 }, whole.bottom()));
         match active.filter(|_| phase != Phase::None) {
-            Some(b) => line(ui, text, &if boards.len() > 1 { name(&b).replace("ESP32-", "") } else { b.board.chip.clone() }, &format!("{state} · {}", how(&b))),
+            Some(b) => line(ui, text, &if boards.len() > 1 { name(&b).replace("ESP32-", "") } else { kind(&b.board.chip).to_string() }, &format!("{state} · {}", how(&b))),
             None => line(ui, text, state, ""),
         }
         if any {
@@ -412,7 +413,7 @@ impl Screens {
                             }
                             icon::CHIP.paint(ui, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), Vec2::splat(16.0)), if b.active { ACCENT } else { MUTE });
                             let text = r.with_min_x(r.left() + 42.0).with_max_x(r.right() - 32.0);
-                            let state = if b.unlocked { t!("Unlocked") } else { t!("Locked") };
+                            let state = if !b.answers { t!("No answer") } else if b.unlocked { t!("Unlocked") } else { t!("Locked") };
                             line(ui, text, &name(b), &format!("{state} · {}", how(b)));
                         });
                         if pressed {
@@ -766,7 +767,7 @@ pub fn short_port(p: &str) -> &str {
 /// "ESP32-S3 46D98C"
 pub fn board_name(b: &espcrypt_core::app::Entry) -> String {
     let code = if b.serial.is_empty() { short_port(&b.port) } else { &b.serial[b.serial.len().saturating_sub(6)..] };
-    format!("{} {code}", b.chip)
+    format!("{} {code}", kind(&b.chip))
 }
 
 const MOST: usize = 3;

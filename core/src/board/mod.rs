@@ -105,6 +105,12 @@ struct Cache {
     who: Identity,
     /// How often in a row it did not say how it is.
     misses: u32,
+    /// Counts what this computer changed on it, and whether that unlocked or
+    /// locked it.
+    turn: u64,
+    made: Option<bool>,
+    /// What is known may be from before such a change.
+    again: bool,
 }
 
 /// The round trips of the last status calls, for the health overview.
@@ -624,6 +630,7 @@ impl Device {
 
     pub fn status(&self) -> Result<Status> {
         let sent = Instant::now();
+        let turn = self.cache.lock().turn;
         let mut st: Status = self.ask(req("status")).inspect_err(|_| self.cache.lock().misses += 1)?;
         // At once: the clock below may have to wait for another command.
         if self.link.is_some() {
@@ -632,23 +639,34 @@ impl Device {
                 self.restarted.store(true, SeqCst);
             }
         }
+        // Before the clock: that can wait behind an unlock, and this would then
+        // say after it that the board is locked.
+        {
+            let mut c = self.cache.lock();
+            c.again = c.turn != turn;
+            if let Some(open) = c.made.filter(|_| c.again) {
+                st.unlocked = open;
+            }
+            (c.last, c.at, c.who, c.misses) = (st.clone(), Some(Instant::now()), identity_of(&st), 0);
+        }
         if (st.totp || st.usage) && !st.clock_set {
             st.clock_set = self.run(Request { time: crate::util::unix_now(), ..req("set_time") }).is_ok();
+            let mut c = self.cache.lock();
+            c.last.clock_set |= st.clock_set;
+            st.unlocked = c.last.unlocked;
         }
-        let mut c = self.cache.lock();
-        (c.last, c.at, c.who, c.misses) = (st.clone(), Some(Instant::now()), identity_of(&st), 0);
         Ok(st)
     }
 
     /// The status, but what the board last said rather than a long wait.
     pub fn cached_status(self: &Arc<Self>, max_age: Duration) -> Result<Status> {
-        let (last, at) = {
+        let (last, at, again) = {
             let c = self.cache.lock();
-            (c.last.clone(), c.at)
+            (c.last.clone(), c.at, c.again)
         };
         let Some(at) = at else { return self.status() };
         // Busy with another command: an unlock takes a while on an ESP32-C3.
-        if at.elapsed() < max_age || self.line.is_locked() || self.asking.swap(true, SeqCst) {
+        if at.elapsed() < max_age && !again || self.line.is_locked() || self.asking.swap(true, SeqCst) {
             return Ok(last);
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -684,13 +702,15 @@ impl Device {
 
     fn set_unlocked(&self, on: bool) {
         let mut c = self.cache.lock();
+        (c.turn, c.made) = (c.turn + 1, Some(on));
         if c.at.is_some() {
             c.last.unlocked = on;
         }
     }
 
     pub(crate) fn forget_status(&self) {
-        self.cache.lock().at = None;
+        let mut c = self.cache.lock();
+        (c.turn, c.made, c.at) = (c.turn + 1, None, None);
     }
 
     /// Runs something after which the board has to be asked again.
