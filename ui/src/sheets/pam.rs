@@ -2,7 +2,6 @@
 
 use crate::desk::{Desk, Res, Work};
 use crate::flows::copy;
-use crate::icon;
 use crate::kit::*;
 use crate::pane::Pane;
 use egui::Ui;
@@ -73,7 +72,7 @@ impl Pane for PamSheet {
         } else {
             t!("Add the espvault")
         };
-        if button(name).icon(icon::PLUS).spin(busy).on(!busy && st.tool.is_some()).show(ui) {
+        if button(name).spin(busy).on(!busy && st.tool.is_some()).show(ui) {
             self.adding.start(d, "", |a| a.pam_register());
         }
         if !self.error.is_empty() {

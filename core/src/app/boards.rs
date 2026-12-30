@@ -780,11 +780,7 @@ impl App {
                             if let Some(r) = st.radio.as_ref().filter(|_| !e.remote()) {
                                 a.note_address(&e.serial, r);
                             }
-                            let now = 1 + u8::from(st.unlocked);
-                            let before = e.shown.swap(now, SeqCst);
-                            if before != 0 && before != now {
-                                a.emit(Event::Boards);
-                            }
+                            a.show_lock(&e, &st);
                         }
                         a.keep_unlocked(&e);
                         e.checking.store(false, SeqCst);
@@ -792,6 +788,15 @@ impl App {
                 }
             }
             self.ctx.sleep(Duration::from_millis(1500));
+        }
+    }
+
+    /// The pages hear it when a board was opened or locked in another way.
+    pub(super) fn show_lock(&self, e: &Entry, st: &Status) {
+        let now = 1 + u8::from(st.unlocked);
+        let before = e.shown.swap(now, SeqCst);
+        if before != 0 && before != now {
+            self.emit(Event::Boards);
         }
     }
 

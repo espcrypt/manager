@@ -24,6 +24,20 @@ pub(super) struct Now {
     /// Stops setting up SSH in a machine.
     ssh: Option<Ctx>,
     quiet: HashMap<String, Instant>,
+    /// By server, for the board that has them.
+    tries: HashMap<String, Try>,
+    tried_for: String,
+}
+
+/// How often in a row a server was tried by itself.
+#[derive(Default)]
+struct Try {
+    busy: bool,
+    /// It can wait for a yes on the board, and everything else with it.
+    slow: bool,
+    failed: u32,
+    /// None: not before the board is opened again.
+    next: Option<Instant>,
 }
 
 /// What answers at an address that somebody typed.
@@ -89,6 +103,61 @@ impl App {
             a.emit(Event::Vaults);
         });
         self.drives.watch(&self.ctx);
+    }
+
+    /// Connects with every server of the chosen board when that is open, and goes
+    /// on trying those that do not answer, also while no window is there.
+    pub(super) fn keep_servers(&self) {
+        while self.ctx.sleep(secs(1)) {
+            let e = self.active().filter(|e| {
+                self.settings().auto_connect && !self.rom_busy() && !self.aside() && e.device.last_status(secs(60)).is_some_and(|st| st.unlocked)
+            });
+            let Some((e, list)) = e.and_then(|e| Some((e, self.servers.list().ok()?))) else {
+                self.server.lock().tries.retain(|_, t| t.busy);
+                continue;
+            };
+            let mut now = self.server.lock();
+            if now.tried_for != e.id {
+                now.tried_for.clone_from(&e.id);
+                now.tries.retain(|_, t| t.busy);
+            }
+            // Those at home first: a sign-in elsewhere can ask something.
+            let mut list: Vec<_> = list.iter().filter(|s| !s.health.connected).collect();
+            list.sort_by_key(|s| !s.inside);
+            for s in list {
+                let others = now.tries.iter().any(|(id, t)| t.busy && *id != s.id && (t.slow || !s.inside));
+                let t = now.tries.entry(s.id.clone()).or_insert_with(|| Try { next: Some(Instant::now()), ..Try::default() });
+                if t.busy || others || t.next.is_none_or(|at| Instant::now() < at) {
+                    continue;
+                }
+                (t.busy, t.slow) = (true, !s.inside);
+                let (id, name) = (s.id.clone(), s.name.clone());
+                self.go(move |a| a.try_server(&id, &name));
+            }
+        }
+    }
+
+    fn try_server(&self, id: &str, name: &str) {
+        let r = self.check_server(id);
+        let mut now = self.server.lock();
+        let Some(t) = now.tries.get_mut(id) else { return };
+        t.busy = false;
+        match r {
+            Ok(_) => (t.failed, t.next) = (0, Some(Instant::now() + secs(5))),
+            Err(e) => {
+                t.failed += 1;
+                // Another key, or a no on the board, stays that way.
+                let again = server::offline(&e) || self.ctx.done() || format!("{e:#}").contains("timed out");
+                t.next = again.then(|| Instant::now() + secs([5, 10, 20, 40][(t.failed as usize - 1).min(3)]));
+                if t.failed > 1 {
+                    return;
+                }
+                let then = if again { "; trying again until it does" } else { "" };
+                say!(self, "warn", "[Server] Could not connect to {name} by itself{then}: {e:#}");
+            }
+        }
+        drop(now);
+        self.emit(Event::Servers);
     }
 
     /// The machines on servers run in processes of their own, which leave notes
@@ -279,6 +348,7 @@ impl App {
 
     /// take is for one that another computer has open.
     pub fn open_server_vault(&self, server: &str, id: &str, take: bool, password: &str) -> Result<vault::View> {
+        let _busy = self.busy(screen::VAULT, &screen::far(server, id), "", "open");
         self.make_way(server::CONTAINERS, server, id);
         let v = self.drives_on(server)?.open(&self.ctx, server, id, take, password);
         self.emit(Event::Servers);
@@ -288,6 +358,25 @@ impl App {
     }
 
     // ---- Machines ----
+
+    /// Starts one of this computer, or of a server; take is for one that
+    /// another computer runs.
+    pub fn start_machine(&self, server: Option<&str>, id: &str, take: bool) -> Result<()> {
+        let Some(s) = server else {
+            let _busy = self.busy(screen::MACHINE, id, "", "open");
+            return self.machines.start(&self.ctx, id);
+        };
+        let _busy = self.busy(screen::MACHINE, &screen::far(s, id), "", "open");
+        self.make_way(server::MACHINES, s, id);
+        self.machines_on(s)?.start(&self.ctx, s, id, take)
+    }
+
+    pub fn stop_machine(&self, server: Option<&str>, id: &str, force: bool) -> Result<()> {
+        match server {
+            Some(_) => self.remote.stop(id, force),
+            None => self.machines.stop(id, force),
+        }
+    }
 
     /// Where ssh finds the keys of the espvault, when its settings do not say so.
     pub fn ssh_command(vm: &Vm) -> Option<String> {

@@ -4,7 +4,6 @@ use super::vaults::{At, ask_take};
 use super::{copies, name_of, server_title};
 use crate::desk::{Desk, Topic, ask};
 use crate::sheets;
-use espcrypt_core::app::App;
 use espcrypt_core::machine::{Opened, ServerMachine, Vm};
 use espcrypt_core::server::MACHINES;
 use espcrypt_core::t;
@@ -40,20 +39,10 @@ pub fn can_ssh(m: &ServerMachine) -> bool {
     m.linux() && m.network == "nat" && m.error.is_empty() && (!m.auto || m.seeded)
 }
 
-fn start_now(a: &App, server: Option<&str>, id: &str, take: bool) -> anyhow::Result<()> {
-    match server {
-        Some(s) => {
-            a.make_way(MACHINES, s, id);
-            a.machines_on(s)?.start(&a.ctx, s, id, take)
-        }
-        None => a.machines.start(&a.ctx, id),
-    }
-}
-
 /// Starts it and gives whether that worked.
 pub fn start_and_wait(d: &Desk, m: &ServerMachine, take: bool) -> bool {
     let why = t!("Unlock your espvault to start {0}.", m.name);
-    let ok = d.open_and("StartMachine", &why, |a| start_now(a, place(m), &m.id, take)).is_some();
+    let ok = d.open_and("StartMachine", &why, |a| a.start_machine(place(m), &m.id, take)).is_some();
     d.turn(Topic::Machines);
     ok
 }
@@ -94,7 +83,7 @@ pub fn stop(d: &Desk, m: &ServerMachine, force: bool) {
     let m = m.clone();
     d.flow(move |d| {
         let said = if force { t!("Stopped") } else if m.setup { t!("Turning off") } else { t!("Shutting down") };
-        d.run_say("StopMachine", said, |a| if m.server.is_empty() { a.machines.stop(&m.id, force) } else { a.remote.stop(&m.id, force) });
+        d.run_say("StopMachine", said, |a| a.stop_machine(place(&m), &m.id, force));
         d.turn(Topic::Machines);
     });
 }
@@ -137,7 +126,7 @@ pub fn open(d: &Desk, path: &str, keyfile: Option<i64>) {
         return d.toast(&t!("{0} is running already", vm.name));
     }
     let why = t!("Unlock your espvault to start {0}.", vm.name);
-    if d.open_and("StartMachine", &why, |a| a.machines.start(&a.ctx, &vm.id)).is_some() {
+    if d.open_and("StartMachine", &why, |a| a.start_machine(None, &vm.id, false)).is_some() {
         d.toast(&t!("{0} is starting", vm.name));
     }
     d.changed();

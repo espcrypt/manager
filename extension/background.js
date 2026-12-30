@@ -5,7 +5,7 @@ import { passwordPage, begun, finished, dropped, undone } from './lib/change.js'
 import { ownPage, openPages, inFrame } from './lib/browser.js'
 import { ownsPort } from './lib/transport.js'
 import { usbPort } from './lib/usbport.js'
-import { make, use, mayUse, idOf, idFor } from './lib/passkey.js'
+import { make, use, mayUse, idOf, idFor, isOurs } from './lib/passkey.js'
 
 if (!chrome.offscreen) ownsPort(usbPort)
 
@@ -469,14 +469,29 @@ async function stepChange(tab, step) {
 // The browser says which website it is, never the website itself.
 const originOf = (sender) => (sender.origin && sender.origin !== 'null' ? sender.origin : new URL(sender.url).origin)
 
+// Whether an espvault with passkeys was ever seen here. Without one nobody is
+// told that it is not connected.
+let known = null
+async function knowPasskeys(there) {
+  known ??= !!(await chrome.storage.local.get('passkeysKnown')).passkeysKnown
+  if (there && !known) await chrome.storage.local.set({ passkeysKnown: known = true })
+  return known
+}
+
 // lookPasskey: what to show for the question of a website, or that it is for
 // the browser. Of a locked espvault only whether there is one.
-async function lookPasskey({ what, rpId, ids = [] }, sender) {
+async function lookPasskey({ what, rpId, ids = [], fresh }, sender) {
   const native = { native: true }
   if (!(await getSettings()).passkeys || !mayUse(rpId, originOf(sender))) return native
-  const now = await current(true)
-  if (!now.passkeys || !['locked', 'unlocked'].includes(now.state)) return native
-  const look = { state: now.state, quick: now.quick ?? '', press: now.passkeys === 'button', site: rpId }
+  // Those of another device: the browser finds that one.
+  if (what !== 'create' && ids.length && !ids.some(isOurs)) return native
+  const now = await current(!fresh)
+  if (now.state === 'approval') return { state: 'approval', site: rpId }
+  const there = !!now.passkeys && ['locked', 'unlocked'].includes(now.state)
+  const before = await knowPasskeys(there)
+  if (now.state === 'offline' && before) return { state: 'offline', site: rpId, why: now.error || 'Your espvault is not connected' }
+  if (!there) return native
+  const look = { state: now.state, quick: now.quick ?? '', press: now.passkeys === 'button', screen: !!now.screen, site: rpId }
   const wanted = ids.map(idOf)
   if (now.state === 'locked') return what === 'create' || (await (await ready()).passkeyCount(rpId, wanted)) ? look : native
   const own = (await passkeys()).filter((c) => c.rpId === rpId)

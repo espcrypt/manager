@@ -14,7 +14,7 @@ use crate::desk::{Desk, Phase, Tab, VaultTab};
 use crate::flows::vaults::{self, At};
 use crate::flows::copies::{self, InUse, Place};
 use crate::flows::{files, items};
-use crate::icon::{self, Icon};
+use crate::icon;
 use crate::kit::*;
 use crate::live::Meters;
 use crate::pane::Handed;
@@ -462,17 +462,16 @@ impl Lists {
             (Tab::Passkeys, _) => t!("Passkeys"),
             _ => t!("Home"),
         };
-        let add = |ui: &mut Ui, icon: Icon, name: &str| primary(name).icon(icon).show(ui);
         page_head(ui, name, about, |ui| match tab {
             Tab::Home => {
-                if add(ui, icon::PLUS, t!("Add")) {
+                if plus(t!("Add")).show(ui) {
                     d.open(sheets::Add);
                 }
             }
             Tab::Vaults => {
                 match sub {
                     VaultTab::Keyfiles => {
-                        if add(ui, icon::PLUS, t!("Generate")) {
+                        if plus(t!("Generate")).show(ui) {
                             need_open(d, |d| d.open(sheets::NewKeyfile::default()));
                         }
                         if button(t!("Import file")).icon(icon::UPLOAD).show(ui) {
@@ -480,7 +479,7 @@ impl Lists {
                         }
                     }
                     VaultTab::Files => {
-                        if add(ui, icon::LOCK, t!("Encrypt files")) {
+                        if primary(t!("Encrypt files")).icon(icon::LOCK).show(ui) {
                             need_open(d, |d| files::sheet(d, Handed::Encrypt, Vec::new()));
                         }
                         if button(t!("Open file")).icon(icon::FOLDER).on(cx.connected).show(ui) {
@@ -488,7 +487,7 @@ impl Lists {
                         }
                     }
                     VaultTab::Vaults => {
-                        if add(ui, icon::PLUS, t!("New vault")) {
+                        if plus(t!("New vault")).show(ui) {
                             need_open(d, |d| d.open(sheets::NewVault::new("")));
                         }
                         if button(t!("Open file")).icon(icon::FOLDER).on(cx.connected && !d.is_busy("open")).show(ui) {
@@ -503,7 +502,7 @@ impl Lists {
             }
             _ if gated => {}
             Tab::Codes if cx.st.password_store => {
-                if add(ui, icon::PLUS, t!("Account")) {
+                if plus(t!("Account")).show(ui) {
                     need_open(d, |d| d.open(sheets::LoginSheet::new()));
                 }
                 if button(t!("Import")).icon(icon::DOWNLOAD).show(ui) {
@@ -517,12 +516,12 @@ impl Lists {
                 }
             }
             Tab::Keys => {
-                if add(ui, icon::PLUS, t!("New key")) {
+                if plus(t!("New key")).show(ui) {
                     need_open(d, |d| d.open(sheets::NewStatic::default()));
                 }
             }
             Tab::Ssh => {
-                if add(ui, icon::PLUS, t!("New SSH key")) {
+                if plus(t!("New SSH key")).show(ui) {
                     need_open(d, |d| d.open(sheets::SshNew::default()));
                 }
                 if cx.unlocked && !cx.st.ssh_key_types.is_empty() && button(t!("Import")).icon(icon::UPLOAD).show(ui) {
@@ -534,7 +533,7 @@ impl Lists {
                 }
             }
             Tab::Rsa if cx.st.rsa_keys => {
-                if add(ui, icon::PLUS, t!("Generate")) {
+                if plus(t!("Generate")).show(ui) {
                     need_open(d, |d| d.open(sheets::NewKey::default()));
                 }
                 if button(t!("Import")).icon(icon::UPLOAD).show(ui) {
@@ -692,7 +691,7 @@ impl Lists {
             Kind::Keyfiles => (icon::FILE, t!("No keyfiles yet"), t!("A small secret file that opens a VeraCrypt vault."), t!("Generate")),
         };
         empty(ui, icon, title, text, |ui| {
-            if name.is_empty() || !primary(name).icon(icon::PLUS).show(ui) {
+            if name.is_empty() || !primary(name).show(ui) {
                 return;
             }
             need_open(d, |d| match kind {

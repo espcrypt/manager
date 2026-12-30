@@ -129,7 +129,7 @@ export function accountForm(full, { tags = [], onsave, oncancel }) {
     }
     values.forEach((v) => put(v))
     if (always && !values.length) put()
-    return { box, more: button(add, { class: 'quiet small', onclick: () => put(undefined, true) }, 'plus') }
+    return { box, more: button(add, { class: 'quiet small', onclick: () => put(undefined, true) }) }
   }
   const sites = list(full.urls ?? [], (v = '') => el('div', { class: 'line' }, input(v, { placeholder: 'github.com', 'aria-label': 'Website' })), 'Another website', true)
   const extra = list(full.fields ?? [], (f = {}) => el('div', { class: 'line two' }, input(f.name ?? '', { placeholder: 'Name', 'aria-label': 'Name of the field' }), input(f.value ?? '', { placeholder: 'Value', 'aria-label': 'Value of the field' })), 'Add a field')

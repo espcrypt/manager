@@ -403,7 +403,7 @@ impl Send {
         field(ui, t!("Who will send you something"), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let b = primary(t!("Create receive code")).icon(icon::PLUS).height(36.0).spin(busy).on(on);
+                let b = primary(t!("Create receive code")).height(36.0).spin(busy).on(on);
                 let wide = b.size(ui).x;
                 let r = input(&mut self.name).id("sender").limit(60).hint(t!("Their name")).width(ui.available_width() - wide - 8.0).show(ui);
                 ui.add_space(8.0);

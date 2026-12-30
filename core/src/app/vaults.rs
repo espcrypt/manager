@@ -37,18 +37,18 @@ impl App {
         if let Some(e) = self.active() {
             self.allowed_on(&e, "vault_create", &r.name)?;
         }
+        self.make_vault(server, r)
+    }
+
+    pub(super) fn make_vault(&self, server: Option<&str>, r: CreateRequest) -> Result<()> {
+        let _busy = self.busy(screen::VAULT, "", &r.name, "open");
         match server {
             Some(s) => {
                 self.drives_on(s)?.create(&self.ctx, s, r)?;
                 self.emit(Event::Servers);
             }
-            None => return self.make_vault(r),
+            None => self.reveal_open(&self.vaults.create(&self.ctx, r)?),
         }
-        Ok(())
-    }
-
-    pub(super) fn make_vault(&self, r: CreateRequest) -> Result<()> {
-        self.reveal_open(&self.vaults.create(&self.ctx, r)?);
         Ok(())
     }
 
@@ -65,12 +65,18 @@ impl App {
         if let Some((s, item)) = self.on_server(id) {
             return self.open_server_vault(&s, &item, false, password);
         }
+        let _busy = self.busy(screen::VAULT, id, &self.vault_name(id), "open");
         let v = self.vaults.unlock(&self.ctx, id, password)?;
         self.reveal_open(&v);
         Ok(v)
     }
 
+    fn vault_name(&self, id: &str) -> String {
+        self.vaults.find(id).map(|v| v.name).unwrap_or_default()
+    }
+
     pub fn lock_vault(&self, id: &str, force: bool) -> Result<()> {
+        let _busy = self.busy(screen::VAULT, id, &self.vault_name(id), "close");
         in_use(self.vaults.lock(&self.ctx, id, force))
     }
 
@@ -102,6 +108,7 @@ impl App {
         if let Some((s, item)) = self.on_server(id) {
             return self.delete_server_vault(&s, &item, force);
         }
+        let _busy = self.busy(screen::VAULT, id, &self.vault_name(id), "delete");
         if force {
             self.vaults.lock(&self.ctx, id, true)?;
         }
@@ -111,6 +118,7 @@ impl App {
     /// As delete_vault, for one that may not be known here. force also goes on
     /// when another computer has it open.
     pub fn delete_server_vault(&self, server: &str, item: &str, force: bool) -> Result<Option<String>> {
+        let _busy = self.busy(screen::VAULT, &screen::far(server, item), "", "delete");
         self.make_way(server::CONTAINERS, server, item);
         let left = self.drives_on(server)?.delete(&self.ctx, server, item, force);
         self.emit(Event::Servers);

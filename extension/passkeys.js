@@ -14,7 +14,7 @@
       chrome.runtime.sendMessage(message, (reply) => resolve(chrome.runtime.lastError ? { ok: false, error: chrome.runtime.lastError.message } : reply ?? { ok: false, error: 'No answer' }))
     } catch (error) { resolve({ ok: false, error: error.message }) }
   })
-  const about = ({ type, rpId, allow = [], exclude = [] }) => send({ type: 'passkey-look', what: type, rpId, ids: type === 'create' ? exclude : allow }).then((r) => (r.ok ? r.result : NATIVE))
+  const about = ({ type, rpId, allow = [], exclude = [] }, fresh = false) => send({ type: 'passkey-look', what: type, rpId, ids: type === 'create' ? exclude : allow, fresh }).then((r) => (r.ok ? r.result : NATIVE))
 
   // content.js comes when the page is there; a site can ask before that.
   async function screen() {
@@ -66,11 +66,18 @@
 
   const another = (it) => ['Another way', 'q', () => it.finish(NATIVE)]
 
-  async function go(q, it, key) {
-    const look = await Promise.race([about(q), pause(12000).then(() => NATIVE)])
+  async function go(q, it, key, fresh = false) {
+    const look = await Promise.race([about(q, fresh), pause(12000).then(() => NATIVE)])
     if (it.over) return
     if (look.native) return it.finish(NATIVE)
     const title = q.type === 'create' ? `Save a passkey for ${look.site}?` : `Sign in to ${look.site} with a passkey?`
+    if (look.state === 'approval') return approval(q, it, title)
+    if (look.state === 'offline') {
+      return it.card({ ico: 'alert', title, sub: look.why, buttons: [['Try again', 'p', () => {
+        it.card({ title: 'Looking for your espvault…', sub: look.site })
+        return go(q, it, key, true)
+      }], another(it)] })
+    }
     if (look.state === 'locked') return locked(q, it, look, title)
     if (q.type === 'create') {
       if (look.have) {
@@ -84,6 +91,17 @@
     if (key) return use(key)
     if (look.keys.length === 1) return it.card({ title, sub: look.keys[0].name, buttons: [['Sign in', 'p', () => use(look.keys[0])], another(it)] })
     it.card({ title, sub: 'Choose an account', rows: look.keys.map((k) => ['shield', k.name, k.more, () => use(k)]), buttons: [another(it)] })
+  }
+
+  // The app asks once whether this browser may use it.
+  function approval(q, it, title, wrong = '') {
+    it.card({ ico: 'lock', title, sub: wrong || 'The espcrypt app asks once whether this browser may use your espvault.', buttons: [['Ask the app', 'p', async (button) => {
+      button.disabled = true
+      button.textContent = 'Answer in the app…'
+      const done = await send({ type: 'unlock' })
+      if (it.over) return
+      return done.ok ? go(q, it, null) : approval(q, it, title, done.error)
+    }], another(it)] })
   }
 
   function locked(q, it, look, title, wrong = '') {
@@ -103,7 +121,7 @@
   }
 
   async function work(q, it, look, message, name) {
-    it.card({ title: look.press ? 'Press BOOT on your espvault' : 'One moment…', sub: [look.site, name].filter(Boolean).join(' · ') })
+    it.card({ title: look.press ? look.screen ? 'Answer on the screen of your espvault' : 'Press BOOT on your espvault' : 'One moment…', sub: [look.site, name].filter(Boolean).join(' · ') })
     const reply = await send(message)
     if (it.over) return
     // It was locked in the meantime.

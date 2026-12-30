@@ -49,6 +49,11 @@ pub fn icon_button(icon: Icon, tip: impl Into<String>) -> Button {
     Button { icon: Some(icon), tip: tip.into(), ..quiet("") }
 }
 
+/// The square one that makes something new; tip says what.
+pub fn plus(tip: impl Into<String>) -> Button {
+    primary("").icon(crate::icon::PLUS).tip(tip)
+}
+
 impl Button {
     pub fn look(self, look: Look) -> Button {
         Button { look, ..self }

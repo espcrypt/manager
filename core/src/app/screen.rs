@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::vault::CreateRequest;
-use crate::server::{DriveView, MACHINES};
+use crate::server::DriveView;
 use anyhow::bail;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,15 +30,22 @@ struct Answer {
     actions: Vec<Wish>,
     /// After how many seconds it wants to hear more: 1 while somebody looks.
     again: u64,
+    /// The same in thousandths, when it can wait less than that.
+    ms: Option<u64>,
     /// 2 for a board that knows machines and servers too.
     v: u32,
     /// It does not have what was told before.
     all: bool,
+    /// Whether it is unlocked; an older one only has v then.
+    open: Option<bool>,
+    /// Somebody locked it on its screen.
+    #[serde(rename = "byHand")]
+    by_hand: bool,
 }
 
-const VAULT: &str = "vault";
-const MACHINE: &str = "machine";
-const SERVER: &str = "server";
+pub(super) const VAULT: &str = "vault";
+pub(super) const MACHINE: &str = "machine";
+pub(super) const SERVER: &str = "server";
 
 /// Id, name, where it is, 0 for unknown, 1 for off and 2 for on, and what this
 /// computer is doing with it.
@@ -59,13 +66,17 @@ const MOST: usize = 40;
 const ROOM: usize = 6000;
 
 impl Things {
-    fn has(&self, sort: &str, id: &str) -> bool {
+    fn name(&self, sort: &str, id: &str) -> Option<&str> {
         let all = match sort {
             VAULT => &self.vault,
             MACHINE => &self.machine,
             _ => &self.server,
         };
-        !id.is_empty() && all.iter().any(|t| t.0 == id)
+        all.iter().find(|t| !id.is_empty() && t.0 == id).map(|t| t.1.as_str())
+    }
+
+    fn has(&self, sort: &str, id: &str) -> bool {
+        self.name(sort, id).is_some()
     }
 
     fn fit(&mut self) {
@@ -89,7 +100,7 @@ struct Far {
 }
 
 /// Something on a server, for the board: which server, and which one there.
-fn far(server: &str, item: &str) -> String {
+pub(super) fn far(server: &str, item: &str) -> String {
     format!("{server}/{item}")
 }
 
@@ -119,8 +130,12 @@ pub(super) struct Desk {
     v: u32,
     /// What it was told last. It can only ask something of these.
     told: Option<Things>,
+    /// All of that, and not only the vaults of this computer.
+    whole: bool,
     far: HashMap<String, Far>,
     looking: bool,
+    /// There is something new to tell.
+    soon: bool,
 }
 
 impl App {
@@ -145,33 +160,116 @@ impl App {
     /// Tells the boards with a screen which vaults are here, and does what
     /// somebody chooses there.
     pub(super) fn watch_screens(&self) {
-        while self.ctx.sleep(Duration::from_millis(500)) {
+        while self.ctx.sleep(Duration::from_millis(150)) {
             if self.rom_busy() {
                 continue;
             }
             for e in self.entries() {
-                let open = e.device.last_status(secs(60)).is_some_and(|st| st.screen && st.unlocked);
-                let mut desks = self.desks.lock();
-                if !open {
-                    // The board forgets it too when it locks.
-                    if desks.get(&e.id).is_some_and(|d| !d.busy) {
-                        desks.remove(&e.id);
-                    }
+                if !e.device.last_status(secs(60)).is_some_and(|st| st.screen) {
                     continue;
                 }
+                let mut desks = self.desks.lock();
                 let d = desks.entry(e.id.clone()).or_default();
                 if d.busy || d.next.is_some_and(|t| Instant::now() < t) {
                     continue;
                 }
-                d.busy = true;
+                (d.busy, d.soon) = (true, false);
                 self.go(move |a| {
-                    let again = a.tell_vaults(&e).unwrap_or(4).clamp(1, 20);
+                    let begun = Instant::now();
+                    let again = a.ask_screen(&e).unwrap_or(4000);
+                    // A slow connection also has other things to do.
+                    let again = again.max(begun.elapsed().as_millis() as u64).clamp(250, 20_000);
                     if let Some(d) = a.desks.lock().get_mut(&e.id) {
-                        (d.busy, d.next) = (false, Some(Instant::now() + secs(again)));
+                        d.busy = false;
+                        // Something can have changed since it was asked.
+                        let wait = if std::mem::take(&mut d.soon) { 250 } else { again };
+                        d.next = Some(Instant::now() + Duration::from_millis(wait));
                     }
                 });
             }
         }
+    }
+
+    /// Tells a board that is open what is here. One that is locked only says
+    /// whether it still is: somebody can open and lock it on its screen, and the
+    /// pages show that at once.
+    fn ask_screen(&self, e: &Arc<Entry>) -> Result<u64> {
+        let was = e.device.last_status(secs(60)).is_some_and(|st| st.unlocked);
+        if was {
+            return self.tell_vaults(e);
+        }
+        if let Some(d) = self.desks.lock().get_mut(&e.id) {
+            // It forgot this when it locked.
+            let (busy, taken) = (d.busy, std::mem::take(&mut d.taken));
+            *d = Desk { busy, taken, ..Default::default() };
+        }
+        let host = crate::util::computer_name();
+        let data = json!({ "computer": short(host.trim_end_matches(".local"), 31), "same": true });
+        let answer: Answer = e.device.command("remote_state", "", &data.to_string(), "", "")?;
+        self.saw_lock(e, was, &answer);
+        Ok(if answer.open.unwrap_or(answer.v > 0) { 250 } else { answer.again.clamp(1, 2) * 1000 })
+    }
+
+    /// Asks a board how it is when its answer does not fit with what is shown.
+    fn saw_lock(&self, e: &Arc<Entry>, was: bool, answer: &Answer) {
+        let open = answer.open.unwrap_or(answer.v > 0);
+        if answer.by_hand && !open {
+            self.hold(&e.serial);
+        }
+        if open {
+            self.no_hold(&e.serial);
+        }
+        if open != was
+            && let Ok(st) = e.device.status()
+        {
+            say!(self, "info", "{} was {} on its screen", e.label, if st.unlocked { "unlocked" } else { "locked" });
+            self.show_lock(e, &st);
+        }
+    }
+
+    /// The boards hear at once what changed.
+    pub(super) fn tell_soon(&self) {
+        for d in self.desks.lock().values_mut() {
+            (d.soon, d.next) = (true, None);
+        }
+    }
+
+    /// What this computer is busy with, as far as it is about things of this
+    /// board.
+    fn doing_for(&self, e: &Entry, now: &Things) -> Vec<Value> {
+        let works = self.works.lock().list.clone();
+        let mut out = vec![];
+        for w in works {
+            let wish = w.wish.as_ref().filter(|(board, _)| *board == e.id).map_or(0, |(_, id)| *id);
+            // A vault of a server has another name once it is in the list here.
+            let other = || {
+                let mut all = self.vaults.registry().into_iter().filter(|v| !v.server.is_empty());
+                all.find_map(|v| {
+                    let there = far(&v.server, &v.server_item);
+                    if there == w.thing { Some(v.id) } else { (v.id == w.thing).then_some(there) }
+                })
+            };
+            let thing = match () {
+                _ if w.thing.is_empty() || now.has(w.sort, &w.thing) => Some(w.thing.clone()),
+                _ if w.sort == VAULT => other().filter(|id| now.has(w.sort, id)),
+                _ => None,
+            };
+            // What is new gets its key on the chosen board.
+            let Some(thing) = thing.filter(|t| wish != 0 || !t.is_empty() || self.is_active(&e.id)) else { continue };
+            let name = now.name(w.sort, &thing).map_or(w.name, String::from);
+            let step = crate::i18n::tr(w.step.trim_end_matches('…')).into_owned();
+            let text = match w.part {
+                Some(part) if step.is_empty() => format!("{part}%"),
+                Some(part) => format!("{step} {part}%"),
+                None => step,
+            };
+            out.push(json!({
+                "wish": wish, "sort": w.sort, "id": thing, "name": short(&name, 48), "do": w.what,
+                "secs": w.since.elapsed().as_secs(), "text": short(&text, 80),
+            }));
+        }
+        out.truncate(8);
+        out
     }
 
     /// What this board has the keys of.
@@ -273,8 +371,8 @@ impl App {
         let now = self.things_for(e);
         let (done, v, same) = {
             let desks = self.desks.lock();
-            let Some(d) = desks.get(&e.id) else { return Ok(4) };
-            (d.done.clone(), d.v, d.v >= 2 && d.told.as_ref() == Some(&now))
+            let Some(d) = desks.get(&e.id) else { return Ok(4000) };
+            (d.done.clone(), d.v, d.v >= 2 && d.whole && d.told.as_ref() == Some(&now))
         };
         let told: Vec<Value> = done
             .iter()
@@ -286,18 +384,32 @@ impl App {
             data["same"] = true.into();
         } else if v >= 2 {
             data["things"] = json!(now);
+            data["app"] = crate::release::VERSION.into();
+            data["browsers"] = self.trusted_browsers().into();
+            // A vault can also be made on a server, by this computer.
+            data["spots"] = now.server.iter().take(12).map(|t| json!([t.0, t.1])).collect();
         } else {
             // An older one only knows the vaults that this computer opens.
             let old = now.vault.iter().map(|t| json!({ "id": t.0, "name": t.1, "open": t.3 == 2 }));
             data["vaults"] = old.collect::<Vec<_>>().into();
         }
+        let doing = if v >= 2 { self.doing_for(e, &now) } else { vec![] };
+        if !doing.is_empty() {
+            data["doing"] = doing.into();
+        }
         let answer: Answer = e.device.command("remote_state", "", &data.to_string(), "", "")?;
+        if answer.open == Some(false) || answer.v == 0 && v > 0 {
+            self.saw_lock(e, true, &answer);
+            return Ok(1000);
+        }
         let again = {
             let mut desks = self.desks.lock();
-            let Some(d) = desks.get_mut(&e.id) else { return Ok(answer.again) };
+            let Some(d) = desks.get_mut(&e.id) else { return Ok(4000) };
             let more = answer.v > d.v || answer.all;
             d.v = answer.v;
-            d.told = (!answer.all).then_some(now);
+            d.told = Some(now);
+            // An older question told only of the vaults here.
+            d.whole = v >= 2 && !answer.all;
             d.done.retain(|x| !done.contains(x));
             for (id, _) in &done {
                 d.taken.remove(id);
@@ -314,11 +426,11 @@ impl App {
                     }
                     if let Some(d) = a.desks.lock().get_mut(&e.id) {
                         d.done.push((w.id, done.map_err(|x| why(&x))));
-                        d.next = None;
+                        (d.soon, d.next) = (true, None);
                     }
                 });
             }
-            if more { 1 } else { answer.again }
+            if more { 250 } else { answer.ms.unwrap_or(answer.again * 1000) }
         };
         if answer.v >= 2 && self.is_active(&e.id) {
             self.look_far(e, answer.again <= 1);
@@ -334,7 +446,9 @@ impl App {
             if !self.is_active(&e.id) {
                 self.choose(&e.id)?;
             }
-            return self.make_vault(CreateRequest { name: w.name.clone(), size_mb: w.size, ..Default::default() });
+            let _busy = self.busy_for(Some((e.id.clone(), w.id)), VAULT, "", &w.name, "open");
+            let server = Some(w.server.as_str()).filter(|s| !s.is_empty());
+            return self.make_vault(server, CreateRequest { name: w.name.clone(), size_mb: w.size, ..Default::default() });
         }
         let (sort, id) = match () {
             _ if !w.vault.is_empty() => (VAULT, w.vault.as_str()),
@@ -346,6 +460,8 @@ impl App {
             bail!("this is not on this computer any more");
         }
         say!(self, "info", "[Vault] {} a {sort}, chosen on {}", w.what, e.label);
+        let what = ["open", "close", "delete", "check"].into_iter().find(|x| *x == w.what).unwrap_or("check");
+        let _busy = self.busy_for(Some((e.id.clone(), w.id)), sort, id, "", what);
         let there = id.split_once('/');
         let r = match (sort, w.what.as_str(), there) {
             (VAULT, "open", None) => self.open_vault(id, "").map(drop),
@@ -354,13 +470,10 @@ impl App {
             (VAULT, "close", Some((s, item))) => self.drives_on(s)?.close(&self.ctx, s, item, false),
             (VAULT, "delete", None) => self.remove_vault(id, false).map(drop),
             (VAULT, "delete", Some((s, item))) => self.delete_server_vault(s, item, false).map(drop),
-            (MACHINE, "open", None) => self.machines.start(&self.ctx, id),
-            (MACHINE, "open", Some((s, item))) => {
-                self.make_way(MACHINES, s, item);
-                self.machines_on(s)?.start(&self.ctx, s, item, false)
-            }
-            (MACHINE, "close", None) => self.machines.stop(id, false),
-            (MACHINE, "close", Some((_, item))) => self.remote.stop(item, false),
+            (MACHINE, "open", None) => self.start_machine(None, id, false),
+            (MACHINE, "open", Some((s, item))) => self.start_machine(Some(s), item, false),
+            (MACHINE, "close", None) => self.stop_machine(None, id, false),
+            (MACHINE, "close", Some((s, item))) => self.stop_machine(Some(s), item, false),
             (SERVER, "check", _) => self.check_server(id).map(drop),
             (_, other, _) => Err(anyhow::anyhow!("this version of the app cannot do {other:?}")),
         };

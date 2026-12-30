@@ -171,7 +171,7 @@ impl Machines {
         let mut make = false;
         page_head(ui, t!("Virtual machines"), t!("Whole computers inside espcrypt, each on its own encrypted drive"), |ui| {
             if ov.qemu.installed && ready && !shown.is_empty() {
-                make |= primary(t!("New machine")).icon(icon::PLUS).show(ui);
+                make |= plus(t!("New machine")).show(ui);
                 let opening = d.is_busy("machine");
                 if button(t!("Open file")).icon(icon::FOLDER).spin(opening).on(!opening).show(ui) {
                     flow::open_file(d);
@@ -199,7 +199,7 @@ impl Machines {
                 } else {
                     let text = t!("Run Linux, Windows or anything else, safely locked away on an encrypted drive.");
                     empty(ui, icon::VM, t!("No machines yet"), text, |ui| {
-                        make |= primary(t!("Make your first machine")).icon(icon::PLUS).show(ui);
+                        make |= primary(t!("Make your first machine")).show(ui);
                         ui.add_space(8.0);
                         if button(t!("Open a .vm32 file")).icon(icon::FOLDER).on(!d.is_busy("machine")).show(ui) {
                             flow::open_file(d);

@@ -804,7 +804,6 @@
  "Network interface": "Interface réseau",
  "Network name (2.4 GHz)": "Nom du réseau (2,4 GHz)",
  "Never": "Jamais",
- "New": "Nouveau",
  "New ESP32 board on {0}": "Nouvelle carte ESP32 sur {0}",
  "New PIN (4–63)": "Nouveau code PIN (4–63)",
  "New SSH key": "Nouvelle clé SSH",

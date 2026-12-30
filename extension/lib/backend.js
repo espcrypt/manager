@@ -111,7 +111,7 @@ export class Direct {
   async state() {
     try {
       const st = await this.call('status', {}, 6000)
-      return { mode: 'direct', state: !st.initialized || !st.storageReady ? 'setup' : st.unlocked ? 'unlocked' : 'locked', name: `${st.chip} · ${st.deviceId || st.serial}`, version: st.version, via: this.settings.link === 'usb' ? 'USB' : 'Wi-Fi', passkeys: st.passkeyUse ?? '', passkeyRev: st.passkeyRev }
+      return { mode: 'direct', state: !st.initialized || !st.storageReady ? 'setup' : st.unlocked ? 'unlocked' : 'locked', name: `${st.chip} · ${st.deviceId || st.serial}`, version: st.version, via: this.settings.link === 'usb' ? 'USB' : 'Wi-Fi', passkeys: st.passkeyUse ?? '', passkeyRev: st.passkeyRev, screen: !!st.screen }
     } catch (error) {
       return { mode: 'direct', state: 'offline', error: error.message }
     }

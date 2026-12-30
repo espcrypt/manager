@@ -195,7 +195,7 @@ impl App {
             "others": others, "unlocking": self.is_unlocking(&e.id),
             // What unlocks it without typing, when there is something.
             "quick": if self.quick_for(&e) { crate::quick_unlock::NAME } else { "" },
-            "passkeys": st.passkey_use, "passkeyRev": st.passkey_rev,
+            "passkeys": st.passkey_use, "passkeyRev": st.passkey_rev, "screen": st.screen,
         })
     }
 
@@ -518,10 +518,36 @@ fn let_app_show() {
     }
 }
 
-/// Passes on what the extension asks, until the browser closes it.
+/// What the browser asked, and the text of it as it goes to the app.
+struct Asked {
+    ask: Ask,
+    body: Vec<u8>,
+}
+
+/// These say only how it is, and never wait for the board.
+fn is_quick(op: &str) -> bool {
+    ["hello", "state"].contains(&op)
+}
+
+/// Passes on what the extension asks, until the browser closes it. How it is
+/// has a line of its own to the app: a board that takes long over something, or
+/// is gone in the middle of it, does not keep the panel waiting.
 pub fn run_host(origin: &str) {
-    let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
-    let mut line: Option<Line> = None;
+    let lane = || {
+        let (tx, rx) = std::sync::mpsc::channel::<Asked>();
+        let origin = origin.to_string();
+        std::thread::spawn(move || {
+            let mut line = None;
+            for q in rx {
+                if !give(&pass_on(&mut line, &origin, &q)) {
+                    std::process::exit(0);
+                }
+            }
+        });
+        tx
+    };
+    let (quick, rest) = (lane(), lane());
+    let mut stdin = std::io::stdin().lock();
     loop {
         let mut n = [0; 4];
         if stdin.read_exact(&mut n).is_err() {
@@ -533,42 +559,38 @@ pub fn run_host(origin: &str) {
             return;
         }
         let ask: Ask = crate::util::from_json(&body).unwrap_or_default();
-        let fail = |text: &str| json!({ "rid": ask.rid, "ok": false, "error": text }).to_string().into_bytes();
         if ["approve", "show"].contains(&ask.op.as_str()) {
             let_app_show();
         }
-        let mut out = match serde_json::from_slice::<Box<RawValue>>(&body) {
-            Err(_) => fail("invalid request"),
-            Ok(body) => {
-                // The app can have been started again since the last question. One
-                // that changes nothing is asked again then.
-                let again = line.is_some() && ["hello", "state", "list"].contains(&ask.op.as_str());
-                let mut out = Vec::new();
-                for _ in 0..1 + usize::from(again) {
-                    if line.is_none() {
-                        line = Line::open().ok();
-                    }
-                    let Some(l) = &mut line else {
-                        out = fail("The espcrypt app is not running and could not be started");
-                        break;
-                    };
-                    match l.ask(origin, &body) {
-                        Ok(o) => {
-                            out = o;
-                            break;
-                        }
-                        Err(_) => (line, out) = (None, fail("The espcrypt app closed the connection")),
-                    }
-                }
-                out
-            }
-        };
-        if out.len() > MAX {
-            out = fail("This is too much for the browser at once; use the espcrypt app");
-        }
-        let sent = stdout.write_all(&(out.len() as u32).to_le_bytes()).and_then(|()| stdout.write_all(&out)).and_then(|()| stdout.flush());
-        if sent.is_err() {
+        let lane = if is_quick(&ask.op) { &quick } else { &rest };
+        if lane.send(Asked { ask, body }).is_err() {
             return;
         }
     }
+}
+
+/// Gives the browser an answer. False when it is gone.
+fn give(out: &[u8]) -> bool {
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(&(out.len() as u32).to_le_bytes()).and_then(|()| stdout.write_all(out)).and_then(|()| stdout.flush()).is_ok()
+}
+
+fn pass_on(line: &mut Option<Line>, origin: &str, q: &Asked) -> Vec<u8> {
+    let fail = |text: &str| json!({ "rid": q.ask.rid, "ok": false, "error": text }).to_string().into_bytes();
+    let Ok(body) = serde_json::from_slice::<Box<RawValue>>(&q.body) else { return fail("invalid request") };
+    // The app can have been started again since the last question. One that
+    // changes nothing is asked again then.
+    let again = line.is_some() && (is_quick(&q.ask.op) || q.ask.op == "list");
+    for _ in 0..1 + usize::from(again) {
+        if line.is_none() {
+            *line = Line::open().ok();
+        }
+        let Some(l) = line else { return fail("The espcrypt app is not running and could not be started") };
+        match l.ask(origin, &body) {
+            Ok(out) if out.len() > MAX => return fail("This is too much for the browser at once; use the espcrypt app"),
+            Ok(out) => return out,
+            Err(_) => *line = None,
+        }
+    }
+    fail("The espcrypt app closed the connection")
 }

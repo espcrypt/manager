@@ -10,6 +10,7 @@ export const unurl64 = (text) => unb64(String(text).replaceAll('-', '+').replace
 export const idOf = (text) => hex(unurl64(text))
 export const idFor = (text) => url64(unhex(text))
 const LENGTH = 33 // of the ids that an espvault makes
+export const isOurs = (id) => unurl64(id).length === LENGTH
 
 // Whether a website may use the passkeys of this name: its own one, or the one
 // of the site that it is a part of. What is not sure is for the browser, which
@@ -38,7 +39,7 @@ const must = (uv) => (uv === 'required' ? [['uv', true]] : [])
 const REFUSED = {
   0x19: { error: { name: 'InvalidStateError', message: 'There is already a passkey for this account on this espvault' } },
   0x26: { native: true }, 0x2b: { native: true }, 0x2c: { native: true }, 0x2e: { native: true }, 0x35: { native: true }, 0x36: { native: true },
-  0x27: { again: 'BOOT was not pressed in time.' }, 0x2f: { again: 'BOOT was not pressed in time.' },
+  0x27: { again: 'Your espvault got no yes.' }, 0x2f: { again: 'Your espvault got no yes in time.' },
   0x28: { again: 'There is no room for another passkey on this espvault. Delete one in the espcrypt app.' },
 }
 

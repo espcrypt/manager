@@ -26,6 +26,7 @@ mod system;
 mod update;
 mod vaults;
 mod wireless;
+mod work;
 
 pub use agent::{AgentStatus, SshCertificate, SshItem, SshKind};
 pub use backups::{DailyBackups, Outline, RestoreChoice};
@@ -108,6 +109,7 @@ pub struct App {
     browsers: Mutex<browser::Browsers>,
     /// By board, for those with a screen.
     desks: Mutex<HashMap<String, screen::Desk>>,
+    works: Mutex<work::Works>,
     /// A vault or machine that was double-clicked.
     pending_vault: Mutex<String>,
     update: Mutex<Option<Update>>,
@@ -167,6 +169,7 @@ impl App {
                 passwords: Mutex::default(),
                 browsers: Mutex::default(),
                 desks: Mutex::default(),
+                works: Mutex::default(),
                 pending_vault: Mutex::default(),
                 update: Mutex::default(),
                 updating: Mutex::default(),
@@ -205,6 +208,7 @@ impl App {
             self.go(|a| a.clean_fuse_t());
             self.go(|a| a.sweep_files());
             self.go(|a| a.watch_servers());
+            self.go(|a| a.keep_servers());
         }
         self.go(|a| {
             // Vaults that are open already need the same care.
@@ -306,6 +310,9 @@ impl App {
     /// Tells the page how far a job is, five times a second at most: a copy
     /// reports every block, and no page keeps up with that.
     pub fn progress(&self, task: &'static str, done: i64, total: i64, text: &str) {
+        if matches!(task, "vault" | "vm" | "server") {
+            self.step(done, total, text);
+        }
         if total > 0 {
             let key = format!("{task}|{text}");
             let mut told = self.told.lock();

@@ -115,7 +115,7 @@ const search = el('input', { class: 'input', placeholder: 'Search', 'aria-label'
 const tabs = Object.fromEntries([['logins', 'Logins'], ['codes', 'Codes'], ['passkeys', 'Passkeys'], ['generator', 'Generator']].map(([id, text]) => [id, el('button', { type: 'button', onclick: () => { search.value = ''; pick(id) } }, text)]))
 
 function drawTop() {
-  top.append(el('div', { class: 'line' }, el('div', { class: 'search' }, icon('search'), search), iconButton('plus', 'New account', () => edit(null), { class: 'boxed' })), el('div', { class: 'seg' }, Object.values(tabs)))
+  top.append(el('div', { class: 'line' }, el('div', { class: 'search' }, icon('search'), search), iconButton('plus', 'New account', () => edit(null), { class: 'boxed main' })), el('div', { class: 'seg' }, Object.values(tabs)))
 }
 
 function pick(id) { tab = id; drawList() }

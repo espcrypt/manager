@@ -130,7 +130,7 @@ impl ServersPage {
         }
         let any = !remote.hosts.is_empty();
         page_head(ui, t!("Servers"), t!("Vaults and machine disks on your own Linux server"), |ui| {
-            if open && any && primary(t!("Add server")).icon(icon::PLUS).show(ui) {
+            if open && any && plus(t!("Add server")).show(ui) {
                 self.wizard = Some(Wizard::default());
             }
         });
@@ -151,7 +151,7 @@ impl ServersPage {
             } else if !any {
                 let text = t!("Keep vaults and virtual machine disks on a Linux computer at home, and reach them from every computer with espcrypt and this espvault. The server only ever sees encrypted data.");
                 empty(ui, icon::SERVER, t!("No servers yet"), text, |ui| {
-                    if primary(t!("Add your first server")).icon(icon::PLUS).show(ui) {
+                    if primary(t!("Add your first server")).show(ui) {
                         self.wizard = Some(Wizard::default());
                     }
                 });
@@ -255,7 +255,7 @@ impl ServersPage {
     fn vaults(&mut self, ui: &mut Ui, d: &Desk, m: &mut Meters, h: &Host, open: bool, remote: &Remote) {
         let at = At { id: h.s.id.clone(), name: h.s.name.clone() };
         head_with(ui, t!("Vaults"), |ui| {
-            if button(t!("New")).icon(icon::PLUS).on(open).show(ui) {
+            if plus(t!("New vault")).on(open).show(ui) {
                 d.open(sheets::NewVault::new(&at.id));
             }
         });

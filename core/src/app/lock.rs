@@ -120,6 +120,11 @@ impl App {
         self.lock.pins.lock().held.insert(up(serial));
     }
 
+    /// It was opened on its own screen.
+    pub(super) fn no_hold(&self, serial: &str) {
+        self.lock.pins.lock().held.remove(&up(serial));
+    }
+
     pub(super) fn is_held(&self, serial: &str) -> bool {
         self.lock.pins.lock().held.contains(&up(serial))
     }

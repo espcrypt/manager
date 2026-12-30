@@ -38,7 +38,7 @@ const lock = iconButton('lock', 'Lock', () => act(async () => { await backend.lo
 const title = el('h1')
 const search = el('input', { class: 'input', placeholder: 'Search', 'aria-label': 'Search', autocomplete: 'off', spellcheck: 'false', oninput: () => drawPage(true) })
 const searchBox = el('div', { class: 'search' }, icon('search'), search)
-const add = button('New account', { class: 'primary', onclick: () => leave(() => { view = 'logins'; draw(); edit(null) }) }, 'plus')
+const add = iconButton('plus', 'New account', () => leave(() => { view = 'logins'; draw(); edit(null) }), { class: 'boxed main' })
 const list = el('div', { class: 'col' })
 const pane = el('div', { class: 'pane' })
 const body = el('div', { class: 'body' }, list, pane)
@@ -260,7 +260,7 @@ async function settingsPage() {
     group(
       everywhere ? null : line('Not on every website yet', 'The browser only lets espcrypt work where you allowed it', button('Allow everywhere', { class: 'primary', onclick: () => act(async () => { await askEverySite(); await settingsPage() }) })),
       toggle('Show logins in the page', 'A menu under a login field, for the accounts of that site', s.menu, (v) => set({ menu: v })),
-      toggle('Keep passkeys on your espvault', 'When a website makes or asks for a passkey, espcrypt comes before the browser. For an espvault with an ESP32-S3', s.passkeys, (v) => set({ passkeys: v })),
+      toggle('Keep passkeys on your espvault', 'When a website makes or asks for a passkey, espcrypt comes before the browser', s.passkeys, (v) => set({ passkeys: v })),
       toggle('Ask to save a login', 'After you typed one that espcrypt does not know yet', s.ask, (v) => set({ ask: v })),
       s.never.map((site) => line(site, 'Never asked here', iconButton('close', `Ask again on ${site}`, async () => { await set({ never: s.never.filter((n) => n !== site) }); settingsPage() })))),
     head('Keyboard'),
@@ -274,7 +274,7 @@ async function settingsPage() {
       group(
         line('Over', '', choose([['wifi', 'Wi-Fi'], hasUsb || s.link === 'usb' ? ['usb', 'USB'] : null].filter(Boolean), s.link, (v) => set({ link: v }, true), 'Connect over')),
         !hasUsb ? line('USB', 'This version of the browser cannot use it, and pairing for Wi-Fi goes over USB. With the espcrypt app you need neither') : line('USB', 'Choose the espvault once in the list of the browser', button('Choose', { onclick: () => usb(async () => { await chooseSerialPort(); await set({ link: 'usb' }, true) }) }, 'usb')),
-        line('Wi-Fi', s.pairing ? 'This browser is paired with your espvault' : 'Paired once over USB; press BOOT when the espvault asks for it', s.pairing ? button('Forget', { class: 'quiet danger', onclick: async () => { if (await confirmed('Forget the pairing?', 'To use Wi-Fi again you pair this browser over USB.', 'Forget')) set({ pairing: null, host: '' }, true) } }) : null, hasUsb ? pair : null),
+        line('Wi-Fi', s.pairing ? 'This browser is paired with your espvault' : 'Paired once over USB; say yes on the espvault when it asks', s.pairing ? button('Forget', { class: 'quiet danger', onclick: async () => { if (await confirmed('Forget the pairing?', 'To use Wi-Fi again you pair this browser over USB.', 'Forget')) set({ pairing: null, host: '' }, true) } }) : null, hasUsb ? pair : null),
         s.pairing ? line('Wi-Fi address', 'A name or an IP address', host) : null,
         line('Forget passwords after', 'Minutes. They are only in memory, and also gone when the browser closes', minutes)),
       status] : null,
