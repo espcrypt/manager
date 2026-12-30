@@ -101,6 +101,7 @@ fn can_cause(name: &str, task: &str) -> bool {
         "vaultupdate" => name == "UpdateBoard",
         "passkeyupdate" => name == "UpdatePasskey",
         "update" => name == "InstallUpdate",
+        "tailnet" => name == "Tailnet",
         "files" => ["EncryptFiles", "DecryptFiles", "OpenFile"].contains(&name),
         _ => false,
     }

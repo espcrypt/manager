@@ -294,8 +294,15 @@ pub fn host_name(device_id: &str) -> String {
     format!("espcrypt-{}.local", device_id.to_lowercase())
 }
 
-struct Tcp {
+pub(super) struct Tcp {
     r: BufReader<TcpStream>,
+}
+
+impl Tcp {
+    pub fn new(c: TcpStream) -> Tcp {
+        let _ = c.set_nodelay(true);
+        Tcp { r: BufReader::with_capacity(64 * 1024, c) }
+    }
 }
 
 impl LineConn for Tcp {
@@ -355,10 +362,9 @@ impl WifiDialer {
     fn connect(&self, host: &str) -> Result<Session> {
         let addr = (host, WIFI_PORT).to_socket_addrs()?.next().ok_or_else(|| anyhow!("cannot find {host}"))?;
         let c = TcpStream::connect_timeout(&addr, secs(4))?;
-        let _ = c.set_nodelay(true);
         let alive = socket2::TcpKeepalive::new().with_time(SILENT).with_interval(ASK_EVERY);
         let _ = socket2::SockRef::from(&c).set_tcp_keepalive(&alive);
-        Session::handshake(Box::new(Tcp { r: BufReader::with_capacity(64 * 1024, c) }), &self.pairing, secs(10))
+        Session::handshake(Box::new(Tcp::new(c)), &self.pairing, secs(10))
     }
 }
 

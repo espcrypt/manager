@@ -8,6 +8,7 @@ mod keys;
 mod more;
 mod session;
 mod status;
+mod tailnet;
 mod watch;
 mod wifi;
 
@@ -17,6 +18,7 @@ pub use keys::*;
 pub use more::*;
 pub use session::{Pairing, Session, pairing_code};
 pub use status::*;
+pub use tailnet::{Called, PORT as TAILNET_PORT, TailDialer, listen as listen_tailnet};
 pub use watch::LINK_CHECK_INTERVAL;
 pub use wifi::{WifiBoard, WifiDialer, discover, host_name, probe, resolve_mdns, search};
 
@@ -65,6 +67,7 @@ pub fn way(transport: &str) -> &'static str {
     match transport {
         "wifi" => "Wi-Fi",
         "ble" => "Bluetooth",
+        "tailnet" => "Tailnet",
         "screen" => "the screen",
         _ => "USB",
     }
@@ -200,7 +203,7 @@ fn reply_timeout(command: &str) -> Duration {
         // A BOOT press, then re-encrypting with the new passphrase.
         "passphrase_mode" => secs(180),
         // Waits up to 30 s for a BOOT press, then burns or writes.
-        "chip_key_burn" | "secure_boot_end" | "danger_confirm" | "rsa_export" | "confirm_mode" | "factory_reset" => secs(90),
+        "chip_key_burn" | "secure_boot_end" | "danger_confirm" | "rsa_export" | "confirm_mode" | "factory_reset" | "tailnet" => secs(90),
         "unlock" | "change_pin" | "setup_pin" => secs(95),
         // A 4096-bit key can take a few minutes on the slower chips.
         "rsa_generate" => secs(360),

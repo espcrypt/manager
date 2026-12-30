@@ -46,6 +46,7 @@ pub mod sign;
 pub mod slots;
 pub mod ssh;
 pub mod static_keys;
+pub mod tailscale;
 pub mod time;
 pub mod tls;
 pub mod util;

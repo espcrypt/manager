@@ -240,6 +240,13 @@ pub(crate) fn free_space(out: &str) -> (i64, i64) {
 
 const DELETE_ALL: &str = r#"[ -f "$1/.espcrypt/server.json" ] || exit 1; rm -rf "$1/machines" "$1/containers" "$1/vaults" "$1/.espcrypt"; rmdir "$1" 2>/dev/null; true"#;
 
+/// Runs a script on a server, with these as $1 and so on.
+pub fn run_script(ctx: &Ctx, conn: &Arc<Conn>, script: &str, args: &[&str]) -> Result<String> {
+    let client = conn.client(ctx)?;
+    let (said, r) = conn::run(ctx, &client, &setup::with_args(script, args), None);
+    r.map(|()| said)
+}
+
 impl Servers {
     pub fn new(hooks: Arc<dyn Hooks>, work_dir: PathBuf) -> Arc<Servers> {
         Arc::new_cyclic(|me| Servers { records: Records::new(hooks.clone()), hooks, work_dir, now: Mutex::default(), live: Default::default(), me: me.clone() })

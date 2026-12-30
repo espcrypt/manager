@@ -11,7 +11,7 @@ use crate::proc::Ctx;
 use anyhow::{Context, Result, anyhow, bail};
 use russh::client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse, Msg};
 use russh::keys::{Algorithm, EcdsaCurve, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey};
-use russh::{Channel, ChannelMsg, ChannelWriteHalf, cipher};
+use russh::{Channel, ChannelMsg, ChannelOpenFailure, ChannelWriteHalf, cipher};
 use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::pin::Pin;
@@ -533,9 +533,31 @@ fn lost(e: russh::Error) -> anyhow::Error {
     }
 }
 
+/// What becomes of somebody who wants to go on to another machine from a server.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Onward {
+    Open,
+    Forbidden,
+    NoAnswer,
+}
+
 impl Client {
     pub fn close(&self) {
         self.cut.cut();
+    }
+
+    pub async fn onward(&self, host: &str, port: u16) -> Result<Onward> {
+        use ChannelOpenFailure::{AdministrativelyProhibited, UnknownChannelType};
+        let way = self.handle.channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0);
+        match tokio::time::timeout(DIAL, way).await {
+            Ok(Ok(way)) => {
+                let _ = way.close().await;
+                Ok(Onward::Open)
+            }
+            Ok(Err(russh::Error::ChannelOpenFailure(AdministrativelyProhibited | UnknownChannelType))) => Ok(Onward::Forbidden),
+            Ok(Err(russh::Error::ChannelOpenFailure(_))) | Err(_) => Ok(Onward::NoAnswer),
+            Ok(Err(e)) => Err(lost(e)),
+        }
     }
 
     pub fn gone(&self) -> bool {

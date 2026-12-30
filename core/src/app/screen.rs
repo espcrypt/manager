@@ -450,6 +450,14 @@ impl App {
             let server = Some(w.server.as_str()).filter(|s| !s.is_empty());
             return self.make_vault(server, CreateRequest { name: w.name.clone(), size_mb: w.size, ..Default::default() });
         }
+        // It only shows the wizard: the rest is up to who sits here.
+        if w.what == "tailnet" {
+            if !self.is_active(&e.id) {
+                self.choose(&e.id)?;
+            }
+            self.show("tailnet");
+            return Ok(());
+        }
         let (sort, id) = match () {
             _ if !w.vault.is_empty() => (VAULT, w.vault.as_str()),
             _ if !w.machine.is_empty() => (MACHINE, w.machine.as_str()),

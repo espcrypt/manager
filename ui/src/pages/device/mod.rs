@@ -6,6 +6,7 @@ mod firmware;
 mod key;
 mod led;
 mod passphrase;
+mod tailnet;
 mod wireless;
 
 use crate::desk::{Desk, Phase, Res};
@@ -27,6 +28,7 @@ pub struct Device {
     pub key: key::SecurityKey,
     pub led: led::LedPage,
     pub passphrase: passphrase::Passphrase,
+    pub tailnet: tailnet::TailnetPage,
     pub wireless: wireless::WirelessPage,
     ssh: Res<AgentStatus>,
 }
@@ -71,6 +73,7 @@ impl Device {
             "passphrase" => self.passphrase.show(ui, d),
             "firmware" => self.firmware.show(ui, d),
             "wireless" => self.wireless.show(ui, d),
+            "tailnet" => self.tailnet.show(ui, d),
             "backup" => self.backup.show(ui, d),
             "key" => self.key.show(ui, d),
             "agent" => self.agent.show(ui, d),
@@ -103,6 +106,9 @@ impl Device {
                 open(g, Row::new(t!("Firmware")).icon(icon::CHIP).sub(t!("Update, or set up a new board")), true, "firmware");
                 let air = if way == "USB" { t!("Wi-Fi, Bluetooth and paired computers").into() } else { t!("Connected over {0}", espcrypt_core::i18n::tr(way)) };
                 open(g, Row::new(t!("Wireless")).icon(if way == "Bluetooth" { icon::BLUETOOTH } else { icon::WIFI }).sub(air), connected, "wireless");
+                if st.tailnet {
+                    open(g, Row::new("Tailnet").icon(icon::EXTERNAL).sub(t!("Reach it when it is somewhere else")), connected, "tailnet");
+                }
                 open(g, Row::new(t!("Backup and sync")).icon(icon::SYNC).sub(t!("Backup file or a second espvault")), true, "backup");
                 if has_led(&chip) {
                     open(g, Row::new(t!("LED")).icon(icon::BOLT).sub(t!("On, off and brightness per state")), connected, "led");

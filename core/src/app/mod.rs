@@ -23,6 +23,7 @@ mod screen;
 mod servers;
 mod settings;
 mod system;
+mod tailnet;
 mod update;
 mod vaults;
 mod wireless;
@@ -44,6 +45,7 @@ pub use mirror::{MirrorBoard, MirrorState, MirrorStatus};
 pub use passkeys::PasskeyBoard;
 pub use servers::Probed;
 pub use settings::{MirrorConfig, ServerBackup, Settings, WirelessPairing};
+pub use tailnet::{Door, Far, MOST as MOST_FAR, Reached, TailnetChoice, TailnetView, Through};
 pub use update::Update;
 pub use wireless::{Network, Problem, Searching, Wireless, WirelessChange};
 
@@ -221,6 +223,7 @@ impl App {
         self.go(|a| a.watch_backups());
         self.go(|a| a.watch_network());
         self.go(|a| a.watch_links());
+        self.go(|a| a.watch_tailnet());
         self.go(|a| a.watch_status());
         self.go(|a| a.watch_away());
         self.go(|a| a.watch_screens());

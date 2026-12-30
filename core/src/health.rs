@@ -155,6 +155,7 @@ fn connection(transport: &str, q: &LinkQuality) -> Item {
     let (via, slow, poor) = match transport {
         "usb" => ("USB", 300, 1000),
         "wifi" => ("Wi-Fi", 800, 2500),
+        "tailnet" => ("Tailnet", 1500, 4000),
         _ => ("Bluetooth", 1000, 3000),
     };
     let mut i = Item {

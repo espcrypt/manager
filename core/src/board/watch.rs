@@ -75,9 +75,9 @@ impl Device {
         if id.is_empty() {
             return false;
         }
-        if link.transport() == "ble" {
-            // The system notices by itself that the connection is gone. The
-            // board may only have been out of reach for a moment.
+        if link.transport() != "wifi" {
+            // The connection itself says that it is gone. The board may only
+            // have been out of reach for a moment.
             return link.broken() && (self.status().is_err() || self.restarted.load(SeqCst));
         }
         let began = Instant::now();

@@ -1,7 +1,7 @@
 //! Boards over Wi-Fi and Bluetooth: pairing with them, and finding them again.
 
 use super::*;
-use crate::board::{self, BleBoard, BleDialer, Device, Dialer, Pairing, Radio, WifiBoard, WifiDialer, supported_chip};
+use crate::board::{self, BleBoard, BleDialer, Device, Dialer, Pairing, Radio, TailDialer, WifiBoard, WifiDialer, supported_chip};
 use crate::errors::{Known, is, says};
 use crate::util::cut;
 use anyhow::{Context, anyhow, bail};
@@ -58,6 +58,15 @@ pub enum Problem {
     /// None is within reach of Bluetooth.
     Far,
     Said(String),
+}
+
+/// How a board can be reached without a cable, and where.
+#[derive(Clone)]
+pub(super) enum Air {
+    Wifi(String),
+    Bluetooth,
+    /// It called this computer.
+    Tailnet,
 }
 
 /// The search for paired boards that are not connected.
@@ -270,7 +279,7 @@ impl App {
             let new = WirelessPairing { pairing: Pairing::from_code(&code, &id, &name), ..Default::default() };
             // Kept first: connecting fills in the rest of it.
             self.save_pairing(new.clone());
-            if self.connect_air(new, ip).is_ok() {
+            if self.connect_air(new, ip.map_or(Air::Bluetooth, Air::Wifi)).is_ok() {
                 say!(self, "info", "[Wireless] This computer is paired with {name}");
                 return Ok(());
             }
@@ -306,6 +315,7 @@ impl App {
     pub(super) fn watch_links(self: &Arc<Self>) {
         // Apart, because one on Bluetooth may take a while to come back.
         self.go(|a| a.watch_links_over("ble"));
+        self.go(|a| a.watch_links_over("tailnet"));
         self.watch_links_over("wifi");
     }
 
@@ -517,9 +527,9 @@ impl App {
             (j.name, j.since) = (p.pairing.name.clone(), Some(since));
         }
         self.emit(Event::Searching);
-        let (p, ip) = (p.clone(), ip.map(str::to_string));
+        let (p, air) = (p.clone(), ip.map_or(Air::Bluetooth, |ip| Air::Wifi(ip.into())));
         self.go(move |a| {
-            let done = a.connect_air(p, ip);
+            let done = a.connect_air(p, air);
             a.searching(|s| {
                 let j = s.joins.entry(key).or_default();
                 // It hung, and another try has taken over.
@@ -541,11 +551,12 @@ impl App {
         });
     }
 
-    fn connect_air(&self, p: WirelessPairing, ip: Option<String>) -> Result<()> {
+    pub(super) fn connect_air(&self, p: WirelessPairing, air: Air) -> Result<()> {
         let name = p.pairing.name.clone();
-        let link: Arc<dyn Dialer> = match &ip {
-            Some(ip) => Arc::new(WifiDialer::new(p.pairing.clone(), ip)),
-            None => Arc::new(BleDialer::new(p.pairing.clone())),
+        let link: Arc<dyn Dialer> = match &air {
+            Air::Wifi(ip) => Arc::new(WifiDialer::new(p.pairing.clone(), ip)),
+            Air::Bluetooth => Arc::new(BleDialer::new(p.pairing.clone())),
+            Air::Tailnet => Arc::new(TailDialer::new(p.pairing.clone())),
         };
         let d = Device::over(link);
         let st = d.status().and_then(|st| if supported_chip(&st.chip) { Ok(st) } else { bail!("it does not run espcrypt firmware") });
@@ -558,7 +569,11 @@ impl App {
                     say!(self, "warn", "[Wireless] {name} no longer knows this computer; pair it again over USB");
                     self.forget_pairing(&p.pairing.device_id);
                 }
-                return Err(if ip.is_some() { join_error(&name, e) } else { e.context(format!("{name} is near but did not connect")) });
+                return Err(match air {
+                    Air::Wifi(_) => join_error(&name, e),
+                    Air::Bluetooth => e.context(format!("{name} is near but did not connect")),
+                    Air::Tailnet => e.context(format!("{name} called but did not connect")),
+                });
             }
         };
         let _one = self.switching.lock();
@@ -567,10 +582,18 @@ impl App {
             return Ok(());
         }
         self.register(d, &st).inspect_err(|e| say!(self, "warn", "[Wireless] {name}: {e:#}")).context(name.clone())?;
-        let way = board::way(if ip.is_some() { "wifi" } else { "ble" });
         let mut now = p.clone();
-        (now.wifi, now.ble) = (ip.is_some(), ip.is_none());
-        now.last_ip = ip.unwrap_or(now.last_ip);
+        let way = board::way(match air {
+            Air::Wifi(ip) => {
+                (now.wifi, now.ble, now.last_ip) = (true, false, ip);
+                "wifi"
+            }
+            Air::Bluetooth => {
+                (now.wifi, now.ble) = (false, true);
+                "ble"
+            }
+            Air::Tailnet => "tailnet",
+        });
         now.switches = st.radio.as_ref().is_some_and(|r| r.button);
         if now != p {
             self.save_pairing(now);

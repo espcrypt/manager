@@ -43,6 +43,9 @@ pub struct Settings {
     pub ssh_keys: BTreeMap<String, Vec<SshKeyRecord>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub wireless: BTreeMap<String, WirelessPairing>,
+    /// Boards that are somewhere else can call this computer, see tailnet.rs.
+    #[serde(skip_serializing_if = "crate::util::no")]
+    pub tailnet: bool,
 
     /// When each espvault (by its ID) was last saved to a backup file.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -85,6 +88,7 @@ impl Default for Settings {
             mirror: MirrorConfig::default(),
             ssh_keys: BTreeMap::new(),
             wireless: BTreeMap::new(),
+            tailnet: false,
             backups: BTreeMap::new(),
             auto_backup: false,
             backup_folder: String::new(),

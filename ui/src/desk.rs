@@ -484,6 +484,7 @@ impl Desk {
             "security" => (Tab::Device, "passphrase"),
             "mirror" | "backup" => (Tab::Device, "backup"),
             "wireless" => (Tab::Device, "wireless"),
+            "tailnet" => (Tab::Device, "tailnet"),
             "agent" => (Tab::Device, "agent"),
             "device" => (Tab::Device, ""),
             "settings" => (Tab::Settings, ""),

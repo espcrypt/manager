@@ -77,6 +77,8 @@ pub struct Status {
     pub air_updates: bool,
     /// And then also packed, which is a good third shorter.
     pub air_packed: bool,
+    /// It can be reached through the Tailscale network of its owner.
+    pub tailnet: bool,
     /// The longest firmware that the board has room for; 0 when it is an older
     /// one, which does not say.
     pub slot_bytes: usize,
