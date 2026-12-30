@@ -70,8 +70,15 @@ impl Device {
         self.run(req("recovery"))
     }
 
-    /// `packed`: the board unpacks it itself.
-    pub fn update_firmware(&self, image: &[u8], packed: bool, mut progress: impl FnMut(usize, usize)) -> Result<()> {
+    /// `packed`: the board unpacks it itself. `begins` is called when the board
+    /// takes it: it has room for it, and somebody said yes there.
+    pub fn update_firmware(
+        &self,
+        image: &[u8],
+        packed: bool,
+        begins: impl FnOnce() -> Result<()>,
+        mut progress: impl FnMut(usize, usize),
+    ) -> Result<()> {
         if image.len() < 32 {
             bail!("firmware image is empty or invalid");
         }
@@ -82,14 +89,19 @@ impl Device {
         let small = if packed { crate::packed::small(image)? } else { Vec::new() };
         let image = if packed { &small } else { image };
         self.run(Request { size: image.len() as i64, whole: if packed { whole as i64 } else { 0 }, ..req("ota_begin") })?;
-        let mut done = 0;
-        for part in image.chunks(4096) {
-            if let Err(e) = self.run(Request { data: b64(part), ..req("ota_write") }) {
-                let _ = self.run(req("ota_abort"));
-                return Err(e);
+        let send = || {
+            begins()?;
+            let mut done = 0;
+            for part in image.chunks(4096) {
+                self.run(Request { data: b64(part), ..req("ota_write") })?;
+                done += part.len();
+                progress(done, image.len());
             }
-            done += part.len();
-            progress(done, image.len());
+            Ok(())
+        };
+        if let Err(e) = send() {
+            let _ = self.run(req("ota_abort"));
+            return Err(e);
         }
         let Err(e) = self.run(req("ota_end")) else { return Ok(()) };
         let lost = ["reading ESP32 response", "sending command", "did not respond", "was lost", "opening ESP32", "in use", "board does not read"];

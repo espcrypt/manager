@@ -30,6 +30,7 @@ pub struct ChipInfo {
 }
 
 const UPLOAD: &str = "Uploading signed firmware…";
+const ASKS: &str = "Waiting for a yes on the screen of the espvault…";
 
 /// A board that waits in its recovery, until it runs its firmware again.
 #[derive(Clone, Debug)]
@@ -277,17 +278,26 @@ impl App {
             return Err(fw::not_bootable(&format!("The {} update for {}", fw::of(&st), st.chip)));
         }
         fw::reads(&st, &image)?;
-        e.device.lock().context("could not lock Vault before update")?;
-        self.lock_all_vaults().context("could not lock open vaults before update")?;
-        self.progress("vaultupdate", 0, image.len() as i64, UPLOAD);
+        // Over the air its screen asks first. The vaults go before the board: one
+        // on its memory card can still have something to write.
+        self.progress("vaultupdate", 0, 0, if e.remote() { ASKS } else { UPLOAD });
+        let close = || {
+            self.lock_all_vaults().context("could not lock open vaults before update")?;
+            e.device.lock().context("could not lock Vault before update")?;
+            self.progress("vaultupdate", 0, image.len() as i64, UPLOAD);
+            Ok(())
+        };
         // Nothing may open its port again while the recovery is on it.
         let left = || {
             self.take_off(&e);
             e.device.retire();
         };
-        let done = fw::update(&e.device, &st, &image, left, |n, all| self.progress("vaultupdate", n as i64, all as i64, UPLOAD));
-        self.take_off(&e);
-        e.device.close();
+        let done = fw::update(&e.device, &st, &image, close, left, |n, all| self.progress("vaultupdate", n as i64, all as i64, UPLOAD));
+        // After a no it is still there, with what is open.
+        if done.as_ref().err().is_none_or(|x| is(x, Known::NoUpdateReply)) {
+            self.take_off(&e);
+            e.device.close();
+        }
         match done {
             Err(x) if is(&x, Known::NoUpdateReply) => {
                 say!(self, "warn", "[ESP32] The board restarted before confirming; checking the firmware once it is back");

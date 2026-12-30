@@ -224,7 +224,9 @@ impl FirmwarePage {
         let (name, doing) = (d.see(|s| s.board().map(|b| b.label.clone()).unwrap_or_default()), self.doing.clone());
         d.flow(move |d| {
             let why = t!("Install {0} on the active espvault. Keyfiles, SSH keys, slots and the passphrase are kept. The espvault checks the signature, restarts and reconnects; open vaults are locked first.", what);
-            if d.ask(ask(t!("Update {0}", name), why, t!("Update"))) {
+            // Only the boards with a screen take one over the air, and they ask.
+            let board = if over_air(d) { OnBoard::After } else { OnBoard::No };
+            if d.ask(ask(t!("Update {0}", name), why, t!("Update")).board(board)) {
                 doing.flow(d, "update", move |d| {
                     let done = d.run_say("UpdateBoard", t!("Update accepted; the espvault is restarting"), |a| a.update_board(own.as_deref()));
                     d.look();

@@ -150,9 +150,12 @@ fn send(bs: &Boards, b: &Board, own: Option<Vec<u8>>) -> Result<String> {
         return Err(fw::not_bootable(&format!("The {name} update for {}", st.chip)));
     }
     fw::reads(&st, &data)?;
-    lock_board(&Ctx::new(), &manager(bs), b)?;
     let built = fw::app_description(&data).1;
-    match fw::update(&b.dev, &st, &data, || b.dev.close(), sending) {
+    if b.remote() {
+        report("Waiting for a yes on the screen of the espvault…", 0, 0);
+    }
+    let close = || lock_board(&Ctx::new(), &manager(bs), b);
+    match fw::update(&b.dev, &st, &data, close, || b.dev.close(), sending) {
         Err(e) if is(&e, Known::NoUpdateReply) => {
             b.dev.close();
             report("Waiting for the board to restart…", 0, 0);

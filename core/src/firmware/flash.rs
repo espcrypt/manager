@@ -225,18 +225,28 @@ pub fn of(st: &Status) -> &'static str {
     }
 }
 
-/// Sends a signed image to the board. One with a recovery is restarted into
-/// that first, and left is called: dev is gone then. The recovery writes the
-/// firmware and never touches the storage.
-pub fn update(dev: &Device, st: &Status, image: &[u8], left: impl FnOnce(), progress: impl FnMut(usize, usize)) -> Result<()> {
+/// Sends a signed image to the board. `close` is for what is open with that
+/// board, and comes as late as it can: when the board has no room for the
+/// update or somebody says no there, everything stays open. One with a recovery
+/// is restarted into that first, and left is called: dev is gone then. The
+/// recovery writes the firmware and never touches the storage.
+pub fn update(
+    dev: &Device,
+    st: &Status,
+    image: &[u8],
+    close: impl FnOnce() -> Result<()>,
+    left: impl FnOnce(),
+    progress: impl FnMut(usize, usize),
+) -> Result<()> {
     // Without a cable the board keeps all of it first, and its recovery puts
     // it in place from there.
     if !st.recovery_updates || dev.transport() != "usb" {
-        return dev.update_firmware(image, st.air_packed && dev.transport() != "usb", progress);
+        return dev.update_firmware(image, st.air_packed && dev.transport() != "usb", close, progress);
     }
+    close()?;
     dev.start_recovery()?;
     left();
-    find_recovery(&st.device_id, st.screen, secs(40))?.0.update_firmware(image, false, progress)
+    find_recovery(&st.device_id, st.screen, secs(40))?.0.update_firmware(image, false, || Ok(()), progress)
 }
 
 /// Waits for a board in its recovery on USB: the one with this id, or any.
@@ -267,5 +277,5 @@ pub fn restore(dev: &Device, st: &Status, progress: impl FnMut(usize, usize)) ->
     let img = update_for(st).ok_or_else(|| anyhow!("no {} firmware for {} could be downloaded", display_name(&st.firmware), st.chip))?;
     check_image(&img, &st.chip)?;
     reads(st, &img)?;
-    dev.update_firmware(&img, false, progress)
+    dev.update_firmware(&img, false, || Ok(()), progress)
 }
