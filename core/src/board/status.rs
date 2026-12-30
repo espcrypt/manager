@@ -75,6 +75,11 @@ pub struct Status {
     pub recovery_updates: bool,
     /// It takes an update over Wi-Fi and Bluetooth too.
     pub air_updates: bool,
+    /// And then also packed, which is a good third shorter.
+    pub air_packed: bool,
+    /// The longest firmware that the board has room for; 0 when it is an older
+    /// one, which does not say.
+    pub slot_bytes: usize,
     pub recovery: bool,
     pub skip_confirm: bool,
     pub ssh_key_types: Vec<String>,

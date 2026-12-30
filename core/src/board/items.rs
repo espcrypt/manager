@@ -70,14 +70,18 @@ impl Device {
         self.run(req("recovery"))
     }
 
-    pub fn update_firmware(&self, image: &[u8], mut progress: impl FnMut(usize, usize)) -> Result<()> {
+    /// `packed`: the board unpacks it itself.
+    pub fn update_firmware(&self, image: &[u8], packed: bool, mut progress: impl FnMut(usize, usize)) -> Result<()> {
         if image.len() < 32 {
             bail!("firmware image is empty or invalid");
         }
         if image.len() > MAX_FIRMWARE {
             bail!("firmware image is too large");
         }
-        self.run(Request { size: image.len() as i64, ..req("ota_begin") })?;
+        let whole = image.len();
+        let small = if packed { crate::packed::small(image)? } else { Vec::new() };
+        let image = if packed { &small } else { image };
+        self.run(Request { size: image.len() as i64, whole: if packed { whole as i64 } else { 0 }, ..req("ota_begin") })?;
         let mut done = 0;
         for part in image.chunks(4096) {
             if let Err(e) = self.run(Request { data: b64(part), ..req("ota_write") }) {

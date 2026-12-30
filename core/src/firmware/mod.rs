@@ -301,6 +301,8 @@ pub fn has_app_descriptor(app: &[u8]) -> bool {
 const CHIP_KEY: &[u8] = b"espcrypt:chip-key-v1:ok!";
 const CHIP_KEY_C3: &[u8] = b"espcrypt:chip-key-c3:ok!";
 const LAYOUT: &[u8] = b"espcrypt:one-slot:v1:ok!";
+/// For a board that has more room for firmware than those before.
+const BIG: &[u8] = b"espcrypt:big-slot:v1:ok!";
 const ITEM_STORE: &[u8] = b"espcrypt:item-store:ok!!";
 
 pub const TOO_OLD_FOR_SEALED: &str = "this firmware is too old for this espvault: its data is sealed with its chip, and older firmware cannot read it. Install the newest version";
@@ -317,7 +319,8 @@ pub fn reads(st: &Status, app: &[u8]) -> Result<()> {
     if st.item_store && st.initialized && !contains(app, ITEM_STORE) {
         bail!("this firmware is too old for this espvault: it could not open the keys and keyfiles on it. Install the newest version");
     }
-    if (st.recovery_updates || st.recovery) && !contains(app, LAYOUT) {
+    let layout = if st.slot_bytes > 0x1C_0000 { BIG } else { LAYOUT };
+    if (st.recovery_updates || st.recovery) && !contains(app, layout) {
         bail!("this firmware is too old for this espvault: it does not know its storage. Install the newest version");
     }
     Ok(())

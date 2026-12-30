@@ -219,11 +219,11 @@ pub fn update(dev: &Device, st: &Status, image: &[u8], left: impl FnOnce(), prog
     // Without a cable the board keeps all of it first, and its recovery puts
     // it in place from there.
     if !st.recovery_updates || dev.transport() != "usb" {
-        return dev.update_firmware(image, progress);
+        return dev.update_firmware(image, st.air_packed && dev.transport() != "usb", progress);
     }
     dev.start_recovery()?;
     left();
-    find_recovery(&st.device_id, st.screen, secs(40))?.0.update_firmware(image, progress)
+    find_recovery(&st.device_id, st.screen, secs(40))?.0.update_firmware(image, false, progress)
 }
 
 /// Waits for a board in its recovery on USB: the one with this id, or any.
@@ -253,5 +253,5 @@ pub fn restore(dev: &Device, st: &Status, progress: impl FnMut(usize, usize)) ->
     let img = image(&st.chip, fw, "ota").ok_or_else(|| anyhow!("no {} firmware for {} could be downloaded", display_name(fw), st.chip))?;
     check_image(&img, &st.chip)?;
     reads(st, &img)?;
-    dev.update_firmware(&img, progress)
+    dev.update_firmware(&img, false, progress)
 }

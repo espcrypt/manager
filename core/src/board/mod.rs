@@ -151,6 +151,9 @@ struct Request<'a> {
     private: bool,
     #[serde(skip_serializing_if = "crate::util::zero")]
     size: i64,
+    /// How long firmware is when it was packed for the way to the board.
+    #[serde(skip_serializing_if = "crate::util::zero")]
+    whole: i64,
     #[serde(skip_serializing_if = "String::is_empty")]
     data: String,
     #[serde(skip_serializing_if = "Option::is_none")]
