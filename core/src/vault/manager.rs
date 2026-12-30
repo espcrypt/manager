@@ -4,7 +4,7 @@ use crate::errors::text;
 use crate::linuxsys::needs_password;
 use crate::drive::{self, Ask, Open};
 use crate::util::{base, clean_path, ext, same_path, size_text, stem};
-use crate::veracrypt::{self, CreateOptions, FILESYSTEMS, Secret, bad_header};
+use crate::veracrypt::{self, CreateOptions, Disk, FILESYSTEMS, Header, Secret, bad_header};
 use crate::{config, time};
 use anyhow::{Context, anyhow, bail};
 use parking_lot::Mutex;
@@ -199,14 +199,20 @@ impl Manager {
             bail!("{DEVICE_LOCKED}[{}]: {:?} uses the keyfile on {}; unlock that espvault", v.device_serial, v.name, chip_label(&v.device_serial));
         }
         let d = self.unlocked_device()?;
-        // A board with a restored backup holds the same keyfile under the same
-        // id. A wrong one does not open the vault, so this only saves a false
-        // "wrong espvault".
-        let holds = || !v.keyfile_fid.is_empty() && object_at(&d, v.keyfile_id).is_some_and(|o| o.fid == v.keyfile_fid);
-        if !v.device_serial.is_empty() && !self.matches(&d, &v.device_serial) && !holds() {
-            bail!("{DEVICE_MISMATCH}: this vault belongs to {}; select that espvault", v.device_serial);
+        if self.is_strange(&d, v) && copies_on(&d, v).0.is_empty() {
+            return Err(self.not_here(&d, v));
         }
         Ok(d)
+    }
+
+    /// Whether d is neither the espvault of the vault nor its mirror.
+    fn is_strange(&self, d: &Store, v: &Vault) -> bool {
+        !v.device_serial.is_empty() && !self.matches(d, &v.device_serial)
+    }
+
+    fn not_here(&self, d: &Store, v: &Vault) -> anyhow::Error {
+        let (here, there) = (chip_label(&d.serial()), chip_label(&v.device_serial));
+        anyhow!("{DEVICE_MISMATCH}: the keyfile of {:?} is not on {here}; connect {there}, or import that keyfile on this espvault too", v.name)
     }
 
     pub fn ready(&self, v: &Vault) -> Result<()> {
@@ -226,6 +232,10 @@ impl Manager {
     /// then the vault only does not open. On its own board a sync can have put
     /// another one there too. So look at the name it was made with.
     pub(super) fn keyfile_id_on(&self, d: &Store, v: &Vault) -> Result<i64> {
+        if self.is_strange(d, v) {
+            let (copies, named) = copies_on(d, v);
+            return copies.first().filter(|_| named > 0).map(|o| o.id).ok_or_else(|| self.not_here(d, v));
+        }
         let Ok(objs) = d.list() else { return Ok(v.keyfile_id) };
         let want = v.label();
         let at_id = objs.iter().find(|o| o.id == v.keyfile_id);
@@ -267,9 +277,9 @@ impl Manager {
         let active = self.hooks.device();
         let objs = active.as_ref().and_then(|d| d.list().ok());
         let view = |v: Vault| {
-            let on_device = objs.as_ref().is_some_and(|l| l.iter().any(|o| o.fid == v.keyfile_fid));
-            let matches =
-                v.device_serial.is_empty() || active.as_ref().is_some_and(|d| self.matches(d, &v.device_serial) || on_device);
+            let near = v.device_serial.is_empty() || active.as_ref().is_some_and(|d| self.matches(d, &v.device_serial));
+            let on_device = objs.as_ref().is_some_and(|l| l.iter().any(|o| if near { o.fid == v.keyfile_fid } else { maybe_keyfile(o) && named_for(o, &v) }));
+            let matches = near || on_device;
             let own = self.own_board(&v);
             let meta = fs::metadata(&v.path).ok();
             let mount_point = open.iter().find(|o| same_path(&o.path, &v.path)).map(mount_point).unwrap_or_default();
@@ -280,10 +290,10 @@ impl Manager {
                 mount_point,
                 keyfile_on_device: matches && on_device,
                 keyfile_checked: matches && objs.is_some(),
-                key_ready: own.as_ref().is_some_and(|d| d.pin_verified()),
+                key_ready: own.as_ref().or(active.as_ref().filter(|_| matches)).is_some_and(|d| d.pin_verified()),
                 own: active.is_none() || matches,
                 board: chip_label(&v.device_serial),
-                other_board: own.is_none() && active.is_some() && !v.device_serial.is_empty(),
+                other_board: own.is_none() && active.is_some() && !matches,
                 vault: v,
             }
         };
@@ -431,6 +441,10 @@ impl Manager {
         if !Path::new(&v.path).exists() {
             bail!("vault file not found: {}", v.path);
         }
+        v = self.settle(&v, password, || {
+            let f = fs::File::open(&v.path)?;
+            Ok((f.metadata()?.len(), Box::new(f)))
+        })?;
         if v.next_keyfile_id != 0 && v.server.is_empty() {
             // Finish a new keyfile that was cut off. When this does not work,
             // the vault may still open below.
@@ -446,6 +460,41 @@ impl Manager {
         let log = move |t| hooks.log("warn", format!("[Vault] {name:?}: {t}"));
         let ready = holder::start(ctx, &v.path, &key, log).map_err(|e| self.explain(&v, e))?;
         self.opened(id, &ready)
+    }
+
+    /// The vault as it opens here. When its own espvault is not connected, the
+    /// chosen one can have the same keyfile: copied to it, or from a backup.
+    /// That one gave it another number and maybe another name, so the vault
+    /// itself tells which one fits. From then on it belongs to this espvault.
+    pub fn settle(&self, v: &Vault, password: &str, disk: impl FnOnce() -> Result<(u64, Box<dyn Disk>)>) -> Result<Vault> {
+        let Some(d) = self.not_its_board(v) else { return Ok(v.clone()) };
+        self.progress(&format!("Reading the keyfile of {}…", v.name));
+        let (size, disk) = disk()?;
+        let (copies, named) = copies_on(&d, v);
+        for o in copies {
+            let keyfile = Zeroizing::new(d.read(o.id)?);
+            let s = Secret { password: password.to_string().into(), keyfiles: vec![keyfile], pim: v.pim };
+            match Header::open(&*disk, size, &s, &v.hash, &v.encryption) {
+                Err(e) if bad_header(&e) => continue,
+                opened => drop(opened?),
+            }
+            let serial = d.serial();
+            // A name that somebody gave it says nothing of this vault, and what
+            // deletes the vault then leaves it alone.
+            let key_label = if o.label.starts_with(LABEL) { o.label } else { v.label() };
+            let mut v = Vault { device_serial: serial.clone(), keyfile_id: o.id, keyfile_fid: o.fid, key_label, ..v.clone() };
+            (v.next_keyfile_id, v.next_keyfile_fid) = Default::default();
+            // The one on a server says the same to every computer.
+            if v.server.is_empty() {
+                self.update(&v.id, |x| *x = v.clone())?;
+                log!(self, "info", "[Vault] {:?} now belongs to {}", v.name, chip_label(&serial));
+            }
+            return Ok(v);
+        }
+        if named > 0 && v.has_password {
+            bail!("could not unlock: wrong password?");
+        }
+        Err(self.not_here(&d, v))
     }
 
     /// What opens a vault, with the keyfile from its espvault.
@@ -488,9 +537,6 @@ impl Manager {
     /// everything again would only keep people waiting.
     pub fn opened(&self, id: &str, r: &Ready) -> Result<View> {
         let v = self.find(id)?;
-        if let Some(d) = self.not_its_board(&v) {
-            self.move_to(&d, &v);
-        }
         self.update(id, |x| {
             note_target(x, &r.target);
             x.format.clear();
@@ -713,19 +759,6 @@ impl Manager {
         if v.device_serial.is_empty() || self.own_board(v).is_some() { None } else { self.hooks.device() }
     }
 
-    /// Notes that the keyfile of the vault is on d now, after it opened with
-    /// that one: a backup was restored on another espvault.
-    fn move_to(&self, d: &Store, v: &Vault) {
-        if !v.server.is_empty() {
-            return;
-        }
-        let Some(o) = self.keyfile_id_on(d, v).ok().and_then(|id| object_at(d, id)) else { return };
-        let serial = d.serial();
-        if self.update(&v.id, |x| (x.device_serial, x.keyfile_id, x.keyfile_fid) = (serial.clone(), o.id, o.fid.clone())).is_ok() {
-            log!(self, "info", "[Vault] {:?} now belongs to {}", v.name, chip_label(&serial));
-        }
-    }
-
     pub(super) fn used_by(&self, v: &Vault) -> Option<String> {
         let other = |o: &Vault| {
             let same_item = !v.server.is_empty() && o.server == v.server && o.server_item == v.server_item;
@@ -782,6 +815,30 @@ pub fn still_mounted(v: &Vault) -> bool {
 
 fn maybe_keyfile(o: &DataObject) -> bool {
     o.private && !["TOTP", "APIKEY", SERVER_APP, FILES_APP, SEND_APP].contains(&o.app.as_str())
+}
+
+/// A name without what the app puts before it, and as a file would have it.
+fn bare(name: &str) -> String {
+    let name = safe_name(&util::safe_file_name(name)).to_lowercase();
+    let first = safe_name(LABEL).to_lowercase();
+    name.strip_prefix(&first).unwrap_or(&name).trim().into()
+}
+
+fn named_for(o: &DataObject, v: &Vault) -> bool {
+    [&v.label(), &v.name, stem(&v.path)].iter().any(|n| !n.is_empty() && bare(n) == bare(&o.label))
+}
+
+/// The keyfiles on another espvault that can be the one of this vault, and how
+/// many of them have its name. Those come first, the newest before the others.
+fn copies_on(d: &Store, v: &Vault) -> (Vec<DataObject>, usize) {
+    const MOST: usize = 12;
+    let mut all: Vec<DataObject> = d.list().unwrap_or_default().into_iter().filter(maybe_keyfile).collect();
+    // The ones that were made for another vault are not it.
+    all.retain(|o| named_for(o, v) || !o.label.starts_with(LABEL));
+    all.sort_by_key(|o| (!named_for(o, v), -o.id));
+    all.truncate(MOST);
+    let named = all.iter().filter(|o| named_for(o, v)).count();
+    (all, named)
 }
 
 /// The keyfiles that fit a file by their name, and all that could.

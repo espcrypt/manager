@@ -36,12 +36,13 @@ pub fn find(m: &vault::Manager, name: &str) -> Result<vault::View> {
 }
 
 /// Reaches and unlocks the board that holds the keyfile of v, or else the
-/// other board of the mirror, which holds the same one.
+/// other board of the mirror, which holds the same one. The only one there is
+/// can have a copy of it.
 pub fn unlock_for(v: &vault::Vault, bs: &Boards) -> Result<Vec<Arc<Board>>> {
     let holds = |b: &&Arc<Board>| !b.id().is_empty() && v.device_serial.contains(&b.id());
     let all = if !selection().host.is_empty() || !bs.iter().any(|b| holds(&b)) { all_boards(bs) } else { bs.to_vec() };
     let partner = |b: &&Arc<Board>| mirror_partners(&v.device_serial, &serial_key(b));
-    if let Some(b) = all.iter().find(holds).or_else(|| all.iter().find(partner)) {
+    if let Some(b) = all.iter().find(holds).or_else(|| all.iter().find(partner)).or(all.first().filter(|_| all.len() == 1)) {
         ensure_unlocked(b)?;
     }
     Ok(all)

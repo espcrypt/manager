@@ -197,6 +197,34 @@ impl Disk for LiveDisk {
     }
 }
 
+/// Only the headers of a vault, to see what opens it.
+struct Heads(Vec<(u64, Vec<u8>)>);
+
+impl Heads {
+    fn of(all: Vec<(u64, Vec<u8>)>) -> Result<(u64, Box<dyn Disk>)> {
+        // The copies are as far from the end as the first ones from the begin.
+        let end = all.iter().map(|h| h.0).max().unwrap_or_default();
+        let size = end + all.iter().map(|h| h.0).filter(|at| *at > 0).min().unwrap_or_default();
+        Ok((size, Box::new(Heads(all))))
+    }
+}
+
+impl Disk for Heads {
+    fn read_at(&self, buf: &mut [u8], at: u64) -> Result<()> {
+        let head = self.0.iter().find(|h| h.0 == at).and_then(|h| h.1.get(..buf.len()));
+        buf.copy_from_slice(head.context("only the headers were read")?);
+        Ok(())
+    }
+
+    fn write_at(&self, _: &[u8], _: u64) -> Result<()> {
+        bail!("only the headers were read")
+    }
+
+    fn flush(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
 impl Drives {
     fn live(&self) -> &Live {
         &self.servers.live
@@ -302,6 +330,8 @@ impl Drives {
         if v.has_password && password.is_empty() {
             bail!("{PASSWORD_REQUIRED}: this vault also has a password");
         }
+        let noted = v.clone();
+        v = self.vaults.settle(&v, password, || Heads::of(self.servers.headers(ctx, server, id)?))?;
         if v.next_keyfile_id != 0 {
             // A new keyfile that was cut off: finish it first.
             self.rekey(ctx, &v, server, id, password, 0, take)?;
@@ -318,7 +348,7 @@ impl Drives {
         })?;
         open.ready.store(true, SeqCst);
         if first {
-            let v = Vault { format: String::new(), ..v };
+            let v = Vault { format: String::new(), ..noted };
             if let Err(e) = self.servers.save_meta(ctx, server, id, serde_json::to_value(v.portable())?) {
                 // It has one now, and that is seen the next time as well.
                 self.log("warn", format!("Noting that {} has a file system: {e:#}", v.name));
