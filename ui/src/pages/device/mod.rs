@@ -58,8 +58,8 @@ pub fn good_length(pass: &str) -> bool {
 
 /// Whether a board takes it as a new one. A board with a screen has a keyboard
 /// with only digits.
-pub fn good_new(pass: &str, screen: bool) -> bool {
-    good_length(pass) && (!screen || pass.bytes().all(|b| b.is_ascii_digit()))
+pub fn good_new(pass: &str, only_digits: bool) -> bool {
+    good_length(pass) && (!only_digits || pass.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The chosen board is used over the air.

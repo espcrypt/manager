@@ -178,7 +178,7 @@ impl App {
 
         let mut said = vec![format!("Restored {n} of {all} entries.")];
         if !st.no_passphrase {
-            said.push(match self.unlock(&e.id, &c.passphrase, false) {
+            said.push(match self.unlock_board(&e.id, &c.passphrase, false, false) {
                 Ok(()) => "The espvault keeps its own passphrase and is unlocked.",
                 Err(_) => "Unlock the espvault with its passphrase to use them.",
             }.into());

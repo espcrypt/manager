@@ -167,6 +167,41 @@ pub fn passphrase_command(a: &[String], bs: &Boards) -> Result<()> {
     Ok(())
 }
 
+/// The second passphrase, that has the board erase itself.
+pub fn wipe_code(a: &[String], bs: &Boards) -> Result<()> {
+    let (cmd, a) = sub(a, "on off");
+    let b = pick(bs, arg(a, 0))?;
+    ensure_unlocked(&b)?;
+    let st = b.dev.status()?;
+    if st.no_passphrase {
+        bail!("{} works without a passphrase, so nobody types a wipe code either", b.label());
+    }
+    let Some(on) = st.wipe_code else {
+        bail!("firmware {} cannot do this yet; update the firmware first", st.version);
+    };
+    match cmd {
+        "" => {
+            out!("The wipe code of {} is {}", b.label(), if on { "on" } else { "off" });
+            say!("Set one with `espcrypt wipe-code on`. Who types it to unlock has the board erase itself.");
+        }
+        "off" if !on => out!("{} has no wipe code", b.label()),
+        "off" => {
+            let pin = passphrase(&format!("Current passphrase for {}: ", b.label()))?;
+            b.dev.set_wipe_code(&pin, None)?;
+            out!("{} has no wipe code any more", b.label());
+        }
+        _ => {
+            say!("Who types this code to unlock {} has it erase itself: all of it is written over and gone for good.", b.label());
+            let pin = passphrase(&format!("Current passphrase for {}: ", b.label()))?;
+            let code = new_secret("Wipe code: ", "ESPCRYPT_WIPE_CODE")?;
+            say!("Confirm on the board: {}", if st.screen { "say yes on its screen" } else { "press BOOT, then hold it for 2 seconds" });
+            b.dev.set_wipe_code(&pin, Some(&code))?;
+            out!("The wipe code of {} is on", b.label());
+        }
+    }
+    Ok(())
+}
+
 fn options_ready(b: &Board) -> Result<()> {
     let st = b.st();
     if !st.board_options {
@@ -240,8 +275,7 @@ pub fn unlock(a: &[String], bs: &Boards) -> Result<()> {
         if settings::on("noQuickUnlock") || !quick_unlock::available() {
             bail!("{} is not available here, or turned off in the settings", or(name, "quick unlock"));
         }
-        let pin = passphrase(&format!("Passphrase for {}: ", b.label()))?;
-        b.dev.unlock(&pin)?;
+        let (pin, _) = unlock_asked(&b)?;
         quick_unlock::save(&b.id(), &pin).map_err(|e| e.context(format!("unlocked, but {name} could not be set up")))?;
         out!("{} unlocked; from now on {name} is enough", b.label());
         return Ok(());

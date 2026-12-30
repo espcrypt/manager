@@ -142,6 +142,7 @@ fn with_boards(bs: &Boards, words: &[String]) -> Result<()> {
         "lock" => board::lock,
         "setup" => board::setup,
         "passphrase" => board::passphrase_command,
+        "wipe-code" => board::wipe_code,
         "confirm" => board::confirm,
         "reset" => board::reset,
         "health" => board::health,

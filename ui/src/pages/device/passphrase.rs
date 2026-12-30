@@ -14,6 +14,8 @@ pub struct Passphrase {
     again: String,
     /// To turn it off.
     off: String,
+    /// The code that erases the board, twice, and the passphrase for it.
+    wipe: [String; 3],
     doing: Doing,
 }
 
@@ -76,7 +78,7 @@ impl Passphrase {
 
     /// The fields for a new passphrase and the button under them. Gives whether
     /// it was pressed.
-    fn fields(&mut self, ui: &mut Ui, how: &str, ready: bool, screen: bool) -> bool {
+    fn fields(&mut self, ui: &mut Ui, how: &str, ready: bool, digits: bool) -> bool {
         let busy = self.doing.on();
         let mut enter = false;
         ui.add_enabled_ui(!busy, |ui| {
@@ -89,7 +91,7 @@ impl Passphrase {
             let r = password(&mut self.again).id("again").hint(t!("Repeat passphrase")).show(ui);
             enter = entered(ui, &r);
         });
-        if screen && !self.new.is_empty() && !good_new(&self.new, screen) {
+        if digits && !self.new.is_empty() && !good_new(&self.new, digits) {
             words(t!("Only digits, 4 to 64: the screen of this espvault has no letters for it.")).size(12.0).color(WARN).show(ui);
         }
         let name = match how {
@@ -99,18 +101,72 @@ impl Passphrase {
             _ if self.doing.is(how) => t!("Setting…"),
             _ => t!("Set passphrase"),
         };
-        let on = ready && !busy && good_new(&self.new, screen) && (how != "change" || !self.old.is_empty());
+        let on = ready && !busy && good_new(&self.new, digits) && (how != "change" || !self.old.is_empty());
         primary(name).spin(self.doing.is(how)).on(on).full(ui).show(ui) || enter && on
+    }
+
+    /// A second passphrase that erases the board. `on` when there is one.
+    fn wipe_code(&mut self, ui: &mut Ui, d: &Desk, on: bool, digits: bool) {
+        let (busy, screen) = (self.doing.on(), d.status().screen);
+        head(ui, if on { t!("Wipe code: on") } else { t!("Wipe code: off") });
+        card(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            hint(t!("A second passphrase. Who unlocks the espvault with it has it erase itself: everything on it is written over and gone for good. Your own passphrase never does that, and a wrong one only asks again. An SD card in it is not erased.")).show(ui);
+            let [pin, code, again] = &mut self.wipe;
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                password(pin).id("wipe-pin").hint(t!("Current passphrase")).show(ui);
+                password(code).id("wipe-new").hint(t!("Wipe code")).show(ui);
+                password(again).id("wipe-again").hint(t!("Repeat wipe code")).show(ui);
+            });
+            if digits && !code.is_empty() && !good_new(code, digits) {
+                words(t!("Only digits, 4 to 64: the screen of this espvault has no letters for it.")).size(12.0).color(WARN).show(ui);
+            }
+            let known = !busy && pin.len() >= 4;
+            let name = match self.doing.is("wipe") {
+                true => t!("Confirm on the board…"),
+                false if on => t!("Change wipe code"),
+                false => t!("Set wipe code"),
+            };
+            if danger(name).spin(self.doing.is("wipe")).on(known && good_new(code, digits)).full(ui).show(ui) {
+                if code != again {
+                    return d.warn(t!("The wipe codes do not match"));
+                }
+                let (pin, code, doing) = (pin.clone(), code.clone(), self.doing.clone());
+                d.flow(move |d| {
+                    let mut why = t!("Whoever types this code to unlock loses everything on this espvault, you too. Only a backup brings it back.").to_string();
+                    why += PART;
+                    why += if screen { t!("Say yes on the screen of the espvault after this.") } else { t!("After you confirm, press BOOT on the board, then hold BOOT for 2 seconds.") };
+                    if d.ask(ask(t!("Set a wipe code?"), why, t!("Set wipe code")).danger()) {
+                        doing.flow(d, "wipe", move |d| {
+                            let done = d.run_say("", t!("Wipe code is on"), |a| a.set_wipe_code(&pin, Some(&code)));
+                            d.look();
+                            done.is_some()
+                        });
+                    }
+                });
+            }
+            let off = self.doing.is("unwipe");
+            if on && quiet(if off { t!("Setting…") } else { t!("Turn wipe code off") }).spin(off).on(known).full(ui).show(ui) {
+                let pin = self.wipe[0].clone();
+                self.doing.flow(d, "unwipe", move |d| {
+                    let done = d.run_say("", t!("Wipe code is off"), |a| a.set_wipe_code(&pin, None));
+                    d.look();
+                    done.is_some()
+                });
+            }
+        });
     }
 
     pub fn show(&mut self, ui: &mut Ui, d: &Desk) {
         if self.doing.done().is_some() {
-            for f in [&mut self.old, &mut self.new, &mut self.again, &mut self.off] {
+            for f in [&mut self.old, &mut self.new, &mut self.again, &mut self.off].into_iter().chain(&mut self.wipe) {
                 f.clear();
             }
         }
         let (phase, st, air) = (d.phase(), d.status(), over_air(d));
         let busy = self.doing.on();
+        let digits = st.only_digits();
         // A board with a screen always has a passphrase, and always asks.
         let options = st.board_options && !air && !st.screen;
         page(ui, d, t!("Passphrase & safety"), busy, |_| {}, |ui| {
@@ -129,8 +185,8 @@ impl Passphrase {
                         });
                     }
                 } else if phase == Phase::Setup {
-                    hint(if st.screen { t!("4 to 64 digits. There is no recovery.") } else { t!("4 to 64 characters. There is no recovery.") }).show(ui);
-                    if self.fields(ui, "setup", true, st.screen) {
+                    hint(if digits { t!("4 to 64 digits. There is no recovery.") } else { t!("4 to 64 characters. There is no recovery.") }).show(ui);
+                    if self.fields(ui, "setup", true, digits) {
                         self.save(d, "setup");
                     }
                     let off = self.doing.is("off");
@@ -139,13 +195,22 @@ impl Passphrase {
                     }
                 } else if st.no_passphrase {
                     hint(t!("This espvault has no passphrase: whoever has it can use it. Set one to protect it.")).show(ui);
-                    if self.fields(ui, "on", options, st.screen) {
+                    if self.fields(ui, "on", options, digits) {
                         self.save(d, "on");
                     }
-                } else if self.fields(ui, "change", true, st.screen) {
+                } else if self.fields(ui, "change", true, digits) {
                     self.save(d, "change");
                 }
             });
+            if phase == Phase::Unlocked && !st.no_passphrase {
+                match st.wipe_code {
+                    Some(on) => self.wipe_code(ui, d, on, digits),
+                    None => {
+                        head(ui, t!("Wipe code"));
+                        card(ui, |ui| hint(t!("A second passphrase that erases the espvault. It needs newer firmware: update this espvault first.")).show(ui));
+                    }
+                }
+            }
             if options && phase != Phase::Setup && phase != Phase::Storage && !st.no_passphrase {
                 head(ui, t!("Without a passphrase"));
                 card(ui, |ui| {

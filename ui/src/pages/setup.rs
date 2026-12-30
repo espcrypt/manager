@@ -235,15 +235,15 @@ impl SetupPage {
 
     fn protect(&mut self, ui: &mut Ui, d: &Desk, phase: Phase, busy: bool) {
         heading(ui, t!("Lock it with a passphrase"), t!("Pick something you can remember. There is no way to recover it."));
-        let (mut enter, screen) = (false, d.status().screen);
+        let (mut enter, digits) = (false, d.status().only_digits());
         ui.add_enabled_ui(!busy, |ui| {
             ui.spacing_mut().item_spacing.y = 10.0;
-            password(&mut self.new).large().id("new").hint(if screen { t!("Passphrase (4 or more digits)") } else { t!("Passphrase (4 or more characters)") }).show(ui);
+            password(&mut self.new).large().id("new").hint(if digits { t!("Passphrase (4 or more digits)") } else { t!("Passphrase (4 or more characters)") }).show(ui);
             let r = password(&mut self.again).large().id("again").hint(t!("Type it again")).show(ui);
             enter = entered(ui, &r);
         });
         gap(ui, 12.0);
-        let on = !busy && phase != Phase::Storage && good_new(&self.new, screen);
+        let on = !busy && phase != Phase::Storage && good_new(&self.new, digits);
         if wide(ui, primary(t!("Set passphrase")).spin(self.doing.is("pin")).on(on)) || enter && on {
             if self.new != self.again {
                 d.warn(t!("The two passphrases are not the same"));

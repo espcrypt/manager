@@ -170,6 +170,16 @@ pub fn passphrase(prompt: &str) -> Result<Zeroizing<String>> {
     secret_or(prompt, "ESPCRYPT_PASSPHRASE")
 }
 
+/// Asks for the passphrase of a board and unlocks it with that. One from the
+/// environment can be for more boards, so it never counts as the wipe code.
+pub fn unlock_asked(b: &Board) -> Result<(Zeroizing<String>, Duration)> {
+    let typed = env("ESPCRYPT_PASSPHRASE").is_empty();
+    let pin = passphrase(&format!("Passphrase for {}: ", b.label()))?;
+    let start = Instant::now();
+    if typed { b.dev.unlock_typed(&pin)? } else { b.dev.unlock(&pin)? }
+    Ok((pin, start.elapsed()))
+}
+
 pub fn wrong_passphrase(e: &anyhow::Error) -> bool {
     format!("{e:#}").contains("incorrect passphrase")
 }
@@ -213,10 +223,8 @@ pub fn ensure_unlocked(b: &Board) -> Result<()> {
             Err(e) => say!("{}: {e:#}", quick_unlock::NAME),
         }
     }
-    let pin = passphrase(&format!("Passphrase for {}: ", b.label()))?;
-    let start = Instant::now();
-    b.dev.unlock(&pin)?;
-    say!("Unlocked in {:.1} s", start.elapsed().as_secs_f64());
+    let (_, took) = unlock_asked(b)?;
+    say!("Unlocked in {:.1} s", took.as_secs_f64());
     b.change(|s| s.unlocked = true);
     Ok(())
 }

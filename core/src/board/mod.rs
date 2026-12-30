@@ -231,9 +231,13 @@ fn reply_timeout(command: &str) -> Duration {
         "passkey_reset" | "radio_pair" | "radio_set" => secs(40),
         // A BOOT press, then re-encrypting with the new passphrase.
         "passphrase_mode" => secs(180),
+        // The wait after wrong tries, a yes on the board, and three keys.
+        "wipe_code" => secs(180),
         // Waits up to 30 s for a BOOT press, then burns or writes.
         "chip_key_burn" | "secure_boot_end" | "danger_confirm" | "rsa_export" | "confirm_mode" | "factory_reset" | "tailnet" => secs(90),
-        "unlock" | "change_pin" | "setup_pin" => secs(95),
+        "unlock" | "setup_pin" => secs(95),
+        // With a wipe code that is made again too.
+        "change_pin" => secs(150),
         // A 4096-bit key can take a few minutes on the slower chips.
         "rsa_generate" => secs(360),
         _ => secs(45),

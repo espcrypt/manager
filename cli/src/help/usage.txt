@@ -14,6 +14,7 @@ Board
   lock [board]                    close its vaults and lock the board
   setup [board]                   set the passphrase of a new board
   passphrase [on|off] [board]     change the passphrase, or work without one (USB, BOOT press)
+  wipe-code [on|off] [board]      a second passphrase that has the board erase itself
   confirm [on|off] [board]        ask for BOOT before dangerous steps, or not
   health [board]                  storage, flash wear, connection and last backup
   reset [board]                   erase everything on a board for its next owner; over USB,

@@ -52,9 +52,13 @@ pub struct Status {
     /// The app can use the passkeys for a website: after a press of BOOT
     /// ("button") or without one ("auto"). Empty when it cannot.
     pub passkey_use: String,
-    /// It has a touch screen: it asks there instead of waiting for BOOT, and
-    /// its passphrase has only digits.
+    /// It has a touch screen: it asks there instead of waiting for BOOT.
     pub screen: bool,
+    /// That screen has letters for the passphrase; before, only digits.
+    pub letters: bool,
+    /// Whether there is a second passphrase that has the board erase itself.
+    /// None while it is locked, or when the firmware does not know of it.
+    pub wipe_code: Option<bool>,
     /// Questions can come in pieces, each with a checksum.
     pub pieces: bool,
     /// The passphrase and the BOOT confirmation can be turned off;
@@ -130,6 +134,11 @@ pub struct ChipKey {
 }
 
 impl Status {
+    /// Its passphrase can only have digits.
+    pub fn only_digits(&self) -> bool {
+        self.screen && !self.letters
+    }
+
     /// Whether its layout is that with more room for firmware.
     pub fn wide(&self) -> bool {
         self.slot_bytes > crate::firmware::SMALL_SLOT

@@ -417,7 +417,7 @@ impl App {
     pub fn set_up_pin(&self, pin: &str) -> Result<()> {
         let e = self.chosen_board()?;
         let st = e.device.status()?;
-        good_pin(pin, st.screen)?;
+        good_pin(pin, st.only_digits())?;
         if !st.storage_ready {
             bail!("initialize Vault storage first");
         }
@@ -427,9 +427,22 @@ impl App {
         Ok(())
     }
 
+    /// Sets the code that has the chosen board erase itself, or removes it.
+    pub fn set_wipe_code(&self, pin: &str, code: Option<&str>) -> Result<()> {
+        let e = self.active().context("no espvault connected")?;
+        let st = e.device.status()?;
+        if let Some(code) = code {
+            good_pin(code, st.only_digits())?;
+        }
+        e.device.set_wipe_code(pin, code)?;
+        say!(self, "warn", "{}", if code.is_some() { "Wipe code set" } else { "Wipe code removed" });
+        self.emit(Event::Boards);
+        Ok(())
+    }
+
     pub fn change_pin(&self, old: &str, new: &str) -> Result<()> {
         let e = self.active().context("no espvault connected")?;
-        good_pin(new, e.device.has_screen())?;
+        good_pin(new, e.device.status()?.only_digits())?;
         e.device.change_pin(old, new)?;
         crate::quick_unlock::forget(&e.serial);
         say!(self, "info", "Custom Vault passphrase changed");
@@ -463,7 +476,7 @@ impl App {
 
     pub fn turn_on_pin(&self, new: &str) -> Result<()> {
         let e = self.for_options()?;
-        good_pin(new, e.device.has_screen())?;
+        good_pin(new, e.device.status()?.only_digits())?;
         say!(self, "info", "Setting a passphrase on {}: {}", e.label, e.confirms());
         e.device.set_passphrase(true, "", new)?;
         say!(self, "info", "{} has a passphrase again", e.label);
@@ -503,8 +516,8 @@ impl App {
 }
 
 /// A board with a screen has a keyboard with only digits.
-pub(super) fn good_pin(pin: &str, screen: bool) -> Result<()> {
-    if screen && !pin.bytes().all(|b| b.is_ascii_digit()) {
+pub(super) fn good_pin(pin: &str, only_digits: bool) -> Result<()> {
+    if only_digits && !pin.bytes().all(|b| b.is_ascii_digit()) {
         bail!("the passphrase of this espvault is 4 to 64 digits: its screen has no letters for it");
     }
     if !(4..=64).contains(&pin.len()) {

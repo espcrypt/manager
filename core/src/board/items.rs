@@ -49,10 +49,29 @@ impl Device {
         self.changes(|| self.run(Request { pin, ..req("setup_pin") }))
     }
 
+    /// With a passphrase that is kept, or that is for more boards: it never
+    /// counts as the wipe code.
     pub fn unlock(&self, pin: &str) -> Result<()> {
-        self.run(Request { pin, ..req("unlock") })?;
+        self.open(pin, "")
+    }
+
+    /// With what somebody typed just now to open this board. When that is the
+    /// wipe code the board says that it is wrong, and erases itself.
+    pub fn unlock_typed(&self, pin: &str) -> Result<()> {
+        self.open(pin, "typed")
+    }
+
+    fn open(&self, pin: &str, label: &str) -> Result<()> {
+        self.run(Request { pin, label, ..req("unlock") })?;
         self.set_unlocked(true);
         Ok(())
+    }
+
+    /// Sets the code that has the board erase itself, or removes it. `pin` is
+    /// the passphrase of the board.
+    pub fn set_wipe_code(&self, pin: &str, code: Option<&str>) -> Result<()> {
+        let label = if code.is_some() { "on" } else { "off" };
+        self.changes(|| self.run(Request { label, pin, new_pin: code.unwrap_or_default(), ..req("wipe_code") }))
     }
 
     pub fn lock(&self) -> Result<()> {

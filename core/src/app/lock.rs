@@ -48,7 +48,12 @@ pub struct QuickUnlock {
 impl App {
     /// Unlocks a board. Only with keep is the passphrase saved on this computer,
     /// behind Touch ID or Windows Hello.
+    /// With what somebody typed just now for this board.
     pub fn unlock(&self, id: &str, pin: &str, keep: bool) -> Result<()> {
+        self.unlock_board(id, pin, keep, true)
+    }
+
+    pub(super) fn unlock_board(&self, id: &str, pin: &str, keep: bool, typed: bool) -> Result<()> {
         let e = self.board(id)?;
         let st = e.status(10)?;
         if !st.storage_ready {
@@ -58,7 +63,7 @@ impl App {
             bail!("set a passphrase for the espvault first");
         }
         let start = Instant::now();
-        self.unlock_entry(&e, pin).inspect_err(|x| say!(self, "error", "Unlock of {} failed: {x:#}", e.label))?;
+        self.unlock_entry(&e, pin, typed).inspect_err(|x| say!(self, "error", "Unlock of {} failed: {x:#}", e.label))?;
         let took = start.elapsed().as_secs_f64();
         self.remember_pin(&e.serial, pin);
         if keep {
@@ -70,7 +75,9 @@ impl App {
         Ok(())
     }
 
-    fn unlock_entry(&self, e: &Arc<Entry>, pin: &str) -> Result<()> {
+    /// `typed` is false for one that is kept: that is no reason for a board to
+    /// erase itself.
+    fn unlock_entry(&self, e: &Arc<Entry>, pin: &str, typed: bool) -> Result<()> {
         let mark = |d: isize| {
             let mut u = self.lock.unlocking.lock();
             let n = u.entry(e.id.clone()).or_default();
@@ -82,7 +89,7 @@ impl App {
             self.emit(Event::Unlocking);
         };
         mark(1);
-        let done = e.device.unlock(pin);
+        let done = if typed { e.device.unlock_typed(pin) } else { e.device.unlock(pin) };
         mark(-1);
         if done.is_ok() {
             self.lock.pins.lock().held.remove(&up(&e.serial));
@@ -162,7 +169,7 @@ impl App {
         if st.busy || st.unlocked || !st.initialized {
             return;
         }
-        if let Err(x) = self.unlock_entry(e, &pin) {
+        if let Err(x) = self.unlock_entry(e, &pin, false) {
             if says(&x, WRONG) {
                 self.lock.pins.lock().failed.insert(id);
                 say!(self, "warn", "{} locked itself and the remembered passphrase no longer opens it: {x:#}", e.label);
@@ -200,7 +207,7 @@ impl App {
     pub fn quick_unlock(&self, id: &str) -> Result<()> {
         let e = self.board(id).context("connect your espvault first")?;
         let pin = quick_unlock::open(&e.serial, &crate::i18n::tr("unlock your espvault"))?;
-        if let Err(x) = self.unlock_entry(&e, &pin) {
+        if let Err(x) = self.unlock_entry(&e, &pin, false) {
             if says(&x, WRONG) {
                 quick_unlock::forget(&e.serial);
                 bail!("the passphrase of this espvault has changed; type it once");
