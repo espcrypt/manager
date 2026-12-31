@@ -316,7 +316,7 @@ impl Background {
         let tab = if tab["id"].is_i64() {
             tab
         } else {
-            api::ask("tabs.query", json!([{ "active": true, "currentWindow": true }])).await?[0].take()
+            api::this_tab().await
         };
         let Some(id) = tab["id"].as_i64() else { return Ok(()) };
         let fill = async {
@@ -463,7 +463,7 @@ async fn alarm(name: &str) {
 pub fn heard(what: &str, mut about: Value) {
     let bg = bg();
     let id = about[0].as_i64().unwrap_or(0);
-    let mut take = |n: usize| about[n].take();
+    let mut take = |n: usize| about.get_mut(n).map(Value::take).unwrap_or_default();
     match what {
         "focused" => bg.focused(id),
         "removed" => spawn_local(async move { swap::end(id).await }),

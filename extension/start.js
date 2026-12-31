@@ -1,7 +1,8 @@
 // Starts the pages of the extension, which are in Rust (webext/src/ui).
 import init, { panel, page, port } from './pkg/espcrypt_webext.js'
 
-const ready = init({ module_or_path: new URL('./pkg/espcrypt_webext_bg.wasm', import.meta.url) })
+const ready = init({ module_or_path: fetch(new URL('./pkg/espcrypt_webext_bg.wasm', import.meta.url)).then((file) => file.arrayBuffer()) })
+ready.catch((error) => { document.body.textContent = `Something went wrong: ${error?.message || error}` })
 const which = document.documentElement.dataset.page
 if (which === 'panel') ready.then(panel)
 if (which === 'page') ready.then(page)

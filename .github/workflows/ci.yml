@@ -81,6 +81,20 @@ jobs:
         run: |
           lipo -info out/espcrypt.app/Contents/MacOS/*
           out/espcrypt version
+          tar -cf app.tar out/espcrypt.app
+      - uses: actions/upload-artifact@v4
+        with: { name: macos-app, path: app.tar, retention-days: 1 }
+
+  # The engine of Safari is that of the system. Only since macOS 26 it lets an
+  # extension run WebAssembly.
+  safari:
+    needs: macos
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: macos-app }
+      - run: tar -xf app.tar
       - name: Check the extension for Safari
         shell: bash
         run: sh scripts/safari-test.sh out/espcrypt.app 2>&1 | tee test.txt

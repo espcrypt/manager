@@ -101,17 +101,25 @@ pub fn manifest() -> Value {
     begin("runtime.getManifest", &[]).map(|m| json(&m)).unwrap_or_default()
 }
 
+/// The tab that somebody looks at. There is not always one.
+pub async fn this_tab() -> Value {
+    let all = ask("tabs.query", serde_json::json!([{ "active": true, "currentWindow": true }])).await;
+    all.ok().and_then(|a| a.get(0).cloned()).unwrap_or_default()
+}
+
 /// Whether a message is of a page of the extension itself, never of the script
 /// inside a website. The browser fills in who sent it.
 pub fn own_page(sender: &Value) -> bool {
     let root = url("");
     let origin = text(&sender["origin"]);
     let own = json(&value("runtime.id"));
+    // Safari writes it in another way than the address above.
+    let here = json(&get(&get(&js_sys::global(), "location"), "origin"));
     !root.is_empty()
         && own.is_string()
         && sender["id"] == own
         && text(&sender["url"]).starts_with(&root)
-        && (origin.is_empty() || origin == "null" || origin == root.trim_end_matches('/'))
+        && (origin.is_empty() || origin == "null" || here == origin)
 }
 
 /// How many panels and full pages are open: "POPUP", "TAB". Safari cannot tell

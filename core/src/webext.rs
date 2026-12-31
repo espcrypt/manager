@@ -163,6 +163,7 @@ fn safari(m: &mut Value) -> Result<()> {
     as_page(m)?;
     // Command+Shift+L is its sidebar.
     key(m, "fill-login", "Ctrl+Shift+F", "Command+Shift+F");
-    m["browser_specific_settings"] = json!({ "safari": { "strict_min_version": "18.4" } });
+    // The first one that lets an extension run WebAssembly.
+    m["browser_specific_settings"] = json!({ "safari": { "strict_min_version": "26.0" } });
     Ok(())
 }

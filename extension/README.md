@@ -17,7 +17,7 @@ can and says what is left to do there.
   `xpinstall.signatures.required` to `false` in `about:config`, and choose
   `espcrypt-extension-firefox.zip` of the release at `about:addons`, "Install Add-on From File". That
   Firefox then takes any other extension without a signature too.
-- **Safari** (18.4 or newer): the extension is inside the app for macOS, so there is nothing to load.
+- **Safari** (26 or newer, for macOS 14 and up): the extension is inside the app for macOS, so there is nothing to load.
   Turn it on in the settings of Safari, under Extensions. Without a certificate of Apple you first turn
   on "Allow unsigned extensions" under Developer, each time Safari was closed.
 

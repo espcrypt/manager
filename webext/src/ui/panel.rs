@@ -75,7 +75,7 @@ pub fn start() {
             }
             None => {
                 fit();
-                api::ask("tabs.query", json!([{ "active": true, "currentWindow": true }])).await.unwrap_or_default()[0].take()
+                api::this_tab().await
             }
         };
         p.page.set_value(Page { id: tab["id"].as_i64().unwrap_or(0), window: tab["windowId"].as_i64().unwrap_or(0), url: api::text(&tab["url"]).into() });

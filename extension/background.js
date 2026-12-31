@@ -3,18 +3,23 @@
 // the program as soon as that is there.
 import init, { background, heard, asked } from './pkg/espcrypt_webext.js'
 
-const ready = init({ module_or_path: new URL('./pkg/espcrypt_webext_bg.wasm', import.meta.url) }).then(() => background(
+const ready = init({ module_or_path: fetch(new URL('./pkg/espcrypt_webext_bg.wasm', import.meta.url)).then((file) => file.arrayBuffer()) }).then(() => background(
   // These run in the page, next to content.js.
   () => ({ url: location.href, ...globalThis.__espcrypt?.fields?.() }),
   () => ({ url: location.href, ...globalThis.__espcrypt?.change?.() }),
 ))
+// After a mistake in the program itself it does nothing any more, so all of it
+// starts again; not over and over when that does not help.
+const broken = (error) => { if (error instanceof WebAssembly.RuntimeError && performance.now() > 60000) chrome.runtime.reload() }
+globalThis.addEventListener('unhandledrejection', (event) => broken(event.reason))
+globalThis.addEventListener('error', (event) => broken(event.error))
 const tell = (what) => (...about) => { ready.then(() => heard(what, about)) }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || !message) return false
   // In Chrome a hidden page has the USB port.
   if (message.target === 'usb' && chrome.offscreen) return false
-  ready.then(() => asked(message, sender)).then((result) => respond({ ok: true, result }), (error) => respond({ ok: false, error: error?.message || String(error) }))
+  ready.then(() => asked(message, sender)).then((result) => respond({ ok: true, result }), (error) => { broken(error); respond({ ok: false, error: error?.message || String(error) }) })
   return true
 })
 chrome.tabs.onRemoved.addListener(tell('removed'))

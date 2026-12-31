@@ -30,7 +30,9 @@ pub fn start() {
         web_sys::console::error_1(&about.to_string().into());
         // Nothing works after this, so it may not look as if it does.
         if let Some(body) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.body()) {
-            body.set_text_content(Some("Something went wrong in espcrypt. Close this and open it again."));
+            // Where it was, for who gets to hear about it.
+            let at = about.location().map(|l| format!(" ({}:{})", l.file().rsplit(['/', '\\']).next().unwrap_or(""), l.line())).unwrap_or_default();
+            body.set_text_content(Some(&format!("Something went wrong in espcrypt{at}. Close this and open it again.")));
         }
     }));
 }
