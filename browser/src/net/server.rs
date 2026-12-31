@@ -2,13 +2,14 @@
 
 use super::folder::Folder;
 use super::hold::Live;
-use super::pipe::{Refused, refused};
+use super::pipe::{Refused, Way, refused};
 use super::sftp::{Files, OURS, OWN, not_there};
 use super::ssh::{Auth, Client, Target};
 use crate::board::Board;
 use crate::disk::{Disk, Volume};
 use crate::shared::SERVER_APP;
 use crate::shared::board::DataObject;
+use crate::shared::server::scripts::quote;
 use crate::shared::server::{CONFIG, CONTAINERS, ContainerConfig, DISK, FolderConfig, HELPER_NAME, MACHINES, Record, VAULTS, helper, key_from_line, new_id, path, valid_id};
 use crate::shared::static_keys::is_keyfile;
 use crate::shared::veracrypt::Secret;
@@ -23,15 +24,20 @@ use tokio::sync::Mutex;
 /// The servers on this espvault. One that was changed on another espvault can
 /// be on it twice; the newest counts.
 pub async fn servers(b: &Board) -> Result<Vec<Record>> {
-    let mut best: HashMap<String, Record> = HashMap::new();
+    Ok(objects(b).await?.into_iter().map(|(_, r)| r).collect())
+}
+
+/// The same with the numbers under which they are on the espvault.
+pub(super) async fn objects(b: &Board) -> Result<Vec<(i64, Record)>> {
+    let mut best: HashMap<String, (i64, Record)> = HashMap::new();
     for o in b.objects().await?.into_iter().filter(|o| o.app == SERVER_APP) {
         let Some(r) = Record::read(o.label, &b.read(o.id, true).await?) else { continue };
-        if best.get(&r.id).is_none_or(|h| r.rev > h.rev) {
-            best.insert(r.id.clone(), r);
+        if best.get(&r.id).is_none_or(|(_, h)| r.rev > h.rev) {
+            best.insert(r.id.clone(), (o.id, r));
         }
     }
     let mut out: Vec<_> = best.into_values().collect();
-    out.sort_by_cached_key(|r| (r.name.to_lowercase(), r.id.clone()));
+    out.sort_by_cached_key(|(_, r)| (r.name.to_lowercase(), r.id.clone()));
     Ok(out)
 }
 
@@ -88,9 +94,10 @@ pub struct Found {
 /// What the app wrote down about a vault that says how it opens.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct Needs {
+pub(super) struct Needs {
     name: String,
-    keyfile_fid: String,
+    keyfile_id: i64,
+    pub(super) keyfile_fid: String,
     next_keyfile_fid: String,
     key_label: String,
     has_password: bool,
@@ -100,10 +107,21 @@ struct Needs {
 }
 
 impl Needs {
+    fn label(&self) -> String {
+        if self.key_label.is_empty() { format!("Vault: {}", self.name) } else { self.key_label.clone() }
+    }
+
+    /// Whether this is the keyfile of this vault, and not that of another one
+    /// with the same name.
+    pub(super) fn is_key(&self, o: &DataObject) -> bool {
+        let same = if self.keyfile_fid.is_empty() { o.id == self.keyfile_id } else { o.fid == self.keyfile_fid };
+        is_keyfile(&o.app) && o.label == self.label() && same
+    }
+
     /// What could open it: its keyfile, and the one that it was getting when
     /// somebody changed that and was cut off.
     async fn secrets(&self, b: &Board, password: &str) -> Result<Vec<Secret>> {
-        let label = if self.key_label.is_empty() { format!("Vault: {}", self.name) } else { self.key_label.clone() };
+        let label = self.label();
         let mine = |o: &DataObject| is_keyfile(&o.app) && (!o.fid.is_empty() && [&self.keyfile_fid, &self.next_keyfile_fid].contains(&&o.fid) || o.label == label);
         let mut out = Vec::new();
         for o in b.objects().await?.iter().filter(|o| mine(o)) {
@@ -118,7 +136,7 @@ impl Needs {
 }
 
 impl Found {
-    fn needs(&self) -> Needs {
+    pub(super) fn needs(&self) -> Needs {
         serde_json::from_value(self.meta.clone()).unwrap_or_default()
     }
 
@@ -130,8 +148,8 @@ impl Found {
 /// A server on the espvault, and the connection to it when there is one.
 pub struct Server {
     pub record: Record,
-    proxy: String,
-    board: Rc<Board>,
+    pub(super) way: Way,
+    pub(super) board: Rc<Board>,
     now: Mutex<Option<Rc<Client>>>,
     files: Mutex<Option<(Rc<Client>, Rc<Files>)>>,
     up: RefCell<Option<Rc<Client>>>,
@@ -139,7 +157,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(record: Record, proxy: String, board: Rc<Board>) -> Server {
-        Server { record, proxy, board, now: Mutex::default(), files: Mutex::default(), up: RefCell::default() }
+        Server { way: Way { url: proxy, known: vec![record.clone()] }, record, board, now: Mutex::default(), files: Mutex::default(), up: RefCell::default() }
     }
 
     pub fn connected(&self) -> bool {
@@ -162,7 +180,7 @@ impl Server {
         let r = &self.record;
         let want = key_from_line(&r.key)?;
         let key = self.board.ssh_keys().await?.into_iter().find(|k| k.public.ssh_wire() == want);
-        let key = key.with_context(|| format!("the SSH key of {} is no longer on your espvault; add the server again in the app to make a new one", r.name))?;
+        let key = key.with_context(|| format!("the SSH key of {} is no longer on your espvault; add the server again to make a new one", r.name))?;
         let auth = Auth::Board(self.board.clone(), key);
         let mut ways = vec![(&r.host, r.port)];
         if !r.outside.is_empty() {
@@ -171,7 +189,7 @@ impl Server {
         let mut failed = None;
         for (host, port) in ways {
             let t = Target { host: host.clone(), port: port as u16, user: r.user.clone(), host_key: r.host_key.clone() };
-            match Client::open(&self.proxy, &t, &auth).await {
+            match Client::open(&self.way, &t, &auth).await {
                 Ok(c) => {
                     *now = Some(c.clone());
                     *self.up.borrow_mut() = Some(c.clone());
@@ -259,17 +277,24 @@ impl Server {
     /// Asks the program on the server that knows who has what open: how it
     /// ended, and what it said. It is put there when it is missing.
     pub(super) async fn helper(&self, args: &[&str]) -> Result<(u32, String)> {
+        self.helper_with(args, &[]).await
+    }
+
+    pub(super) async fn helper_with(&self, args: &[&str], input: &[u8]) -> Result<(u32, String)> {
         let script = self.record.path(&[OWN, HELPER_NAME]);
-        let line = std::iter::once(&*script).chain(args.iter().copied()).fold(String::from("sh"), |l, a| format!("{l} '{}'", a.replace('\'', r"'\''")));
-        let first = self.client().await?.run(&line).await?;
+        let line = std::iter::once(&*script).chain(args.iter().copied()).fold(String::from("sh"), |l, a| format!("{l} {}", quote(a)));
+        let first = self.client().await?.run_with(&line, input).await?;
         // How a shell says that it could not open a script.
         if !matches!(first.0, 2 | 126 | 127) || !first.1.is_empty() {
             return Ok((first.0, first.1));
         }
         let files = self.files().await?;
-        let _ = files.mkdir(&self.record.path(&[OWN, "tmp"])).await;
+        // A new server has neither of them.
+        for f in [&[OWN][..], &[OWN, "tmp"]] {
+            let _ = files.mkdir(&self.record.path(f)).await;
+        }
         files.write(&self.record.path(&[OWN, "tmp", &new_id()]), &script, helper().as_bytes(), 0o700).await?;
-        let (code, out, _) = self.client().await?.run(&line).await?;
+        let (code, out, _) = self.client().await?.run_with(&line, input).await?;
         Ok((code, out))
     }
 

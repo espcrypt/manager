@@ -43,7 +43,7 @@ impl Volume {
         for some in ways.chunks(places(size).len() * secrets.len().max(1)) {
             told(done, ways.len());
             done += some.len();
-            let keys = try_join_all(some.iter().map(|(t, s)| fast_key(t, s))).await?;
+            let keys = try_join_all(some.iter().map(|(t, s)| fast_key(s, t.hash, t.salt(), t.key_len()))).await?;
             for ((t, s), key) in some.iter().zip(keys) {
                 let got = match key {
                     Some(key) => t.with_key(size, &key),
@@ -70,8 +70,8 @@ impl Volume {
 
 /// The key of a header, made by the browser itself: that is many times faster,
 /// and the page goes on meanwhile. It only knows the hashes that are used most.
-async fn fast_key(t: &Try<'_>, s: &Secret) -> Result<Option<Zeroizing<Vec<u8>>>> {
-    let hash = match t.hash {
+async fn fast_key(s: &Secret, hash: &str, salt: &[u8], len: usize) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    let hash = match hash {
         "sha512" => "SHA-512",
         "sha256" => "SHA-256",
         _ => return Ok(None),
@@ -84,11 +84,20 @@ async fn fast_key(t: &Try<'_>, s: &Secret) -> Result<Option<Zeroizing<Vec<u8>>>>
         let key = subtle.import_key_with_str("raw", &raw, "PBKDF2", false, &Array::of1(&"deriveBits".into()))?;
         raw.fill(0, 0, raw.length());
         let key = JsFuture::from(key).await?;
-        let how = object(&[("name", "PBKDF2".into()), ("hash", hash.into()), ("salt", Uint8Array::from(t.salt()).into()), ("iterations", s.rounds().into())]);
-        let bits = JsFuture::from(subtle.derive_bits_with_object(how.unchecked_ref(), key.unchecked_ref(), t.key_len() as u32 * 8)?).await?;
+        let how = object(&[("name", "PBKDF2".into()), ("hash", hash.into()), ("salt", Uint8Array::from(salt).into()), ("iterations", s.rounds().into())]);
+        let bits = JsFuture::from(subtle.derive_bits_with_object(how.unchecked_ref(), key.unchecked_ref(), len as u32 * 8)?).await?;
         Ok::<_, JsValue>(Zeroizing::new(Uint8Array::new(&bits).to_vec()))
     };
     go.await.map(Some).map_err(|e| anyhow!(said(&e)))
+}
+
+/// The same with any hash, also when that takes long.
+pub async fn key_of(s: &Secret, hash: &str, salt: &[u8], len: usize) -> Result<Zeroizing<Vec<u8>>> {
+    if let Some(key) = fast_key(s, hash, salt, len).await? {
+        return Ok(key);
+    }
+    sleep(8).await;
+    s.key(hash, salt, len, &AtomicBool::new(false))
 }
 
 impl Source for Volume {

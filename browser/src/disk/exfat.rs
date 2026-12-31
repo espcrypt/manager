@@ -476,13 +476,13 @@ impl Change for ExFat {
         self.enter(l, way, &self.named(&self.capitals(l)?, file, stream, &[], new.name))
     }
 
-    fn rename(&self, l: &Look, way: &[Node], from: &Node, to: &str) -> Result<()> {
+    fn rename(&self, l: &Look, way: &[Node], from: &Node, there: &[Node], to: &str) -> Result<()> {
         let (up, here) = (self.capitals(l)?, way.last().expect("the vault itself"));
-        let all = sets(&self.folder(l, here)?.slots);
+        let all = sets(&self.folder(l, there.last().expect("the vault itself"))?.slots);
         let old = self.entry(sets(&self.folder(l, here)?.slots), from)?;
-        self.taken(&up, &all, to, Some(old.at))?;
+        self.taken(&up, &all, to, (way == there).then_some(old.at))?;
         let rest: Vec<Entry> = old.all[2..].iter().filter(|e| e[0] != NAME).copied().collect();
-        self.enter(l, way, &self.named(&up, old.all[0], old.all[1], &rest, to))?;
+        self.enter(l, there, &self.named(&up, old.all[0], old.all[1], &rest, to))?;
         l.after();
         // The folder may be larger now, and the old one is still where it was.
         let slots = self.folder(l, here)?.slots;

@@ -6,7 +6,7 @@ use super::server::Server;
 use super::sftp::{Files, Meta, OpenFile};
 use crate::disk::Disk;
 use crate::files::{Later, Source};
-use crate::shared::server::{CONTAINERS, new_id, path};
+use crate::shared::server::{CONTAINERS, Record, new_id, path};
 use crate::wait::{now, secs, sleep, within};
 use anyhow::{Context, Result, bail};
 use std::cell::Cell;
@@ -15,14 +15,14 @@ use tokio::sync::Mutex;
 use wasm_bindgen_futures::spawn_local;
 
 /// How others see who has it open.
-const HERE: &str = "espcrypt.org";
+pub(super) const HERE: &str = "espcrypt.org";
 /// How often it says that it is still there.
 const BEAT: u32 = 20_000;
 /// When that is longer ago, as in a tab that the browser put to sleep, it asks
 /// again before it writes: somebody may have taken the lock. That is not
 /// offered to anybody within twice this time.
 const SURE: f64 = 45_000.0;
-const QUIET: i64 = 90;
+pub(super) const QUIET: i64 = 90;
 /// The lock is given back when nothing was changed for so long.
 const IDLE: u32 = 8_000;
 
@@ -35,6 +35,17 @@ pub struct Busy {
     pub heard: i64,
     /// Not for so long that it can be taken over.
     pub silent: bool,
+}
+
+impl Busy {
+    /// Who has it, from the line of the program on the server that says so.
+    pub(super) fn read(r: &Record, id: &str, out: &str) -> Busy {
+        let line = out.lines().find_map(|l| l.strip_prefix("lock ")).unwrap_or_default();
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let pc = f.get(1).map(|l| r.open_label(id, l)).filter(|pc| !pc.is_empty()).unwrap_or_else(|| "another computer".into());
+        let quiet = f.get(3).and_then(|q| q.parse::<i64>().ok()).unwrap_or_default();
+        Busy { pc, heard: (now() / 1000.0) as i64 - quiet, silent: quiet > QUIET }
+    }
 }
 
 pub fn busy(e: &anyhow::Error) -> Option<&Busy> {
@@ -70,16 +81,13 @@ impl Hold {
                     return Ok(());
                 }
                 3 => {
-                    let line = out.lines().find_map(|l| l.strip_prefix("lock ")).unwrap_or_default();
-                    let f: Vec<&str> = line.split_whitespace().collect();
-                    let pc = f.get(1).map(|l| r.open_label(&self.id, l)).filter(|pc| !pc.is_empty()).unwrap_or_else(|| "another computer".into());
-                    let quiet = f.get(3).and_then(|q| q.parse::<i64>().ok()).unwrap_or_default();
+                    let b = Busy::read(r, &self.id, &out);
                     // A tab like this one, that was closed in the middle of it.
-                    if pc == HERE && quiet > QUIET && how == "new" {
+                    if b.pc == HERE && b.silent && how == "new" {
                         how = "take";
                         continue;
                     }
-                    return Err(Busy { pc, heard: (now() / 1000.0) as i64 - quiet, silent: quiet > QUIET }.into());
+                    return Err(b.into());
                 }
                 5 => bail!("this is no longer on the server"),
                 _ => bail!("{}", wrong(&out)),
@@ -122,7 +130,7 @@ impl Hold {
     }
 }
 
-fn wrong(out: &str) -> String {
+pub(super) fn wrong(out: &str) -> String {
     out.lines().find_map(|l| l.strip_prefix("error ")).unwrap_or("the server did not say why").trim().into()
 }
 

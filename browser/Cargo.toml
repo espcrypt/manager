@@ -31,7 +31,7 @@ tokio = { version = "1", default-features = false, features = ["io-util", "sync"
 russh = { version = "0.67", default-features = false, features = ["ring", "key-rsa", "key-ecdsa", "kex-ecdh", "kex-mlkem", "cipher-aes-gcm", "cipher-aes-ctr"], optional = true }
 russh-sftp = { version = "4", features = ["raw-string"], optional = true }
 web-sys = { version = "0.3", features = [
-    "Blob", "BlobPropertyBag", "Document", "Element", "Event", "EventTarget", "File", "FileList", "Headers", "ReferrerPolicy", "HtmlAnchorElement", "HtmlElement",
+    "Blob", "BlobPropertyBag", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "Element", "Event", "EventTarget", "File", "FileList", "FileSystemDirectoryEntry", "FileSystemDirectoryReader", "FileSystemEntry", "FileSystemFileEntry", "Headers", "ReferrerPolicy", "HtmlAnchorElement", "HtmlElement",
     "HtmlInputElement", "Navigator", "Clipboard", "Crypto", "CryptoKey", "SubtleCrypto", "BinaryType", "CloseEvent", "MessageEvent", "WebSocket", "Request", "RequestInit", "RequestCredentials", "Response", "Url", "Window",
 ] }
 

@@ -6,7 +6,7 @@ use super::look::{Look, SECTOR};
 use super::{Disk, Node, System};
 use crate::files::Source;
 use anyhow::{Context, Result, bail};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// Clusters that follow each other.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,7 +66,12 @@ pub trait Change: System {
     /// Fails when a name is taken in that folder.
     fn vacant(&self, l: &Look, folder: &Node, name: &str) -> Result<()>;
     fn add(&self, l: &Look, folder: &[Node], new: &New) -> Result<()>;
-    fn rename(&self, l: &Look, folder: &[Node], from: &Node, to: &str) -> Result<()>;
+    /// Gives something another name, in the folder where it is or in another.
+    fn rename(&self, l: &Look, folder: &[Node], from: &Node, there: &[Node], to: &str) -> Result<()>;
+    /// Has a folder that came from elsewhere say in which folder it is.
+    fn settle(&self, _l: &Look, _there: &Node, _folder: &Node) -> Result<()> {
+        Ok(())
+    }
     /// Takes it out of its folder, and then gives these clusters back.
     fn remove(&self, l: &Look, folder: &Node, what: &Node, spans: &[Span]) -> Result<()>;
     /// The clusters of a file or folder.
@@ -158,25 +163,32 @@ impl Disk {
     }
 
     /// Every cluster of what is in a folder, and of the folders in it. Something
-    /// that was getting another name when it stopped has both; with mend it
-    /// keeps one of them.
+    /// that was getting another name or place when it stopped has both; with
+    /// mend it keeps one of them.
     async fn inside(&self, folder: &Node, mend: bool) -> Result<Vec<Span>> {
         let c = self.changes()?;
-        let (mut out, mut open, mut seen) = (Vec::new(), vec![folder.clone()], HashSet::new());
+        // The first cluster of everything, and the folder where that is.
+        let (mut out, mut open, mut seen) = (Vec::new(), vec![folder.clone()], HashMap::new());
         while let Some(f) = open.pop() {
             let l = self.cache.run(|l| self.system.list(l, &f)).await?;
-            let mut here = HashSet::new();
             for n in l.into_iter().filter(|n| ![".", ".."].contains(&n.name.as_str())) {
                 let spans = self.cache.run(|l| c.spans(l, &n)).await?;
-                if mend && spans.first().is_some_and(|s| !here.insert(s.first)) {
-                    self.cache.change(|l| c.remove(l, &f, &n, &[])).await?;
-                    continue;
+                if let Some(s) = spans.first() {
+                    match seen.get(&s.first) {
+                        // It is the same one only when all of it is.
+                        Some((there, all)) if mend && *all == spans => {
+                            self.cache.change(|l| c.remove(l, &f, &n, &[])).await?;
+                            if n.dir {
+                                self.cache.change(|l| c.settle(l, there, &n)).await?;
+                            }
+                            continue;
+                        }
+                        // A damaged disk can go in circles.
+                        Some(_) => bail!("the file system of this vault is damaged"),
+                        None => seen.insert(s.first, (f.clone(), spans.clone())),
+                    };
                 }
                 if n.dir {
-                    // A damaged disk can go in circles.
-                    if spans.first().is_some_and(|s| !seen.insert(s.first)) {
-                        bail!("the file system of this vault is damaged");
-                    }
                     open.push(n);
                 }
                 out.extend(spans);
@@ -236,14 +248,14 @@ impl Disk {
             .await
     }
 
-    /// Gives something another name in the same folder.
+    /// Gives something another name, or another place in the vault.
     pub async fn rename(&self, path: &str, to: &str) -> Result<()> {
         let ((folder, name), (there, new)) = (split(path)?, split(to)?);
-        if folder != there {
-            bail!("this only gives another name");
-        }
-        if name == new {
+        if folder == there && name == new {
             return Ok(());
+        }
+        if format!("{there}/").starts_with(&format!("{}/", path.trim_matches('/'))) {
+            bail!("a folder cannot go into itself");
         }
         good_name(new)?;
         let c = self.changes()?;
@@ -251,7 +263,8 @@ impl Disk {
         let way = self.way(folder).await?;
         let at = way.last().expect("there is one");
         let Some(n) = self.list(at).await?.into_iter().find(|n| n.name == name) else { bail!("it is no longer there") };
-        self.cache.change(|l| c.rename(l, &way, &n, new)).await
+        let to = if folder == there { way.clone() } else { self.way(there).await? };
+        self.cache.change(|l| c.rename(l, &way, &n, &to, new)).await
     }
 
     pub async fn remove(&self, path: &str) -> Result<()> {

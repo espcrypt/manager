@@ -1,7 +1,6 @@
 //! VeraCrypt vaults, without VeraCrypt: reading and writing them, and making
 //! new ones. They stay ordinary VeraCrypt files, which that program opens too.
 
-mod exfat;
 mod fresh;
 mod volume;
 

@@ -13,7 +13,7 @@ use std::thread::available_parallelism;
 use zeroize::{Zeroize, Zeroizing};
 
 pub const SIZE: usize = 512;
-const SALT: usize = 64;
+pub const SALT: usize = 64;
 /// How much a vault keeps free for its headers, at the start and at the end.
 pub const ROOM: u64 = 128 << 10;
 /// Nothing smaller is a vault.
@@ -311,19 +311,30 @@ impl Header {
         found.into_inner().unwrap_or_else(|| Err(BadHeader.into()))
     }
 
+    /// How much of the key that a secret gives this needs.
+    pub fn key_len(&self) -> usize {
+        key_size(self.encryption)
+    }
+
+    /// The header as it goes in the file, with the key that the secret gives with
+    /// this salt.
+    pub fn seal(&self, salt: &[u8; SALT], key: &[u8]) -> Result<[u8; SIZE]> {
+        let mut raw = [0u8; SIZE];
+        raw[..SALT].copy_from_slice(salt);
+        raw[SALT..].copy_from_slice(&self.plain);
+        Xts::new(self.encryption, key)?.encrypt(0, &mut raw[SALT..]);
+        if !sealed(&self.plain, &raw[SALT..]) {
+            bail!("the header was not encrypted, so it is not written");
+        }
+        Ok(raw)
+    }
+
     /// Makes s what opens the vault. The copy at the end goes first and each
     /// one is read back, so there is a good header at every moment.
     pub fn write(&self, disk: &dyn Disk, size: u64, s: &Secret) -> Result<()> {
         for at in [size - ROOM + self.place, self.place] {
-            let mut raw = [0u8; SIZE];
-            crate::util::fill_random(&mut raw[..SALT]);
-            raw[SALT..].copy_from_slice(&self.plain);
-            let go_on = AtomicBool::new(false);
-            let key = s.key(self.hash, &raw[..SALT], key_size(self.encryption), &go_on)?;
-            Xts::new(self.encryption, &key)?.encrypt(0, &mut raw[SALT..]);
-            if !sealed(&self.plain, &raw[SALT..]) {
-                bail!("the header was not encrypted, so it is not written");
-            }
+            let (salt, go_on) = (crate::util::random::<SALT>(), AtomicBool::new(false));
+            let mut raw = self.seal(&salt, &*s.key(self.hash, &salt, self.key_len(), &go_on)?)?;
             disk.write_at(&raw, at)?;
             disk.flush()?;
             disk.read_at(&mut raw, at)?;

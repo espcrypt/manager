@@ -463,14 +463,31 @@ impl Change for Fat {
         self.enter(l, way, &named(new.name, e, &there))
     }
 
-    fn rename(&self, l: &Look, way: &[Node], from: &Node, to: &str) -> Result<()> {
-        let here = way.last().expect("the vault itself");
-        let all = sets(&self.here(l, here)?.raw);
+    fn rename(&self, l: &Look, way: &[Node], from: &Node, there: &[Node], to: &str) -> Result<()> {
+        let (here, new) = (way.last().expect("the vault itself"), there.last().expect("the vault itself"));
+        let all = sets(&self.here(l, new)?.raw);
         let old = self.entry(sets(&self.here(l, here)?.raw), from)?;
-        self.taken(&all, to, Some(old.at))?;
-        self.enter(l, way, &named(to, *old.itself(), &all))?;
+        self.taken(&all, to, (way == there).then_some(old.at))?;
+        self.enter(l, there, &named(to, *old.itself(), &all))?;
+        if from.dir && way != there {
+            l.after();
+            self.settle(l, new, from)?;
+        }
         l.after();
         self.leave(l, &self.here(l, here)?, &old)
+    }
+
+    fn settle(&self, l: &Look, there: &Node, folder: &Node) -> Result<()> {
+        // The second entry of a folder is the one that it is in. The root has
+        // no number here, also when it has one elsewhere.
+        let up = if there.at == At::Root { 0 } else { self.chain(l, there)?[0] };
+        let slots = self.here(l, folder)?;
+        let (Some(at), Some(mut e)) = (slots.at.get(1), slots.raw.get(1).copied()) else { return Ok(()) };
+        if e[..11] == *b"..         " {
+            point(&mut e, up);
+            l.write(*at, &e)?;
+        }
+        Ok(())
     }
 
     fn remove(&self, l: &Look, folder: &Node, what: &Node, spans: &[Span]) -> Result<()> {

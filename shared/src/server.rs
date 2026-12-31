@@ -3,6 +3,8 @@
 
 pub mod crypt;
 pub mod path;
+pub mod scripts;
+pub mod typed;
 
 use crate::util::{self, b64, unb64};
 use anyhow::{Context, Result, anyhow, bail};
@@ -149,6 +151,15 @@ impl Record {
 
     pub fn mark(&self) -> String {
         hex::encode(&self.derive("mark", &self.id)[..16])
+    }
+
+    /// Proves with a question that is new each time that this espvault has this
+    /// server, to a program on that server that knows its mark too.
+    pub fn proof(&self, question: &str) -> String {
+        use hmac::{KeyInit, Mac};
+        let mut m = hmac::Hmac::<sha2::Sha256>::new_from_slice(self.mark().as_bytes()).expect("any length");
+        m.update(question.as_bytes());
+        format!("{}:{}", self.id, hex::encode(m.finalize().into_bytes()))
     }
 
     /// The password of a folder with encrypted files.

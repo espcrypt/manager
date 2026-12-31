@@ -2,11 +2,12 @@
 //! read and encrypted as it is written.
 
 use super::{Disk, Header, ROOM};
-use super::{CreateOptions, exfat};
+use super::CreateOptions;
 use crate::proc::Ctx;
 use crate::util::{fill_random, keep_in_memory};
 use anyhow::{Result, bail};
 use espcrypt_ciphers::{UNIT, Xts};
+use espcrypt_shared::veracrypt::exfat;
 use parking_lot::RwLock;
 use std::fs::{File, OpenOptions};
 use std::sync::Arc;

@@ -1,7 +1,7 @@
 //! Signing in to a server from a browser, with a key that stays on the
 //! espvault or with a password.
 
-use super::pipe::{Cut, Pipe};
+use super::pipe::{Cut, Pipe, Way};
 use crate::board::Board;
 use crate::shared::board::SshKey;
 use crate::shared::keys::SshWriter;
@@ -44,6 +44,15 @@ struct HostKeyChanged;
 
 pub fn other_host_key(e: &anyhow::Error) -> bool {
     e.is::<HostKeyChanged>()
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the server refused the sign-in for {0}")]
+struct NoEntry(String);
+
+/// Whether the server said no to who signs in.
+pub fn no_entry(e: &anyhow::Error) -> bool {
+    e.is::<NoEntry>()
 }
 
 /// Goes on only with the key that was approved; without one it only tells which
@@ -114,8 +123,8 @@ impl HostKey {
 }
 
 /// Asks which key a server has, for somebody to approve it.
-pub async fn host_key(proxy: &str, host: &str, port: u16) -> Result<HostKey> {
-    let pipe = Pipe::open(proxy, host, port).await?;
+pub async fn host_key(way: &Way, host: &str, port: u16) -> Result<HostKey> {
+    let pipe = Pipe::open(way, host, port).await?;
     let _cut = pipe.cut();
     let mut keys = vec![Algorithm::Ed25519];
     keys.extend([EcdsaCurve::NistP256, EcdsaCurve::NistP384, EcdsaCurve::NistP521].map(|curve| Algorithm::Ecdsa { curve }));
@@ -170,14 +179,14 @@ pub struct Client {
 }
 
 impl Client {
-    pub async fn open(proxy: &str, t: &Target, auth: &Auth) -> Result<Rc<Client>> {
+    pub async fn open(way: &Way, t: &Target, auth: &Auth) -> Result<Rc<Client>> {
         let want = key_from_line(&t.host_key)?;
         let key = PublicKey::from_bytes(&want).context("the saved key of this server is damaged")?;
         let keys = match key.algorithm() {
             Algorithm::Rsa { .. } => rsa().to_vec(),
             a => vec![a],
         };
-        let pipe = Pipe::open(proxy, &t.host, t.port).await?;
+        let pipe = Pipe::open(way, &t.host, t.port).await?;
         let cut = pipe.cut();
         let gone = Arc::<AtomicBool>::default();
         let door = Door { want: Some(want), seen: Arc::default(), gone: gone.clone() };
@@ -187,7 +196,7 @@ impl Client {
         // Somebody may have to press a button for it.
         let entered = within(secs(75), c.enter(&t.user, auth)).await.context("signing in took too long")?;
         if !entered.map_err(explain)? {
-            bail!("the server refused the sign-in for {}", t.user);
+            return Err(NoEntry(t.user.clone()).into());
         }
         let c = Rc::new(c);
         spawn_local(watch(Rc::downgrade(&c)));
@@ -248,8 +257,16 @@ impl Client {
     /// Runs a command, and gives how it ended, what it said and what it
     /// complained about.
     pub async fn run(&self, line: &str) -> Result<(u32, String, String)> {
+        self.run_with(line, &[]).await
+    }
+
+    /// The same, for a command that reads input.
+    pub async fn run_with(&self, line: &str, input: &[u8]) -> Result<(u32, String, String)> {
         let mut c = self.channel().await?;
         c.exec(true, line).await.map_err(|e| self.lost(e))?;
+        if !input.is_empty() {
+            let _ = c.data_bytes(input.to_vec()).await;
+        }
         let _ = c.eof().await;
         let (mut code, mut out, mut err) = (None, Vec::new(), Vec::new());
         while let Some(m) = c.wait().await {
@@ -265,6 +282,11 @@ impl Client {
         }
         let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
         Ok((code.context("the connection to the server is gone")?, text(out), text(err)))
+    }
+
+    /// Whether the server passes a connection on to this socket on it.
+    pub async fn reaches(&self, socket: &str) -> bool {
+        self.handle.channel_open_direct_streamlocal(socket).await.is_ok()
     }
 
     /// Opens a terminal of that many columns and rows.

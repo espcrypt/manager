@@ -5,11 +5,14 @@ mod change;
 mod exfat;
 mod ext;
 mod fat;
+pub mod local;
 mod look;
+pub mod make;
 mod ntfs;
 mod volume;
 
 pub use change::Clock;
+pub use local::{Kept, Local};
 pub use volume::Volume;
 
 use crate::files::{Later, Source};

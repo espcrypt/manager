@@ -1,5 +1,6 @@
 //! A connection to a port of a server, over a WebSocket.
 
+use crate::shared::server::Record;
 use crate::wait::{secs, sleep, within};
 use anyhow::{Result, anyhow, bail};
 use futures_channel::{mpsc, oneshot};
@@ -18,6 +19,21 @@ use web_sys::{BinaryType, CloseEvent, MessageEvent, WebSocket};
 const PIECE: usize = 128 << 10;
 /// So much may wait in the browser before more goes there.
 const WAITING: u32 = 2 << 20;
+
+/// How this page gets to a server: through the proxy at url. When that runs on a
+/// server itself, only who has one of known gets to that one.
+#[derive(Clone, Default)]
+pub struct Way {
+    pub url: String,
+    pub known: Vec<Record>,
+}
+
+impl Way {
+    fn proof(&self, question: &str, to: &str) -> String {
+        let all: Vec<_> = self.known.iter().map(|r| r.proof(&format!("espcrypt proxy|{question}|{to}"))).collect();
+        format!("proof {}", all.join(" "))
+    }
+}
 
 /// Why the proxy does not connect to an address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -68,8 +84,8 @@ impl Pipe {
         Cut(self.to.clone())
     }
 
-    pub async fn open(proxy: &str, host: &str, port: u16) -> Result<Pipe> {
-        let ws = WebSocket::new(proxy).map_err(|_| anyhow!("this browser could not open the connection"))?;
+    pub async fn open(way: &Way, host: &str, port: u16) -> Result<Pipe> {
+        let ws = WebSocket::new(&way.url).map_err(|_| anyhow!("this browser could not open the connection"))?;
         ws.set_binary_type(BinaryType::Arraybuffer);
         let (tell, answer) = oneshot::channel::<String>();
         let (tx, from) = mpsc::unbounded();
@@ -80,6 +96,7 @@ impl Pipe {
             }
         };
         let (hello, w) = (format!("{host} {port}"), ws.clone());
+        let (way, to, back) = (way.clone(), hello.clone(), ws.clone());
         let opened = Closure::<dyn Fn()>::new(move || drop(w.send_with_str(&hello)));
         let (s, t) = (say.clone(), tx.clone());
         let heard = Closure::<dyn Fn(MessageEvent)>::new(move |e: MessageEvent| match e.data().dyn_into::<ArrayBuffer>() {
@@ -88,7 +105,10 @@ impl Pipe {
                     let _ = t.unbounded_send(Uint8Array::new(&b).to_vec());
                 }
             }
-            Err(text) => s(text.as_string().unwrap_or_default()),
+            Err(text) => match text.as_string().unwrap_or_default() {
+                t if t.starts_with("prove ") => drop(back.send_with_str(&way.proof(&t[6..], &to))),
+                t => s(t),
+            },
         });
         let closed = Closure::<dyn Fn(CloseEvent)>::new(move |_| {
             say(String::new());

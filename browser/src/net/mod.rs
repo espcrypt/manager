@@ -4,14 +4,20 @@
 
 mod folder;
 mod hold;
+mod known;
 mod pipe;
 mod server;
+mod setup;
 mod sftp;
 mod ssh;
+mod vaults;
 
 pub use folder::{Folder, InFolder};
 pub use hold::{Busy, Live, OnServer, busy};
-pub use pipe::{Refused, refused};
+pub use known::{Contents, Gone, addresses, save_name, set_addresses};
+pub use pipe::{Refused, Way, refused};
 pub use server::{Address, Found, Kind, Server, servers};
+pub use setup::{How, Wish, set_up};
 pub use sftp::{Files, Meta, OpenFile, not_there};
+pub use vaults::Keyfile;
 pub use ssh::{Auth, Client, HostKey, Said, Shell, Target, host_key, other_host_key};

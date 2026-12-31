@@ -243,8 +243,6 @@ pub(crate) fn free_space(out: &str) -> (i64, i64) {
     out.lines().filter_map(read).next_back().unwrap_or_default()
 }
 
-const DELETE_ALL: &str = r#"[ -f "$1/.espcrypt/server.json" ] || exit 1; rm -rf "$1/machines" "$1/containers" "$1/vaults" "$1/.espcrypt"; rmdir "$1" 2>/dev/null; true"#;
-
 /// Runs a script on a server, with these as $1 and so on.
 pub fn run_script(ctx: &Ctx, conn: &Arc<Conn>, script: &str, args: &[&str]) -> Result<String> {
     let client = conn.client(ctx)?;
@@ -426,7 +424,7 @@ impl Servers {
                 if self.contents(ctx, id)?.busy {
                     bail!("something on this server is still in use on a computer; close it first");
                 }
-                let gone = conn::run(ctx, &client, &setup::with_args(DELETE_ALL, &[&r.folder]), None).1;
+                let gone = conn::run(ctx, &client, &setup::with_args(espcrypt_shared::server::scripts::DELETE_ALL, &[&r.folder]), None).1;
                 gone.map_err(|e| e.context("the files on the server could not be deleted"))?;
             }
             if o.server_key {

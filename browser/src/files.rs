@@ -6,12 +6,13 @@ use anyhow::{Result, anyhow, bail};
 use futures_channel::oneshot;
 use js_sys::{Array, Uint8Array};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, HtmlInputElement, Url};
+use web_sys::{Blob, BlobPropertyBag, DataTransfer, FileSystemDirectoryEntry, FileSystemEntry, FileSystemFileEntry, HtmlAnchorElement, HtmlInputElement, Url};
 
 pub use web_sys::File;
 
@@ -84,12 +85,105 @@ fn document() -> web_sys::Document {
     web_sys::window().and_then(|w| w.document()).expect("a page")
 }
 
+/// A file or folder of this computer that has to come somewhere. A folder
+/// comes before what is in it.
+pub struct New {
+    /// From where it was chosen or dropped, with the folders in between.
+    pub path: String,
+    /// None for a folder.
+    pub file: Option<File>,
+}
+
+impl From<File> for New {
+    fn from(f: File) -> New {
+        New { path: f.name(), file: Some(f) }
+    }
+}
+
 /// Has somebody choose files. Nothing when they did not.
 pub async fn choose(accept: &str, many: bool) -> Vec<File> {
+    ask(|input| {
+        input.set_accept(accept);
+        input.set_multiple(many);
+    })
+    .await
+}
+
+/// The same for a folder with all that is in it. The browser leaves out empty
+/// folders.
+pub async fn choose_folder() -> Vec<New> {
+    let (mut out, mut known) = (Vec::new(), HashSet::new());
+    for f in ask(|input| input.set_webkitdirectory(true)).await {
+        let path = js_sys::Reflect::get(&f, &"webkitRelativePath".into()).ok().and_then(|p| p.as_string()).filter(|p| !p.is_empty()).unwrap_or_else(|| f.name());
+        for (at, _) in path.match_indices('/') {
+            if known.insert(path[..at].to_string()) {
+                out.push(New { path: path[..at].into(), file: None });
+            }
+        }
+        out.push(New { path, file: Some(f) });
+    }
+    out
+}
+
+/// What was dropped, with everything in the folders. This has to be called in
+/// the event itself: the browser forgets it after that.
+pub fn dropped(d: &DataTransfer) -> Later<Vec<New>> {
+    let items = d.items();
+    let mut open = Vec::new();
+    for i in (0..items.length()).rev().filter_map(|i| items.get(i)).filter(|i| i.kind() == "file") {
+        match i.webkit_get_as_entry() {
+            Ok(Some(e)) => open.push((e.name(), Ok(e))),
+            _ => open.extend(i.get_as_file().ok().flatten().map(|f| (f.name(), Err(f)))),
+        }
+    }
+    Box::pin(async move {
+        let mut out = Vec::new();
+        while let Some((path, what)) = open.pop() {
+            let e = match what {
+                Err(f) => {
+                    out.push(New { path, file: Some(f) });
+                    continue;
+                }
+                Ok(e) => e,
+            };
+            if !e.is_directory() {
+                let e: FileSystemFileEntry = e.unchecked_into();
+                let f = answer(|yes, no| e.file_with_callback_and_callback(yes, no)).await?;
+                out.push(New { path, file: Some(f.unchecked_into()) });
+                continue;
+            }
+            let reader = e.unchecked_into::<FileSystemDirectoryEntry>().create_reader();
+            let mut inside = Vec::new();
+            loop {
+                // It gives them a hundred at a time.
+                let part: Array = answer(|yes, no| drop(reader.read_entries_with_callback_and_callback(yes, no))).await?.unchecked_into();
+                if part.length() == 0 {
+                    break;
+                }
+                inside.extend(part.iter().map(|e| e.unchecked_into::<FileSystemEntry>()).map(|e| (format!("{path}/{}", e.name()), Ok(e))));
+            }
+            out.push(New { path, file: None });
+            open.extend(inside.into_iter().rev());
+        }
+        Ok(out)
+    })
+}
+
+/// Waits for something that calls back with what it has, or with what is wrong.
+async fn answer(ask: impl FnOnce(&js_sys::Function, &js_sys::Function)) -> Result<JsValue> {
+    let mut ask = Some(ask);
+    let got = js_sys::Promise::new(&mut |yes, no| {
+        if let Some(a) = ask.take() {
+            a(&yes, &no);
+        }
+    });
+    JsFuture::from(got).await.map_err(|e| anyhow!("the file could not be read: {}", said(&e)))
+}
+
+async fn ask(how: impl FnOnce(&HtmlInputElement)) -> Vec<File> {
     let input: HtmlInputElement = document().create_element("input").expect("an input").unchecked_into();
     input.set_type("file");
-    input.set_accept(accept);
-    input.set_multiple(many);
+    how(&input);
     let (tx, rx) = oneshot::channel::<()>();
     let tx = Rc::new(RefCell::new(Some(tx)));
     let done = Closure::<dyn Fn()>::new(move || {

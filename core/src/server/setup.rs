@@ -6,16 +6,18 @@ use super::fail::{Fail, is};
 use super::record::{DEFAULT_FOLDER, Kept, Record, SECRET, board_line, clean_label, fingerprint, key_from_line, new_id};
 use super::sftp::random_name;
 use super::speed::Speed;
-use super::ssh::{Auth, Client, Target, quote};
+use super::ssh::{Auth, Client, Target};
 use super::{Board, Conn, Servers, conn, free_space, path};
 use crate::keys::Alg;
 use crate::proc::Ctx;
 use crate::util::{self, b64};
 use anyhow::{Context, Result, anyhow, bail};
+pub(super) use espcrypt_shared::server::scripts::{ADD_KEY, clean_comment, with_args};
+use espcrypt_shared::server::scripts::{ALLOW_FORWARDING, DROP_KEY, ENABLE_SFTP, LOOK, Marker, System, TOOLS, install_script, is_full, marker_path, package_names, quote};
+use espcrypt_shared::server::typed::{check_folder, check_user};
 use parking_lot::Mutex;
-use regex_lite::Regex;
-use serde::{Deserialize, Serialize};
-use std::sync::{Arc, LazyLock};
+use serde::Serialize;
+use std::sync::Arc;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -105,16 +107,6 @@ fn needs(e: &anyhow::Error) -> Option<Ask> {
     e.chain().find_map(|c| c.downcast_ref::<Need>()).map(|n| n.what)
 }
 
-static USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9._@\\-]*\$?$").expect("a good pattern"));
-static FOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._/@+ ~-]+$").expect("a good pattern"));
-
-fn check_folder(f: &str) -> Result<()> {
-    if !f.is_empty() && (!FOLDER.is_match(f) || f.contains("..")) {
-        bail!("use only letters, numbers, spaces and . _ - / in the folder name");
-    }
-    Ok(())
-}
-
 /// Checks what somebody typed, and fills in what can be known from it.
 pub fn clean_request(r: &mut SetupRequest) -> Result<()> {
     (r.user, r.name, r.folder) = (r.user.trim().into(), clean_label(&r.name), r.folder.trim().into());
@@ -135,9 +127,7 @@ pub fn clean_request(r: &mut SetupRequest) -> Result<()> {
         outside = Address::default();
     }
     (r.host, r.port, r.outside, r.outside_port) = (address.host, address.port, outside.host, outside.port);
-    if !USER.is_match(&r.user) {
-        bail!("type the user name on the server");
-    }
+    check_user(&r.user)?;
     check_folder(&r.folder)?;
     if r.name.is_empty() {
         r.name = r.host.clone();
@@ -196,92 +186,8 @@ fn chosen_key(b: &Board, want: &str) -> Result<String> {
     found.map(|k| board_line(&k.public)).ok_or_else(|| need(Ask::Password, format!("the SSH key {want:?} is not on your espvault; choose another one")))
 }
 
-const LOOK: &str = r##"[ ! -r /etc/os-release ] || . /etc/os-release
-echo "kernel $(uname -s)"
-echo "id $ID"
-echo "like $ID_LIKE"
-echo "name $PRETTY_NAME"
-echo "uid $(id -u)"
-echo "home $HOME"
-PATH=$PATH:/usr/sbin:/sbin:/usr/local/bin
-for m in apt-get dnf yum pacman apk zypper; do command -v $m >/dev/null 2>&1 && { echo "manager $m"; break; }; done
-if command -v sudo >/dev/null 2>&1; then if sudo -n true >/dev/null 2>&1; then echo "sudo free"; else echo "sudo asks"; fi; fi"##;
-
-pub(super) const ADD_KEY: &str = r##"umask 077
-K=$HOME/.ssh/authorized_keys
-mkdir -p "$HOME/.ssh" || exit 1
-[ -L "$K" ] && K=$(readlink -f "$K")
-[ -e "$K" ] || : > "$K"
-if grep -qF -- "$1" "$K"; then echo already; else
-  if [ -s "$K" ] && [ "$(tail -c 1 "$K" | od -An -tx1 | tr -d ' ')" != 0a ]; then echo >> "$K"; fi
-  echo "$1 $2" >> "$K" || exit 1
-fi
-chmod go-w "$HOME" "$HOME/.ssh" "$K" 2>/dev/null
-command -v restorecon >/dev/null 2>&1 && restorecon -R "$HOME/.ssh" >/dev/null 2>&1
-grep -qF -- "$1" "$K""##;
-
-const DROP_KEY: &str = r##"K=$HOME/.ssh/authorized_keys
-[ -L "$K" ] && K=$(readlink -f "$K")
-[ -f "$K" ] || exit 0
-cp -p "$K" "$K.espcrypt" || exit 1
-grep -vF -- "$1" "$K" > "$K.espcrypt"
-[ $? -le 1 ] || exit 1
-mv -f "$K.espcrypt" "$K""##;
-
-const ENABLE_SFTP: &str = r##"C=/etc/ssh/sshd_config
-[ -f "$C" ] || exit 1
-grep -Eiq '^[[:space:]]*Subsystem[[:space:]]+sftp' "$C" /etc/ssh/sshd_config.d/*.conf 2>/dev/null && exit 1
-cp -p "$C" "$C.espcrypt" && { echo 'Subsystem sftp internal-sftp'; cat "$C.espcrypt"; } > "$C"
-if ! sshd -t; then mv -f "$C.espcrypt" "$C"; exit 1; fi
-systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || rc-service sshd reload 2>/dev/null || service ssh reload 2>/dev/null || service sshd reload"##;
-
-/// Comes after a line that sets U to the user.
-const ALLOW_FORWARDING: &str = r##"C=/etc/ssh/sshd_config
-D=/etc/ssh/sshd_config.d
-F=$D/espcrypt.conf
-grep -Eiq '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' "$C" || exit 1
-mkdir -p "$D"
-printf 'Match User %s\n\tAllowTcpForwarding local\n\tAllowStreamLocalForwarding local\n\tDisableForwarding no\n' "$U" > "$F.new" && mv -f "$F.new" "$F" && chmod 644 "$F"
-if ! sshd -t; then rm -f "$F"; exit 1; fi
-sshd -T -C "user=$U,host=espcrypt,addr=127.0.0.1" | grep -Eiq '^(allowtcpforwarding (no|remote)|allowstreamlocalforwarding (no|remote)|disableforwarding yes)' && { rm -f "$F"; exit 1; }
-systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || rc-service sshd reload 2>/dev/null || service ssh reload 2>/dev/null || service sshd reload
-echo changed"##;
-
-pub(super) fn with_args(script: &str, args: &[&str]) -> String {
-    let args: String = args.iter().map(|a| format!(" {}", quote(a))).collect();
-    format!("sh -c {} sh{args}", quote(script))
-}
-
 pub(super) fn remove_key(ctx: &Ctx, c: &Client, line: &str) -> Result<()> {
     conn::run(ctx, c, &with_args(DROP_KEY, &[line]), None).1
-}
-
-pub(super) fn clean_comment(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_alphanumeric() || " -.".contains(*c)).collect()
-}
-
-/// What proves, in the folder on the server, which espvault it belongs to.
-#[derive(Serialize, Deserialize, Default)]
-#[serde(default)]
-struct Marker {
-    format: String,
-    version: i64,
-    id: String,
-    mark: String,
-}
-
-fn marker_path(folder: &str) -> String {
-    path::join(&[folder, ".espcrypt", "server.json"])
-}
-
-#[derive(Default)]
-struct System {
-    name: String,
-    root: bool,
-    sudo: bool,
-    sudo_asks: bool,
-    manager: String,
-    home: String,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -532,47 +438,11 @@ impl Work {
 
     fn look_at(&mut self, ctx: &Ctx, s: &Setup) -> Result<String> {
         let out = self.run(ctx, LOOK).map_err(|e| e.context(format!("the server does not run commands for {}", self.req.user)))?;
-        let mut sys = System::default();
-        let mut kernel = "";
-        for l in out.lines() {
-            let (k, v) = l.trim().split_once(' ').unwrap_or((l.trim(), ""));
-            match k {
-                "kernel" => kernel = v,
-                "name" => sys.name = v.into(),
-                "uid" => sys.root = v == "0",
-                "home" => sys.home = v.into(),
-                "manager" => sys.manager = v.into(),
-                "sudo" => (sys.sudo, sys.sudo_asks) = (true, v == "asks"),
-                _ => {}
-            }
-        }
-        if kernel != "Linux" {
-            bail!("this is {kernel}; espcrypt needs a Linux server");
-        }
-        if !sys.home.starts_with('/') {
-            bail!("this user has no home folder on the server");
-        }
-        let home = path::clean(&sys.home);
-        let mut folder = match self.req.folder.as_str() {
-            "" | "~" => path::join(&[&home, DEFAULT_FOLDER]),
-            f if f.starts_with('/') => path::clean(f),
-            f => path::join(&[&home, f.strip_prefix("~/").unwrap_or(f)]),
-        };
-        if folder == "/" || folder == home || folder == "/tmp" || folder.starts_with("/tmp/") {
-            folder = path::join(&[&folder, DEFAULT_FOLDER]);
-        }
+        let sys = System::read(&out)?;
+        let folder = sys.folder(&self.req.folder);
         self.sys = sys;
         self.claim(ctx, s, &folder)?;
-        let who = match &self.sys {
-            s if s.root => "administrator",
-            s if s.sudo_asks => "sudo with a password",
-            s if s.sudo => "sudo",
-            _ => "no sudo",
-        };
-        if self.sys.name.is_empty() {
-            self.sys.name = "Linux".into();
-        }
-        Ok(format!("{} · {who}", self.sys.name))
+        Ok(format!("{} · {}", self.sys.name, self.sys.rights()))
     }
 
     fn read_marker(&self, ctx: &Ctx, folder: &str) -> Result<Option<Marker>> {
@@ -738,8 +608,7 @@ impl Work {
     }
 
     fn missing(&self, ctx: &Ctx) -> Result<Missing> {
-        let ask = r#"PATH=$PATH:/usr/local/bin:/usr/sbin:/sbin; for t in qemu-nbd flock; do command -v $t >/dev/null 2>&1 && echo "$t"; done; true"#;
-        let out = self.run(ctx, ask)?;
+        let out = self.run(ctx, TOOLS)?;
         let keyed = self.keyed()?;
         let sftp = match keyed.files(ctx) {
             Ok(_) => false,
@@ -794,9 +663,7 @@ impl Work {
     fn folder(&mut self, ctx: &Ctx, s: &Setup) -> Result<String> {
         let mut folder = self.record.folder.clone();
         if self.read_marker(ctx, &folder)?.is_none() {
-            let (f, own) = (quote(&folder), quote(&path::join(&[&folder, ".espcrypt"])));
-            let ask = format!(r#"[ -d {f} ] && [ -n "$(ls -A {f} 2>/dev/null | grep -vx backups)" ] && [ ! -d {own} ] && echo full; true"#);
-            if self.run(ctx, &ask)?.contains("full") {
+            if self.run(ctx, &is_full(&folder))?.contains("full") {
                 folder = path::join(&[&folder, DEFAULT_FOLDER]);
                 if self.read_marker(ctx, &folder)?.is_some_and(|m| m.id != self.record.id) {
                     return Err(need(Ask::Folder, format!("the folder {folder} was made with another espvault. Choose another folder")));
@@ -860,34 +727,5 @@ impl Work {
         self.first = None;
         s.change(|s| s.speed = Some(v));
         Ok(format!("files {:.0} MB/s up, {:.0} MB/s down · disks {:.0} MB/s, answer in {:.1} ms", v.upload, v.download, v.disk_read, v.latency))
-    }
-}
-
-/// The packages with a program, the likeliest first.
-fn package_names(manager: &str, what: &str) -> &'static [&'static str] {
-    match (manager, what) {
-        ("apt-get", "nbd") => &["qemu-utils"],
-        ("dnf" | "yum" | "apk", "nbd") => &["qemu-img"],
-        ("pacman", "nbd") => &["qemu-img", "qemu-base"],
-        ("zypper", "nbd") => &["qemu-img", "qemu-tools"],
-        ("apk", "flock") => &["flock", "util-linux"],
-        ("apt-get" | "dnf" | "yum" | "pacman" | "zypper", "flock") => &["util-linux"],
-        ("apt-get" | "apk", "sftp") => &["openssh-sftp-server"],
-        ("dnf" | "yum", "sftp") => &["openssh-server"],
-        ("pacman", "sftp") => &["openssh"],
-        ("zypper", "sftp") => &["openssh-server", "openssh"],
-        _ => &[],
-    }
-}
-
-fn install_script(manager: &str, names: &str) -> String {
-    match manager {
-        "apt-get" => format!(
-            "export DEBIAN_FRONTEND=noninteractive; apt-get -o DPkg::Lock::Timeout=300 update -q; apt-get -o DPkg::Lock::Timeout=300 install -y -q --no-install-recommends {names}"
-        ),
-        "pacman" => format!("pacman -S --noconfirm --needed {names} || pacman -Sy --noconfirm --needed {names}"),
-        "apk" => format!("apk add {names} || {{ apk update; apk add {names}; }}"),
-        "zypper" => format!("zypper --non-interactive install --no-recommends {names}"),
-        m => format!("{m} install -y {names}"),
     }
 }
