@@ -1,0 +1,37 @@
+name: webext
+
+# The program of the browser extension. It is the same in every browser and on
+# every computer, so it is made once. ci.yml and release.yml put it in the apps.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Rust
+        id: rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown
+          rustup default stable
+          echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            browser/pack/target
+            webext/target
+          key: webext-${{ steps.rust.outputs.version }}-${{ hashFiles('webext/Cargo.lock', 'webext/Cargo.toml', 'browser/pack/Cargo.lock') }}
+      - name: Build
+        run: bash scripts/build-extension.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: webext, path: extension/pkg, retention-days: 1, if-no-files-found: error }
+      # GitHub keeps the packages of others for the next time.
+      - run: cargo clean --release --target wasm32-unknown-unknown --manifest-path webext/Cargo.toml -p espcrypt-webext -p espcrypt-browser -p espcrypt-shared

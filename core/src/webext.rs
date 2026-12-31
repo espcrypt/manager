@@ -41,9 +41,8 @@ fn all() -> BTreeMap<String, Vec<u8>> {
 /// The marks of sites, the names of their domains and other names for them.
 /// The app shows the same ones as the extension.
 pub fn brands() -> [Value; 3] {
-    let js = all().remove("lib/brands.js").unwrap_or_default();
-    let mut tables = std::str::from_utf8(&js).unwrap_or("").lines().filter_map(|l| serde_json::from_str(l.split_once(" = ")?.1).ok());
-    std::array::from_fn(|_| tables.next().unwrap_or_default())
+    let mut all: Value = serde_json::from_slice(&all()["brands.json"]).unwrap_or_default();
+    ["brands", "domains", "names"].map(|part| all[part].take())
 }
 
 /// Every file of the extension for a browser by its name. The number of a
@@ -77,7 +76,6 @@ pub fn files(b: Browser, release: &str) -> Result<BTreeMap<String, Vec<u8>>> {
     if b != Browser::Chrome {
         // Only for the hidden page that Chrome needs for USB.
         out.remove("usb.html");
-        out.remove("usb.js");
     }
     let mut text = serde_json::to_vec_pretty(&m)?;
     text.push(b'\n');
@@ -151,7 +149,7 @@ fn firefox(m: &mut Value) -> Result<()> {
     // Ctrl+Shift+E is the network page of its developer tools.
     key(m, "_execute_action", "Alt+Shift+E", "Alt+Shift+E");
     // Without this it turns the ws:// of the espvault into wss://.
-    m["content_security_policy"] = json!({ "extension_pages": "script-src 'self'; object-src 'self'" });
+    m["content_security_policy"] = json!({ "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" });
     // What it reads and saves goes to the app and the espvault, which is outside
     // the browser. Firefox shows this at the install.
     m["browser_specific_settings"] = json!({ "gecko": {

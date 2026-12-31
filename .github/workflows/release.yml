@@ -31,8 +31,12 @@ jobs:
     uses: ./.github/workflows/where.yml
     permissions: { actions: write }
 
+  # The program of the browser extension, once for all of them.
+  webext:
+    uses: ./.github/workflows/webext.yml
+
   mac-programs:
-    needs: version
+    needs: [version, webext]
     uses: ./.github/workflows/mac-programs.yml
     with: { version: "${{ needs.version.outputs.version }}" }
 
@@ -100,7 +104,7 @@ jobs:
         with: { name: dist-macos, path: dist/* }
 
   linux:
-    needs: [version, where]
+    needs: [version, where, webext]
     runs-on: ${{ needs.where.outputs.runner }}
     timeout-minutes: 60
     permissions: { contents: read }
@@ -111,6 +115,7 @@ jobs:
         run: bash scripts/linux-tools.sh
       - uses: ./.github/actions/packages
         with: { name: linux }
+      - uses: ./.github/actions/extension
       - name: Build the command
         run: bash scripts/build-linux.sh "${{ needs.version.outputs.version }}"
       - uses: actions/upload-artifact@v4
@@ -118,7 +123,7 @@ jobs:
       - run: sh scripts/only-packages.sh x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf
 
   windows:
-    needs: version
+    needs: [version, webext]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -127,6 +132,7 @@ jobs:
         run: ./scripts/windows-tools.ps1
       - uses: ./.github/actions/packages
         with: { name: windows }
+      - uses: ./.github/actions/extension
       - name: Build the app, its installer and the command
         shell: pwsh
         run: ./scripts/build-windows.ps1 "${{ needs.version.outputs.version }}"
@@ -260,11 +266,16 @@ jobs:
           const parts = (v) => v.split('.').map(Number)
           const newer = (a, b) => { const [x, y] = [parts(a), parts(b)]; for (let i = 0; i < 4; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); return false }
 
-          // Behind the version is the number of the release that it came from.
+          // Behind the version is the number of the release that it came from. The
+          // manifest has a mark of all files.
           function changedSince(version) {
             const n = version.split('.')[3]
             if (!n) return true
-            try { execFileSync('git', ['diff', '--quiet', `v0.0.${n}`, 'HEAD', '--', 'extension', ':!extension/*.md'], { stdio: 'ignore' }); return false } catch { return true }
+            const mark = (manifest) => /\((\w+)\)/.exec(JSON.parse(manifest).version_name)[1]
+            try {
+              execFileSync('curl', ['-sfL', '--retry', '3', '-o', 'work/old.zip', `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/v0.0.${n}/espcrypt-extension.zip`])
+              return mark(execFileSync('unzip', ['-p', 'work/old.zip', 'espcrypt-extension/manifest.json'], { encoding: 'utf8' })) !== mark(readFileSync('work/store/manifest.json', 'utf8'))
+            } catch { return true }
           }
 
           async function send() {

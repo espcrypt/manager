@@ -195,9 +195,11 @@ early, under **Device → Backup and sync**.
 
 ## Build it yourself
 
-espcrypt is written in Rust. With [Rust](https://rustup.rs) and a C compiler:
+espcrypt is written in Rust. With [Rust](https://rustup.rs) (also with its
+target `wasm32-unknown-unknown`, for the browser extension) and a C compiler:
 
 ```bash
+bash scripts/build-extension.sh    # the browser extension, which the others take along
 cargo build --release              # espcrypt-app, espcrypt and espcrypt-disks, in target/release
 ```
 
@@ -210,6 +212,9 @@ cargo build --release              # espcrypt-app, espcrypt and espcrypt-disks, 
 | `app` | the window and the icon next to the clock |
 | `web` | the same pages in a browser, for `espcrypt --web` |
 | `cli` | the `espcrypt` command and its terminal UI |
+| `shared` | what the app and a browser both need, such as how a board is spoken to |
+| `browser` | using an espvault from a browser, over USB or Wi-Fi |
+| `webext` | the browser extension; what goes along with it is in `extension` |
 
 The releases are made with `scripts/build-windows.ps1`, `scripts/build-linux.sh`
 and `scripts/build-macos.sh`.

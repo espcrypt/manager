@@ -1,6 +1,7 @@
 //! What the app, the command line, the website and the browser extension have in
 //! common: everything that needs no computer around it.
 
+pub mod air;
 pub mod asn1;
 pub mod backup;
 pub mod board;

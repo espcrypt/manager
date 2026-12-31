@@ -19,6 +19,12 @@ fn main() {
 
     let folders =
         [("extension", "../extension"), ("netkvm", "src/machine/netkvm-arm64"), ("marks", "../ui/data"), ("page", "../web/src/page")];
+    // The program of the extension is made apart from this one, for a browser.
+    if !PathBuf::from("../extension/pkg").is_dir() {
+        let how = "the browser extension has no program yet: run scripts/build-extension.sh first";
+        assert!(env::var("PROFILE").as_deref() != Ok("release"), "{how}");
+        println!("cargo::warning={how}");
+    }
     for (name, dir) in folders {
         println!("cargo::rerun-if-changed={dir}");
         let mut w = tar::Builder::new(Vec::new());

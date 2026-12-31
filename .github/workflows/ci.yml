@@ -14,8 +14,12 @@ jobs:
     uses: ./.github/workflows/where.yml
     permissions: { actions: write }
 
+  # The program of the browser extension, once for all of them.
+  webext:
+    uses: ./.github/workflows/webext.yml
+
   linux:
-    needs: where
+    needs: [where, webext]
     runs-on: ${{ needs.where.outputs.runner }}
     timeout-minutes: 60
     steps:
@@ -25,6 +29,7 @@ jobs:
         run: bash scripts/linux-tools.sh
       - uses: ./.github/actions/packages
         with: { name: linux-ci }
+      - uses: ./.github/actions/extension
       - name: Check everything
         run: cargo check --workspace --locked
       - name: Build the command
@@ -56,6 +61,7 @@ jobs:
         run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
 
   mac-programs:
+    needs: webext
     uses: ./.github/workflows/mac-programs.yml
     with: { version: 0.0.1 }
 
@@ -83,6 +89,7 @@ jobs:
         run: node -e 'console.log("::error::" + require("fs").readFileSync("test.txt", "utf8").slice(-3500).replaceAll("%", "%25").replaceAll("\n", "%0A"))'
 
   windows:
+    needs: webext
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -91,6 +98,7 @@ jobs:
         run: ./scripts/windows-tools.ps1
       - uses: ./.github/actions/packages
         with: { name: windows }
+      - uses: ./.github/actions/extension
       - name: Build the app, its installer and the command
         shell: pwsh
         run: ./scripts/build-windows.ps1 0.0.1

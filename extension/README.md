@@ -22,8 +22,14 @@ can and says what is left to do there.
   on "Allow unsigned extensions" under Developer, each time Safari was closed.
 
 ## One code, three browsers
-This folder is the one for Chrome and works as it is. `core/src/webext.rs` makes the manifest for the
-others, and `lib/browser.js` has what a browser does in another way:
+The extension is written in Rust, in `webext`, and runs in the browser as WebAssembly: the background,
+the panel, the full page and the hidden page for USB are one program. Make it first, for which Rust
+needs the target `wasm32-unknown-unknown`:
+
+    bash scripts/build-extension.sh
+
+It goes in `pkg`, and then this folder is the one for Chrome and works as it is. `core/src/webext.rs`
+makes the manifest for the others, and `webext/src/api.rs` has what a browser does in another way:
 
     cargo run -p espcrypt -- extension firefox out/extension-firefox
 
@@ -81,8 +87,10 @@ browser are: a page inside another website, keys that a site makes out of a pass
 that does not take ES256. `page.js` is in the website itself and knows nothing, `passkeys.js` asks,
 and the background makes the answer, with the address of the site as the browser gives it.
 
-`content.js` is the script in a website. `popup.js` (the panel) and `app.js` (the full page) share what
-they show in `lib/views.js`, `lib/ui.js` and `ui.css`, in the look of the app.
+`content.js`, `passkeys.js` and `page.js` are the scripts in a website. Those stay JavaScript, because
+every page that is opened gets them: they are small and there at once. `background.js` and `start.js`
+only start the program in Rust. `webext/src/ui` has the panel (`panel.rs`), the full page (`page.rs`)
+and what they share, in the look of the app (`ui.css`).
 
 Wi-Fi without the app is paired once over USB with a BOOT press. It needs firmware with the
 WebSocket layer and the password store (`pw_*` commands).
@@ -90,4 +98,5 @@ WebSocket layer and the password store (`pw_*` commands).
 ## Format
 The password store is one object inside the encrypted container of the espvault: a string table
 (every email, username or password is stored once) coded with a canonical Huffman code, and the
-accounts as indexes into it. `lib/codec.js` and `core/src/passwords` read and write the same bytes.
+accounts as indexes into it. The app and
+the extension have the same code for it, in `shared/src/passwords`.

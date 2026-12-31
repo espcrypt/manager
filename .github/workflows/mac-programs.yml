@@ -26,6 +26,7 @@ jobs:
           rustup default stable
       - uses: ./.github/actions/packages
         with: { name: "${{ matrix.target }}" }
+      - uses: ./.github/actions/extension
       - name: Compile
         run: sh scripts/compile-macos.sh "${{ inputs.version }}" ${{ matrix.target }}
       # In a tar, because an artifact forgets that a file is a program.

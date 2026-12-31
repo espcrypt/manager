@@ -4,3 +4,5 @@
 /out/
 /browser/target/
 /browser/pack/target/
+/webext/target/
+/extension/pkg/

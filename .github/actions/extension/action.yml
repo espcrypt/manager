@@ -1,0 +1,17 @@
+name: Browser extension
+description: Puts the program of the browser extension, that webext.yml made, in its folder.
+runs:
+  using: composite
+  steps:
+    # GitHub now and then drops the connection here. A second try is cheaper
+    # than building everything again.
+    - uses: actions/download-artifact@v4
+      id: get
+      continue-on-error: true
+      with: { name: webext, path: extension/pkg }
+    - if: steps.get.outcome == 'failure'
+      shell: bash
+      run: rm -rf extension/pkg && sleep 30
+    - if: steps.get.outcome == 'failure'
+      uses: actions/download-artifact@v4
+      with: { name: webext, path: extension/pkg }

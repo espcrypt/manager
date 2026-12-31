@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["ciphers", "shared", "core", "ui", "web", "cli", "app", "disks"]
 # For a browser, with programs of their own around them.
-exclude = ["browser", "extension"]
+exclude = ["browser", "webext", "extension"]
 
 [workspace.package]
 version = "0.0.0"
