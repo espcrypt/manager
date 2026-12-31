@@ -1,7 +1,7 @@
 //! What is in a vault, as a disk of its own: everything is decrypted as it is
 //! read and encrypted as it is written.
 
-use super::header::{Disk, Header, ROOM};
+use super::{Disk, Header, ROOM};
 use super::{CreateOptions, exfat};
 use crate::proc::Ctx;
 use crate::util::{fill_random, keep_in_memory};

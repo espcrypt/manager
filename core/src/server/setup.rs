@@ -3,7 +3,7 @@
 
 use super::address::{Address, dial, probe};
 use super::fail::{Fail, is};
-use super::record::{DEFAULT_FOLDER, Record, SECRET, board_line, clean_label, fingerprint, key_from_line, new_id};
+use super::record::{DEFAULT_FOLDER, Kept, Record, SECRET, board_line, clean_label, fingerprint, key_from_line, new_id};
 use super::sftp::random_name;
 use super::speed::Speed;
 use super::ssh::{Auth, Client, Target, quote};
@@ -181,7 +181,7 @@ impl SetupRequest {
             Method::Board => {
                 let board = m.active()?;
                 let key = chosen_key(&board, &self.use_key)?;
-                Record { name: self.host.clone(), key, board: Some(board), ..Default::default() }.auth()
+                Record::of(Kept { name: self.host.clone(), key, ..Default::default() }, board).auth()
             }
         }
     }
@@ -587,7 +587,8 @@ impl Work {
     /// Goes on with a server that the espvault knows.
     fn take(&mut self, r: Record, folder: &str) {
         let q = &self.req;
-        let mut r = Record { user: q.user.clone(), host_key: q.host_key.clone(), name: q.name.clone(), folder: folder.into(), ..r };
+        let mut r = r;
+        (r.user, r.host_key, r.name, r.folder) = (q.user.clone(), q.host_key.clone(), q.name.clone(), folder.into());
         if q.outside.is_empty() {
             r.meet(q.at());
         } else {
@@ -634,7 +635,7 @@ impl Work {
             secret.iter_mut().zip(extra.iter()).for_each(|(a, b)| *a ^= b);
         }
         let q = &self.req;
-        self.record = Record {
+        let kept = Kept {
             id: new_id(),
             name: q.name.clone(),
             host: q.host.clone(),
@@ -645,9 +646,9 @@ impl Work {
             folder: folder.into(),
             host_key: q.host_key.clone(),
             secret: b64(&secret[..]),
-            board: Some(board),
             ..Default::default()
         };
+        self.record = Record::of(kept, board);
         self.existing = false;
         Ok(())
     }

@@ -1,7 +1,7 @@
 //! Putting a public key on a server, so that it lets that key in.
 
 use super::fail::{Fail, is};
-use super::record::{Record, key_from_line, line_of};
+use super::record::{Kept, Record, key_from_line, line_of};
 use super::setup::{ADD_KEY, SetupRequest, clean_comment, clean_request, with_args};
 use super::ssh::{Auth, Client};
 use super::{Conn, Servers, conn};
@@ -69,6 +69,6 @@ impl Servers {
     /// Signs with the SSH key of line, when an unlocked espvault has it.
     fn auth_for(&self, line: &str) -> Option<Auth> {
         let boards = self.records.unlocked().ok()?;
-        boards.into_iter().find_map(|b| Record { key: line.into(), board: Some(b), ..Default::default() }.auth().ok())
+        boards.into_iter().find_map(|b| Record::of(Kept { key: line.into(), ..Default::default() }, b).auth().ok())
     }
 }

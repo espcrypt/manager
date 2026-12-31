@@ -377,7 +377,7 @@ impl App {
                 }
                 Ok(()) => {
                     if let Ok(r) = self.servers.record(&id) {
-                        name = r.name;
+                        name = r.name.clone();
                     }
                     self.remember(|s| {
                         s.backup_server_name.clone_from(&name);

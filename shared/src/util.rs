@@ -199,6 +199,43 @@ pub fn safe_name_on(name: &str, windows: bool) -> String {
     if matches!(out.as_str(), "" | "." | "..") { "_".into() } else { out }
 }
 
+#[cfg(any(windows, unix))]
+pub fn read_exact_at(f: &std::fs::File, mut b: &mut [u8], mut at: u64) -> std::io::Result<()> {
+    while !b.is_empty() {
+        let n = read_at(f, b, at)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        b = &mut b[n..];
+        at += n as u64;
+    }
+    Ok(())
+}
+
+#[cfg(any(windows, unix))]
+pub fn read_at(f: &std::fs::File, b: &mut [u8], at: u64) -> std::io::Result<usize> {
+    #[cfg(windows)]
+    return std::os::windows::fs::FileExt::seek_read(f, b, at);
+    #[cfg(unix)]
+    std::os::unix::fs::FileExt::read_at(f, b, at)
+}
+
+#[cfg(any(windows, unix))]
+pub fn write_all_at(f: &std::fs::File, mut b: &[u8], mut at: u64) -> std::io::Result<()> {
+    while !b.is_empty() {
+        #[cfg(windows)]
+        let n = std::os::windows::fs::FileExt::seek_write(f, b, at)?;
+        #[cfg(unix)]
+        let n = std::os::unix::fs::FileExt::write_at(f, b, at)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        b = &b[n..];
+        at += n as u64;
+    }
+    Ok(())
+}
+
 /// Bytes in JSON as Base64, as Go writes them.
 pub mod base64_text {
     use serde::{Deserialize, Deserializer, Serializer, de::Error};

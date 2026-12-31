@@ -197,7 +197,7 @@ impl Crypt {
 
     /// Reads a plain file encrypted.
     pub fn encrypter<R: Read>(&self, r: R) -> Encrypter<'_, R> {
-        Encrypter { c: self, r, file: random(), block: 0, buf: Vec::new(), at: 0, last: false }
+        Encrypter { c: self, r, file: new_file_id(), block: 0, buf: Vec::new(), at: 0, last: false }
     }
 }
 
@@ -319,25 +319,11 @@ impl<R: Read> Read for Reader<'_, R> {
                 if n == 0 {
                     return Ok(0);
                 }
-                let id = self.buf.get(2..HEADER).filter(|id| self.buf[..2] == VERSION.to_be_bytes() && id.iter().any(|b| *b != 0));
-                self.file = Some(id.ok_or(Bad::Damaged)?.to_vec());
+                self.file = Some(file_id(&self.buf)?);
             }
             let mut raw = std::mem::take(&mut self.buf);
             fill(&mut self.r, &mut raw, BATCH * CIPHER_BLOCK)?;
-            let mut size = 0;
-            for start in (0..raw.len()).step_by(CIPHER_BLOCK) {
-                let end = raw.len().min(start + CIPHER_BLOCK);
-                if end - start <= OVERHEAD {
-                    return Err(Bad::Damaged.into());
-                }
-                let n = end - start - OVERHEAD;
-                let file = self.file.as_deref().unwrap_or_default();
-                self.c.open_block(&mut raw[start..end], self.block, file)?;
-                raw.copy_within(start + IV..start + IV + n, size);
-                size += n;
-                self.block += 1;
-            }
-            raw.truncate(size);
+            self.block = self.c.open_blocks(&mut raw, self.block, self.file.as_deref().unwrap_or_default())?;
             self.buf = raw;
         }
         let n = out.len().min(self.buf.len() - self.at);
@@ -347,7 +333,56 @@ impl<R: Read> Read for Reader<'_, R> {
     }
 }
 
+/// What a file has at its start: a number of its own, that every block is
+/// bound to.
+pub fn file_id(header: &[u8]) -> Result<Vec<u8>, Bad> {
+    let id = header.get(2..HEADER).filter(|id| header[..2] == VERSION.to_be_bytes() && id.iter().any(|b| *b != 0));
+    Ok(id.ok_or(Bad::Damaged)?.to_vec())
+}
+
+pub fn new_file_id() -> [u8; 16] {
+    random()
+}
+
 impl Crypt {
+    /// Opens the blocks of raw, of which the first has this number, and leaves
+    /// what is in them. It gives the number of the next one.
+    pub fn open_blocks(&self, raw: &mut Vec<u8>, mut block: u64, file: &[u8]) -> Result<u64, Bad> {
+        let mut size = 0;
+        for start in (0..raw.len()).step_by(CIPHER_BLOCK) {
+            let end = raw.len().min(start + CIPHER_BLOCK);
+            if end - start <= OVERHEAD {
+                return Err(Bad::Damaged);
+            }
+            let n = end - start - OVERHEAD;
+            self.open_block(&mut raw[start..end], block, file)?;
+            raw.copy_within(start + IV..start + IV + n, size);
+            size += n;
+            block += 1;
+        }
+        raw.truncate(size);
+        Ok(block)
+    }
+
+    /// Seals a part of a file: whole blocks, except at its end. The first part
+    /// has the header in front of it. It gives the number of the next block.
+    pub fn seal_blocks(&self, plain: &[u8], mut block: u64, file: &[u8; 16], out: &mut Vec<u8>) -> u64 {
+        if block == 0 && !plain.is_empty() {
+            out.extend(VERSION.to_be_bytes());
+            out.extend(file);
+        }
+        for b in plain.chunks(BLOCK) {
+            let nonce = random::<IV>();
+            out.extend(nonce);
+            let start = out.len();
+            out.extend(b);
+            let tag = self.content.seal(&nonce, &aad(block, file), &mut out[start..]);
+            out.extend(tag);
+            block += 1;
+        }
+        block
+    }
+
     /// Opens one block in its place: the plain text is after the nonce.
     fn open_block(&self, b: &mut [u8], block: u64, file: &[u8]) -> Result<(), Bad> {
         let (nonce, rest) = b.split_first_chunk_mut::<IV>().ok_or(Bad::Damaged)?;
@@ -377,19 +412,7 @@ impl<R: Read> Read for Encrypter<'_, R> {
             let n = fill(&mut self.r, &mut plain, BATCH * BLOCK)?;
             self.last = n < BATCH * BLOCK;
             (self.at, self.buf) = (0, Vec::with_capacity(HEADER + BATCH * CIPHER_BLOCK));
-            if self.block == 0 && n > 0 {
-                self.buf.extend(VERSION.to_be_bytes());
-                self.buf.extend(self.file);
-            }
-            for b in plain.chunks(BLOCK) {
-                let nonce = random::<IV>();
-                self.buf.extend(nonce);
-                let start = self.buf.len();
-                self.buf.extend(b);
-                let tag = self.c.content.seal(&nonce, &aad(self.block, &self.file), &mut self.buf[start..]);
-                self.buf.extend(tag);
-                self.block += 1;
-            }
+            self.block = self.c.seal_blocks(&plain, self.block, &self.file, &mut self.buf);
         }
         let n = out.len().min(self.buf.len() - self.at);
         out[..n].copy_from_slice(&self.buf[self.at..self.at + n]);

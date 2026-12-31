@@ -12,7 +12,6 @@ pub mod drive;
 pub mod elevate;
 pub mod esp;
 pub mod firmware;
-pub mod gocrypt;
 pub mod http;
 pub mod httpd;
 pub mod i18n;
@@ -51,4 +50,4 @@ use {log as _, tracing as _};
 
 pub use anyhow::{Context, Result, anyhow, bail};
 pub use errors::Known;
-pub use espcrypt_shared::{asn1, certs, csv, errors, health, keys, link, t, time, zip};
+pub use espcrypt_shared::{asn1, certs, csv, errors, gocrypt, health, keys, link, t, time, zip};

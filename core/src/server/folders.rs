@@ -7,25 +7,19 @@ use super::lease::seal_config;
 use super::record::{Record, new_id, valid_id};
 use super::sftp::{Files, each, random_name};
 use super::vault_fs::{VaultFs, make_root};
-use super::{Conn, Fail, Servers, clean_name, crypt, is, no_such_vault, path};
+use super::{Conn, Fail, Servers, clean_name, is, no_such_vault, path};
 use crate::gocrypt::{self, CONFIG_NAME, Crypt};
 use crate::proc::Ctx;
 use crate::util;
 use anyhow::{Result, anyhow, bail};
+use espcrypt_shared::server::FolderConfig as Settings;
+pub use espcrypt_shared::server::VAULTS;
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-pub const VAULTS: &str = "vaults";
 pub const LOCAL: &str = "local";
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Settings {
-    name: String,
-    created: i64,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,15 +54,8 @@ pub(super) fn server_of(place: &str) -> &str {
 }
 
 impl Record {
-    pub(super) fn vault_password(&self, id: &str) -> Zeroizing<String> {
-        Zeroizing::new(hex::encode(&*self.derive("vault", id)))
-    }
-
     fn read_vault(&self, files: &Arc<Files>, id: &str) -> Result<Settings> {
-        let data = files.read(&self.path(&[VAULTS, id, "config.enc"]), 1 << 16)?;
-        let plain = crypt::open(&*self.derive("config", id), &format!("{VAULTS}|{id}"), &data)
-            .map_err(|_| anyhow!("the settings of this vault do not open with the key on your espvault"))?;
-        util::from_json(&plain)
+        self.open_config(VAULTS, id, &files.read(&self.path(&[VAULTS, id, "config.enc"]), 1 << 16)?)
     }
 
     fn tmp(&self) -> String {
@@ -218,7 +205,7 @@ impl Servers {
             [LOCAL] => Ok(Arc::new(Local)),
             ["files", server] => {
                 let (r, conn) = self.open(server)?;
-                Ok(Arc::new(Plain(Remote { conn, folder: r.folder })))
+                Ok(Arc::new(Plain(Remote { conn, folder: r.folder.clone() })))
             }
             ["vault", server, _] => {
                 let (_, conn) = self.open(server)?;

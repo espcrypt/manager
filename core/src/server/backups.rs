@@ -44,7 +44,7 @@ impl Servers {
             let _ = files.chmod(&dir, 0o700);
         }
         let target = path::join(&[&dir, name]);
-        let place = Remote { conn, folder: r.folder };
+        let place = Remote { conn, folder: r.folder.clone() };
         place.put(ctx, &format!("{target}.part"), &target, &mut &data[..], Some(modified), Some(0o600), &Expect::Any)?;
         if files.read(&target, MOST)? != data {
             bail!("the server did not store the backup correctly");

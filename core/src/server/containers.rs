@@ -12,6 +12,8 @@ use crate::proc::Ctx;
 use crate::veracrypt::ROOM;
 use crate::{time, util};
 use anyhow::{Context, Result, anyhow, bail};
+pub use espcrypt_shared::server::ContainerConfig;
+use espcrypt_shared::server::DISK;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -22,20 +24,9 @@ use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 
 const CHUNK: i64 = 1 << 20;
 const HASH: usize = 32;
-const DISK: &str = "disk.img";
 /// The size of one header of a vault. There are four: two at the start, and
 /// two at the end.
 const HEADER: usize = 512;
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ContainerConfig {
-    pub name: String,
-    pub size: i64,
-    pub created: i64,
-    /// What the vault itself needs to open: a vault::Vault.
-    pub meta: serde_json::Value,
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

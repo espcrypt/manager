@@ -291,7 +291,7 @@ impl Fs for Plain {
 impl Servers {
     pub fn files(&self, id: &str) -> Result<Plain> {
         let (r, conn) = self.open(id)?;
-        Ok(Plain(Remote { conn, folder: r.folder }))
+        Ok(Plain(Remote { conn, folder: r.folder.clone() }))
     }
 }
 

@@ -2,7 +2,7 @@
 //! from before for ever, but nothing of what the vault becomes after this. All of
 //! the data is written again, to another file; the old one stays as it is.
 
-use super::header::{Bare, Disk, Header, ROOM, Secret, bad_header};
+use espcrypt_shared::veracrypt::{Bare, Disk, Header, ROOM, Secret, bad_header};
 use crate::proc::Ctx;
 use crate::util::{fill_random, keep_in_memory};
 use anyhow::{Result, anyhow, bail};

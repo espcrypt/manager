@@ -8,9 +8,7 @@ use super::record::{Record, valid_id};
 use super::sftp::random_name;
 use super::{Servers, crypt};
 use crate::proc::Ctx;
-use crate::util::b64_raw;
 use anyhow::{Result, anyhow, bail};
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -18,8 +16,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-pub const MACHINES: &str = "machines";
-pub const CONTAINERS: &str = "containers";
+pub use espcrypt_shared::server::{CONTAINERS, MACHINES};
 pub const BEAT_EVERY: Duration = Duration::from_secs(20);
 const STALE: i64 = 90;
 
@@ -76,15 +73,6 @@ pub fn pc_name() -> String {
 }
 
 impl Record {
-    fn seal_label(&self, id: &str, pc: &str) -> String {
-        b64_raw_url(&crypt::seal(&*self.derive("label", id), &format!("label|{id}"), pc.as_bytes()))
-    }
-
-    fn open_label(&self, id: &str, label: &str) -> String {
-        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(label).unwrap_or_default();
-        crypt::open(&*self.derive("label", id), &format!("label|{id}"), &raw).map(|p| String::from_utf8_lossy(&p).into()).unwrap_or_default()
-    }
-
     fn owner(&self, id: &str, line: &str) -> Option<Owner> {
         let f: Vec<&str> = line.split_whitespace().collect();
         let ["lock", session, label, since, quiet, ..] = f[..] else { return None };
@@ -123,10 +111,6 @@ impl Record {
         }
         items
     }
-}
-
-fn b64_raw_url(b: &[u8]) -> String {
-    b64_raw(b).replace('+', "-").replace('/', "_")
 }
 
 pub fn lease_error(r: Option<&Record>, id: &str, (out, res): (String, Result<()>)) -> Result<String> {
@@ -302,9 +286,7 @@ impl Servers {
 
     pub fn read_config<T: serde::de::DeserializeOwned>(&self, ctx: &Ctx, r: &Record, conn: &Arc<Conn>, kind: &str, id: &str) -> Result<T> {
         let data = conn.files(ctx)?.read(&r.path(&[kind, id, "config.enc"]), 4 << 20)?;
-        let plain = crypt::open(&*r.derive("config", id), &format!("{kind}|{id}"), &data)
-            .map_err(|_| anyhow!("these settings do not open with the key on your espvault"))?;
-        crate::util::from_json(&plain)
+        r.open_config(kind, id, &data)
     }
 
     #[allow(clippy::too_many_arguments)]

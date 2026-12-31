@@ -17,10 +17,15 @@ pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], rounds: u32, key: &mut [u8]) 
     pbkdf2::pbkdf2_hmac::<Sha256>(password, salt, rounds, key);
 }
 
+/// How often the hash of a VeraCrypt header is done, for all but argon2.
+pub fn rounds(pim: u32) -> u32 {
+    if pim > 0 { 15_000 + pim * 1000 } else { 500_000 }
+}
+
 /// The first len bytes of the key of a VeraCrypt header. It stops, with a wrong
 /// key, when nobody needs that any more.
 pub fn header_key(hash: &str, secret: &[u8], salt: &[u8], pim: u32, len: usize, stop: &AtomicBool) -> Result<Zeroizing<Vec<u8>>> {
-    let rounds = if pim > 0 { 15_000 + pim * 1000 } else { 500_000 };
+    let rounds = rounds(pim);
     let mut key = Zeroizing::new(vec![0; len]);
     match hash {
         "sha512" => pbkdf2::<Hmac<sha2::Sha512>>(secret, salt, rounds, &mut key, stop),
@@ -43,7 +48,8 @@ pub fn header_key(hash: &str, secret: &[u8], salt: &[u8], pim: u32, len: usize, 
 /// same time.
 fn pbkdf2<M: Mac + KeyInit + Clone + Sync>(secret: &[u8], salt: &[u8], rounds: u32, key: &mut [u8], stop: &AtomicBool) {
     let mac = <M as KeyInit>::new_from_slice(secret).expect("any length");
-    let alone = key.len() <= M::output_size();
+    // A browser has no other threads for it.
+    let alone = cfg!(target_family = "wasm") || key.len() <= M::output_size();
     std::thread::scope(|s| {
         for (i, part) in key.chunks_mut(M::output_size()).enumerate() {
             let mac = &mac;

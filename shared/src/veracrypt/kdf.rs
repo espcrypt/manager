@@ -15,7 +15,7 @@ pub fn crc(b: &[u8]) -> u32 {
 
 impl Secret {
     /// Adds the keyfiles to the password the way VeraCrypt does.
-    fn mix(&self) -> Zeroizing<Vec<u8>> {
+    pub fn mix(&self) -> Zeroizing<Vec<u8>> {
         let password = self.password.as_bytes();
         if self.keyfiles.is_empty() {
             return Zeroizing::new(password.to_vec());
@@ -40,7 +40,14 @@ impl Secret {
     /// The first len bytes of the header key. It stops, with a wrong key, when
     /// nobody needs that any more.
     pub fn key(&self, hash: &str, salt: &[u8], len: usize, stop: &AtomicBool) -> Result<Zeroizing<Vec<u8>>> {
-        let pim = u32::try_from(self.pim).unwrap_or(0).min(100_000);
-        espcrypt_ciphers::header_key(hash, &self.mix(), salt, pim, len, stop)
+        espcrypt_ciphers::header_key(hash, &self.mix(), salt, self.number(), len, stop)
+    }
+
+    fn number(&self) -> u32 {
+        u32::try_from(self.pim).unwrap_or(0).min(100_000)
+    }
+
+    pub fn rounds(&self) -> u32 {
+        espcrypt_ciphers::rounds(self.number())
     }
 }

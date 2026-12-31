@@ -3,17 +3,13 @@
 
 mod exfat;
 mod fresh;
-mod header;
-mod kdf;
-mod rules;
 mod volume;
 
 pub use espcrypt_ciphers::{ENCRYPTIONS, HASHES};
 pub use fresh::Fresh;
-pub use rules::{Doubt, allowed, doubt, usual_pim};
-pub use header::{BadHeader, Disk, Header, ROOM, Secret, bad_header};
 #[cfg(windows)]
-pub use kdf::crc;
+pub use espcrypt_shared::veracrypt::crc;
+pub use espcrypt_shared::veracrypt::{BadHeader, Disk, Doubt, Header, ROOM, Secret, allowed, bad_header, doubt, usual_pim};
 pub use volume::{Volume, create, fill_in, room};
 
 use std::path::PathBuf;

@@ -655,7 +655,7 @@ impl Servers {
         let log = Box::new(move |level: &str, text| a.log(level, text));
         let taken = Box::new(move || m.hooks.taken(&server, &id));
         let (w, _) = Watcher::start(false, log, taken);
-        let k = Early { w, conn, server: r.id, session, public, goes: AtomicBool::new(false), stays: false };
+        let k = Early { w, conn, server: r.id.clone(), session, public, goes: AtomicBool::new(false), stays: false };
         // Before the first connection it is not known which encryption is fast
         // on that server.
         if k.conn.connected() {

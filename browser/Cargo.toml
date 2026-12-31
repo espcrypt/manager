@@ -5,8 +5,13 @@ edition = "2024"
 license = "LGPL-3.0-or-later"
 publish = false
 
+[features]
+# Reaching servers and opening vaults. The extension does neither.
+servers = ["dep:russh", "dep:russh-sftp", "dep:tokio", "dep:espcrypt-ciphers", "dep:thiserror"]
+
 [dependencies]
 espcrypt-shared = { path = "../shared" }
+espcrypt-ciphers = { path = "../ciphers", optional = true }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -21,9 +26,18 @@ gloo-timers = { version = "0.4", features = ["futures"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
+thiserror = { version = "2", optional = true }
+tokio = { version = "1", default-features = false, features = ["io-util", "sync"], optional = true }
+russh = { version = "0.67", default-features = false, features = ["ring", "key-rsa", "key-ecdsa", "kex-ecdh", "kex-mlkem", "cipher-aes-gcm", "cipher-aes-ctr"], optional = true }
+russh-sftp = { version = "4", features = ["raw-string"], optional = true }
 web-sys = { version = "0.3", features = [
     "Blob", "BlobPropertyBag", "Document", "Element", "Event", "EventTarget", "File", "FileList", "Headers", "ReferrerPolicy", "HtmlAnchorElement", "HtmlElement",
-    "HtmlInputElement", "Navigator", "Clipboard", "Request", "RequestInit", "RequestCredentials", "Response", "Url", "Window",
+    "HtmlInputElement", "Navigator", "Clipboard", "Crypto", "CryptoKey", "SubtleCrypto", "BinaryType", "CloseEvent", "MessageEvent", "WebSocket", "Request", "RequestInit", "RequestCredentials", "Response", "Url", "Window",
 ] }
 
 [workspace]
+exclude = ["ring", "pack"]
+
+# ring needs a C compiler, and SSH only a small part of it.
+[patch.crates-io]
+ring = { path = "ring" }

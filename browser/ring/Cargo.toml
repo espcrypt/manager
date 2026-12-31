@@ -1,0 +1,16 @@
+[package]
+name = "ring"
+version = "0.17.14"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+publish = false
+description = "The part of ring that the SSH library uses, for a browser: ring itself needs a C compiler for that."
+
+[dependencies]
+aes-gcm = "0.11"
+chacha20 = { version = "0.10", features = ["cipher"] }
+poly1305 = "0.9"
+subtle = "2"
+zeroize = "1"
+
+[workspace]

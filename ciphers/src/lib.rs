@@ -8,5 +8,5 @@ mod twofish;
 mod xts;
 
 pub use gcm::{Gcm, LongGcm, Wrong};
-pub use kdf::{HASHES, header_key, pbkdf2_sha256};
+pub use kdf::{HASHES, header_key, pbkdf2_sha256, rounds};
 pub use xts::{ENCRYPTIONS, KEY, UNIT, Xts, key_size};

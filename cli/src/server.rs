@@ -158,7 +158,7 @@ fn add(l: &Link, ctx: &Ctx, to: &str, f: &Flags) -> Result<()> {
     if let Some(s) = &st.speed {
         show_speed(s);
     }
-    let name = l.servers.records.get(&st.server_id).map_or(name, |r| r.name);
+    let name = l.servers.records.get(&st.server_id).map_or(name, |r| r.name.clone());
     out!("{name} is ready. Its address and key are on your espvault, so it is there on every computer you use it on.");
     Ok(())
 }

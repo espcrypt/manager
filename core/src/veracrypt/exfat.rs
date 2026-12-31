@@ -1,6 +1,6 @@
 //! Makes the exFAT file system, which every computer reads and writes.
 
-use super::header::Disk;
+use super::Disk;
 use crate::util::random;
 use anyhow::{Result, bail};
 

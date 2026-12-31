@@ -6,12 +6,60 @@ use anyhow::{Result, anyhow, bail};
 use futures_channel::oneshot;
 use js_sys::{Array, Uint8Array};
 use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, HtmlInputElement, Url};
 
 pub use web_sys::File;
+
+pub type Later<T> = Pin<Box<dyn Future<Output = Result<T>>>>;
+
+/// Something that can be read in parts: a file here, on the memory card, on a
+/// server or in a vault.
+pub trait Source {
+    fn name(&self) -> String;
+    fn size(&self) -> u64;
+    /// Less than asked for only at the end.
+    fn read(&self, from: u64, size: usize) -> Later<Vec<u8>>;
+    /// How much to ask for at a time.
+    fn step(&self) -> usize {
+        1 << 20
+    }
+    /// When it was changed last, in seconds since 1970; 0 when nobody knows.
+    fn modified(&self) -> i64 {
+        0
+    }
+    /// Most things are only read here.
+    fn write(&self, _at: u64, _data: Vec<u8>) -> Later<()> {
+        Box::pin(async { bail!("this is only read here") })
+    }
+    /// Has what was written stored before anything else is.
+    fn flush(&self) -> Later<()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Source for File {
+    fn name(&self) -> String {
+        File::name(self)
+    }
+
+    fn size(&self) -> u64 {
+        Blob::size(self) as u64
+    }
+
+    fn read(&self, from: u64, size: usize) -> Later<Vec<u8>> {
+        let (f, end) = (self.clone(), (from + size as u64).min(Source::size(self)));
+        Box::pin(async move { read_part(&f, from.min(end), end).await })
+    }
+
+    fn modified(&self) -> i64 {
+        (self.last_modified() / 1000.0) as i64
+    }
+}
 
 #[wasm_bindgen]
 extern "C" {

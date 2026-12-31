@@ -10,13 +10,11 @@ use super::ssh::{Auth, Client, Stream, Target, quote, runtime, wait};
 use super::traffic::round_trip;
 use crate::proc::Ctx;
 use anyhow::{Result, anyhow};
+use espcrypt_shared::server::{HELPER_NAME, helper};
 use parking_lot::{Mutex, MutexGuard};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
-
-const HELPER: &str = include_str!("server.sh");
-const HELPER_NAME: &str = "server-4.sh";
 
 type SignIn = Arc<dyn Fn() -> Result<Auth> + Send + Sync>;
 
@@ -235,8 +233,7 @@ impl Conn {
                 files.chmod(&d, 0o700)?;
             }
         }
-        let script = HELPER.replace("\r\n", "\n");
-        files.write(&path::join(&[&dir, "tmp", &random_name(8)]), &path::join(&[&dir, HELPER_NAME]), script.as_bytes(), 0o700)
+        files.write(&path::join(&[&dir, "tmp", &random_name(8)]), &path::join(&[&dir, HELPER_NAME]), helper().as_bytes(), 0o700)
     }
 
     /// Whether this signs in at all.

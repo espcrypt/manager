@@ -1,111 +1,50 @@
-//! What an espvault knows of a server: where it is, its host key, which SSH key
-//! signs in, and the secret that everything on it is sealed with.
+//! The servers that are on the espvaults.
 
 use super::address::{Address, port_text};
 use super::fail::{Fail, is};
 use super::ssh::{Auth, Target};
-use super::{Board, Hooks, path};
+use super::{Board, Hooks};
 use crate::board::SshKey;
 use crate::keys::PublicKey;
-use crate::util::{self, b64, unb64};
 use crate::vault::SERVER_APP;
 use anyhow::{Context, Result, anyhow, bail};
+pub use espcrypt_shared::server::{DEFAULT_FOLDER, Record as Kept, SECRET, clean_label, fingerprint, key_from_line, line_of, new_id, valid_id};
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-const VERSION: i64 = 1;
-pub const SECRET: usize = 32;
-const MOST_LABEL: usize = 64;
-pub const DEFAULT_FOLDER: &str = "espcrypt";
-
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+/// One, and the espvault that it is on.
+#[derive(Clone, Default)]
 pub struct Record {
-    #[serde(rename = "v")]
-    pub version: i64,
-    pub rev: i64,
-    pub id: String,
-    #[serde(skip)]
-    pub name: String,
-    pub host: String,
-    pub port: i64,
-    pub user: String,
-    pub folder: String,
-    pub host_key: String,
-    pub key: String,
-    pub secret: String,
-    /// A second address, for when this computer is not in the network of the
-    /// server. host is then the one inside.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub outside: String,
-    #[serde(skip_serializing_if = "util::zero")]
-    pub outside_port: i64,
-
-    #[serde(skip)]
+    kept: Kept,
     pub object: i64,
-    #[serde(skip)]
     pub board: Option<Board>,
-    #[serde(skip)]
     pub serial: String,
 }
 
-/// The ids of servers, vaults and machines.
-pub fn valid_id(id: &str) -> bool {
-    (6..=32).contains(&id.len()) && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+impl Deref for Record {
+    type Target = Kept;
+
+    fn deref(&self) -> &Kept {
+        &self.kept
+    }
 }
 
-pub fn new_id() -> String {
-    hex::encode(util::random::<6>())
-}
-
-pub fn key_from_line(line: &str) -> Result<Vec<u8>> {
-    let raw = line.split_whitespace().nth(1).and_then(|f| unb64(f).ok()).context("the saved key of this server is damaged")?;
-    Ok(raw)
-}
-
-/// A public key as in authorized_keys, without a comment.
-pub fn line_of(wire: &[u8]) -> String {
-    let kind = crate::keys::SshReader(wire).text().unwrap_or_default();
-    format!("{kind} {}", b64(wire))
-}
-
-pub fn fingerprint(line: &str) -> String {
-    use sha2::Digest;
-    key_from_line(line).map(|k| format!("SHA256:{}", util::b64_raw(sha2::Sha256::digest(k)))).unwrap_or_default()
+impl DerefMut for Record {
+    fn deref_mut(&mut self) -> &mut Kept {
+        &mut self.kept
+    }
 }
 
 pub fn board_line(k: &PublicKey) -> String {
     line_of(&k.ssh_wire())
 }
 
-pub fn clean_label(name: &str) -> String {
-    let name: String = name.trim().chars().filter(|c| *c >= ' ' && *c != '\x7f').collect();
-    util::cut(name.trim(), MOST_LABEL).into()
-}
-
 impl Record {
-    pub fn address(&self) -> String {
-        if self.port == 22 || self.port == 0 { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
-    }
-
-    pub fn path(&self, parts: &[&str]) -> String {
-        path::join(&[&[self.folder.as_str()], parts].concat())
-    }
-
-    /// A key for one purpose; None when the secret is damaged.
-    pub fn derive(&self, purpose: &str, id: &str) -> Zeroizing<[u8; 32]> {
-        let mut out = Zeroizing::new([0; 32]);
-        let secret = Zeroizing::new(unb64(&self.secret).unwrap_or_default());
-        let kdf = hkdf::Hkdf::<sha2::Sha256>::new(None, &secret);
-        kdf.expand(format!("espcrypt server v1|{purpose}|{id}").as_bytes(), &mut *out).expect("32 bytes");
-        out
-    }
-
-    pub fn mark(&self) -> String {
-        hex::encode(&self.derive("mark", &self.id)[..16])
+    pub fn of(kept: Kept, board: Board) -> Record {
+        Record { kept, board: Some(board), ..Default::default() }
     }
 
     pub fn target(&self) -> Target {
@@ -151,20 +90,6 @@ impl Record {
         }
     }
 
-    fn validate(&self) -> Result<()> {
-        let port = |p| (1..=65535).contains(&p);
-        let ok = valid_id(&self.id)
-            && ![&self.host, &self.user].iter().any(|s| s.is_empty())
-            && self.folder.starts_with('/')
-            && port(self.port)
-            && (self.outside.is_empty() || port(self.outside_port))
-            && unb64(&self.secret).is_ok_and(|s| s.len() == SECRET);
-        if !ok {
-            bail!("the server record on your espvault is damaged");
-        }
-        key_from_line(&self.host_key).map(drop)
-    }
-
     pub fn board(&self) -> Result<&Board> {
         self.board.as_ref().ok_or_else(|| Fail::NoBoard.into())
     }
@@ -182,11 +107,6 @@ impl Record {
     pub fn auth(&self) -> Result<Auth> {
         let k = self.ssh_key()?;
         Ok(Auth::Board(self.board()?.signer(&k)))
-    }
-
-    /// The name with the address behind it.
-    pub fn title(&self) -> String {
-        if self.name == self.host { self.name.clone() } else { format!("{} ({})", self.name, self.host) }
     }
 }
 
@@ -268,10 +188,8 @@ impl Records {
         let mut out = Vec::new();
         for o in b.list()?.into_iter().filter(|o| o.app == SERVER_APP) {
             let data = Zeroizing::new(b.peek(o.id)?);
-            let Ok(r) = util::from_json::<Record>(&data) else { continue };
-            let r = Record { name: o.label, object: o.id, board: Some(b.clone()), serial: serial.clone(), ..r };
-            if r.version <= VERSION && r.validate().is_ok() {
-                out.push(r);
+            if let Some(kept) = Kept::read(o.label, &data) {
+                out.push(Record { kept, object: o.id, board: Some(b.clone()), serial: serial.clone() });
             }
         }
         if let Some((rev, hash)) = state {
@@ -321,13 +239,7 @@ impl Records {
 
     pub fn save(&self, r: &mut Record) -> Result<()> {
         let board = r.board()?.clone();
-        (r.version, r.name) = (VERSION, clean_label(&r.name));
-        r.rev += 1;
-        if r.name.is_empty() {
-            r.name = r.host.clone();
-        }
-        r.validate()?;
-        let data = Zeroizing::new(serde_json::to_vec(r)?);
+        let data = r.next()?;
         let old = r.object;
         r.serial = board.serial();
         let made = board.create(&r.name, SERVER_APP, true, &data).map_err(|e| anyhow!("saving the server on your espvault failed: {e:#}"));
