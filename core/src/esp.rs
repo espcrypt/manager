@@ -82,36 +82,6 @@ fn le32(b: &[u8], at: usize) -> u32 {
     b.get(at..at + 4).map_or(0, |x| u32::from_le_bytes(x.try_into().expect("4 bytes")))
 }
 
-/// Checks that an app image is for this chip ("" is any supported one).
-pub fn check_image(data: &[u8], chip: &str) -> Result<()> {
-    if data.len() < 32 || data[0] != 0xE9 {
-        bail!("file is not an ESP firmware image (magic 0xE9 missing)");
-    }
-    let id = u16::from_le_bytes([data[12], data[13]]);
-    let want = match chip {
-        "ESP32" => Some(0),
-        "ESP32-C3" => Some(5),
-        "ESP32-S3" => Some(9),
-        "ESP32-C6" => Some(13),
-        _ => None,
-    };
-    if want.is_some_and(|want| id != want) {
-        bail!("firmware image is for chip id {id}, but the connected device is {chip}");
-    }
-    if chip.is_empty() && ![0, 5, 9, 13].contains(&id) {
-        bail!("firmware image is not for a supported ESP32, ESP32-C3, ESP32-C6 or ESP32-S3 (chip id {id})");
-    }
-    Ok(())
-}
-
-pub fn check_factory_image(data: &[u8], chip: &str) -> Result<()> {
-    if data.get(0x8000..0x8002) != Some(&[0xAA, 0x50]) {
-        bail!("choose the complete ESP-IDF merged factory image; OTA app images cannot be flashed at offset zero");
-    }
-    // The first ESP32 has its bootloader one sector further.
-    check_image(if data[0] == 0xFF { &data[SECTOR..] } else { data }, chip)
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Reset {
     #[default]

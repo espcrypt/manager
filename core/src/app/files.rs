@@ -193,7 +193,7 @@ impl App {
     }
 
     fn note(&self, k: &Key, path: &str) {
-        let Ok(about) = k.read(path.as_ref()) else { return };
+        let Ok(about) = sealed::about(&k, path.as_ref()) else { return };
         self.change_list(|l| {
             l.drop(path);
             let name = base(path).into();
@@ -421,7 +421,7 @@ impl App {
             return Ok(OpenedFile::Received(self.look_at_received(path)?));
         }
         let k = self.key_of(path)?;
-        let about = k.read(path.as_ref())?;
+        let about = sealed::about(&k, path.as_ref())?;
         self.note(&k, path);
         if about.folder || self.web {
             return Ok(OpenedFile::Folder);
@@ -669,7 +669,7 @@ impl App {
     /// Tells what is in a file that somebody sent, without saving it.
     pub fn look_at_received(&self, path: &str) -> Result<Received> {
         let id = sealed::sent_to(path.as_ref())?.context("this file was not sent to you: it was encrypted with an espvault itself")?;
-        let about = self.key_of(path)?.read(path.as_ref())?;
+        let about = sealed::about(&self.key_of(path)?, path.as_ref())?;
         let from = self.receive_code(&id).map(|c| c.name);
         if from.is_some() {
             let _ = self.change_codes(|l| l.iter_mut().filter(|c| c.id == id).for_each(|c| c.used = unix_now()));

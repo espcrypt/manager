@@ -23,7 +23,7 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
     if !st.password_store {
         bail!("firmware {} keeps no logins yet (espcrypt update)", st.version);
     }
-    let mut db = Passwords::load(&b.dev)?;
+    let mut db = passwords::load(&b.dev)?;
     let mut name = f.args.join(" ");
     match cmd {
         "" | "list" => return list(&db, &name),
@@ -66,7 +66,7 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
             let more = if acc.totp.is_some() { " Make sure you can still sign in to this account another way." } else { "" };
             sure_on(Some(&b), &format!("{} is erased from {}.{more}", acc.title, b.label()))?;
             db.delete(acc.id)?;
-            db.save(&b.dev)?;
+            passwords::save(&mut db, &b.dev)?;
             out!("{} deleted", acc.title);
         }
     }
@@ -76,7 +76,7 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
 fn save(b: &Board, db: &mut Passwords, acc: Account) -> Result<()> {
     let title = acc.title.clone();
     passwords::put(db, acc)?;
-    db.save(&b.dev)?;
+    passwords::save(db, &b.dev)?;
     out!("{title} saved");
     Ok(())
 }
@@ -216,7 +216,7 @@ fn import_file(b: &Board, db: &mut Passwords, f: &Flags) -> Result<()> {
     }
     let sum = passwords::import(db, &found, &picked, !f.has("no-passwords"), !f.has("no-codes"));
     if sum.added + sum.merged > 0 {
-        db.save(&b.dev)?;
+        passwords::save(db, &b.dev)?;
     }
     out!("{} added, {} completed, {} were there already; {} logins on the board", sum.added, sum.merged, sum.duplicate, sum.left);
     Ok(())

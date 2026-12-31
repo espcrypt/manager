@@ -6,92 +6,12 @@ use super::*;
 use crate::keys::{Alg, Hash, PublicKey, Signer, certificate_key, public_of};
 use crate::util::{b64, unb64};
 use anyhow::Context;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Key {
-    pub id: i64,
-    pub label: String,
-    pub private: bool,
-    pub origin: String,
-    pub public: PublicKey,
-    /// The attached certificate (DER).
-    pub cert: Option<Vec<u8>>,
-    pub usage: Usage,
-    /// The SSH agent offers this key.
-    pub ssh: bool,
-}
-
-/// An SSH key on the board: one of the first ECDSA P-256 SSH keys, or (own is
-/// set) a key from Keys & certificates marked for SSH, of any type.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SshKey {
-    pub id: i64,
-    pub label: String,
-    pub public: PublicKey,
-    pub usage: Usage,
-    pub key: Option<Key>,
-}
-
-impl SshKey {
-    pub fn authorized(&self) -> String {
-        format!("{} {}", self.public.openssh(""), self.label)
-    }
-}
-
-/// The SSH key types a board makes, with the RSA sizes.
-pub const SSH_ALGS: [(Alg, i64); 6] =
-    [(Alg::Ed25519, 0), (Alg::P256, 0), (Alg::P384, 0), (Alg::Rsa, 2048), (Alg::Rsa, 3072), (Alg::Rsa, 4096)];
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Wire {
-    id: i64,
-    label: String,
-    #[serde(rename = "pub")]
-    public: String,
-    cert: String,
-    private: bool,
-    origin: String,
-    ssh: bool,
-    millis: i64,
-    #[serde(flatten)]
-    usage: Usage,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Signed {
-    signature: String,
-    r: String,
-    s: String,
-    #[serde(rename = "priv")]
-    private: String,
-}
-
-fn spki(text: &str) -> Result<PublicKey> {
-    PublicKey::from_spki(&unb64(text)?).context("invalid public key from the board")
-}
-
-fn first(text: &str) -> Result<PublicKey> {
-    PublicKey::from_p256(&unb64(text)?).context("invalid public key from device")
-}
+use espcrypt_shared::board::keys::{Signed, Wire, first, spki};
 
 impl Device {
     pub fn list_keys(&self) -> Result<Vec<Key>> {
         let wires: Vec<Wire> = self.list_all("rsa_list", "keys")?;
-        let key = |w: Wire| {
-            Ok(Key {
-                public: spki(&w.public)?,
-                cert: unb64(&w.cert).ok().filter(|c| !c.is_empty()),
-                id: w.id,
-                label: w.label,
-                private: w.private,
-                origin: w.origin,
-                usage: w.usage,
-                ssh: w.ssh,
-            })
-        };
-        wires.into_iter().map(key).collect()
+        wires.into_iter().map(Key::try_from).collect()
     }
 
     /// Makes a key on the board; bits only for RSA. Also gives how many
@@ -248,12 +168,6 @@ impl Device {
     }
 }
 
-impl SshKey {
-    fn of(k: Key) -> SshKey {
-        SshKey { id: k.id, label: k.label.clone(), public: k.public.clone(), usage: k.usage.clone(), key: Some(k) }
-    }
-}
-
 fn good(ok: bool, sig: Vec<u8>) -> Result<Vec<u8>> {
     if ok { Ok(sig) } else { bail!("the board's signature does not verify") }
 }
@@ -303,57 +217,5 @@ impl Signer for FirstSigner {
 
     fn sign_message(&self, _: &[u8]) -> Result<Vec<u8>> {
         bail!("only Ed25519 keys sign whole messages")
-    }
-}
-
-/// The public part of an SSH key as the app remembers it, so a locked board
-/// still offers its keys. pub is the first P-256 form; ssh is used for all.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SshKeyRecord {
-    pub id: i64,
-    pub label: String,
-    #[serde(rename = "pub", skip_serializing_if = "String::is_empty")]
-    pub point: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub ssh: String,
-    #[serde(skip_serializing_if = "crate::util::no")]
-    pub key: bool,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub alg: String,
-    #[serde(skip_serializing_if = "crate::util::zero")]
-    pub bits: i64,
-}
-
-impl From<&SshKey> for SshKeyRecord {
-    fn from(k: &SshKey) -> Self {
-        let mut r = SshKeyRecord { id: k.id, label: k.label.clone(), ssh: b64(k.public.ssh_wire()), ..Default::default() };
-        if k.key.is_some() {
-            (r.key, r.alg, r.bits) = (true, k.public.alg().id().into(), k.public.bits());
-        } else if let PublicKey::P256(p) = &k.public {
-            r.point = b64(p);
-        }
-        r
-    }
-}
-
-impl SshKeyRecord {
-    pub fn key(&self) -> Option<SshKey> {
-        let public = if self.ssh.is_empty() {
-            first(&self.point).ok()?
-        } else {
-            PublicKey::from_ssh_wire(&unb64(&self.ssh).ok()?).ok()?
-        };
-        let key = self.key.then(|| Key {
-            id: self.id,
-            label: self.label.clone(),
-            private: true,
-            origin: String::new(),
-            public: public.clone(),
-            cert: None,
-            usage: Usage::default(),
-            ssh: true,
-        });
-        Some(SshKey { id: self.id, label: self.label.clone(), public, usage: Usage::default(), key })
     }
 }

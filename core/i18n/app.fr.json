@@ -1042,6 +1042,7 @@
  "{0#} hours ago": "il y a {0} heures",
  "{0#} items": "{0} éléments",
  "{0#} ms on average, slowest {1#} ms": "{0} ms en moyenne, {1} ms au plus lent",
+ "{0#} of {1#} KB used": "{0} sur {1} Ko utilisés",
  "{0#} of {1#} checks failed": "{0} vérifications échouées sur {1}",
  "{0#} page erases so far": "{0} pages effacées jusqu’ici",
  "{0#}% full": "{0} % plein",

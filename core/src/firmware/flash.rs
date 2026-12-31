@@ -1,14 +1,9 @@
 use super::*;
 use crate::board::Device;
-use crate::esp::{Loader, Log, Reset, check_factory_image, check_image, list_ports};
+use crate::esp::{Loader, Log, Reset, list_ports};
 use crate::passkey::Passkeys;
 use crate::util::sleep_ms;
 use std::sync::Arc;
-
-/// The data of a board lives in the NVS partition; an install that keeps it
-/// leaves this range alone. It is the nvs entry of the partition table in
-/// every factory image.
-pub const NVS: std::ops::Range<usize> = 0x9000..0x70000;
 
 const fn secs(n: u64) -> Duration {
     Duration::from_secs(n)
@@ -85,15 +80,6 @@ pub fn check_loader(l: &Loader, keep_data: bool, own_file: bool) -> Result<()> {
         bail!("secure boot is on: only the firmware of a release can be installed, not a file");
     }
     Ok(())
-}
-
-/// The firmware that belongs on a chip.
-pub fn default_for(chip: &str) -> &'static str {
-    match chip {
-        "ESP32-S3" => FULL,
-        "ESP32" => CYD,
-        _ => LITE,
-    }
 }
 
 /// The factory image to install: data when given, else the release image of fw
@@ -212,17 +198,6 @@ pub fn wait_on_port(port: &str, timeout: Duration) -> Result<()> {
         }
     }
     bail!("the board does not answer; unplug it and plug it in again")
-}
-
-/// The firmware a board runs, for updates.
-pub fn of(st: &Status) -> &'static str {
-    match st.firmware.as_str() {
-        FULL | "vaultkey" => FULL,
-        LITE | "vault" => LITE,
-        CYD => CYD,
-        _ if st.passkey => FULL,
-        _ => LITE,
-    }
 }
 
 /// Sends a signed image to the board. `close` is for what is open with that

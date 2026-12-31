@@ -317,28 +317,43 @@ pub trait Signer: Send + Sync {
     /// The signature blob SSH expects. rsa names the RSA way to sign.
     fn sign_ssh(&self, data: &[u8], rsa: &str) -> Result<Vec<u8>> {
         let public = self.public();
-        let mut w = SshWriter::default();
-        match public.alg() {
-            Alg::Ed25519 => w.text("ssh-ed25519").bytes(&self.sign_message(data)?),
-            Alg::Rsa => {
-                let hash = match rsa {
-                    "rsa-sha2-256" => Hash::Sha256,
-                    "rsa-sha2-512" => Hash::Sha512,
-                    _ => bail!("ssh-rsa with SHA-1 is not safe any more; use rsa-sha2-256 or rsa-sha2-512"),
-                };
-                w.text(rsa).bytes(&self.sign_digest(hash, &hash.of(data))?)
-            }
-            alg => {
-                let hash = if alg == Alg::P256 { Hash::Sha256 } else { Hash::Sha384 };
-                let der = self.sign_digest(hash, &hash.of(data))?;
-                let (r, s) = ecdsa_numbers(&der)?;
-                let mut rs = SshWriter::default();
-                rs.mpint(&r).mpint(&s);
-                w.text(public.ssh_type()).bytes(&rs.0)
-            }
+        let hash = ssh_hash(&public, rsa)?;
+        let sig = match hash {
+            None => self.sign_message(data)?,
+            Some(h) => self.sign_digest(h, &h.of(data))?,
         };
-        Ok(w.0)
+        ssh_signature(&public, rsa, &sig)
     }
+}
+
+/// How a key signs for SSH. None: the data itself, not a hash of it.
+pub fn ssh_hash(public: &PublicKey, rsa: &str) -> Result<Option<Hash>> {
+    Ok(match public.alg() {
+        Alg::Ed25519 => None,
+        Alg::Rsa => match rsa {
+            "rsa-sha2-256" => Some(Hash::Sha256),
+            "rsa-sha2-512" => Some(Hash::Sha512),
+            _ => bail!("ssh-rsa with SHA-1 is not safe any more; use rsa-sha2-256 or rsa-sha2-512"),
+        },
+        Alg::P256 => Some(Hash::Sha256),
+        Alg::P384 => Some(Hash::Sha384),
+    })
+}
+
+/// The blob for SSH of a signature as a board makes it.
+pub fn ssh_signature(public: &PublicKey, rsa: &str, sig: &[u8]) -> Result<Vec<u8>> {
+    let mut w = SshWriter::default();
+    match public.alg() {
+        Alg::Ed25519 => w.text("ssh-ed25519").bytes(sig),
+        Alg::Rsa => w.text(rsa).bytes(sig),
+        _ => {
+            let (r, s) = ecdsa_numbers(sig)?;
+            let mut rs = SshWriter::default();
+            rs.mpint(&r).mpint(&s);
+            w.text(public.ssh_type()).bytes(&rs.0)
+        }
+    };
+    Ok(w.0)
 }
 
 /// r and s of a DER signature.

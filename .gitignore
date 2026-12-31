@@ -2,3 +2,5 @@
 .DS_Store
 /target/
 /out/
+/browser/target/
+/browser/pack/target/

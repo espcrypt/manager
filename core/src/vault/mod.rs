@@ -30,11 +30,7 @@ pub const EXT: &str = ".hc32";
 pub const MACHINE_EXT: &str = ".vm32";
 const LABEL: &str = "Vault: ";
 
-/// Items of the board that are no keyfile: the secret of a server, the key for
-/// loose files (see sealfile), and the secret to receive files with.
-pub const SERVER_APP: &str = "SERVER";
-pub const FILES_APP: &str = "FILE";
-pub const SEND_APP: &str = "SEND";
+pub use espcrypt_shared::{FILES_APP, SEND_APP, SERVER_APP};
 
 /// How errors start that the screens do something with.
 pub const DEVICE_MISSING: &str = "VAULT_DEVICE_MISSING";

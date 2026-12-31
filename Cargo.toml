@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["ciphers", "core", "ui", "web", "cli", "app", "disks"]
+members = ["ciphers", "shared", "core", "ui", "web", "cli", "app", "disks"]
+# For a browser, with programs of their own around them.
+exclude = ["browser", "extension"]
 
 [workspace.package]
 version = "0.0.0"
@@ -189,6 +191,7 @@ vello_common.opt-level = "s"
 vello_cpu.opt-level = "s"
 espcrypt-app.opt-level = "z"
 espcrypt-core.opt-level = "z"
+espcrypt-shared.opt-level = "z"
 espcrypt-ui.opt-level = "z"
 
 [profile.dev]

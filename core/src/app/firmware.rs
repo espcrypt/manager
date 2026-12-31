@@ -273,7 +273,7 @@ impl App {
         let own = file.map(std::fs::read).transpose()?;
         let image = own.or_else(|| fw::update_for(&st));
         let image = image.with_context(|| format!("no Vault firmware for {} could be downloaded", st.chip))?;
-        esp::check_image(&image, &st.chip)?;
+        crate::firmware::check_image(&image, &st.chip)?;
         if !fw::has_app_descriptor(&image) {
             return Err(fw::not_bootable(&format!("The {} update for {}", fw::of(&st), st.chip)));
         }

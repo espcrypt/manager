@@ -27,7 +27,7 @@ impl App {
         let old = open.now.as_ref().is_none_or(|(_, serial, r)| *serial != e.serial || *r != rev);
         // Older firmware does not count the changes to passwords.
         if old || rev.0 == 0 || rev.1.is_none() {
-            open.now = Some((Passwords::load(&e.device)?, e.serial.clone(), rev));
+            open.now = Some((logins::load(&e.device)?, e.serial.clone(), rev));
         }
         f(&mut open, &e.device)
     }
@@ -44,7 +44,7 @@ impl App {
             let was = db.clone();
             let out = f(&mut db, open.found.as_ref())?;
             if db != was {
-                db.save(d)?;
+                logins::save(&mut db, d)?;
             }
             Ok(out)
         })

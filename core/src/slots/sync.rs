@@ -3,7 +3,9 @@
 use super::*;
 use crate::backup;
 use crate::board::{SlotEntry, Status};
-use crate::passwords::Passwords;
+use crate::passwords::{self, Passwords};
+use crate::util::from_json;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,7 +179,7 @@ fn clash(m: &str, b: &str, main: &[SlotEntry], extra: &[&SlotEntry]) -> Option<S
 }
 
 fn sync_passwords(m: SyncBoard, b: SyncBoard, side: Option<Side>, dir: &Path) -> Result<Option<String>> {
-    let read = |x: SyncBoard| Passwords::load(x.dev).map_err(|e| failed("reading the passwords of", x.name, e));
+    let read = |x: SyncBoard| passwords::load(x.dev).map_err(|e| failed("reading the passwords of", x.name, e));
     let (mdb, bdb) = (read(m)?, read(b)?);
     if mdb.same_as(&bdb) {
         return Ok(None);
@@ -190,7 +192,7 @@ fn sync_passwords(m: SyncBoard, b: SyncBoard, side: Option<Side>, dir: &Path) ->
             backup::save_before_sync(to.dev, dir)
                 .with_context(|| format!("could not keep a copy of {} before syncing its passwords", to.name))?;
         }
-        db.clone().save(to.dev).map_err(|e| failed("writing the passwords of", to.name, e))
+        passwords::save(&mut db.clone(), to.dev).map_err(|e| failed("writing the passwords of", to.name, e))
     };
     let copied = |n: usize, from: &str, to: &str| Ok(Some(format!("{n} passwords copied from {from} to {to}")));
     match side {

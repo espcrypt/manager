@@ -2,10 +2,10 @@
 //! opened gets a readable copy in a folder of espcrypt. Every change goes back
 //! encrypted at once, and the copy is gone when the espvault locks.
 
-use super::files::{Hash, conflict, copy, name, place_file};
+use super::files::{Hash, conflict, copy, name, place_file, seal_to};
 use super::*;
 use crate::proc::Ctx;
-use crate::util::{private_folder, unix_now, write_file};
+use crate::util::{from_json, private_folder, unix_now, write_file};
 use anyhow::Context;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
+use zeroize::Zeroizing;
 
 const POLL: Duration = Duration::from_secs(1);
 
@@ -101,7 +102,7 @@ fn hash_of(p: &Path) -> io::Result<String> {
 }
 
 fn salt_of(p: &Path) -> Vec<u8> {
-    Header::of(p).map(|h| h.salt().to_vec()).unwrap_or_default()
+    header(p).map(|h| h.salt().to_vec()).unwrap_or_default()
 }
 
 /// Files that are only of the program that has the copy open.
@@ -199,7 +200,7 @@ impl Sheet {
             }
             let dir = target.parent().unwrap_or(&target).to_path_buf();
             fs::create_dir_all(&dir)?;
-            let (tmp, _) = self.key.seal_to(ctx, &local, &dir, about, None)?;
+            let (tmp, _) = seal_to(&self.key, ctx, &local, &dir, about, None)?;
             let now = salt_of(&target);
             let other = main && !now.is_empty() && now != work.salt;
             let salt = salt_of(tmp.path());
@@ -305,7 +306,7 @@ impl Desk {
         if let Some(o) = self.list().into_iter().find(same) {
             return Ok(o);
         }
-        let about = k.read(&path)?;
+        let about = about(&k, &path)?;
         if about.folder {
             bail!("this is a folder; decrypt it to use what is in it");
         }
@@ -433,7 +434,7 @@ impl Desk {
             let note = s.work.lock().note.clone();
             let Some(k) = keys.iter().find(|k| k.id == note.key) else { continue };
             s.key = k.clone();
-            if let Ok(a) = k.read(&note.path) {
+            if let Ok(a) = about(k, &note.path) {
                 s.own = a.name;
             }
             s.work.get_mut().salt = salt_of(&note.path);

@@ -5,7 +5,7 @@ use espcrypt_core::app::{AgentStatus, App, Entry, MirrorStatus, PasskeyBoard, Se
 use espcrypt_core::board::{DataObject, Key, LedSettings, SshKey, Status, has_led};
 use espcrypt_core::esp::PortInfo;
 use espcrypt_core::passkey::Credential;
-use espcrypt_core::passwords::{Account, Passwords};
+use espcrypt_core::passwords::{self, Account};
 use espcrypt_core::slots::{Slot, Slots};
 use espcrypt_core::{firmware, machine, server, ssh, static_keys, vault};
 use std::collections::HashMap;
@@ -274,7 +274,7 @@ impl Reader {
             (i.logins, i.keys, i.ssh, i.objects) = Default::default();
             return true;
         }
-        i.logins = if st.password_store { Passwords::load(d).map(|p| p.accounts).unwrap_or_default() } else { vec![] };
+        i.logins = if st.password_store { passwords::load(d).map(|p| p.accounts).unwrap_or_default() } else { vec![] };
         i.keys = if st.rsa_keys { d.list_keys().unwrap_or_default() } else { vec![] };
         i.ssh = d.list_ssh_keys().unwrap_or_default();
         i.objects = d.list_data_objects().unwrap_or_default();

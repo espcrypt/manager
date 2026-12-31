@@ -1042,6 +1042,7 @@
  "{0#} hours ago": "{0} uur geleden",
  "{0#} items": "{0} items",
  "{0#} ms on average, slowest {1#} ms": "gemiddeld {0} ms, traagste {1} ms",
+ "{0#} of {1#} KB used": "{0} van {1} KB gebruikt",
  "{0#} of {1#} checks failed": "{0} van {1} controles mislukt",
  "{0#} page erases so far": "{0} pagina’s gewist tot nu toe",
  "{0#}% full": "{0}% vol",

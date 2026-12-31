@@ -96,11 +96,48 @@ fn algorithm(key: &PublicKey) -> (Vec<u8>, Hash) {
     }
 }
 
-/// Puts a signature under it.
-fn finish(body: &[u8], signer: &dyn Signer) -> Result<Vec<u8>> {
-    let (alg, hash) = algorithm(&signer.public());
-    let signature = signer.sign(hash, body)?;
-    Ok(seq(&[body, &alg, &asn1::bits(&signature)]))
+/// A certificate or request without the signature of its key. That key can be
+/// one that takes a while to answer.
+pub struct Unsigned {
+    body: Vec<u8>,
+    key: PublicKey,
+    /// The certificate of that key, when it signs for another.
+    ca: Option<Certificate>,
+}
+
+impl Unsigned {
+    /// What the key has to sign, see Signer.
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+
+    pub fn hash(&self) -> Hash {
+        algorithm(&self.key).1
+    }
+
+    fn der(&self, signature: &[u8]) -> Vec<u8> {
+        seq(&[&self.body, &algorithm(&self.key).0, &asn1::bits(signature)])
+    }
+
+    pub fn certificate(&self, signature: &[u8]) -> Result<Certificate> {
+        let c = Certificate::parse(&self.der(signature)).ok().filter(|c| match &self.ca {
+            Some(ca) => ca.signed(c),
+            None => c.self_signed(),
+        });
+        c.ok_or_else(|| anyhow!("the certificate did not come out right"))
+    }
+
+    pub fn request(&self, signature: &[u8]) -> Result<Vec<u8>> {
+        let der = self.der(signature);
+        if !Csr::parse(&der).is_ok_and(|c| c.signed.by(c.public.as_ref())) {
+            bail!("the certificate request did not come out right");
+        }
+        Ok(der)
+    }
+
+    fn sign(&self, signer: &dyn Signer) -> Result<Vec<u8>> {
+        signer.sign(self.hash(), &self.body)
+    }
 }
 
 fn extension(id: &str, critical: bool, value: &[u8]) -> Vec<u8> {
@@ -152,8 +189,8 @@ impl<'a> Draft<'a> {
         Ok(Draft { subject, names, spki, rsa, from: now - 300, to: now + days * 86400, ca: r.ca, usage: &r.usage })
     }
 
-    /// Signs it with a key, whose own certificate is ca (none: self-signed).
-    fn sign(mut self, signer: &dyn Signer, ca: Option<&Certificate>) -> Result<Certificate> {
+    /// For a key to sign, whose own certificate is ca (none: self-signed).
+    fn by(mut self, key: &PublicKey, ca: Option<&Certificate>) -> Unsigned {
         let mut key_usage = SIGN | if self.rsa { ENCIPHER } else { 0 };
         let usages: &[&str] = match self.usage {
             _ if self.ca => &[],
@@ -193,49 +230,52 @@ impl<'a> Draft<'a> {
         let body = seq(&[
             &asn1::tlv(ctx(0, true), asn1::small(2)),
             &asn1::uint(&serial),
-            &algorithm(&signer.public()).0,
+            &algorithm(key).0,
             &issuer,
             &seq(&[&moment(self.from), &moment(self.to)]),
             &self.subject,
             self.spki,
             &asn1::tlv(ctx(3, true), asn1::tlv(asn1::SEQ, &ext)),
         ]);
-        let c = Certificate::parse(&finish(&body, signer)?).ok().filter(|c| match ca {
-            Some(ca) => ca.signed(c),
-            None => c.self_signed(),
-        });
-        c.ok_or_else(|| anyhow!("the certificate did not come out right"))
+        Unsigned { body, key: key.clone(), ca: ca.cloned() }
     }
 }
 
-/// Makes a certificate request signed by the key (DER).
-pub fn request(signer: &dyn Signer, r: &Request) -> Result<Vec<u8>> {
+/// A certificate request for a key.
+pub fn new_request(key: &PublicKey, r: &Request) -> Result<Unsigned> {
     let (subject, names) = (r.subject()?, r.names()?);
     let mut attributes = Vec::new();
     if !names.is_empty() {
         let list = seq(&[&extension("2.5.29.17", false, &names.der())]);
         attributes = seq(&[&oid("1.2.840.113549.1.9.14"), &asn1::set(vec![list])]);
     }
-    let body = seq(&[&asn1::small(0), &subject, &signer.public().spki(), &asn1::tlv(ctx(0, true), attributes)]);
-    let der = finish(&body, signer)?;
-    if !Csr::parse(&der).is_ok_and(|c| c.signed.by(c.public.as_ref())) {
-        bail!("the certificate request did not come out right");
-    }
-    Ok(der)
+    let body = seq(&[&asn1::small(0), &subject, &key.spki(), &asn1::tlv(ctx(0, true), attributes)]);
+    Ok(Unsigned { body, key: key.clone(), ca: None })
+}
+
+/// Makes a certificate request signed by the key (DER).
+pub fn request(signer: &dyn Signer, r: &Request) -> Result<Vec<u8>> {
+    let u = new_request(&signer.public(), r)?;
+    u.request(&u.sign(signer)?)
+}
+
+/// A certificate for a key, for itself to sign.
+pub fn new_self_signed(key: &PublicKey, r: &Request) -> Result<Unsigned> {
+    Ok(Draft::new(r, r.subject()?, r.names()?, &key.spki(), key.alg() == Alg::Rsa)?.by(key, None))
 }
 
 /// Makes a certificate for the key, signed by itself.
 pub fn self_signed(signer: &dyn Signer, r: &Request) -> Result<Certificate> {
-    let key = signer.public();
-    Draft::new(r, r.subject()?, r.names()?, &key.spki(), key.alg() == Alg::Rsa)?.sign(signer, None)
+    let u = new_self_signed(&signer.public(), r)?;
+    u.certificate(&u.sign(signer)?)
 }
 
-fn check_ca<'a>(ca: Option<&'a Certificate>, signer: &dyn Signer) -> Result<&'a Certificate> {
+fn check_ca<'a>(ca: Option<&'a Certificate>, by: &PublicKey) -> Result<&'a Certificate> {
     let ca = ca.ok_or_else(|| anyhow!("the CA key has no certificate yet; make a CA certificate for it first"))?;
     if !ca.ca || ca.key_usage.is_some_and(|u| u & CERT_SIGN == 0) {
         bail!("the certificate of this key is not a CA certificate");
     }
-    if ca.public != Some(signer.public()) {
+    if ca.public.as_ref() != Some(by) {
         bail!("the CA certificate belongs to another key");
     }
     if unix_now() > ca.not_after {
@@ -244,17 +284,29 @@ fn check_ca<'a>(ca: Option<&'a Certificate>, signer: &dyn Signer) -> Result<&'a 
     Ok(ca)
 }
 
+/// A certificate for a public key, for a CA key to sign.
+pub fn new_issue(ca: Option<&Certificate>, by: &PublicKey, key: &PublicKey, r: &Request) -> Result<Unsigned> {
+    let ca = check_ca(ca, by)?;
+    Ok(Draft::new(r, r.subject()?, r.names()?, &key.spki(), key.alg() == Alg::Rsa)?.by(by, Some(ca)))
+}
+
 /// Makes a certificate for a public key, signed by a CA key.
 pub fn issue(ca: Option<&Certificate>, signer: &dyn Signer, key: &PublicKey, r: &Request) -> Result<Certificate> {
-    let ca = check_ca(ca, signer)?;
-    Draft::new(r, r.subject()?, r.names()?, &key.spki(), key.alg() == Alg::Rsa)?.sign(signer, Some(ca))
+    let u = new_issue(ca, &signer.public(), key, r)?;
+    u.certificate(&u.sign(signer)?)
 }
 
 /// Makes a certificate from a certificate request (PEM or DER), signed by a CA
 /// key. The name and addresses of the request are used; r gives the days, CA
 /// and usage.
 pub fn sign_request(ca: Option<&Certificate>, signer: &dyn Signer, data: &[u8], r: &Request) -> Result<(Certificate, Csr)> {
-    let ca = check_ca(ca, signer)?;
+    let (u, csr) = new_from_request(ca, &signer.public(), data, r)?;
+    Ok((u.certificate(&u.sign(signer)?)?, csr))
+}
+
+/// The same, for a CA key to sign.
+pub fn new_from_request(ca: Option<&Certificate>, by: &PublicKey, data: &[u8], r: &Request) -> Result<(Unsigned, Csr)> {
+    let ca = check_ca(ca, by)?;
     let mut der = data.to_vec();
     if let Some(b) = asn1::pem_blocks(&String::from_utf8_lossy(data)).into_iter().next() {
         if !b.kind.contains("CERTIFICATE REQUEST") {
@@ -271,7 +323,7 @@ pub fn sign_request(ca: Option<&Certificate>, signer: &dyn Signer, data: &[u8], 
         bail!("the request names nobody");
     }
     let draft = Draft::new(r, csr.subject.raw.clone(), csr.names.clone(), &csr.spki, key.alg() == Alg::Rsa)?;
-    Ok((draft.sign(signer, Some(ca))?, csr))
+    Ok((draft.by(by, Some(ca)), csr))
 }
 
 /// A certificate as the app shows it.

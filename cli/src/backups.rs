@@ -173,7 +173,7 @@ fn restore_all(ctx: &Ctx, vm: &vault::Manager, b: &Board, o: &Held) -> Result<()
 /// Puts the chosen entries on a board, sealed with its own passphrase.
 fn restore_some(ctx: &Ctx, vm: &vault::Manager, b: &Board, o: &Held, picked: &[usize], (passkeys, slots): (bool, bool), pass: &str) -> Result<String> {
     let st = b.dev.status()?;
-    let part = o.opened.build(&b.dev, &st, &b.label(), picked, passkeys, slots, pass)?;
+    let part = backup::build(&o.opened, &b.dev, &st, &b.label(), picked, passkeys, slots, pass)?;
     prepare(ctx, vm, b)?;
     b.dev.import_container(&part.blob, part.rev)?;
     let msg = format!("Restored {} of {} entries.", picked.len(), o.opened.list().len());

@@ -163,7 +163,7 @@ impl App {
         let mut open = self.backups.open.lock();
         let held = open.as_ref().and_then(|h| Some((h, h.opened.as_ref()?)));
         let (held, opened) = held.context("open the backup with its passphrase first")?;
-        let part = opened.build(&e.device, &st, &e.label, &c.entries, c.passkeys, c.slots, &c.passphrase)?;
+        let part = backup::build(opened, &e.device, &st, &e.label, &c.entries, c.passkeys, c.slots, &c.passphrase)?;
         if !st.storage_ready {
             e.device.initialize_storage()?;
         }

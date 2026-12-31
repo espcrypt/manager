@@ -1,27 +1,9 @@
 //! Protection of the chip itself, the light, leaving, receiving files.
 
 use super::*;
+use espcrypt_shared::board::{Received, on_off, send_error};
 use crate::util::{b64, unb64};
 use std::collections::BTreeMap;
-
-/// The board's own answer to "can the next hardening step run": the chip key
-/// (an eFuse secret that seals its data) and secure boot (only firmware signed
-/// with the release key starts).
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct HardenState {
-    pub supported: bool,
-    pub chip_key: bool,
-    pub chip_key_on: bool,
-    pub secure_boot: bool,
-    pub unlocked: bool,
-    /// The board has a passphrase (or "no passphrase") set up.
-    pub initialized: bool,
-    pub chip_key_blocked: String,
-    pub secure_boot_blocked: String,
-    pub bootloader_max: i64,
-    pub wr_dis: u32,
-}
 
 /// Whether a board was locked when this computer left it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,65 +14,6 @@ pub enum Leaving {
     /// Its firmware cannot tell whether another computer uses it, and one
     /// could, so it stays open.
     Unsure,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LedSettings {
-    pub adjustable: bool,
-    /// One LED of one colour: on or off per state; any level above 0 is on.
-    pub switchable: bool,
-    pub default: i64,
-    /// Per state, on firmware where not all of them start the same.
-    pub defaults: BTreeMap<String, i64>,
-    pub brightness: BTreeMap<String, i64>,
-    /// Per state as #rrggbb.
-    pub colors: BTreeMap<String, String>,
-}
-
-impl LedSettings {
-    /// How bright a state is until somebody changes it.
-    pub fn usual(&self, state: &str) -> i64 {
-        self.defaults.get(state).copied().unwrap_or(self.default)
-    }
-
-    pub fn level(&self, state: &str) -> i64 {
-        self.brightness.get(state).copied().unwrap_or_else(|| self.usual(state))
-    }
-
-    /// Whether the firmware has this state: older firmware shows the same for
-    /// everything on a charger.
-    pub fn has(&self, state: &str) -> bool {
-        !["bluetooth", "radioOff"].contains(&state) || self.brightness.contains_key(state)
-    }
-}
-
-/// Only the ESP32-S3 uses its LED.
-pub fn has_led(chip: &str) -> bool {
-    !matches!(chip, "ESP32" | "ESP32-C3" | "ESP32-C6")
-}
-
-fn on_off(on: bool) -> &'static str {
-    if on { "on" } else { "off" }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Out {
-    locked: bool,
-    id: String,
-    public: String,
-    key: String,
-}
-
-fn send_error(e: anyhow::Error) -> anyhow::Error {
-    if unknown_command(&e) {
-        return anyhow!("the firmware on your espvault cannot receive files yet; update it first");
-    }
-    if crate::errors::says(&e, "nothing was ever asked for") {
-        return anyhow!("this file was shared with another espvault; only that one can open it");
-    }
-    e
 }
 
 impl Device {
@@ -167,7 +90,7 @@ impl Device {
     /// same one for every computer, so the board locks only when no other uses
     /// it. own is the key ID this computer is paired with, or "".
     pub fn leave(&self, own: &str) -> Result<Leaving> {
-        match self.ask::<Out>(req("leave")) {
+        match self.ask::<Received>(req("leave")) {
             Ok(o) if o.locked => {
                 self.set_unlocked(false);
                 return Ok(Leaving::Locked);
@@ -201,13 +124,13 @@ impl Device {
     /// Has the board make a key pair for something that somebody will send.
     /// Only the public half comes out, with the id to find it again.
     pub fn new_receive_code(&self) -> Result<(Vec<u8>, Vec<u8>)> {
-        let o: Out = self.ask(req("send_key")).map_err(send_error)?;
+        let o: Received = self.ask(req("send_key")).map_err(send_error)?;
         Ok((unb64(&o.id)?, unb64(&o.public)?))
     }
 
     /// The key of one file that was sent to this board.
     pub fn receive_key(&self, id: &[u8], sender: &[u8]) -> Result<Vec<u8>> {
-        let o: Out = self.ask(Request { data: b64([id, sender].concat()), ..req("send_key") }).map_err(send_error)?;
+        let o: Received = self.ask(Request { data: b64([id, sender].concat()), ..req("send_key") }).map_err(send_error)?;
         unb64(&o.key)
     }
 }

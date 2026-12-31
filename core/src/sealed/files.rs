@@ -203,38 +203,36 @@ pub fn encrypt(ctx: &Ctx, k: &Key, src: &Path, progress: Option<Progress>) -> Re
     let m = check(&src)?;
     let dir = src.parent().unwrap_or(&src);
     let about = About { name: name(&src), modified: unix(m.modified()?), folder: m.is_dir(), size: 0 };
-    let (tmp, was) = k.seal_to(ctx, &src, dir, about, progress)?;
+    let (tmp, was) = seal_to(k, ctx, &src, dir, about, progress)?;
     let path = place_file(for_all(tmp), &dir.join(name(&src) + EXT))?;
     Ok(Sealed { path, src, was })
 }
 
-impl Key {
-    pub(super) fn seal_to(
-        &self, ctx: &Ctx, src: &Path, dir: &Path, about: About, progress: Option<Progress>,
-    ) -> Result<(tempfile::NamedTempFile, Stamps)> {
-        let (was, size) = stamps(src)?;
-        let about = About { size, ..about };
-        let mut tmp = part(dir)?;
-        let mut count = Count { ctx: ctx.clone(), done: 0, total: size * 2, tell: progress, last: Instant::now() };
-        let mut to = Tee { to: self.seal(tmp.as_file_mut(), &about)?, hash: Sha256::new(), count: &mut count };
-        if about.folder {
-            pack(&mut to, src)?;
-        } else {
-            copy(&mut File::open(src)?, &mut to)?;
-        }
-        let hash = to.hash.finalize();
-        to.to.finish()?;
-        let f = tmp.as_file_mut();
-        f.sync_all()?;
-        f.rewind()?;
-        let (_, mut back) = self.open(&mut *f)?;
-        let mut again = Tee { to: io::sink(), hash: Sha256::new(), count: &mut count };
-        copy(&mut back, &mut again)?;
-        if again.hash.finalize() != hash {
-            bail!("the encrypted file could not be read back; nothing was changed");
-        }
-        Ok((tmp, was))
+pub(super) fn seal_to(
+    k: &Key, ctx: &Ctx, src: &Path, dir: &Path, about: About, progress: Option<Progress>,
+) -> Result<(tempfile::NamedTempFile, Stamps)> {
+    let (was, size) = stamps(src)?;
+    let about = About { size, ..about };
+    let mut tmp = part(dir)?;
+    let mut count = Count { ctx: ctx.clone(), done: 0, total: size * 2, tell: progress, last: Instant::now() };
+    let mut to = Tee { to: k.seal(tmp.as_file_mut(), &about)?, hash: Sha256::new(), count: &mut count };
+    if about.folder {
+        pack(&mut to, src)?;
+    } else {
+        copy(&mut File::open(src)?, &mut to)?;
     }
+    let hash = to.hash.finalize();
+    to.to.finish()?;
+    let f = tmp.as_file_mut();
+    f.sync_all()?;
+    f.rewind()?;
+    let (_, mut back) = k.open(&mut *f)?;
+    let mut again = Tee { to: io::sink(), hash: Sha256::new(), count: &mut count };
+    copy(&mut back, &mut again)?;
+    if again.hash.finalize() != hash {
+        bail!("the encrypted file could not be read back; nothing was changed");
+    }
+    Ok((tmp, was))
 }
 
 /// Others may read what is encrypted, as every normal file. What is decrypted

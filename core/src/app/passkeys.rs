@@ -105,7 +105,7 @@ impl App {
         }
         let image = fw::image(&st.chip, fw::PASSKEY, false, "ota")
             .with_context(|| format!("no Passkey OTA firmware is available for {} in the latest firmware release", st.chip))?;
-        esp::check_image(&image, &st.chip)?;
+        crate::firmware::check_image(&image, &st.chip)?;
         self.progress("passkeyupdate", 0, image.len() as i64, TEXT);
         d.update_firmware(&image, |n, all| self.progress("passkeyupdate", n as i64, all as i64, TEXT))?;
         say!(self, "info", "[Passkey] Signed Passkey firmware update accepted on {at}");

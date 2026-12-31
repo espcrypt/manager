@@ -1042,6 +1042,7 @@
  "{0#} hours ago": "vor {0} Stunden",
  "{0#} items": "{0} Einträge",
  "{0#} ms on average, slowest {1#} ms": "im Schnitt {0} ms, langsamste {1} ms",
+ "{0#} of {1#} KB used": "{0} von {1} KB belegt",
  "{0#} of {1#} checks failed": "{0} von {1} Prüfungen fehlgeschlagen",
  "{0#} page erases so far": "{0} Seiten bisher gelöscht",
  "{0#}% full": "{0} % voll",

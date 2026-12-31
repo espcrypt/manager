@@ -2,31 +2,28 @@
 //! encrypted session.
 
 mod ble;
-mod cable;
 mod card;
 mod items;
 mod keys;
 mod more;
 mod session;
-mod status;
 mod tailnet;
 mod watch;
 mod wifi;
 
 pub use ble::{BleBoard, BleDialer, search_ble};
-pub use card::*;
-pub use items::*;
-pub use keys::*;
 pub use more::*;
 pub use session::{Pairing, Session, pairing_code};
-pub use status::*;
+pub use espcrypt_shared::board::{CardError, CardFile, CardSpace, DataObject, HardenState, Key, LedSettings, LinkQuality, SshKey, SshKeyRecord, SSH_ALGS, SlotEntry, card_refused, has_led};
+pub use espcrypt_shared::board::status::*;
 pub use tailnet::{Called, PORT as TAILNET_PORT, TailDialer, listen as listen_tailnet};
 pub use watch::LINK_CHECK_INTERVAL;
 pub use wifi::{WifiBoard, WifiDialer, discover, host_name, probe, resolve_mdns, search};
 
+use espcrypt_shared::board::{Out, Request, cable, match_response, or_unknown, patience, req, unknown_command};
 use crate::errors::{Known, text};
 use crate::serial::{Port, WriteTimeout, busy};
-use crate::util::{drop_nulls, sleep_ms};
+use crate::util::{sleep_ms};
 use anyhow::{Result, anyhow, bail};
 use parking_lot::{Mutex, MutexGuard};
 use serde::de::DeserializeOwned;
@@ -121,14 +118,6 @@ struct LinkStats {
     calls: usize,
 }
 
-#[derive(Clone, Copy, Default, Debug)]
-pub struct LinkQuality {
-    pub average: Duration,
-    pub worst: Duration,
-    pub fails: usize,
-    pub calls: usize,
-}
-
 pub struct Device {
     pub port: String,
     pub link: Option<Arc<dyn Dialer>>,
@@ -144,52 +133,6 @@ pub struct Device {
     /// Ends the session over the air in use now.
     live: Mutex<Option<Closer>>,
     watch: Mutex<watch::Watch>,
-}
-
-#[derive(Default, Serialize)]
-struct Request<'a> {
-    id: u64,
-    command: &'a str,
-    #[serde(skip_serializing_if = "str::is_empty")]
-    pin: &'a str,
-    #[serde(rename = "newPin", skip_serializing_if = "str::is_empty")]
-    new_pin: &'a str,
-    #[serde(rename = "objectId", skip_serializing_if = "crate::util::zero")]
-    object: i64,
-    #[serde(skip_serializing_if = "str::is_empty")]
-    label: &'a str,
-    #[serde(skip_serializing_if = "str::is_empty")]
-    app: &'a str,
-    #[serde(skip_serializing_if = "crate::util::no")]
-    private: bool,
-    #[serde(skip_serializing_if = "crate::util::zero")]
-    size: i64,
-    /// How long firmware is when it was packed for the way to the board.
-    #[serde(skip_serializing_if = "crate::util::zero")]
-    whole: i64,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    data: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    offset: Option<usize>,
-    #[serde(skip_serializing_if = "crate::util::zero")]
-    rev: i64,
-    #[serde(skip_serializing_if = "crate::util::zero")]
-    time: i64,
-    #[serde(skip_serializing_if = "crate::util::no")]
-    peek: bool,
-}
-
-fn req(command: &str) -> Request<'_> {
-    Request { command, ..Default::default() }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Response {
-    id: u64,
-    ok: bool,
-    error: Option<String>,
-    result: Value,
 }
 
 /// Why a command over USB failed, for what to do next.
@@ -209,41 +152,6 @@ fn only_reads(command: &str) -> bool {
 /// How many questions are on their way at once over a network.
 const AHEAD: usize = 4;
 
-/// What the board itself said when it did not do something.
-#[derive(Debug, Clone, thiserror::Error)]
-#[error("{0}")]
-struct Refusal(String);
-
-/// How long a command can take; what it is about counts for the memory card.
-fn patience(q: &Request) -> Duration {
-    match (q.command, q.label) {
-        // Only a few sectors: a drive of this computer waits for it.
-        ("card", "get" | "put" | "read" | "write" | "look") => secs(15),
-        // All that is in a folder.
-        ("card", "delete" | "move") => secs(180),
-        _ => reply_timeout(q.command),
-    }
-}
-
-fn reply_timeout(command: &str) -> Duration {
-    match command {
-        "status" => secs(3),
-        "passkey_reset" | "radio_pair" | "radio_set" => secs(40),
-        // A BOOT press, then re-encrypting with the new passphrase.
-        "passphrase_mode" => secs(180),
-        // The wait after wrong tries, a yes on the board, and three keys.
-        "wipe_code" => secs(180),
-        // Waits up to 30 s for a BOOT press, then burns or writes.
-        "chip_key_burn" | "secure_boot_end" | "danger_confirm" | "rsa_export" | "confirm_mode" | "factory_reset" | "tailnet" => secs(90),
-        "unlock" | "setup_pin" => secs(95),
-        // With a wipe code that is made again too.
-        "change_pin" => secs(150),
-        // A 4096-bit key can take a few minutes on the slower chips.
-        "rsa_generate" => secs(360),
-        _ => secs(45),
-    }
-}
-
 fn send(port: &mut Port, wire: &[u8], limit: Duration) -> Result<(), Failed> {
     port.write_all(wire, limit).map_err(|e| {
         if e.is::<WriteTimeout>() {
@@ -251,23 +159,6 @@ fn send(port: &mut Port, wire: &[u8], limit: Duration) -> Result<(), Failed> {
         }
         Failed::Stale(anyhow!("sending command to ESP32 failed: {e}"))
     })
-}
-
-/// None while the line is not the answer to this request.
-fn match_response(line: &[u8], id: u64) -> Option<Result<Value>> {
-    let mut r: Response = serde_json::from_slice(line).ok()?;
-    if r.id != id {
-        return None;
-    }
-    if r.ok {
-        drop_nulls(&mut r.result);
-        return Some(Ok(r.result));
-    }
-    Some(Err(match r.error.as_deref().unwrap_or("") {
-        "" => anyhow!("device rejected the command"),
-        "locked" => anyhow!("VAULT_LOCKED: unlock your espvault with its PIN"),
-        e => anyhow!(Refusal(e.into())),
-    }))
 }
 
 impl Device {
@@ -845,15 +736,6 @@ impl Device {
             }
         }
     }
-}
-
-/// An error of firmware that does not know a command, in words.
-fn or_unknown(e: anyhow::Error, known: Known) -> anyhow::Error {
-    if unknown_command(&e) { known.into() } else { e }
-}
-
-pub fn unknown_command(e: &anyhow::Error) -> bool {
-    crate::errors::says(e, "unknown command")
 }
 
 fn identity_of(st: &Status) -> Identity {

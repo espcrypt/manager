@@ -8,7 +8,6 @@
 //! code has the other halves, and it never gives them out.
 
 use super::*;
-use crate::board::Device;
 use crate::util::b64_url;
 use ml_kem::{Encapsulate, MlKem1024};
 use sha2::{Digest, Sha256};
@@ -104,25 +103,24 @@ impl Code {
 }
 
 impl Header {
-    fn sent_to(&self) -> Option<&[u8]> {
+    /// The id of the receive code that it was made with; none for a file of an
+    /// espvault itself.
+    pub fn sent_to(&self) -> Option<&[u8]> {
         self.prefix.get(MAGIC.len()..MAGIC.len() + ID)
     }
-}
 
-/// The id of the receive code that a file was made with; none for a file of an
-/// espvault itself.
-pub fn sent_to(path: &Path) -> Result<Option<String>> {
-    Ok(Header::of(path)?.sent_to().map(hex::encode))
-}
-
-/// Asks an espvault for the key of a file that was sent to it.
-pub fn received_key(d: &Device, path: &Path) -> Result<Key> {
-    let h = Header::of(path)?;
-    let id = h.sent_to().ok_or(Bad::Other)?;
-    let mut k = Key::new(d.receive_key(id, &h.prefix[MAGIC.len() + ID..])?)?;
-    if k.id != h.id() {
-        bail!(Bad::Sent);
+    /// What the espvault that made the code needs for the key.
+    pub fn sender(&self) -> &[u8] {
+        self.prefix.get(MAGIC.len() + ID..).unwrap_or_default()
     }
-    k.prefix = h.prefix;
-    Ok(k)
+
+    /// The key for this file that the espvault gave.
+    pub fn received(self, raw: Vec<u8>) -> Result<Key> {
+        let mut k = Key::new(raw)?;
+        if k.id != self.id() {
+            bail!(Bad::Sent);
+        }
+        k.prefix = self.prefix;
+        Ok(k)
+    }
 }

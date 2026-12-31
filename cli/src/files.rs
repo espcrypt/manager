@@ -147,7 +147,7 @@ impl Watcher for Tell {
 /// saved encrypted meanwhile.
 pub fn open(path: &str, bs: &Boards) -> Result<()> {
     let k = key_for(path, bs)?;
-    let about = k.read(Path::new(path))?;
+    let about = sealed::about(&k, Path::new(path))?;
     if about.folder {
         bail!("this is a folder: espcrypt decrypt {}", base(path));
     }

@@ -2,14 +2,11 @@
 //! vault of the board.
 
 use crate::board::Usage;
-use crate::slots;
-use crate::vault::{FILES_APP, SEND_APP, SERVER_APP, Store};
-use anyhow::{Result, anyhow, bail};
+use crate::vault::Store;
+use anyhow::{Result, anyhow};
+pub use espcrypt_shared::static_keys::*;
 use serde::Serialize;
 use zeroize::Zeroizing;
-
-pub const APP: &str = "APIKEY";
-pub const MAX_VALUE: usize = 4096;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Key {
@@ -18,11 +15,6 @@ pub struct Key {
     pub size: i64,
     pub value: String,
     pub usage: Usage,
-}
-
-/// Tells keyfiles apart from the other data objects in the vault.
-pub fn is_keyfile(app: &str) -> bool {
-    ![APP, slots::APP, SERVER_APP, FILES_APP, SEND_APP].contains(&app)
 }
 
 pub fn list(d: &Store) -> Result<Vec<Key>> {
@@ -36,18 +28,9 @@ fn find(d: &Store, id: i64) -> Result<Key> {
 
 /// Stores a value; an empty name gets "Key N". Gives the name used.
 pub fn add(d: &Store, label: &str, value: &str) -> Result<String> {
-    let (mut label, value) = (label.trim().to_string(), value.trim());
-    if value.is_empty() || value.len() > MAX_VALUE {
-        bail!("the value must contain 1 to {MAX_VALUE} characters");
-    }
-    if label.len() > 64 {
-        bail!("the name can contain at most 64 characters");
-    }
-    if label.is_empty() {
-        let keys = list(d)?;
-        let free = (keys.len() + 1..).map(|n| format!("Key {n}")).find(|n| keys.iter().all(|k| k.label != *n));
-        label = free.unwrap_or_default();
-    }
+    let value = value.trim();
+    let keys = list(d)?;
+    let label = check_new(label, value, &keys.iter().map(|k| k.label.as_str()).collect::<Vec<_>>())?;
     d.create(&label, APP, true, value.as_bytes())?;
     Ok(label)
 }

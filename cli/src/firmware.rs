@@ -145,7 +145,7 @@ fn send(bs: &Boards, b: &Board, own: Option<Vec<u8>>) -> Result<String> {
     }
     let data = own.or_else(|| fw::update_for(&st));
     let data = data.with_context(|| format!("no {name} update for {} could be downloaded", st.chip))?;
-    esp::check_image(&data, &st.chip)?;
+    fw::check_image(&data, &st.chip)?;
     if !fw::has_app_descriptor(&data) {
         return Err(fw::not_bootable(&format!("The {name} update for {}", st.chip)));
     }

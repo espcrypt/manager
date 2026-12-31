@@ -1,53 +1,17 @@
 //! The passkeys on a board, through the board itself or, with the old firmware
 //! that has only passkeys, over its own serial port.
 
-use crate::board::{Device, Storage, Usage};
+use crate::board::Device;
 use crate::serial::{Port, busy};
 use crate::util::{b64, from_json};
 use anyhow::{Result, anyhow, bail};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Status {
-    pub firmware: String,
-    pub version: String,
-    pub chip: String,
-    pub device_id: String,
-    pub ready: bool,
-    pub pin_set: bool,
-    pub pin_retries: i64,
-    pub credentials: i64,
-    pub max_credentials: i64,
-    pub touch: String,
-    pub rgb_led: bool,
-    pub rename: bool,
-    pub usage: bool,
-    pub extensions: Vec<String>,
-    pub credential_bytes: i64,
-    pub storage: Storage,
-    /// Passkeys together with a vault on one board.
-    pub combined: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Credential {
-    pub id: String,
-    pub rp_id: String,
-    pub user_name: String,
-    pub display_name: String,
-    pub created: i64,
-    /// credProtect: 1 none, 2 not found without the PIN unless the site names
-    /// it, 3 only with the PIN.
-    pub protect: i64,
-    #[serde(flatten)]
-    pub usage: Usage,
-}
+pub use espcrypt_shared::passkey::*;
 
 pub enum Passkeys {
     Board(Arc<Device>),
