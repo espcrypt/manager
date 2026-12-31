@@ -118,7 +118,7 @@ impl LedPage {
         });
         below(ui, t!("0% turns a light off; the BOOT prompt stays faintly visible."));
         if l.has("bluetooth") {
-            below(ui, t!("On a charger the light fades fast on Wi-Fi and slowly on Bluetooth, and stays on when wireless is off."));
+            below(ui, t!("On a charger the light breathes blue and green on Wi-Fi, blue and white on Bluetooth, and stays on when wireless is off."));
         }
         if l.colors.is_empty() {
             below(ui, t!("The firmware of this board is older and has fewer colours; update it to give every state its own."));
