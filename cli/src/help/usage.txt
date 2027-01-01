@@ -95,19 +95,19 @@ On the board
 
 Vaults
   vaults                          list the vaults known to the app
-  open <vault|file.hc32>          unlock the board if needed and mount a vault
+  open <vault|path.hc32>          unlock the board if needed and mount a vault
                                   (a file: --password if it has one, --keyfile <id>)
   close <vault>|--all             dismount (close <vault> --force: even when in use)
   vault new <name>                --size 1GB --password --path --encryption --hash
                                   --filesystem --pim --full
-                                  --parts               in parts, in a folder of its own
+                                  --one-file            not a folder, but a file for VeraCrypt
                                   --keyfile 32|64|256   length of its keyfile in bytes (usual: 64)
   vault rename|remove|password|show <vault>   remove only takes it off the list
   vault delete <vault> [--force]  delete the file and its keyfile, for good
   vault rekey <vault>             a new keyfile, the old one is deleted; --keyfile 32|64|256
   vault expand <vault> --size 20GB   make it larger; the files in it stay
-  vault split <vault>             cut it in parts, so that a browser only writes what changed
-  vault join <vault>              make it one file again, which VeraCrypt opens too
+  vault transfer <vault>          make an old vault, one file, one of the new version: a folder
+  vault join <vault>              make it one file, which VeraCrypt opens too
   filetypes [on|off]              Linux: open encrypted files from the file manager, and
                                   encrypt with the right mouse button
 

@@ -64,7 +64,7 @@ pub const PAGES: [About; 19] = [
         Page::Vaults,
         "■",
         "Vaults",
-        "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · k new keyfile · e expand · d remove from list · i details · s show file · n new · o open file",
+        "VeraCrypt vaults whose keyfile lives on a board. enter open · c close · C close all · r rename · p password · k new keyfile · e expand · t to the new version · d remove from list · i details · s show file · n new · o open file",
     ),
     about(
         Page::Servers,

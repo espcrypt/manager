@@ -139,7 +139,8 @@ impl Manager {
     }
 
     pub fn find_by_path(&self, path: &str) -> Option<Vault> {
-        self.registry().into_iter().find(|v| same_path(&v.path, path))
+        let path = parts::whole(path);
+        self.registry().into_iter().find(|v| same_path(&v.path, &path))
     }
 
     fn fresh_id(&self, path: &str) -> String {
@@ -302,7 +303,7 @@ impl Manager {
             View {
                 exists: file.is_some() || is_live(&v.path) || vault_on_card(&v.path).is_some(),
                 size: file.map_or(0, |f| f.0 as i64),
-                parts: file.is_some_and(|f| f.1),
+                form: file.map(|f| f.1).unwrap_or_default(),
                 mounted: !mount_point.is_empty(),
                 mount_point,
                 keyfile_on_device: matches && on_device,
@@ -343,13 +344,10 @@ impl Manager {
             r.path += EXT;
         }
         let card = vault_on_card(&r.path).is_some();
-        r.parts &= !card && !r.passing;
-        if r.parts {
-            r.path = parts::place(&r.path);
-        }
+        let folder = !card && !r.passing && !r.one_file && is_vault_name(r.path.as_ref());
         let path = PathBuf::from(&r.path);
-        if path.exists() || r.parts && path.parent().is_some_and(|d| fs::read_dir(d).is_ok_and(|mut d| d.next().is_some())) {
-            bail!("{} already exists; choose another name", base(if r.parts { stem(&r.path) } else { &r.path }));
+        if path.exists() {
+            bail!("{} already exists; choose another name", base(&r.path));
         }
         let dir = path.parent().unwrap_or(Path::new("."));
         if !card {
@@ -384,7 +382,7 @@ impl Manager {
                 hash: r.hash.clone(),
                 filesystem: r.filesystem.clone(),
                 // Windows would fill the file with zeros instead.
-                fill: !card && r.full_format || !card && !r.parts && cfg!(windows) && !(r.passing && can_sparse(dir)),
+                fill: !card && r.full_format || !card && !folder && cfg!(windows) && !(r.passing && can_sparse(dir)),
             };
             let mut told = Instant::now();
             let tell = |done| {
@@ -395,7 +393,7 @@ impl Manager {
             };
             let made = if card {
                 self.card_servers()?.make_on_card(ctx, &r.path, &o, tell)
-            } else if r.parts {
+            } else if folder {
                 parts::create(ctx, &o, tell)
             } else {
                 veracrypt::create(ctx, &o, tell)
@@ -423,6 +421,7 @@ impl Manager {
             has_password: !r.password.is_empty(),
             created: time::minute(util::unix_now()),
             device_serial: key.serial,
+            stays: r.one_file,
             ..Default::default()
         };
         self.put(&v)?;
@@ -652,7 +651,7 @@ impl Manager {
             own: true,
             board: chip_label(&v.device_serial),
             size: file.map_or(0, |f| f.0 as i64),
-            parts: file.is_some_and(|f| f.1),
+            form: file.map(|f| f.1).unwrap_or_default(),
             other_board: false,
             vault: v,
         })
@@ -735,11 +734,13 @@ impl Manager {
             bail!("lock {} first", v.name);
         }
         not_on_card(&v)?;
-        one_file(&v.path)?;
+        if v.form == parts::Form::Text {
+            bail!("transfer this vault to the new version first");
+        }
         if fs::symlink_metadata(path).is_ok() {
             bail!("{} already exists", base(path));
         }
-        fs::rename(&v.path, path)?;
+        parts::rename(v.path.as_ref(), path.as_ref())?;
         self.update(id, |x| x.path = path.into()).inspect_err(|_| drop(fs::rename(path, &v.path)))
     }
 
@@ -787,6 +788,11 @@ impl Manager {
     pub fn open_file(&self, ctx: &Ctx, path: &str, password: &str, keyfile: Option<i64>, has_password: bool) -> Result<Opened> {
         if vault_on_card(path).is_none() && !Path::new(path).exists() {
             bail!("file not found: {path}");
+        }
+        // Who opens the index means the folder that it is in.
+        let path = &parts::whole(path);
+        if Path::new(path).is_dir() && !parts::is_folder(path) {
+            bail!("there is no vault in this folder");
         }
         if let Some(v) = self.find_by_path(path) {
             return Ok(Opened::Vault(Box::new(self.unlock(ctx, &v.id, password)?)));
@@ -910,14 +916,6 @@ fn on_card_of(v: &Vault, serial: &str) -> bool {
 pub fn not_on_card(v: &Vault) -> Result<()> {
     if vault_on_card(&v.path).is_some() {
         bail!("this does not work for a vault on an SD card; make a new vault and copy the files");
-    }
-    Ok(())
-}
-
-/// What needs all of a vault in one file.
-pub fn one_file(path: &str) -> Result<()> {
-    if parts::is_parts(path) {
-        bail!("this does not work for a vault in parts; make it one file first");
     }
     Ok(())
 }

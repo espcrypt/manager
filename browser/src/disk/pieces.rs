@@ -1,6 +1,7 @@
-//! A vault in parts on this computer (see shared::veracrypt::parts). Only the
-//! pieces with something new in them are written again, under another name. The
-//! list that comes after that is what makes them count.
+//! A vault of the second version on this computer: a folder (see
+//! shared::veracrypt::parts). Only the pieces with something new in them are
+//! written again, under another name. The index that comes after that is what
+//! makes them count.
 
 use super::handle::{Handle, folder_picker, is, no_room};
 use super::local::{Changed, Step};
@@ -8,7 +9,7 @@ use super::one::same;
 use super::over::{Over, Piece};
 use crate::files::{Source, read, read_part};
 use crate::port::object;
-use crate::shared::veracrypt::parts::{self, COPY, FOLDER, LARGEST, List, is_list, name, new_id};
+use crate::shared::veracrypt::parts::{self, COPY, EXT, FOLDER, INDEX, LARGEST, List, is_list, is_text, name, new_id};
 use crate::wait::said;
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::lock::Mutex;
@@ -18,7 +19,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use wasm_bindgen::prelude::*;
 use web_sys::File;
 
-const EXT: &str = ".hc32";
 /// What the pieces that are written at the same time may take of the memory.
 const TOGETHER: u64 = 64 << 20;
 
@@ -30,7 +30,7 @@ pub struct Pieces {
     pieces: Handle,
     name: String,
     list: RefCell<List>,
-    /// The list as a file, as it was read or written last.
+    /// The index as a file, as it was read or written last.
     now: RefCell<File>,
     files: RefCell<HashMap<String, File>>,
     /// Pieces that do not count, of something that was cut off.
@@ -68,23 +68,28 @@ async fn read_list(f: &File) -> Result<List> {
 }
 
 impl Pieces {
+    /// Opens the vault that is this folder, or the only one that is in it.
     pub async fn open(folder: Handle) -> Result<Pieces> {
-        let mut found = None;
-        for n in folder.names().await? {
-            if !n.to_lowercase().ends_with(EXT) {
-                continue;
-            }
-            let Ok(h) = folder.entry(&n, &JsValue::UNDEFINED).await else { continue };
-            let h: Handle = h.unchecked_into();
-            let f = h.now().await?;
-            if is_list(&read_part(&f, 0, 64.min(Source::size(&f))).await?) && found.replace((n, h, f)).is_some() {
-                bail!("there is more than one vault in parts in this folder; give each a folder of its own");
+        let (mut all, mut inside) = (Pieces::find(&folder).await?, Vec::new());
+        if all.is_empty() {
+            for n in folder.names().await?.into_iter().filter(|n| parts::stem(n) != n) {
+                let Ok(f) = folder.folder(&n, &JsValue::UNDEFINED).await else { continue };
+                let f: Handle = f.unchecked_into();
+                inside.extend(Pieces::find(&f).await?.into_iter().map(|found| (f.clone(), found)));
             }
         }
-        let Some((name, head, now)) = found else { bail!("there is no vault in parts in this folder; choose the folder with the .hc32 file and the folder “parts” in it") };
+        if all.len() + inside.len() > 1 {
+            bail!("there is more than one vault in this folder; choose the folder of the vault itself");
+        }
+        let (folder, found) = match (all.pop(), inside.pop()) {
+            (Some(found), _) => (folder, found),
+            (None, Some((f, found))) => (f, found),
+            _ => bail!("there is no vault in this folder; choose the folder with the name of the vault, which ends with .hc32"),
+        };
+        let (name, head, now) = found;
         let pieces: Handle = match folder.folder(FOLDER, &JsValue::UNDEFINED).await {
             Ok(h) => h.unchecked_into(),
-            Err(_) => bail!("the folder “parts” of this vault is missing; it has to be next to the .hc32 file"),
+            Err(_) => bail!("the folder “parts” of this vault is missing; keep all that is in its folder together"),
         };
         let copy = async { read_list(&pieces.entry(COPY, &JsValue::UNDEFINED).await.map_err(wrong)?.unchecked_into::<Handle>().now().await?).await };
         let there = pieces.names().await?;
@@ -94,28 +99,57 @@ impl Pieces {
         Ok(Pieces { around: None, folder, head, pieces, name, list: list.into(), now: now.into(), files: RefCell::default(), left: RefCell::new(left) })
     }
 
-    /// Makes one with nothing in it, in a folder of its own in this one.
-    pub async fn create(around: Handle, stem: &str, size: u64) -> Result<Pieces> {
-        match around.folder(stem, &JsValue::UNDEFINED).await {
-            Err(e) if is(&e, "NotFoundError") => {}
-            Err(e) if !is(&e, "TypeMismatchError") => return Err(wrong(e)),
-            _ => bail!("there is already something with the name {stem} in this folder; choose another folder or name"),
+    /// The indexes in a folder, each with the name of its vault. In the folder of
+    /// a vault there is one. Version 0.0.181 gave it the name of the vault.
+    async fn find(folder: &Handle) -> Result<Vec<(String, Handle, File)>> {
+        let mut all = Vec::new();
+        for n in folder.names().await?.into_iter().filter(|n| parts::stem(n) != n) {
+            let Ok(h) = folder.entry(&n, &JsValue::UNDEFINED).await else { continue };
+            let h: Handle = h.unchecked_into();
+            let f = h.now().await?;
+            let b = read_part(&f, 0, 64.min(Source::size(&f))).await?;
+            if is_list(&b) {
+                let name = if n.eq_ignore_ascii_case(INDEX) && !is_text(&b) { format!("{}{EXT}", parts::stem(&folder.name())) } else { n };
+                all.push((name, h, f));
+            }
+        }
+        Ok(all)
+    }
+
+    /// Whether there is something with this name in a folder.
+    async fn taken(around: &Handle, name: &str) -> Result<bool> {
+        match around.folder(name, &JsValue::UNDEFINED).await {
+            Err(e) if is(&e, "NotFoundError") => Ok(false),
+            Err(e) if !is(&e, "TypeMismatchError") => Err(wrong(e)),
+            _ => Ok(true),
+        }
+    }
+
+    /// Makes one with nothing in it, as a folder in this one. With number it gets
+    /// one in its name when there is something with that.
+    pub async fn create(around: Handle, stem: &str, size: u64, number: bool) -> Result<Pieces> {
+        let (mut name, mut n) = (format!("{stem}{EXT}"), 1);
+        while Pieces::taken(&around, &name).await? {
+            if !number {
+                bail!("there is already something with the name {name} in this folder; choose another folder or name");
+            }
+            n += 1;
+            name = format!("{stem} {n}{EXT}");
         }
         let list = List::new(size)?;
-        let folder: Handle = around.folder(stem, &new()).await.map_err(wrong)?.unchecked_into();
+        let folder: Handle = around.folder(&name, &new()).await.map_err(wrong)?.unchecked_into();
         let make = async {
             let pieces: Handle = folder.folder(FOLDER, &new()).await.map_err(wrong)?.unchecked_into();
-            let name = format!("{stem}{EXT}");
-            let head: Handle = folder.entry(&name, &new()).await.map_err(wrong)?.unchecked_into();
+            let head: Handle = folder.entry(INDEX, &new()).await.map_err(wrong)?.unchecked_into();
             put(&pieces, COPY, &list.to_bytes()).await?;
             head.fill(&list.to_bytes()).await?;
             let now = head.now().await?;
-            Ok((pieces, name, head, now))
+            Ok((pieces, head, now))
         };
         match make.await {
-            Ok((pieces, name, head, now)) => Ok(Pieces { around: Some(around), folder, head, pieces, name, list: list.into(), now: now.into(), files: RefCell::default(), left: RefCell::default() }),
+            Ok((pieces, head, now)) => Ok(Pieces { around: Some(around), folder, head, pieces, name, list: list.into(), now: now.into(), files: RefCell::default(), left: RefCell::default() }),
             Err(e) => {
-                let _ = around.drop_entry(stem, &object(&[("recursive", true.into())])).await;
+                let _ = around.drop_entry(&name, &object(&[("recursive", true.into())])).await;
                 Err(e)
             }
         }
@@ -148,7 +182,12 @@ impl Pieces {
         self.folder.may_write().await
     }
 
-    /// Whether the app has it open, as far as the list says.
+    /// Whether version 0.0.181 made it.
+    pub fn text(&self) -> bool {
+        self.list.borrow().text
+    }
+
+    /// Whether the app has it open, as far as the index says.
     pub fn held(&self) -> bool {
         self.list.borrow().open
     }

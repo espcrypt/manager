@@ -38,7 +38,7 @@ pub(super) fn read_back(d: &Store, id: i64, want: &[u8]) -> Result<()> {
 impl Manager {
     pub(super) fn home_of(&self, v: &Vault) -> Result<Home<'_>> {
         not_on_card(v)?;
-        let (size, disk): (u64, Arc<dyn Disk>) = if parts::is_parts(&v.path) {
+        let (size, disk): (u64, Arc<dyn Disk>) = if parts::form_of(&v.path) != parts::Form::File {
             let p = parts::Parts::open(&v.path, false)?;
             (p.size(), Arc::new(p))
         } else {

@@ -96,6 +96,9 @@ fn chunk_len(size: i64, i: i64) -> usize {
     CHUNK.min(size - i * CHUNK) as usize
 }
 
+/// Gives one block of a vault.
+type Blocks<'a> = &'a (dyn Fn(i64) -> Result<Vec<u8>> + Sync);
+
 fn read_chunk(f: &File, size: i64, i: i64) -> Result<Vec<u8>> {
     let mut b = vec![0; chunk_len(size, i)];
     // What is missing at the end counts as zeros.
@@ -125,15 +128,15 @@ fn hash_of(all: &[u8], i: i64) -> &[u8] {
     &all[i as usize * HASH..][..HASH]
 }
 
-/// Sends every block of f that is not in target yet. Without after, the hashes
-/// of f, it finds out while it reads.
+/// Sends every block that is not in target yet. Without after, the hashes of
+/// them, it finds out while it reads.
 #[allow(clippy::too_many_arguments)]
-fn send_chunks(ctx: &Ctx, files: &Arc<Files>, target: &str, f: &File, size: i64, before: &[u8], after: Option<&[u8]>, tell: Progress) -> Result<()> {
+fn send_chunks(ctx: &Ctx, files: &Arc<Files>, target: &str, blocks: Blocks, size: i64, before: &[u8], after: Option<&[u8]>, tell: Progress) -> Result<()> {
     let to = files.open_both(target)?;
     let changed: Vec<i64> = (0..chunks(size)).filter(|i| after.is_none_or(|a| hash_of(a, *i) != hash_of(before, *i))).collect();
     let report = InOrder::new(changed.len() as i64 * CHUNK, tell);
     try_each(ctx, changed, 8, |i| {
-        let b = read_chunk(f, size, i)?;
+        let b = blocks(i)?;
         if after.is_some() || Sha256::digest(&b)[..] != *hash_of(before, i) {
             to.write_at(&b, (i * CHUNK) as u64)?;
         }
@@ -249,8 +252,13 @@ impl Servers {
     pub fn add_container(&self, ctx: &Ctx, server: &str, file: &str, c: ContainerConfig, tell: Progress) -> Result<String> {
         let name = clean_name(&c.name)?;
         let (r, conn) = self.open(server)?;
-        let f = File::open(file)?;
-        let size = f.metadata()?.len() as i64;
+        let (size, disk) = crate::vault::peek(file)?;
+        let size = size as i64;
+        let blocks = |i| {
+            let mut b = vec![0; chunk_len(size, i)];
+            disk.read_at(&mut b, (i * CHUNK) as u64)?;
+            Ok(b)
+        };
         let c = ContainerConfig { name, size, created: if c.created == 0 { util::unix_now() } else { c.created }, ..c };
         let (free, _) = free_space(&conn.help(ctx, &["check"])?);
         if free < size {
@@ -259,7 +267,7 @@ impl Servers {
         let files = conn.files(ctx)?;
         let id = new_id();
         self.make_image(ctx, &conn, CONTAINERS, &id, "disk", size)?;
-        send_chunks(ctx, &files, &r.path(&[CONTAINERS, &id, DISK]), &f, size, &empty_hashes(size), None, tell)
+        send_chunks(ctx, &files, &r.path(&[CONTAINERS, &id, DISK]), &blocks, size, &empty_hashes(size), None, tell)
             .and_then(|()| self.write_config(ctx, &r, &conn, CONTAINERS, &id, "0", &c))
             .inspect_err(|_| drop(conn.help(&Ctx::new(), &["drop", CONTAINERS, &id, "0"])))?;
         self.log("info", format!("[Server] The vault {} is now on {}", c.name, r.name));
@@ -383,7 +391,7 @@ impl Servers {
         let files = conn.files(ctx)?;
         let tmp = r.path(&[".espcrypt", "tmp", &random_name(12)]);
         conn.help(ctx, &["copy", &r.path(&[CONTAINERS, &l.id, DISK]), &tmp])?;
-        send_chunks(ctx, &files, &tmp, f, state.config.size, &state.hashes, Some(after), tell)
+        send_chunks(ctx, &files, &tmp, &|i| read_chunk(f, state.config.size, i), state.config.size, &state.hashes, Some(after), tell)
             .and_then(|()| l.swap(ctx, &tmp, "disk"))
             .inspect_err(|_| drop(conn.help(&Ctx::new(), &["rm", &tmp])))
     }

@@ -1,15 +1,16 @@
-//! The file of a vault on this computer, which can also be in parts (see
-//! shared::veracrypt::parts). The app holds the list of those as it holds a
-//! vault file, and writes in the pieces themselves. So a crash in the middle
-//! leaves the same as with a file: what was flushed is there.
+//! A vault on this computer: the folder of the second version (see
+//! shared::veracrypt::parts), or one file. The app holds the index of a folder as
+//! it holds a vault file, and writes in the pieces themselves. So a crash in the
+//! middle leaves the same as with a file: what was flushed is there.
 
 use super::holder::{disk_of, take};
 use crate::proc::Ctx;
-use crate::util::{base, ext, real_path, stem};
+use crate::util::{ext, real_path, stem};
 use crate::veracrypt::{CreateOptions, Disk, fill_in, room};
 use anyhow::{Context, Result, bail};
-use espcrypt_shared::veracrypt::parts::{COPY, FOLDER, LARGEST, List, is_list, is_name, name, new_id};
+use espcrypt_shared::veracrypt::parts::{COPY, FOLDER, INDEX, LARGEST, List, is_list, is_name, is_text, name, new_id};
 use parking_lot::{Mutex, RwLock};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
@@ -22,6 +23,8 @@ use std::time::{Duration, SystemTime};
 const MOST: usize = if cfg!(windows) { 2048 } else if cfg!(target_os = "linux") { 512 } else { 128 };
 /// So much is copied at a time.
 const STEP: usize = 4 << 20;
+
+const JUNK: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
 struct Piece {
     disk: Arc<dyn Disk>,
@@ -38,7 +41,7 @@ struct Open {
 
 pub struct Parts {
     folder: PathBuf,
-    /// The list and its copy, which nobody else can write in now. None for
+    /// The index and its copy, which nobody else can write in now. None for
     /// pieces that no list names yet, and for who only looks.
     lists: Option<(Arc<File>, Arc<File>)>,
     write: bool,
@@ -79,61 +82,86 @@ fn has_twin(path: &Path) -> bool {
     all.filter(|e| Some(e.file_name().as_os_str()) != path.file_name()).any(|e| is_list(&begin(&e.path())))
 }
 
-/// Whether this is the list of a vault in parts. It can be empty when the power
-/// went while it was written; then its copy tells.
-pub fn is_parts(path: &str) -> bool {
-    let path = Path::new(path);
-    if fs::metadata(path).map_or(true, |m| !m.is_file() || m.len() >= LARGEST) {
-        return false;
-    }
-    let b = begin(path);
-    let path = &real_path(path);
-    is_list(&b) || b.iter().all(|x| *x == 0) && is_list(&begin(&folder_of(path).join(COPY))) && !has_twin(path)
+/// What a vault of this computer is made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Form {
+    #[default]
+    File,
+    /// In pieces, as version 0.0.181 made it: the path is that of its index.
+    Text,
+    /// The second version: the path is that of its folder.
+    Folder,
 }
 
-/// How large a vault is, and whether it is in parts. None when it is not there.
-pub fn look(path: &str) -> Option<(u64, bool)> {
+/// The index of a vault that is not one file.
+fn index_of(path: &Path) -> PathBuf {
+    let path = real_path(path);
+    if path.is_dir() { path.join(INDEX) } else { path }
+}
+
+/// The vault that somebody means with a path: who opens the index means the
+/// folder that it is in.
+pub fn whole(path: &str) -> String {
+    let p = Path::new(path);
+    let index = p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(INDEX)) && form_of(path) != Form::File && !is_text(&begin(p));
+    p.parent().filter(|d| index && !d.as_os_str().is_empty()).map_or(path.into(), |d| d.to_string_lossy().into())
+}
+
+/// The index can be empty when the power went while it was written; then its
+/// copy tells.
+pub fn form_of(path: &str) -> Form {
+    let p = Path::new(path);
+    if p.is_dir() {
+        return Form::Folder;
+    }
+    if fs::metadata(p).map_or(true, |m| !m.is_file() || m.len() >= LARGEST) {
+        return Form::File;
+    }
+    let b = begin(p);
+    let p = &real_path(p);
+    if is_list(&b) || b.iter().all(|x| *x == 0) && is_list(&begin(&folder_of(p).join(COPY))) && !has_twin(p) { Form::Text } else { Form::File }
+}
+
+/// Whether there is a vault in this folder.
+pub fn is_folder(path: &str) -> bool {
+    let index = index_of(Path::new(path));
+    form_of(path) == Form::Folder && (index.is_file() || folder_of(&index).join(COPY).is_file())
+}
+
+/// How large a vault is, and what it is made of. None when it is not there.
+pub fn look(path: &str) -> Option<(u64, Form)> {
     type Known = HashMap<String, (SystemTime, u64, u64)>;
     static KNOWN: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
-    let m = fs::metadata(path).ok()?;
+    if Path::new(path).is_dir() && !is_folder(path) {
+        return None;
+    }
+    let index = index_of(Path::new(path));
+    let Ok(m) = fs::metadata(&index) else { return Path::new(path).is_dir().then_some((0, Form::Folder)) };
     if m.len() >= LARGEST || !m.is_file() {
-        return Some((m.len(), false));
+        return Some((m.len(), Form::File));
+    }
+    let form = form_of(path);
+    if form == Form::File {
+        return Some((m.len(), form));
     }
     let at = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
     if let Some((_, _, size)) = KNOWN.lock().get(path).filter(|k| (k.0, k.1) == (at, m.len())) {
-        return Some((if *size > 0 { *size } else { m.len() }, *size > 0));
+        return Some((*size, form));
     }
-    let size = if is_parts(path) {
-        let read = |p: &Path| List::read(&fs::read(p).ok()?).ok();
-        let list = read(Path::new(path)).or_else(|| read(&folder_of(&real_path(Path::new(path))).join(COPY)));
-        let Some(l) = list else { return Some((0, true)) };
-        l.size
-    } else {
-        0
-    };
-    KNOWN.lock().insert(path.into(), (at, m.len(), size));
-    Some((if size > 0 { size } else { m.len() }, size > 0))
+    let read = |p: &Path| List::read(&fs::read(p).ok()?).ok();
+    let Some(l) = read(&index).or_else(|| read(&folder_of(&index).join(COPY))) else { return Some((0, form)) };
+    KNOWN.lock().insert(path.into(), (at, m.len(), l.size));
+    Some((l.size, form))
 }
 
 /// How much room a vault takes, when that is less than its size.
 pub fn room_of(path: &str) -> u64 {
-    if is_parts(path) {
-        let all = fs::read_dir(folder_of(&real_path(Path::new(path)))).into_iter().flatten().flatten();
+    if form_of(path) != Form::File {
+        let all = fs::read_dir(folder_of(&index_of(Path::new(path)))).into_iter().flatten().flatten();
         return all.filter(|e| is_name(&e.file_name().to_string_lossy())).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
     }
     fs::metadata(path).map_or(0, |m| m.len())
-}
-
-/// Where a new vault in parts comes, for who wants it at path: in a folder of its
-/// own there, unless that is what path says already.
-pub fn place(path: &str) -> String {
-    let p = Path::new(path);
-    let (dir, stem) = (p.parent().unwrap_or(Path::new("")), stem(path));
-    let empty = || fs::read_dir(dir).map_or_else(|e| e.kind() == ErrorKind::NotFound, |mut d| d.next().is_none());
-    if dir.file_name().is_some_and(|n| n.to_string_lossy() == stem) && empty() {
-        return path.into();
-    }
-    dir.join(stem).join(base(path)).to_string_lossy().into()
 }
 
 /// Opens a file of a vault in parts. A virus scanner or a program that makes
@@ -193,7 +221,7 @@ impl Parts {
 
     /// What is in the folder with the pieces, with how large it is.
     fn there(folder: &Path) -> Result<HashMap<String, fs::Metadata>> {
-        let all = fs::read_dir(folder).with_context(|| format!("the folder {FOLDER:?} of this vault is missing; it has to be next to the .hc32 file"))?;
+        let all = fs::read_dir(folder).with_context(|| format!("the folder {FOLDER:?} of this vault is missing; keep all that is in its folder together"))?;
         Ok(all.flatten().filter_map(|e| Some((e.file_name().into_string().ok()?, e.metadata().ok()?))).collect())
     }
 
@@ -205,8 +233,12 @@ impl Parts {
 
     /// Opens it for as long as this exists. Nobody else can open it meanwhile.
     pub fn open(path: &str, read_only: bool) -> Result<Parts> {
-        let path = real_path(Path::new(path));
-        let (folder, head) = (folder_of(&path), Arc::new(take(&path.to_string_lossy(), read_only)?));
+        let path = index_of(Path::new(path));
+        let folder = folder_of(&path);
+        if !read_only && !path.exists() && is_list(&begin(&folder.join(COPY))) {
+            fs::copy(folder.join(COPY), &path)?;
+        }
+        let head = Arc::new(take(&path.to_string_lossy(), read_only)?);
         let copy = Parts::take_copy(&folder, read_only)?;
         let (list, there) = Parts::read_list(&all_of(&head)?, copy.as_ref().map(all_of).transpose()?, &folder)?;
         let p = Parts::with(folder, copy.map(|c| (head, c)), !read_only, list);
@@ -232,20 +264,25 @@ impl Parts {
 
     /// Only to look in it for a moment.
     pub fn peek(path: &str) -> Result<Parts> {
-        let path = real_path(Path::new(path));
+        let path = index_of(Path::new(path));
         let folder = folder_of(&path);
-        let (list, _) = Parts::read_list(&fs::read(&path)?, fs::read(folder.join(COPY)).ok(), &folder)?;
+        let (list, _) = Parts::read_list(&fs::read(&path).unwrap_or_default(), fs::read(folder.join(COPY)).ok(), &folder)?;
         Ok(Parts::with(folder, None, false, list))
     }
 
-    /// Makes one with nothing in it, in a new folder.
+    /// Makes one with nothing in it. path is the folder that it becomes.
     pub fn create(path: &str, size: u64) -> Result<Parts> {
         let path = Path::new(path);
         let list = List::new(size)?;
+        if let Some(d) = path.parent() {
+            fs::create_dir_all(d)?;
+        }
+        fs::create_dir(path)?;
+        let path = &path.join(INDEX);
         let folder = folder_of(path);
-        fs::create_dir_all(&folder)?;
-        drop(OpenOptions::new().write(true).create_new(true).open(path)?);
         let make = || {
+            fs::create_dir(&folder)?;
+            drop(OpenOptions::new().write(true).create_new(true).open(path)?);
             let copy = Parts::take_copy(&folder, false)?.context("the folder is gone")?;
             let p = Parts::with(folder, Some((Arc::new(take(&path.to_string_lossy(), false)?), copy)), true, list);
             p.list.write().open = true;
@@ -369,8 +406,9 @@ impl Parts {
     fn swap(&self, new: &List) -> Result<()> {
         let old = self.list.read().clone();
         self.open.lock().all.clear();
+        let text = old.text;
         let count = |mut l: List, turn: u64| {
-            (l.turn, l.open) = (turn, true);
+            (l.turn, l.open, l.text) = (turn, true, text);
             *self.list.write() = l;
         };
         count(new.clone(), old.turn);
@@ -507,7 +545,7 @@ pub struct Kept {
 
 impl Kept {
     pub fn open(path: &str, read_only: bool) -> Result<Kept> {
-        if is_parts(path) {
+        if form_of(path) != Form::File {
             let p = Arc::new(Parts::open(path, read_only)?);
             return Ok(Kept { disk: p.clone(), size: p.size(), file: None, parts: Some(p) });
         }
@@ -527,7 +565,7 @@ impl Kept {
 
 /// A vault to read from for a moment, without holding it.
 pub fn peek(path: &str) -> Result<(u64, Box<dyn Disk>)> {
-    if is_parts(path) {
+    if form_of(path) != Form::File {
         let p = Parts::peek(path)?;
         return Ok((p.size(), Box::new(p)));
     }
@@ -535,7 +573,7 @@ pub fn peek(path: &str) -> Result<(u64, Box<dyn Disk>)> {
     Ok((f.metadata()?.len(), Box::new(f)))
 }
 
-/// Makes a new vault in parts. told hears how many bytes are written.
+/// Makes a new vault of the second version. told hears how many bytes are written.
 pub fn create(ctx: &Ctx, o: &CreateOptions, told: impl FnMut(u64)) -> Result<()> {
     let p = Arc::new(Parts::create(&o.path.to_string_lossy(), o.size)?);
     let made = fill_in(ctx, p.clone(), o, told).and_then(|()| p.close());
@@ -543,11 +581,11 @@ pub fn create(ctx: &Ctx, o: &CreateOptions, told: impl FnMut(u64)) -> Result<()>
     made.inspect_err(|_| drop(remove(&o.path)))
 }
 
-/// Deletes a vault: its file, or the list with all that belongs to it. What else
+/// Deletes a vault: its file, or the index with all that belongs to it. What else
 /// somebody put in those folders stays.
 pub fn remove(path: &Path) -> std::io::Result<()> {
-    if is_parts(&path.to_string_lossy()) {
-        let path = &real_path(path);
+    if form_of(&path.to_string_lossy()) != Form::File {
+        let path = &index_of(path);
         if has_twin(path) {
             return fs::remove_file(path);
         }
@@ -562,13 +600,14 @@ pub fn remove(path: &Path) -> std::io::Result<()> {
     fs::remove_file(path)
 }
 
-/// Whether a folder was made for this vault: it has its name, maybe with a
-/// number.
+/// Whether a folder was made for this vault of version 0.0.181: it has its name,
+/// maybe with a number.
 pub fn is_own(folder: &Path, path: &Path) -> bool {
     let name = folder.file_name().unwrap_or_default().to_string_lossy();
     name.strip_prefix(stem(&path.to_string_lossy())).is_some_and(|n| n.trim_start().bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Deletes what belongs to this index, and the index.
 fn clear(path: &Path) -> std::io::Result<()> {
     let folder = folder_of(path);
     for e in fs::read_dir(&folder).into_iter().flatten().flatten() {
@@ -578,14 +617,27 @@ fn clear(path: &Path) -> std::io::Result<()> {
             fs::remove_file(e.path())?;
         }
     }
-    fs::remove_file(path)?;
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     // These two only go when nothing is left in them.
-    let _ = fs::remove_dir(&folder);
-    let _ = path.parent().filter(|d| is_own(d, path)).map(fs::remove_dir);
+    drop_folder(&folder);
+    let ours = |d: &&Path| path.file_name().is_some_and(|n| n == INDEX) || is_own(d, path);
+    path.parent().filter(ours).into_iter().for_each(drop_folder);
     Ok(())
 }
 
-/// Puts one vault in parts in the place of another.
+/// Deletes a folder with nothing in it but what a computer puts in every one.
+fn drop_folder(path: &Path) {
+    let names = || fs::read_dir(path).into_iter().flatten().flatten().map(|e| e.file_name());
+    if names().all(|n| JUNK.iter().any(|j| n == *j)) {
+        names().for_each(|n| drop(fs::remove_file(path.join(n))));
+        let _ = fs::remove_dir(path);
+    }
+}
+
+/// Puts what is in one vault in pieces in the place of what is in another.
 pub fn replace(path: &str, next: &str) -> Result<()> {
     let (old, new) = (Parts::open(path, false)?, Parts::open(next, false)?);
     new.close()?;
@@ -637,6 +689,51 @@ pub fn copy(ctx: &Ctx, from: &dyn Disk, to: &dyn Disk, size: u64, mut told: impl
         to.flush()?;
     }
     Ok(())
+}
+
+/// Makes a vault of the second version of a file that nobody needs any more. That
+/// gets shorter as the pieces are written, so all of it fits where there is room
+/// for one. told hears how much is done.
+pub fn cut(ctx: &Ctx, from: &Path, to: &str, mut told: impl FnMut(u64)) -> Result<()> {
+    let f = OpenOptions::new().read(true).write(true).open(from)?;
+    let size = f.metadata()?.len();
+    let new = Parts::create(to, size)?;
+    let mut work = || -> Result<()> {
+        let part = new.list.read().part;
+        let (mut b, mut back) = (vec![0; part as usize], vec![0; part as usize]);
+        for i in (0..size.div_ceil(part)).rev() {
+            ctx.check()?;
+            let at = i * part;
+            let n = part.min(size - at) as usize;
+            f.read_at(&mut b[..n], at)?;
+            new.write_at(&b[..n], at)?;
+            new.flush()?;
+            new.read_at(&mut back[..n], at)?;
+            if b[..n] != back[..n] {
+                bail!("the copy is not the same");
+            }
+            f.set_len(at)?;
+            told(size - at);
+        }
+        new.close()
+    };
+    let done = work();
+    drop(new);
+    done.inspect_err(|_| drop(remove(Path::new(to))))?;
+    drop(f);
+    Ok(fs::remove_file(from)?)
+}
+
+/// Gives a vault another name. On Windows something can still look at what was
+/// just written, and then a folder keeps its name for a moment.
+pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    for _ in 0..20 {
+        match fs::rename(from, to) {
+            Err(e) if cfg!(windows) && e.kind() == ErrorKind::PermissionDenied => std::thread::sleep(Duration::from_millis(250)),
+            done => return done,
+        }
+    }
+    fs::rename(from, to)
 }
 
 /// A name that is free, with a number when path is not.

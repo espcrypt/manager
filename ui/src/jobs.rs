@@ -20,7 +20,7 @@ fn first_words(name: &str) -> &'static str {
         "KeyfileVault" => "Making a new keyfile…",
         "SaferVault" => "Giving the vault a new key…",
         "LargerVault" => "Making the vault larger…",
-        "CutVault" => "Writing the vault again…",
+        "TransferVault" => "Writing the vault again…",
         "MakeServerVault" => "Making the vault on the server…",
         "DeleteServerVault" => "Deleting the vault from the server…",
         "VaultToServer" => "Copying the vault to the server…",

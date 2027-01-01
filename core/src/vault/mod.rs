@@ -1,5 +1,6 @@
-//! The vaults of this computer: VeraCrypt files whose keyfile is on an
-//! espvault, so that they open only with that espvault unlocked.
+//! The vaults of this computer: VeraCrypt volumes whose keyfile is on an
+//! espvault, so that they open only with that espvault unlocked. Each is a folder
+//! with its pieces, or one file (see parts).
 
 mod drive;
 mod expand;
@@ -16,12 +17,13 @@ pub use drive::{free_drive_letters, free_space};
 pub use expand::copy_tree;
 pub use holder::{HOLDER, Key, Ready, Why, run_holder};
 pub use keyfile::{Home, KEYFILE_SIZES};
-pub use manager::{Manager, not_on_card, one_file, still_mounted};
-pub use parts::is_parts;
+pub use manager::{Manager, not_on_card, still_mounted};
+pub(crate) use parts::{cut, peek, remove as remove_files};
+pub use parts::{Form, is_folder, whole};
 
 use crate::board::{DataObject, Device};
 use crate::proc::Ctx;
-use crate::server::Servers;
+use crate::server::{Servers, vault_on_card};
 use crate::util;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -96,6 +98,10 @@ pub struct Vault {
     /// Its key could be read by who had the file (see veracrypt::Bare).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub exposed: bool,
+    /// Somebody wants it to stay what it is, and not to be asked about the new
+    /// version again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stays: bool,
 }
 
 impl Vault {
@@ -114,6 +120,7 @@ impl Vault {
         for s in [&mut v.id, &mut v.path, &mut v.letter, &mut v.mount_dir, &mut v.server, &mut v.server_item] {
             s.clear();
         }
+        v.stays = false;
         v
     }
 
@@ -148,8 +155,22 @@ pub struct View {
     /// An espvault is connected, but not the one of this vault.
     pub other_board: bool,
     pub size: i64,
-    /// It is a folder with pieces, and not one file.
-    pub parts: bool,
+    pub form: Form,
+}
+
+impl View {
+    /// Whether it can become a vault of the second version, which is what a new
+    /// one is.
+    pub fn is_old(&self) -> bool {
+        let here = self.exists && self.server.is_empty() && vault_on_card(&self.path).is_none();
+        here && self.form != Form::Folder && !util::ext(&self.path).eq_ignore_ascii_case(MACHINE_EXT)
+    }
+
+    /// And whether to ask about that. Who keeps a file with the name of
+    /// VeraCrypt wants it to stay one.
+    pub fn asks_new(&self) -> bool {
+        self.is_old() && !self.stays && util::ext(&self.path).eq_ignore_ascii_case(EXT)
+    }
 }
 
 impl std::ops::Deref for View {
@@ -171,8 +192,9 @@ pub struct CreateRequest {
     pub filesystem: String,
     pub pim: i64,
     pub full_format: bool,
-    /// In pieces, in a folder of its own (see shared::veracrypt::parts).
-    pub parts: bool,
+    /// Not the folder that a vault is otherwise, but a file that VeraCrypt opens
+    /// too. What does not end with EXT always is one.
+    pub one_file: bool,
     /// The id of a vault whose keyfile this one uses too.
     pub keyfile_of: String,
     /// One of KEYFILE_SIZES; 0 for the usual one.
@@ -321,6 +343,12 @@ pub fn safe_name(s: &str) -> String {
         s if s.is_empty() => "Vault".into(),
         s => s,
     }
+}
+
+/// Whether something with this name is a vault of the new version, and not a file
+/// for VeraCrypt or a machine.
+pub fn is_vault_name(path: &std::path::Path) -> bool {
+    util::ext(&path.to_string_lossy()).eq_ignore_ascii_case(EXT)
 }
 
 pub fn default_path(name: &str) -> String {

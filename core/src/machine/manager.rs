@@ -386,6 +386,7 @@ impl Manager {
                 filesystem: (*fs).into(),
                 encryption: if vm.cipher == "max" { "AES(Twofish(Serpent))" } else { "AES" }.into(),
                 keyfile_of: keyfile_of.into(),
+                one_file: true,
                 ..Default::default()
             };
             match self.vaults.create(ctx, r) {

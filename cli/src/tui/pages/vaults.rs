@@ -31,7 +31,7 @@ impl Model {
     pub(super) fn vault_rows(&self) -> Vec<Row> {
         let mut out: Vec<Row> = self.snap.vaults.iter().map(vault_row).collect();
         out.push(Row::action("+ New vault", "name, size, optional password; the keyfile is made on the board", Model::new_vault));
-        out.push(Row::action("↗ Open vault file…", "open any .hc32 file; its keyfile is found on the board", Model::open_vault_file));
+        out.push(Row::action("↗ Open vault file…", "open any .hc32 vault; its keyfile is found on the board", Model::open_vault_file));
         if !self.snap.vaults.is_empty() {
             out.push(Row::action("■ Close all", "dismount every open vault", Model::close_all));
         }
@@ -57,7 +57,7 @@ impl Model {
             return self.open(form.note("This vault also has a password."));
         }
         let (id, password) = (v.id.clone(), Zeroizing::new(password.to_string()));
-        self.run(format!("Opening {}…", v.name), move |a| a.unlock_vault(&id, &password).map(|v| opened(&v)));
+        self.run(format!("Opening {}…", v.name), move |a| a.unlock_vault(&id, &password).map(|v| opened(&v) + if v.asks_new() { "; press t to transfer it to the new version" } else { "" }));
     }
 
     fn close_vault(&mut self, v: &View) {
@@ -141,7 +141,7 @@ impl Model {
                 }
                 m.open_file(path, v[1].clone(), None);
             });
-            m.open(form.note("Drag a .hc32 file into this terminal or type its path."));
+            m.open(form.note("Drag a .hc32 folder or file into this terminal or type its path."));
         });
     }
 
@@ -150,7 +150,7 @@ impl Model {
         let open = move |a: &Arc<App>| a.open_vault_file(&file, &pw, keyfile, !pw.is_empty());
         self.work("Opening vault…", open, move |m, got| match got {
             Opened::Vault(v) => {
-                m.notify(opened(&v));
+                m.notify(opened(&v) + if v.asks_new() { "; press t to transfer it to the new version" } else { "" });
                 m.refresh(Read::Changed);
             }
             Opened::Choose(list) => m.choose_keyfile(path, password, list),
@@ -229,6 +229,28 @@ impl Model {
         });
     }
 
+    /// Only an open vault needs its password, to open it again.
+    fn transfer_vault(&mut self, v: &View) {
+        if !v.is_old() {
+            return self.fail(if v.server.is_empty() { "This vault is of the new version already" } else { "A vault on a server stays as it is" });
+        }
+        let ask = v.mounted && v.has_password;
+        let fields = if ask { vec![Field::secret("Password of the vault", "")] } else { Vec::new() };
+        let (id, name) = (v.id.clone(), v.name.clone());
+        let go = move |m: &mut Model, v: Vec<String>| {
+            m.run("Writing the vault again…", move |a| {
+                a.transfer_vault(&id, v.first().map_or("", String::as_str))?;
+                Ok(format!("{name} is a vault of the new version now"))
+            });
+        };
+        let title = format!("Transfer {} to the new version", v.name);
+        let why = "The vault becomes a folder with an index and its parts. All of it is written again next to the old one and checked, and only then that goes. VeraCrypt and espcrypt before 0.0.182 do not open it.";
+        if ask {
+            return self.need_unlocked(move |m| m.open(Form::new(title, fields, go).note(why)));
+        }
+        self.ask(Confirm::new(title + "?", why, move |m| go(m, Vec::new())));
+    }
+
     fn forget_vault(&mut self, v: &View) {
         let id = v.id.clone();
         let ask = Confirm::new(
@@ -257,6 +279,7 @@ fn vault_row(v: &View) -> Row {
         .with('p', &v, |m, v| m.change_vault_password(v))
         .with('k', &v, |m, v| m.new_vault_keyfile(v))
         .with('e', &v, |m, v| m.expand_vault(v))
+        .with('t', &v, |m, v| m.transfer_vault(v))
         .with('s', &v, |m, v| {
             let shown = m.app.reveal_vault(&v.id);
             m.check(shown);

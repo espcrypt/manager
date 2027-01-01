@@ -189,11 +189,17 @@ impl App {
         in_use(self.vaults.expand(&self.ctx, id, password, size_mb))
     }
 
-    /// Cuts a vault in parts, or makes it one file again. An open vault is
-    /// closed meanwhile, and opened again afterwards.
-    pub fn change_vault_parts(&self, id: &str, password: &str, cut: bool) -> Result<()> {
+    /// Makes a vault of the new version of an old one. An open vault is closed
+    /// meanwhile, and opened again afterwards.
+    pub fn transfer_vault(&self, id: &str, password: &str) -> Result<()> {
         let _busy = self.busy(screen::VAULT, id, &self.vault_name(id), "open");
-        in_use(self.vaults.change_parts(&self.ctx, id, password, cut))
+        in_use(self.vaults.transfer(&self.ctx, id, password))
+    }
+
+    /// Makes one file of a vault, that VeraCrypt opens too.
+    pub fn vault_to_file(&self, id: &str, password: &str) -> Result<()> {
+        let _busy = self.busy(screen::VAULT, id, &self.vault_name(id), "open");
+        in_use(self.vaults.to_file(&self.ctx, id, password))
     }
 
     pub fn move_vault_to_server(&self, id: &str, server: &str, keep_old: bool) -> Result<()> {

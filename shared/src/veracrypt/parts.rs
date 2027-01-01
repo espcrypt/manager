@@ -1,37 +1,63 @@
-//! A vault in parts, for large ones. It is the same as a vault that is one file,
-//! cut in pieces of one size: put one after another they are that file again.
-//! What changes only costs the pieces it is in, which matters where a file can
-//! only be written as a whole: in a browser, and for who keeps it in a folder
-//! that goes to the cloud.
+//! The second version of a .hc32 vault: a folder. It is the same as a vault that
+//! is one file, cut in pieces of one size: put one after another they are that
+//! file again. What changes only costs the pieces it is in, which matters where a
+//! file can only be written as a whole: in a browser, and for who keeps it in a
+//! folder that goes to the cloud.
 //!
-//! It is a folder with the list, a small file that ends in .hc32, and next to it
-//! a folder with the pieces:
+//! In the folder are the index, and a folder with the pieces:
 //!
 //! ```text
-//! Photos/Photos.hc32
-//! Photos/parts/list
-//! Photos/parts/00000-1f2e3d4c
-//! Photos/parts/00001-1f2e3d4c
+//! Photos.hc32/index.hc32
+//! Photos.hc32/parts/list
+//! Photos.hc32/parts/00000-1f2e3d4c
+//! Photos.hc32/parts/00001-1f2e3d4c
 //! ```
 //!
-//! The list says which pieces there are, and only those count. A browser writes
-//! a piece that changes under another name and the list after that, so that a
-//! change is there as a whole or not at all. The app holds the list as long as
-//! the vault is open, and writes in the pieces themselves as it does in a file.
-//! What was never written has no piece and reads as zeros, like a file that
-//! leaves out what is empty. The list says nothing about what is in the vault.
+//! The index says which pieces there are, and only those count. list is the same
+//! index once more. A browser writes a piece that changes under another name and
+//! the index after that, so that a change is there as a whole or not at all. The
+//! app holds the index as long as the vault is open, and writes in the pieces
+//! themselves as it does in a file. What was never written has no piece and reads
+//! as zeros, like a file that leaves out what is empty. The index says nothing
+//! about what is in the vault.
+//!
+//! The index is raw, with the lowest byte of a number first:
+//!
+//! ```text
+//!  0  HC32, 0, 2, 13, 10
+//!  8  how large the vault is      u64
+//! 16  how large a piece is        u64
+//! 24  the turn                    u64
+//! 32  1 while an app has it open  u32
+//! 36  how many pieces             u32
+//! 40  for each piece what its name ends with, 0 when it is not there   u32
+//!     SHA-256 of all that comes before it
+//! ```
+//!
+//! Version 0.0.181 of the app had another one: Photos/Photos.hc32 with the index
+//! as text. That is still read, and written in the same way.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// What the folder of a vault ends with.
+pub const EXT: &str = ".hc32";
+/// The index in it. It ends like a vault, so that a click on it opens that.
+pub const INDEX: &str = "index.hc32";
 /// The folder with the pieces.
 pub const FOLDER: &str = "parts";
-/// The list once more, in that folder. It is written first, so one of them is
+/// The index once more, in that folder. It is written first, so one of them is
 /// always whole.
 pub const COPY: &str = "list";
 /// No list is larger than this.
 pub const LARGEST: u64 = 16 << 20;
+
+/// How the index begins, up to the number of its version.
+const RAW: &[u8] = b"HC32\0";
+const START: [u8; 8] = *b"HC32\0\x02\r\n";
+/// What is in it before the pieces.
+const HEAD: usize = 40;
 
 const MARK: &str = "espcrypt vault in parts";
 const ABOUT: &str = ". Keep this file and the folder \"parts\" together, and open this file with espcrypt.";
@@ -62,13 +88,34 @@ pub struct List {
     /// An app has it open and writes in the pieces, or stopped before it closed
     /// the vault.
     pub open: bool,
+    /// It is written as text, as version 0.0.181 did.
+    pub text: bool,
     /// What the name of each piece ends with; 0 when it is not there.
     ids: Vec<u32>,
 }
 
-/// Whether a file is the list of a vault in parts, by how it begins.
+/// Whether a file is the index of a vault, by how it begins.
 pub fn is_list(b: &[u8]) -> bool {
+    b.starts_with(RAW) || is_text(b)
+}
+
+/// The same for one that version 0.0.181 made.
+pub fn is_text(b: &[u8]) -> bool {
     b.starts_with(MARK.as_bytes())
+}
+
+/// The name of the folder of a vault, without what it ends with.
+pub fn stem(folder: &str) -> &str {
+    let cut = folder.len().saturating_sub(EXT.len());
+    folder.split_at_checked(cut).filter(|(s, e)| !s.is_empty() && e.eq_ignore_ascii_case(EXT)).map_or(folder, |(s, _)| s)
+}
+
+fn damaged() -> anyhow::Error {
+    anyhow::anyhow!("the index of this vault is damaged")
+}
+
+fn newer() -> anyhow::Error {
+    anyhow::anyhow!("this vault was made by a newer espcrypt; update espcrypt first")
 }
 
 fn sum(b: &[u8]) -> String {
@@ -81,21 +128,42 @@ impl List {
         while size.div_ceil(part) > MANY {
             part *= 2;
         }
-        List { size, part, turn: 0, open: false, ids: vec![0; size.div_ceil(part) as usize] }.sound()
+        List { size, part, turn: 0, open: false, text: false, ids: vec![0; size.div_ceil(part) as usize] }.sound()
     }
 
     fn sound(self) -> Result<List> {
         let whole = self.size > 0 && self.size.is_multiple_of(512) && self.size < 1 << 53;
         let fits = self.part.is_power_of_two() && (1 << 16..=1 << 30).contains(&self.part) && self.size.div_ceil(self.part) <= MOST;
         if !whole || !fits || self.ids.len() as u64 != self.size.div_ceil(self.part) {
-            bail!("the list of this vault in parts is damaged");
+            return Err(damaged());
         }
         Ok(self)
     }
 
     /// Fails when it is not whole: then there is the copy.
     pub fn read(b: &[u8]) -> Result<List> {
-        let damaged = || anyhow::anyhow!("the list of this vault in parts is damaged");
+        if b.starts_with(RAW) { List::read_raw(b) } else { List::read_text(b) }
+    }
+
+    fn read_raw(b: &[u8]) -> Result<List> {
+        if b.get(RAW.len()).is_some_and(|v| *v > START[RAW.len()]) {
+            return Err(newer());
+        }
+        let (body, end) = b.split_last_chunk::<32>().ok_or_else(damaged)?;
+        if body.len() < HEAD || !body.starts_with(&START) || Sha256::digest(body)[..] != *end {
+            return Err(damaged());
+        }
+        let long = |at: usize| u64::from_le_bytes(body[at..at + 8].try_into().expect("eight bytes"));
+        let short = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("four bytes"));
+        let (ids, rest) = body[HEAD..].as_chunks::<4>();
+        if !rest.is_empty() || ids.len() != short(&body[36..40]) as usize || long(16) == 0 {
+            return Err(damaged());
+        }
+        let ids = ids.iter().map(|b| short(b)).collect();
+        List { size: long(8), part: long(16), turn: long(24), open: short(&body[32..36]) != 0, text: false, ids }.sound()
+    }
+
+    fn read_text(b: &[u8]) -> Result<List> {
         let text = std::str::from_utf8(b).map_err(|_| damaged())?;
         let (body, end) = text.trim_end().rsplit_once('\n').ok_or_else(damaged)?;
         if !is_list(b) || sum(body.as_bytes()) != end {
@@ -103,7 +171,7 @@ impl List {
         }
         let l: Line = serde_json::from_str(body.split_once('\n').ok_or_else(damaged)?.1)?;
         if l.v != 1 {
-            bail!("this vault in parts was made by a newer espcrypt; update espcrypt first");
+            return Err(newer());
         }
         if l.part == 0 || l.size.div_ceil(l.part) > MOST {
             return Err(damaged());
@@ -118,7 +186,7 @@ impl List {
             }
             ids.resize(ids.len() + n, id);
         }
-        List { size: l.size, part: l.part, turn: l.turn, open: l.open, ids }.sound()
+        List { size: l.size, part: l.part, turn: l.turn, open: l.open, text: true, ids }.sound()
     }
 
     /// Which one counts of the list and its copy: the newest that is whole and
@@ -144,6 +212,21 @@ impl List {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
+        if self.text {
+            return self.to_text();
+        }
+        let mut b = START.to_vec();
+        for n in [self.size, self.part, self.turn] {
+            b.extend(n.to_le_bytes());
+        }
+        for n in [u32::from(self.open), self.ids.len() as u32].iter().chain(&self.ids) {
+            b.extend(n.to_le_bytes());
+        }
+        b.extend(Sha256::digest(&b));
+        b
+    }
+
+    fn to_text(&self) -> Vec<u8> {
         let mut parts = String::new();
         for run in self.ids.chunk_by(|a, b| a == b) {
             let comma = if parts.is_empty() { "" } else { "," };

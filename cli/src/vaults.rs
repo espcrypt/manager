@@ -94,7 +94,7 @@ pub fn request(name: &str, f: &Flags) -> Result<vault::CreateRequest> {
         filesystem: f.val("filesystem").into(),
         pim: f.number("pim", 0)?,
         full_format: f.has("full"),
-        parts: f.has("parts"),
+        one_file: f.has("one-file"),
         keyfile_size: keyfile_length(f)?,
         ..Default::default()
     })
@@ -148,11 +148,12 @@ fn new(ctx: &Ctx, f: &Flags, bs: &Boards) -> Result<()> {
 }
 
 pub fn command(a: &[String], bs: &Boards) -> Result<()> {
-    let (cmd, rest) = sub(a, "new rename remove delete password show rekey expand split join");
-    let f = parse_flags(rest, "size path encryption hash filesystem pim keyfile", "password full force parts")?;
+    let (cmd, rest) = sub(a, "new rename remove delete password show rekey expand transfer join split");
+    // split and --parts are from version 0.0.181.
+    let f = parse_flags(rest, "size path encryption hash filesystem pim keyfile", "password full force one-file parts")?;
     let ctx = Ctx::new();
     match cmd {
-        "" => bail!("usage: espcrypt vault new|show|rename|remove|delete|password|rekey|expand|split|join <vault>"),
+        "" => bail!("usage: espcrypt vault new|show|rename|remove|delete|password|rekey|expand|transfer|join <vault>"),
         "new" => return new(&ctx, &f, bs),
         _ => {}
     }
@@ -193,15 +194,15 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
             m.change_password(&ctx, &v.id, &old, &new)?;
             out!("Password changed");
         }
-        "split" | "join" => {
-            let cut = cmd == "split";
+        "transfer" | "split" | "join" => {
             let open = vault::still_mounted(&v);
             let m = if open { manager(&unlock_for(&v, bs)?) } else { m };
             let pw = if open { password_of(&v, &format!("Password of {}: ", v.name))? } else { Zeroizing::default() };
-            let done = m.change_parts(&ctx, &v.id, &pw, cut);
+            let file = cmd == "join";
+            let done = if file { m.to_file(&ctx, &v.id, &pw) } else { m.transfer(&ctx, &v.id, &pw) };
             end_report();
             done?;
-            out!("{} is {} now: {}", v.name, if cut { "in parts" } else { "one file" }, m.find(&v.id)?.path);
+            out!("{} is {} now: {}", v.name, if file { "one file" } else { "a vault of the new version" }, m.find(&v.id)?.path);
         }
         "expand" => {
             if !f.has("size") {
@@ -246,7 +247,7 @@ pub fn open(a: &[String], bs: &Boards) -> Result<()> {
     }
     let v = match find(&manager(bs), name) {
         Ok(v) => v,
-        Err(_) if std::path::Path::new(&path).is_file() => return open_file(&path, &f, bs),
+        Err(_) if std::path::Path::new(&path).is_file() || vault::is_folder(&path) => return open_file(&path, &f, bs),
         Err(e) => return Err(e),
     };
     if v.mounted {
@@ -255,9 +256,15 @@ pub fn open(a: &[String], bs: &Boards) -> Result<()> {
     }
     let m = manager(&unlock_for(&v, bs)?);
     let pw = password_of(&v, &format!("VeraCrypt password for {}: ", v.name))?;
-    let v = m.unlock(&Ctx::new(), &v.id, &pw)?;
-    out!("{} open at {}", v.name, v.mount_point);
+    opened(&m.unlock(&Ctx::new(), &v.id, &pw)?);
     Ok(())
+}
+
+fn opened(v: &vault::View) {
+    out!("{} open at {}", v.name, v.mount_point);
+    if v.asks_new() {
+        say!("This is a vault of the old version. Transfer it to the new one with: espcrypt vault transfer {:?}", v.name);
+    }
 }
 
 /// The keyfile that --keyfile names.
@@ -277,7 +284,7 @@ fn open_file(path: &str, f: &Flags, bs: &Boards) -> Result<()> {
     let b = unlocked_board(bs, "")?;
     let pw = if f.has("password") { password("Password of the vault: ")? } else { Zeroizing::default() };
     match manager(&[b]).open_file(&Ctx::new(), &whole_path(path), &pw, id, !pw.is_empty()) {
-        Ok(vault::Opened::Vault(v)) => out!("{} open at {}", v.name, v.mount_point),
+        Ok(vault::Opened::Vault(v)) => opened(&v),
         Ok(vault::Opened::Choose(list)) => choose("vault", &list),
         Err(e) if pw.is_empty() => bail!("{e:#}\nIf this vault has a password, add --password"),
         Err(e) => return Err(e),

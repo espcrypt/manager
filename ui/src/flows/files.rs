@@ -4,7 +4,7 @@ use super::name_of;
 use crate::desk::{Desk, Phase, ask};
 use crate::pane::Handed;
 use espcrypt_core::app::{OpenedFile, SealedFile};
-use espcrypt_core::t;
+use espcrypt_core::{t, vault};
 use std::time::Duration;
 
 const EXT: &str = ".ef32";
@@ -27,7 +27,12 @@ pub fn sheet(d: &Desk, how: Handed, paths: Vec<String>) {
 /// Files were dropped on the window.
 pub fn dropped(d: &Desk, paths: Vec<String>) {
     let (sealed, plain): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| is_sealed(p));
-    if !plain.is_empty() {
+    if let [one] = &plain[..]
+        && vault::is_vault_name(one.as_ref())
+    {
+        let path = one.clone();
+        d.flow(move |d| super::vaults::open_path(d, &path));
+    } else if !plain.is_empty() {
         sheet(d, Handed::Encrypt, plain);
     } else if let [one] = &sealed[..] {
         open(d, one);

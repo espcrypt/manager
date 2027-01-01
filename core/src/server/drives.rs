@@ -622,7 +622,6 @@ impl Drives {
 
     fn put(&self, ctx: &Ctx, v: &Vault, server: &str) -> Result<String> {
         vault::not_on_card(v)?;
-        vault::one_file(&v.path)?;
         let c = ContainerConfig { name: v.name.clone(), meta: serde_json::to_value(v.portable())?, ..Default::default() };
         let text = format!("Copying {} to the server…", v.name);
         self.servers.add_container(ctx, server, &v.path, c, &|done, total| self.servers.hooks.progress(&text, done, total))
@@ -638,7 +637,7 @@ impl Drives {
         }
         let item = self.put(ctx, &v, server)?;
         if !keep_old {
-            std::fs::remove_file(&v.path).context("the vault is on the server now, but its old file could not be deleted")?;
+            vault::remove_files(Path::new(&v.path)).context("the vault is on the server now, but its old file could not be deleted")?;
             self.vaults.forget(id)?;
         }
         Ok(item)
@@ -673,7 +672,17 @@ impl Drives {
         self.close_now(ctx, server, id, false)?;
         let text = format!("Copying {} to this computer…", v.name);
         let (work, _) = self.servers.check_out(ctx, server, id, false, &|done, total| self.servers.hooks.progress(&text, done, total))?;
-        move_file(&work, &file).and(self.servers.free_container(&Ctx::new(), server, id))?;
+        // It is still on the server, so the file can go as its folder is made.
+        let passing = file.with_added_extension("espcrypt-new");
+        move_file(&work, &passing).and(self.servers.free_container(&Ctx::new(), server, id))?;
+        let text = format!("Writing {} on this computer…", v.name);
+        let size = std::fs::metadata(&passing)?.len() as i64;
+        let made = if vault::is_vault_name(&file) {
+            vault::cut(ctx, &passing, &file.to_string_lossy(), |done| self.servers.hooks.progress(&text, done as i64, size))
+        } else {
+            Ok(std::fs::rename(&passing, &file)?)
+        };
+        made.inspect_err(|_| drop(std::fs::remove_file(&passing)))?;
         let v = Vault { path: file.to_string_lossy().into(), server: String::new(), server_item: String::new(), ..v };
         let v = self.vaults.adopt(v)?;
         if !keep_old {

@@ -821,7 +821,7 @@ impl App {
 
     /// Opens a file that the computer handed over.
     pub fn open_from_os(&self, path: &str) {
-        let path = absolute(path);
+        let path = vault::whole(&absolute(path));
         if ext(&path).eq_ignore_ascii_case(sealed::EXT) {
             return self.open_sealed_from_os(vec![path]);
         }

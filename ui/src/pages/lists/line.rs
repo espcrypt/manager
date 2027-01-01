@@ -21,7 +21,7 @@ use espcrypt_core::sealed::State as Open;
 use espcrypt_core::server::{CONTAINERS, DriveView, VAULTS, VaultInfo, vault_on_card};
 use espcrypt_core::slots::Slot;
 use espcrypt_core::static_keys::Key as Static;
-use espcrypt_core::vault::View as Vault;
+use espcrypt_core::vault::{Form, View as Vault};
 use espcrypt_core::{keys::Alg, t};
 use parking_lot::Mutex;
 use std::cell::Cell;
@@ -927,10 +927,13 @@ fn local_menu(m: &mut Menu, cx: &Cx, v: &Vault) {
         if m.item(icon::DISK, t!("Expand vault")) {
             d.open(sheets::Expand::new(v));
         }
-        if m.item(icon::DISK, if v.parts { t!("Make it one file…") } else { t!("Cut in parts…") }) {
-            d.open(sheets::Cut::new(v));
+        if v.is_old() && m.item(icon::DISK, t!("Transfer to the new version…")) {
+            d.open(sheets::Transfer::new(v));
         }
-        if cx.unlocked && !v.parts && m.item(icon::UPLOAD, t!("Put on a server")) {
+        if v.form != Form::File && m.item(icon::DISK, t!("Make it one file…")) {
+            d.open(sheets::Transfer::to_file(v));
+        }
+        if cx.unlocked && m.item(icon::UPLOAD, t!("Put on a server")) {
             vaults::put_on_server(d, v);
         }
     }

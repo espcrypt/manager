@@ -9,7 +9,7 @@ use espcrypt_core::app::{App, Cancelled};
 use espcrypt_core::board::CardError;
 use espcrypt_core::server::{CONTAINERS, DriveView, vault_on_card};
 use espcrypt_core::t;
-use espcrypt_core::vault::{Opened, View};
+use espcrypt_core::vault::{self, Opened, View};
 use espcrypt_core::veracrypt::{self, Doubt};
 use espcrypt_core::{machine, util};
 
@@ -32,11 +32,20 @@ fn unlock_now(d: &Desk, v: &View) {
         password = p;
     }
     let busy = d.busy(&v.id);
-    if d.open_and("OpenVault", &t!("Unlock your espvault to open {0}.", v.name), |a| a.unlock_vault(&v.id, &password)).is_some() {
-        d.toast(&t!("{0} is open", v.name));
-    }
+    let open = d.open_and("OpenVault", &t!("Unlock your espvault to open {0}.", v.name), |a| a.unlock_vault(&v.id, &password));
     drop(busy);
     d.changed();
+    if let Some(v) = open {
+        is_open(d, &v, &password);
+    }
+}
+
+/// Says that a vault is open. An old one can become one of the new version.
+fn is_open(d: &Desk, v: &View, password: &str) {
+    d.toast(&t!("{0} is open", v.name));
+    if v.asks_new() && d.sheet_id() == 0 {
+        d.open(sheets::Transfer::offer(v, password));
+    }
 }
 
 pub fn lock(d: &Desk, v: &View) {
@@ -206,6 +215,7 @@ pub fn open_path(d: &Desk, path: &str) {
     if path.to_lowercase().ends_with(machine::EXT) {
         return super::machines::open(d, path, None);
     }
+    let path = &vault::whole(path);
     d.go("vaults");
     match d.app.list_vaults().into_iter().find(|v| util::same_path(&v.path, path)) {
         Some(v) if v.mounted => d.app.open_path(&v.mount_point),
@@ -221,7 +231,7 @@ pub fn try_open(d: &Desk, path: &str, password: &str, keyfile: Option<i64>) {
     d.changed();
     match r {
         Ok(Some(Opened::Choose(l))) => return d.open(sheets::Chooser::vault(path, password, l)),
-        Ok(Some(Opened::Vault(v))) => return d.toast(&t!("{0} is open", v.name)),
+        Ok(Some(Opened::Vault(v))) => return is_open(d, &v, password),
         Ok(None) => {}
         Err(e) if e.is::<CardError>() => return d.failed(&e),
         Err(_) if password.is_empty() => {}

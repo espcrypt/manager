@@ -1,4 +1,4 @@
-//! A vault on this computer that can be changed: one file, or in parts. A
+//! A vault on this computer that can be changed: a folder, or one file. A
 //! browser only lets a page write whole files, and takes long over a large one.
 //! So changes wait here, and are saved together.
 
@@ -12,7 +12,7 @@ use crate::files::{Later, Source, read_part};
 use crate::port::object;
 use crate::shared::veracrypt::parts::is_list;
 use crate::wait::said;
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use futures_util::lock::Mutex;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -87,8 +87,8 @@ impl Local {
         Ok(Local::at(Home::One(Rc::new(One { handle, now: now.into() })), size))
     }
 
-    /// Has somebody choose the folder of a vault in parts. near is its list, when
-    /// they chose that already.
+    /// Has somebody choose the folder of a vault. near is its index, when they
+    /// chose that already.
     pub async fn choose_folder(near: Option<&Local>) -> Result<Option<Local>> {
         let near = near.and_then(|l| match l.0.home() {
             Home::One(o) => Some(o.handle.clone()),
@@ -121,6 +121,14 @@ impl Local {
         matches!(self.0.home(), Home::Parts(_))
     }
 
+    /// Whether it is not of the second version yet.
+    pub fn is_old(&self) -> bool {
+        match self.0.home() {
+            Home::One(_) => true,
+            Home::Parts(p) => p.text(),
+        }
+    }
+
     /// Whether the app has it open.
     pub fn held(&self) -> bool {
         matches!(self.0.home(), Home::Parts(p) if p.held())
@@ -144,7 +152,7 @@ impl Local {
     }
 }
 
-/// Whether this is not a vault itself, but the list of one in parts.
+/// Whether this is not a vault itself, but the index of one.
 pub async fn list_of_parts(f: &dyn Source) -> bool {
     f.size() < 16 << 20 && f.read(0, 64).await.is_ok_and(|b| is_list(&b))
 }
@@ -324,6 +332,11 @@ impl Kept {
         self.file.parts()
     }
 
+    /// Whether it is not of the second version yet.
+    pub fn is_old(&self) -> bool {
+        self.file.is_old()
+    }
+
     pub async fn is(&self, other: &Local) -> bool {
         self.file.is(other).await
     }
@@ -421,22 +434,26 @@ impl Kept {
         self.disk.undone();
     }
 
-    /// Has somebody choose where the vault comes when it is in parts. None when
+    /// Has somebody choose where the vault of the second version comes. None when
     /// they did not.
-    pub async fn choose_place() -> Result<Option<Handle>> {
-        pieces::choose(None, true).await
+    pub async fn choose_place(&self) -> Result<Option<Handle>> {
+        let near = match self.file.0.home() {
+            Home::One(o) => Some(o.handle.clone()),
+            Home::Parts(_) => None,
+        };
+        pieces::choose(near.as_ref(), true).await
     }
 
-    /// Copies the vault to one in parts in a folder of its own in this one, with
-    /// all that is not saved yet, and goes on with that. The file stays as it
-    /// was. Nothing else can be changed meanwhile.
-    pub async fn to_parts(&self, place: Handle, stop: &dyn Fn() -> bool, told: &dyn Fn(f64)) -> Result<()> {
+    /// Copies the vault to one of the second version in this folder, with all
+    /// that is not saved yet, and goes on with that. The old one stays as it was,
+    /// and comes back when it is a file. Nothing else can be changed meanwhile.
+    pub async fn transfer(&self, place: Handle, stop: &dyn Fn() -> bool, told: &dyn Fn(f64)) -> Result<Option<Old>> {
         let _one = self.one.lock().await;
         let mut open = self.open.lock().await;
         self.end(&mut open).await?;
         let (f, name) = (&self.file.0, self.file.name());
         let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
-        let new = Pieces::create(place, stem, f.size).await?;
+        let new = Pieces::create(place, stem, f.size, true).await?;
         let copy = async {
             new.take(&self.file, stop, told).await?;
             f.unchanged().await
@@ -445,10 +462,34 @@ impl Kept {
             new.remove().await;
             return Err(e);
         }
-        f.home.replace(Home::Parts(Rc::new(new)));
+        let old = match f.home.replace(Home::Parts(Rc::new(new))) {
+            Home::One(o) => Some(Old(o)),
+            Home::Parts(_) => None,
+        };
         f.over.take();
         f.another();
-        Ok(())
+        Ok(old)
+    }
+
+    /// The name of its folder or file.
+    pub fn name(&self) -> String {
+        self.file.name()
+    }
+}
+
+/// The file of a vault that is of the second version now.
+#[derive(Clone)]
+pub struct Old(Rc<One>);
+
+impl Old {
+    pub fn name(&self) -> String {
+        self.0.now.borrow().name()
+    }
+
+    /// Deletes it, when it is still what was copied.
+    pub async fn delete(&self) -> Result<()> {
+        self.0.unchanged().await?;
+        self.0.handle.remove().await.map(drop).map_err(|e| anyhow!("the old file could not be deleted: {}", said(&e)))
     }
 }
 
@@ -466,8 +507,8 @@ pub enum Fresh {
 
 impl Spot {
     /// Has somebody choose where it comes. None when they did not.
-    pub async fn choose(name: &str, parts: bool) -> Result<Option<Spot>> {
-        if parts {
+    pub async fn choose(name: &str, one_file: bool) -> Result<Option<Spot>> {
+        if !one_file {
             return Ok(pieces::choose(None, true).await?.map(Spot::Folder));
         }
         match save_picker(&object(&[("suggestedName", format!("{name}.hc32").into()), ("id", "vault".into())])).await {
@@ -489,7 +530,7 @@ impl Spot {
 impl Fresh {
     pub async fn new(spot: Spot, stem: &str, size: u64) -> Result<Fresh> {
         let handle = match spot {
-            Spot::Folder(f) => return Ok(Fresh::Parts(Local::in_parts(Pieces::create(f, stem, size).await?))),
+            Spot::Folder(f) => return Ok(Fresh::Parts(Local::in_parts(Pieces::create(f, stem, size, false).await?))),
             Spot::File(h) => h,
         };
         let out = handle.write_new(false).await?;

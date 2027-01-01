@@ -63,10 +63,10 @@ impl Manager {
         let old = self.open(ctx, &v.id, password, true)?;
         let kind = filesystem_of(&old.mount_point)?;
         let path = path.to_string_lossy();
-        let start = format!("{} (larger copy)", &path[..path.len() - ext(&path).len()]);
-        let name = |n: usize| if n == 1 { format!("{start}{}", ext(&path)) } else { format!("{start} {n}{}", ext(&path)) };
-        let larger = (1..).map(name).find(|p| fs::symlink_metadata(p).is_err()).expect("a free name");
-        let larger = if v.parts { parts::place(&larger) } else { larger };
+        let one_file = v.form == Form::File;
+        let end = ext(&path);
+        let start = &path[..path.len() - if one_file || end.eq_ignore_ascii_case(EXT) { end.len() } else { 0 }];
+        let larger = parts::free_name(&format!("{start} (larger copy){}", if one_file { end } else { EXT }));
         let copied = self.copy_to(ctx, v, &old, CreateRequest {
             name: format!("{} (larger copy)", v.name),
             path: larger.clone(),
@@ -77,13 +77,13 @@ impl Manager {
             hash: hash.into(),
             filesystem: kind,
             keyfile_of: v.id.clone(),
-            parts: v.parts,
+            one_file,
             ..Default::default()
         });
         let next = copied.and_then(|next| {
             self.lock_own(ctx, &next.id)?;
             self.lock_own(ctx, &v.id)?;
-            if v.parts { parts::replace(&path, &larger)? } else { fs::rename(&larger, &*path)? }
+            if one_file { fs::rename(&larger, &*path)? } else { parts::replace(&path, &larger)? }
             Ok(next)
         });
         let next = match next {

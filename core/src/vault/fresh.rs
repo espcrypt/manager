@@ -58,7 +58,7 @@ impl Manager {
     }
 
     fn renew_file(&self, ctx: &Ctx, v: &Vault, path: &Path, s: &Secret) -> Result<()> {
-        if parts::is_parts(&v.path) {
+        if parts::form_of(&v.path) != parts::Form::File {
             let old = parts::Parts::open(&v.path, false)?;
             let size = old.size();
             self.progress(&format!("Checking {}…", v.name));
