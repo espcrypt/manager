@@ -42,6 +42,8 @@ struct Full {
     selected: RwSignal<i64>,
     /// The account in the form.
     form: RwSignal<Option<Account>>,
+    /// What is in the form was saved; only the list still has to be read.
+    kept: RwSignal<bool>,
     search: NodeRef<html::Input>,
     order: RwSignal<String>,
     /// Only the accounts with this tag. Empty: all of them.
@@ -59,6 +61,7 @@ pub fn start() {
             part: RwSignal::new(if settings { Part::Settings } else { Part::Logins }),
             selected: RwSignal::new(0),
             form: RwSignal::new(None),
+            kept: RwSignal::new(false),
             search: NodeRef::new(),
             order: RwSignal::new(api::text(&api::kept("local", "order").await).into()),
             tag: RwSignal::default(),
@@ -81,7 +84,7 @@ impl Full {
         let desk = self.desk;
         spawn_local(async move {
             if desk.editing.get_untracked() {
-                if !desk.confirmed("Leave without saving?", "What you changed in this account is lost.", "Leave").await {
+                if !self.kept.get_untracked() && !desk.confirmed("Leave without saving?", "What you changed in this account is lost.", "Leave").await {
                     return;
                 }
                 self.close_form();
@@ -92,6 +95,7 @@ impl Full {
 
     fn close_form(self) {
         self.desk.editing.set(false);
+        self.kept.set(false);
         self.form.set(None);
         // It was kept for the form alone.
         if !self.desk.open() {
@@ -420,8 +424,15 @@ impl Full {
         }
         desk.act(async move {
             desk.forget_codes();
+            self.kept.set(true);
             // It can have been unlocked for this.
-            desk.look().await?;
+            let looked = desk.look().await;
+            // Somebody went on to something else meanwhile.
+            if !self.kept.get_untracked() {
+                return looked;
+            }
+            self.kept.set(false);
+            looked?;
             desk.query.set(String::new());
             if desk.account(id).is_some_and(|a| a.folder != self.tag.get_untracked()) {
                 self.tag.set(String::new());
@@ -444,7 +455,7 @@ impl Full {
     fn keys(self) {
         let desk = self.desk;
         let leaving = window_event_listener(leptos::ev::beforeunload, move |e| {
-            if desk.editing.get_untracked() {
+            if desk.editing.get_untracked() && !self.kept.get_untracked() {
                 e.prevent_default();
             }
         });
