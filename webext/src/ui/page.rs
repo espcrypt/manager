@@ -10,6 +10,7 @@ use espcrypt_shared::passwords::{Account, first};
 use leptos::html;
 use leptos::prelude::*;
 use serde_json::json;
+use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -31,6 +32,9 @@ const PARTS: [(Part, &str, &str); 5] = [
     (Part::Settings, "Settings", "cog"),
 ];
 
+/// The orders of the list: what is kept, and what it is called.
+const ORDERS: [(&str, &str); 3] = [("name", "By name"), ("used", "Last used first"), ("changed", "Last changed first")];
+
 #[derive(Clone, Copy)]
 struct Full {
     desk: Desk,
@@ -39,6 +43,11 @@ struct Full {
     /// The account in the form.
     form: RwSignal<Option<Account>>,
     search: NodeRef<html::Input>,
+    order: RwSignal<String>,
+    /// Only the accounts with this tag. Empty: all of them.
+    tag: RwSignal<String>,
+    /// When each account was last used in this browser.
+    used: RwSignal<HashMap<String, f64>>,
 }
 
 pub fn start() {
@@ -51,10 +60,14 @@ pub fn start() {
             selected: RwSignal::new(0),
             form: RwSignal::new(None),
             search: NodeRef::new(),
+            order: RwSignal::new(api::text(&api::kept("local", "order").await).into()),
+            tag: RwSignal::default(),
+            used: RwSignal::default(),
         };
         load_brands().await;
         leptos::mount::mount_to_body(move || p.view());
         p.keys();
+        p.read_used();
         if let Err(e) = desk.look().await {
             desk.broken.set(api::says(&e));
         }
@@ -241,25 +254,95 @@ impl Full {
 
     // ---- the logins, with the chosen one next to them
 
+    fn read_used(self) {
+        spawn_local(async move {
+            if let Ok(u) = ask("used", json!([])).await {
+                self.used.set(u);
+            }
+        });
+    }
+
+    /// The accounts of the list, in the order that was chosen.
+    fn listed(self, tag: &str, q: &str) -> Vec<View> {
+        let mut all: Vec<View> = self.desk.accounts.with(|l| l.iter().filter(|a| (tag.is_empty() || a.folder == tag) && a.found(q)).cloned().collect());
+        // They come by name already, and that stays for what is the same.
+        match self.order.get().as_str() {
+            "used" => self.used.with(|u| {
+                let when = |a: &View| u.get(&a.id.to_string()).copied().unwrap_or(0.0);
+                all.sort_by(|x, y| when(y).total_cmp(&when(x)));
+            }),
+            "changed" => all.sort_by_key(|a| std::cmp::Reverse(a.updated)),
+            _ => {}
+        }
+        all
+    }
+
+    /// Above the list: its order, and the tag to show.
+    fn tools(self, tag: Memo<String>) -> impl IntoView {
+        let desk = self.desk;
+        let tags = Memo::new(move |_| {
+            desk.accounts.track();
+            desk.tags()
+        });
+        let pick = move |e| {
+            let to = event_target_value(&e);
+            self.order.set(to.clone());
+            if to == "used" {
+                self.read_used();
+            }
+            spawn_local(async move { drop(api::keep("local", "order", to.into()).await) });
+        };
+        let option = move |t: String| {
+            let (v, name) = (t.clone(), t.clone());
+            view! { <option value=t selected=move || tag.get() == v>{name}</option> }
+        };
+        let orders = ORDERS.map(|(v, t)| view! { <option value=v selected=move || self.order.get() == v>{t}</option> }).collect_view();
+        view! {
+            <div class="tools">
+                <Show when=move || tags.with(|t| !t.is_empty())>
+                    <select class="input" aria-label="Tag" on:change=move |e| self.tag.set(event_target_value(&e))>
+                        <option value="" selected=move || tag.with(String::is_empty)>"All tags"</option>
+                        {move || tags.get().into_iter().map(option).collect_view()}
+                    </select>
+                </Show>
+                <select class="input" aria-label="Order" on:change=pick>{orders}</select>
+            </div>
+        }
+    }
+
     fn logins(self) -> AnyView {
         let desk = self.desk;
+        // The last account with a tag can be gone; then it is all of them again.
+        let tag = Memo::new(move |_| self.tag.get());
+        Effect::new(move |_| {
+            let there = desk.accounts.with(|l| l.is_empty() || self.tag.with(|t| t.is_empty() || l.iter().any(|a| a.folder == *t)));
+            if !there {
+                self.tag.set(String::new());
+            }
+        });
         let row = move |a: &View| {
             let id = a.id;
             let host = a.urls.first().map(|u| host_of(u)).unwrap_or_default();
+            let (who, user, has_password, has_code) = (!a.who().is_empty(), if a.username.is_empty() { "Email" } else { "Username" }, a.has_password, a.has_totp);
             view! {
                 <div class="item" class:on=move || self.selected.get() == id data-id=id>
                     <button type="button" class="open" on:click=move |_| self.leave(move || self.selected.set(id))>
                         {avatar(&a.urls, &a.title, false, "")}
                         <span class="grow"><span class="title">{a.title.clone()}</span><span class="sub">{first(a.who(), &host).to_string()}</span></span>
-                        {a.has_totp.then(|| view! { <span class="pill">"2FA"</span> })}
+                        {has_code.then(|| view! { <span class="pill">"2FA"</span> })}
                     </button>
+                    {who.then(|| icon_button("user", "Copy username", "on-hover", move || desk.copy(user, id, "username")))}
+                    {has_password.then(|| icon_button("copy", "Copy password", "on-hover", move || desk.copy("Password", id, "password")))}
+                    {has_code.then(|| icon_button("clock", "Copy code", "on-hover", move || desk.copy("Code", id, "code")))}
                 </div>
             }
         };
         let list = move || {
             let q = self.query();
-            let rows: Vec<_> = desk.accounts.with(|l| l.iter().filter(|a| a.found(&q)).map(row).collect());
-            let own: Vec<_> = desk.keys.with(|k| k.iter().flatten().filter(|c| key_found(c, &q)).map(|c| key_row(c, "")).collect());
+            let tag = tag.get();
+            let rows: Vec<_> = self.listed(&tag, &q).iter().map(row).collect();
+            // A passkey has no tag.
+            let own: Vec<_> = desk.keys.with(|k| k.iter().flatten().filter(|c| tag.is_empty() && key_found(c, &q)).map(|c| key_row(c, "")).collect());
             if rows.is_empty() && own.is_empty() {
                 return if q.is_empty() { empty("key", "No accounts yet", "Add one here, or import your passwords in the espcrypt app.", ()) } else { self.nothing() };
             }
@@ -310,7 +393,7 @@ impl Full {
         let wide = move || self.form.with(Option::is_some) || chosen.with(Option::is_some);
         view! {
             <div class="body" class:open=wide>
-                <div class="col">{list}</div>
+                <div class="col"><Show when=move || some.get()>{self.tools(tag)}</Show>{list}</div>
                 <div class="pane" node_ref=pane>{show}</div>
             </div>
         }.into_any()
@@ -321,7 +404,7 @@ impl Full {
         desk.act(async move {
             let a = match id {
                 Some(id) => ask("reveal", json!([id])).await?,
-                None => Account::default(),
+                None => Account { folder: self.tag.get_untracked(), ..Default::default() },
             };
             desk.editing.set(true);
             self.form.set(Some(a));
@@ -340,6 +423,9 @@ impl Full {
             // It can have been unlocked for this.
             desk.look().await?;
             desk.query.set(String::new());
+            if desk.account(id).is_some_and(|a| a.folder != self.tag.get_untracked()) {
+                self.tag.set(String::new());
+            }
             self.selected.set(id);
             self.close_form();
             request_animation_frame(|| {

@@ -9,6 +9,7 @@ use crate::{api, swap};
 use anyhow::{Result, anyhow, bail};
 use espcrypt_browser::wait::{now, sleep, within};
 use espcrypt_shared::passwords::Account;
+use futures_util::lock::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -219,6 +220,16 @@ pub async fn notice(tab: i64, text: &str, ico: Value) {
 pub const WIPE: &str = "wipe-typed";
 const KEEP: f64 = 120_000.0;
 
+thread_local! {
+    /// Held while a login is kept. The page after it asks at once, and would get
+    /// the login before this one, or none.
+    static KEEPING: &'static Mutex<()> = Box::leak(Box::default());
+}
+
+fn keeping() -> &'static Mutex<()> {
+    KEEPING.with(|k| *k)
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Typed {
@@ -296,6 +307,7 @@ async fn decide(t: &Typed) -> Result<Decision> {
 }
 
 async fn pending(url: &str, tab: i64) -> Result<Decision> {
+    drop(keeping().lock().await);
     let Some(t) = typed_here("pendingSave", url, tab).await else {
         return Ok(Decision { action: "none", ..Default::default() });
     };
@@ -307,6 +319,7 @@ async fn pending(url: &str, tab: i64) -> Result<Decision> {
 }
 
 async fn save_login(url: &str, tab: i64) -> Result<Value> {
+    drop(keeping().lock().await);
     let t = typed_here("pendingSave", url, tab).await.ok_or_else(|| anyhow!("This login was kept for two minutes and is gone"))?;
     let mut d = decide(&t).await?;
     if d.action == "locked" {
@@ -331,6 +344,7 @@ async fn save_login(url: &str, tab: i64) -> Result<Value> {
 }
 
 async fn typed_password(message: &Value, url: &str, sender: &Value, tab: i64) -> Result<()> {
+    let _mine = keeping().lock().await;
     let password = api::text(&message["password"]).to_string();
     // The new password of a change is on its way already.
     if swap::on_its_way(tab).await {
@@ -497,6 +511,7 @@ pub async fn asks(mut m: Value, sender: Value) -> Result<Value> {
         "pending-user" => {
             let username: String = api::text(&m["username"]).chars().take(256).collect();
             if !username.is_empty() {
+                let _mine = keeping().lock().await;
                 keep_typed("typedUser", Typed { username, url: url.into(), tab, ..Default::default() }).await?;
             }
             Ok(nothing)

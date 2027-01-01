@@ -93,6 +93,8 @@ input[type=range]::-webkit-slider-thumb { appearance:none; width:18px; height:18
 .item .open { display:flex; align-items:center; gap:11px; flex:1; min-width:0; align-self:stretch; padding:7px 4px 7px 11px; text-align:left; border-radius:10px; }
 .item .open:focus-visible { outline-offset:-3px; }
 .item .icon { width:28px; height:28px; }
+.item .on-hover { display:none; }
+.item:hover .on-hover, .item:focus-within .on-hover { display:grid; }
 
 .code { display:inline-flex; align-items:center; gap:8px; color:var(--accent); font-weight:600; font-size:15px; letter-spacing:.03em; font-variant-numeric:tabular-nums; }
 .code.soon { color:var(--warn); }

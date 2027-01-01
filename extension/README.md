@@ -45,6 +45,8 @@ makes the manifest for the others, and `webext/src/api.rs` has what a browser do
   On a new account it offers a strong password and the email addresses you use most.
 - The keys in the table open the panel; `Ctrl+Shift+F` (on a Mac `Command+Shift+L`, in Safari
   `Command+Shift+F`) fills the login or the one-time code of the page. The settings show the keys.
+- The full page puts the accounts in order by name, by when you last used them or by when they last
+  changed, shows one tag at a time, and copies a name, password or code from its row.
 - After you typed a login it asks to save it, or to change the password it has. "Never here" leaves
   that site alone; the settings have the list.
 - "Change password" with an account (here, or in the app) opens the page of the site for it and makes a
