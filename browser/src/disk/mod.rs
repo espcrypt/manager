@@ -12,7 +12,7 @@ mod ntfs;
 mod volume;
 
 pub use change::Clock;
-pub use local::{Kept, Local};
+pub use local::{Changed, Kept, Local, Step};
 pub use volume::Volume;
 
 use crate::files::{Later, Source};
@@ -102,6 +102,11 @@ impl Disk {
     /// What was read is read again: somebody else may have changed it.
     pub fn forget(&self) {
         self.cache.forget();
+    }
+
+    /// What was written last was taken back.
+    pub fn undone(&self) {
+        self.cache.undone();
     }
 
     pub fn root(&self) -> Node {

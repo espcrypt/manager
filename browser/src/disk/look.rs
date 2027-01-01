@@ -24,6 +24,8 @@ pub struct Cache {
     /// of them left: they may bring what was there before it.
     fetches: Cell<usize>,
     written: RefCell<Vec<Written>>,
+    /// Goes up when what was read no longer counts.
+    turn: Cell<u32>,
 }
 
 struct Written {
@@ -161,11 +163,18 @@ impl<'a, 'b> Pen<'a, 'b> {
 
 impl Cache {
     pub fn new(disk: Rc<dyn Source>) -> Cache {
-        Cache { disk, blocks: RefCell::default(), last: Cell::default(), fetches: Cell::default(), written: RefCell::default() }
+        Cache { disk, blocks: RefCell::default(), last: Cell::default(), fetches: Cell::default(), written: RefCell::default(), turn: Cell::default() }
     }
 
     pub fn forget(&self) {
         self.blocks.borrow_mut().clear();
+    }
+
+    /// What was written since the last change was taken back.
+    pub fn undone(&self) {
+        self.written.borrow_mut().clear();
+        self.turn.update(|t| t.wrapping_add(1));
+        self.forget();
     }
 
     async fn fetch(&self, block: u64) -> Result<()> {
@@ -174,21 +183,21 @@ impl Cache {
         let from = block * BLOCK;
         let size = (n * BLOCK).min(self.disk.size() - from);
         self.fetches.update(|n| n + 1);
-        let going = Fetching(self);
+        let (going, turn) = (Fetching(self), self.turn.get());
         let mut b = self.disk.read(from, size as usize).await?;
         if b.len() as u64 != size {
             bail!("the vault is shorter than it says");
+        }
+        if self.turn.get() != turn {
+            // Then it may have what was taken back; who needs it asks again.
+            return Ok(());
         }
         for w in self.written.borrow().iter() {
             put_over(&mut b, from, w.at, &w.data);
         }
         drop(going);
         self.last.set((block + n, n));
-        let mut blocks = self.blocks.borrow_mut();
-        if blocks.len() > KEEP {
-            blocks.clear();
-        }
-        blocks.extend(b.chunks(BLOCK as usize).enumerate().map(|(i, c)| (block + i as u64, Rc::new(c.to_vec()))));
+        self.blocks.borrow_mut().extend(b.chunks(BLOCK as usize).enumerate().map(|(i, c)| (block + i as u64, Rc::new(c.to_vec()))));
         Ok(())
     }
 
@@ -197,6 +206,10 @@ impl Cache {
     }
 
     async fn look<T>(&self, f: impl Fn(&Look) -> Result<T>) -> Result<(T, Vec<Step>)> {
+        // Not in between: what needs more than that at once would never end.
+        if self.blocks.borrow().len() > KEEP {
+            self.forget();
+        }
         loop {
             let l = Look { cache: self, steps: RefCell::default() };
             match f(&l) {
