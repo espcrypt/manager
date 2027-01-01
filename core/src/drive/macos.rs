@@ -7,7 +7,7 @@
 //! server 127.0.0.1 after the vault is closed. So once the disk is there, the
 //! folder around the share is shut: the file cannot be found by its path then.
 
-use super::{Ask, Log, folder, retry};
+use super::{Ask, Log, file_system, folder, retry};
 use crate::nfs::{Served, Share};
 use crate::proc::{Ctx, run};
 use crate::util;
@@ -97,6 +97,21 @@ fn attach(ctx: &Ctx, file: &Path, read_only: bool, target: Option<&str>) -> Resu
     Ok((disk, all("mount-point").into_iter().next().unwrap_or_default()))
 }
 
+/// Mounts exFAT in the way of before macOS 15. Its new one stops on a vault with
+/// clusters of 4 KB that espcrypt made before 0.0.181.
+fn attach_as_before(ctx: &Ctx, file: &Path, read_only: bool, target: &str) -> Result<(String, String)> {
+    let (disk, _) = attach(ctx, file, read_only, None)?;
+    let options = if read_only { "nodev,nosuid,noowners,rdonly" } else { "nodev,nosuid,noowners" };
+    let mounted = run(ctx, Command::new("/sbin/mount").args(["-t", "exfat", "-o", options, &disk, target]), None).and_then(|o| o.text());
+    match mounted {
+        Ok(_) => Ok((disk, target.into())),
+        Err(e) => {
+            let _ = detach(&disk, true);
+            Err(e)
+        }
+    }
+}
+
 fn detach(disk: &str, force: bool) -> Result<bool> {
     let mut cmd = Command::new("/usr/bin/hdiutil");
     cmd.args(["detach", disk]);
@@ -124,6 +139,7 @@ pub fn open(ctx: &Ctx, v: Volume, ask: &Ask, _: Log) -> Result<(String, Held)> {
     // SAFETY: these only tell who runs this.
     let (user, group) = unsafe { (libc::getuid(), libc::getgid()) };
     let read_only = v.read_only;
+    let exfat = file_system(&v)? == Some("exfat");
     let share = Share { name: FILE.into(), size: v.size, disk: Arc::new(v), user, group, made: util::unix_now() as u32, read_only };
     let (share, dir) = (share.serve()?, folder()?);
     let inner = dir.join(SHARE);
@@ -140,7 +156,10 @@ pub fn open(ctx: &Ctx, v: Volume, ask: &Ask, _: Log) -> Result<(String, Held)> {
                 bail!("macOS does not let go of the new vault");
             }
         }
-        let (disk, at) = attach(ctx, &file, read_only, Some(&ask.target))?;
+        let (disk, at) = match attach(ctx, &file, read_only, Some(&ask.target)) {
+            Err(e) if exfat => attach_as_before(ctx, &file, read_only, &ask.target).map_err(|_| e)?,
+            r => r?,
+        };
         held.disk = Some(disk);
         if at.is_empty() {
             bail!("macOS does not know the file system in this vault");

@@ -4,6 +4,7 @@
 pub mod exfat;
 mod header;
 mod kdf;
+pub mod parts;
 mod rules;
 
 pub use header::{BadHeader, Bare, Disk, Header, ROOM, Raw, SALT, SIZE, SMALLEST, Secret, Try, bad_header, places};

@@ -1,95 +1,23 @@
-//! A vault file on this computer that can be changed. A browser never lets a
-//! page write in a file itself: the page gets a copy, and that takes the place
-//! of the file when all of it is there. Before that the browser reads the whole
-//! copy, in small pieces, to see whether it does any harm. With a vault of 50 GB
-//! that takes minutes, also when only a folder was made. So changes wait here,
-//! and go in the file together.
+//! A vault on this computer that can be changed: one file, or in parts. A
+//! browser only lets a page write whole files, and takes long over a large one.
+//! So changes wait here, and are saved together.
 
 use super::Disk;
-use crate::files::{Later, Source, blob, read_part};
+pub use super::handle::{Handle, folders_here, writes_here};
+use super::handle::{is, no_room, open_picker, save_picker, Writer};
+use super::one::{One, same};
+use super::over::{Over, Piece};
+use super::pieces::{self, Pieces, Snap};
+use crate::files::{Later, Source, read_part};
 use crate::port::object;
+use crate::shared::veracrypt::parts::is_list;
 use crate::wait::said;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, bail};
 use futures_util::lock::Mutex;
-use js_sys::Uint8Array;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
-use web_sys::{Blob, File};
-
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_name = showOpenFilePicker, catch)]
-    async fn open_picker(options: &JsValue) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(js_name = showSaveFilePicker, catch)]
-    async fn save_picker(options: &JsValue) -> Result<JsValue, JsValue>;
-
-    #[derive(Clone)]
-    pub type Handle;
-    #[wasm_bindgen(method, catch, js_name = getFile)]
-    async fn file(this: &Handle) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch, js_name = createWritable)]
-    async fn writable(this: &Handle, options: &JsValue) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch, js_name = requestPermission)]
-    async fn ask(this: &Handle, options: &JsValue) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch, js_name = isSameEntry)]
-    async fn same(this: &Handle, other: &Handle) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch)]
-    async fn remove(this: &Handle) -> Result<JsValue, JsValue>;
-
-    #[derive(Clone)]
-    type Writer;
-    #[wasm_bindgen(method, catch)]
-    async fn write(this: &Writer, what: &JsValue) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch)]
-    async fn truncate(this: &Writer, size: f64) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch)]
-    async fn close(this: &Writer) -> Result<JsValue, JsValue>;
-    #[wasm_bindgen(method, catch)]
-    async fn abort(this: &Writer) -> Result<JsValue, JsValue>;
-}
-
-fn is(e: &JsValue, name: &str) -> bool {
-    js_sys::Reflect::get(e, &"name".into()).ok().and_then(|n| n.as_string()).as_deref() == Some(name)
-}
-
-/// Whether this browser lets a page write in files at all.
-pub fn writes_here() -> bool {
-    js_sys::Reflect::has(&js_sys::global(), &"showOpenFilePicker".into()).unwrap_or_default()
-}
-
-impl Handle {
-    async fn now(&self) -> Result<File> {
-        self.file().await.map(JsCast::unchecked_into).map_err(|e| anyhow!("the file could not be read: {}", said(&e)))
-    }
-
-    /// Deletes what the browser made when somebody chose a place. A file that
-    /// was there before keeps what is in it.
-    async fn drop_empty(&self) {
-        if self.now().await.is_ok_and(|f| Source::size(&f) == 0) {
-            let _ = self.remove().await;
-        }
-    }
-}
-
-impl Writer {
-    async fn put(&self, at: u64, b: &[u8]) -> Result<()> {
-        self.put_js(at, Uint8Array::from(b).into()).await
-    }
-
-    async fn put_js(&self, at: u64, b: JsValue) -> Result<()> {
-        let what = object(&[("type", "write".into()), ("position", (at as f64).into()), ("data", b)]);
-        self.write(&what).await.map(drop).map_err(|e| no_room(&e))
-    }
-}
-
-fn no_room(e: &JsValue) -> anyhow::Error {
-    if is(e, "QuotaExceededError") {
-        return anyhow!("there is not enough free space on this computer; saving takes as much as the vault is large");
-    }
-    anyhow!("the file could not be saved: {}", said(e))
-}
+use web_sys::File;
 
 /// Another program wrote in the file, so what was changed here does not fit on
 /// it any more.
@@ -97,97 +25,49 @@ fn no_room(e: &JsValue) -> anyhow::Error {
 #[error("another program changed this vault meanwhile, so what you did last was not saved. Close it there first, and open it here again")]
 pub struct Changed;
 
-/// Pieces that are larger wait in the storage of the browser, which puts them on
-/// the disk when there are many. They are encrypted already.
-const LARGE: usize = 16 << 10;
-/// So much goes in the file at once.
-const PART: u64 = 1 << 20;
-/// And so much of what stays the same, which the browser moves by itself.
-const COPY: u64 = 32 << 20;
-
-/// On a Mac the browser makes a copy of a file in no time. Elsewhere it takes
-/// twice as long over it as this page does.
-fn copies_well() -> bool {
-    web_sys::window().and_then(|w| w.navigator().user_agent().ok()).is_some_and(|a| a.contains("Mac OS X"))
+/// What saving does now. The first three with how much of it is done, of 1.
+/// Nobody knows that of the last one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    Copy(f64),
+    Write(f64),
+    /// Only what changed of a vault in parts.
+    Pieces(f64),
+    /// The browser reads all of the file once more, to see that it does no harm.
+    Check,
 }
 
+/// So much waits at most before a vault in parts is saved in between.
+const MUCH: u64 = 256 << 20;
+
+/// How a vault is kept here.
 #[derive(Clone)]
-enum Data {
-    Here(Rc<[u8]>),
-    Stored(Blob),
+enum Home {
+    One(Rc<One>),
+    Parts(Rc<Pieces>),
 }
 
-#[derive(Clone)]
-struct Piece {
-    len: u64,
-    /// Where it begins in data.
-    skip: u64,
-    data: Data,
+/// What a home has at one moment, to read it from there.
+enum Seen {
+    One(File),
+    Parts(Rc<Pieces>, Snap),
 }
 
-impl Piece {
-    async fn read(&self, from: u64, to: u64) -> Result<Vec<u8>> {
-        let (from, to) = (self.skip + from, self.skip + to);
-        match &self.data {
-            Data::Here(b) => Ok(b[from as usize..to as usize].to_vec()),
-            Data::Stored(b) => read_part(b, from, to).await,
-        }
-    }
-}
-
-/// What was written and is not in the file yet, by where that is in the file.
-/// No two of them are about the same place.
-#[derive(Clone, Default)]
-struct Over(BTreeMap<u64, Piece>);
-
-impl Over {
-    fn add(&mut self, at: u64, p: Piece) {
-        let end = at + p.len;
-        let first = self.0.range(..at).next_back().filter(|(a, o)| *a + o.len > at).map_or(at, |(a, _)| *a);
-        let old: Vec<u64> = self.0.range(first..end).map(|(a, _)| *a).collect();
-        for a in old {
-            let Some(o) = self.0.remove(&a) else { continue };
-            if a + o.len > end {
-                self.0.insert(end, Piece { len: a + o.len - end, skip: o.skip + (end - a), data: o.data.clone() });
-            }
-            if a < at {
-                self.0.insert(a, Piece { len: at - a, ..o });
-            }
-        }
-        self.0.insert(at, p);
-    }
-
-    fn put_over(&mut self, newer: Over) {
-        newer.0.into_iter().for_each(|(at, p)| self.add(at, p));
-    }
-
-    fn part(&self, from: u64, to: u64) -> Vec<(u64, Piece)> {
-        let first = self.0.range(..from).next_back().map_or(from, |(a, _)| *a);
-        self.0.range(first..to).filter(|(a, p)| *a + p.len > from).map(|(a, p)| (*a, p.clone())).collect()
-    }
-
-    fn bytes(&self) -> u64 {
-        self.0.values().map(|p| p.len).sum()
-    }
-}
-
-/// A file on this computer.
+/// A vault on this computer.
 #[derive(Clone)]
 pub struct Local(Rc<Inner>);
 
 struct Inner {
-    handle: Handle,
+    home: RefCell<Home>,
     size: u64,
-    /// As it was when it was opened, or when it was written last.
-    now: RefCell<File>,
-    /// Goes up with another now.
+    /// Goes up when what is at home is something else.
     turn: Cell<u32>,
-    /// What goes in the file at this moment, what comes after that, and what
-    /// belongs to a change that is not finished.
+    /// What is saved at this moment, what comes after that, and what belongs to a
+    /// change that is not finished.
     going: RefCell<Over>,
     over: RefCell<Over>,
     fresh: RefCell<Over>,
-    /// Held while the copy takes the place of the file.
+    /// Held while the new one takes the place of the old.
     swap: Mutex<()>,
 }
 
@@ -203,35 +83,78 @@ impl Local {
 
     pub async fn of(handle: Handle) -> Result<Local> {
         let now = handle.now().await?;
+        let size = Source::size(&now);
+        Ok(Local::at(Home::One(Rc::new(One { handle, now: now.into() })), size))
+    }
+
+    /// Has somebody choose the folder of a vault in parts. near is its list, when
+    /// they chose that already.
+    pub async fn choose_folder(near: Option<&Local>) -> Result<Option<Local>> {
+        let near = near.and_then(|l| match l.0.home() {
+            Home::One(o) => Some(o.handle.clone()),
+            Home::Parts(_) => None,
+        });
+        let Some(f) = pieces::choose(near.as_ref(), false).await? else { return Ok(None) };
+        Ok(Some(Local::in_parts(Pieces::open(f).await?)))
+    }
+
+    fn in_parts(p: Pieces) -> Local {
+        let size = p.size();
+        Local::at(Home::Parts(Rc::new(p)), size)
+    }
+
+    fn at(home: Home, size: u64) -> Local {
         let (going, over, fresh) = Default::default();
-        Ok(Local(Rc::new(Inner { size: now.size() as u64, handle, now: now.into(), turn: Cell::default(), going, over, fresh, swap: Mutex::default() })))
+        Local(Rc::new(Inner { home: home.into(), size, turn: Cell::default(), going, over, fresh, swap: Mutex::default() }))
     }
 
-    /// Has the browser ask whether this page may change the file. It only does
-    /// so right after a click.
+    /// Has the browser ask whether this page may change it. It only does so right
+    /// after a click.
     pub async fn may_write(&self) -> bool {
-        let how = object(&[("mode", "readwrite".into())]);
-        self.0.handle.ask(&how).await.is_ok_and(|r| r.as_string().as_deref() == Some("granted"))
+        match self.0.home() {
+            Home::One(o) => o.handle.may_write().await,
+            Home::Parts(p) => p.may_write().await,
+        }
+    }
+
+    pub fn parts(&self) -> bool {
+        matches!(self.0.home(), Home::Parts(_))
+    }
+
+    /// Whether the app has it open.
+    pub fn held(&self) -> bool {
+        matches!(self.0.home(), Home::Parts(p) if p.held())
+    }
+
+    /// Whether it is the same vault.
+    pub async fn is(&self, other: &Local) -> bool {
+        let head = |l: &Local| match l.0.home() {
+            Home::One(o) => o.handle.clone(),
+            Home::Parts(p) => p.head().clone(),
+        };
+        head(self).same(&head(other)).await.is_ok_and(|r| r.is_truthy())
+    }
+
+    /// Deletes it, when it was made here.
+    pub async fn remove(&self) {
+        match self.0.home() {
+            Home::One(o) => drop(o.handle.remove().await),
+            Home::Parts(p) => p.remove().await,
+        }
     }
 }
 
-fn same(a: &File, b: &File) -> bool {
-    a.last_modified() == b.last_modified() && a.size() == b.size()
-}
-
-/// What saving does now. The first two with how much of it is done, of 1. Nobody
-/// knows that of the last one.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Step {
-    Copy(f64),
-    Write(f64),
-    /// The browser reads all of the file once more, to see that it does no harm.
-    Check,
+/// Whether this is not a vault itself, but the list of one in parts.
+pub async fn list_of_parts(f: &dyn Source) -> bool {
+    f.size() < 16 << 20 && f.read(0, 64).await.is_ok_and(|b| is_list(&b))
 }
 
 impl Inner {
-    fn now_is(&self, f: File) {
-        self.now.replace(f);
+    fn home(&self) -> Home {
+        self.home.borrow().clone()
+    }
+
+    fn another(&self) {
         self.turn.update(|t| t.wrapping_add(1));
     }
 
@@ -239,89 +162,66 @@ impl Inner {
         [&self.going, &self.over, &self.fresh].iter().any(|o| !o.borrow().0.is_empty())
     }
 
-    /// Takes the file as it is now. Only when nothing here belongs to what it
+    /// Takes the vault as it is now. Only when nothing here belongs to what it
     /// was before.
     async fn look_again(&self) -> Result<()> {
-        let now = self.handle.now().await?;
-        if now.size() as u64 != self.size {
-            bail!("another program made this vault larger or smaller; close it here and open it again");
-        }
-        if !self.waits() {
-            self.now_is(now);
+        match self.home() {
+            Home::One(o) => {
+                let now = o.handle.now().await?;
+                if Source::size(&now) != self.size {
+                    bail!("another program made this vault larger or smaller; close it here and open it again");
+                }
+                if !self.waits() && !same(&now, &o.now.borrow()) {
+                    o.now.replace(now);
+                    self.another();
+                }
+            }
+            Home::Parts(p) => {
+                if p.again(&|| !self.waits()).await? {
+                    self.another();
+                }
+            }
         }
         Ok(())
     }
 
     async fn unchanged(&self) -> Result<()> {
-        let now = self.handle.now().await?;
-        if same(&now, &self.now.borrow()) { Ok(()) } else { Err(Changed.into()) }
+        match self.home() {
+            Home::One(o) => o.unchanged().await,
+            Home::Parts(p) => p.unchanged().await,
+        }
     }
 
-    /// Puts what is in going in a copy of the file, and that in its place.
+    /// Saves what is in going.
     async fn store(&self, told: &dyn Fn(Step)) -> Result<()> {
-        told(Step::Copy(0.0));
-        self.unchanged().await?;
-        let (keep, old) = (copies_well(), self.now.borrow().clone());
-        let how = object(&[("keepExistingData", keep.into()), ("mode", "exclusive".into())]);
-        let w: Writer = match self.handle.writable(&how).await {
-            Ok(w) => w.unchecked_into(),
-            Err(e) if is(&e, "NoModificationAllowedError") => bail!("another tab or program has this vault open; close it there first"),
-            Err(e) if is(&e, "NotAllowedError") => bail!("the browser no longer lets this page change the file"),
-            Err(e) => return Err(no_room(&e)),
-        };
         let all = self.going.borrow().clone();
-        let fill = async {
-            let mut at = 0;
-            while !keep && at < self.size {
-                let to = (at + COPY).min(self.size);
-                let part = old.slice_with_f64_and_f64(at as f64, to as f64).map_err(|e| anyhow!(said(&e)))?;
-                w.put_js(at, part.into()).await?;
-                told(Step::Copy(to as f64 / self.size as f64));
-                at = to;
-            }
-            // Also when it was changed while it was copied.
-            self.unchanged().await?;
-            let (size, mut done, mut all) = (all.bytes().max(1), 0, all.0.into_iter().peekable());
-            while let Some((at, p)) = all.next() {
-                let mut from = 0;
-                while from < p.len {
-                    let to = (from + PART).min(p.len);
-                    let mut b = p.read(from, to).await.context("what you changed is no longer all there")?;
-                    // Small ones that follow each other go together.
-                    while to == p.len
-                        && (b.len() as u64) < PART
-                        && let Some((_, next)) = all.next_if(|(a, n)| *a == at + from + b.len() as u64 && n.len <= LARGE as u64)
-                    {
-                        b.extend(next.read(0, next.len).await.context("what you changed is no longer all there")?);
-                    }
-                    w.put(at + from, &b).await?;
-                    done += b.len() as u64;
-                    told(Step::Write(done as f64 / size as f64));
-                    from = to;
-                }
-            }
-            self.unchanged().await
+        let done = || {
+            self.another();
+            self.going.take();
         };
-        if let Err(e) = fill.await {
-            let _ = w.abort().await;
-            // That is why it could not be read, then.
-            self.unchanged().await?;
-            return Err(e);
+        match self.home() {
+            Home::One(o) => o.store(all, told, &self.swap, &done).await,
+            Home::Parts(p) => p.store(all, told, &self.swap, &done).await,
         }
-        told(Step::Check);
-        let _swap = self.swap.lock().await;
-        w.close().await.map_err(|e| no_room(&e))?;
-        let now = self.handle.now().await?;
-        self.now_is(now);
-        self.going.take();
-        Ok(())
     }
 
     async fn read(&self, from: u64, to: u64) -> Result<Vec<u8>> {
         for last in [false, true] {
-            let (f, turn) = (self.now.borrow().clone(), self.turn.get());
+            let turn = self.turn.get();
+            // All of this at one moment.
+            let seen = match self.home() {
+                Home::One(o) => Seen::One(o.now.borrow().clone()),
+                Home::Parts(p) => {
+                    let snap = p.snap(from, to);
+                    Seen::Parts(p, snap)
+                }
+            };
             let over: Vec<_> = [&self.going, &self.over, &self.fresh].iter().flat_map(|o| o.borrow().part(from, to)).collect();
-            match read_part(&f, from, to).await {
+            let got = match seen {
+                Seen::One(f) => read_part(&f, from, to).await,
+                Seen::Parts(p, snap) => p.read(snap).await,
+            };
+            match got {
                 Ok(mut b) => {
                     for (at, p) in over {
                         let (a, z) = (at.max(from), (at + p.len).min(to));
@@ -348,25 +248,26 @@ impl Inner {
     }
 
     async fn write(&self, at: u64, data: Vec<u8>) -> Result<()> {
-        let len = data.len() as u64;
-        let data = if data.len() > LARGE {
-            let b = blob(&js_sys::Array::of1(&Uint8Array::from(&data[..])), "")?;
-            // The browser only tells that it had no room for it when it is read.
-            read_part(&b, len - 1, len).await.map_err(|_| anyhow!("the browser cannot keep this much at once; save first, and add fewer or smaller files at a time"))?;
-            Data::Stored(b)
-        } else {
-            Data::Here(data.into())
-        };
-        if len > 0 {
-            self.fresh.borrow_mut().add(at, Piece { len, skip: 0, data });
+        if !data.is_empty() {
+            let p = Piece::of(data).await?;
+            self.fresh.borrow_mut().add(at, p);
         }
         Ok(())
+    }
+
+    /// For a vault that is being made: nobody looks at it yet.
+    async fn store_fresh(&self) -> Result<()> {
+        self.going.replace(self.fresh.take());
+        self.store(&|_| {}).await
     }
 }
 
 impl Source for Local {
     fn name(&self) -> String {
-        self.0.now.borrow().name()
+        match self.0.home() {
+            Home::One(o) => o.now.borrow().name(),
+            Home::Parts(p) => p.name(),
+        }
     }
 
     fn size(&self) -> u64 {
@@ -379,7 +280,10 @@ impl Source for Local {
     }
 
     fn modified(&self) -> i64 {
-        (self.0.now.borrow().last_modified() / 1000.0) as i64
+        match self.0.home() {
+            Home::One(o) => Source::modified(&*o.now.borrow()),
+            Home::Parts(p) => p.modified(),
+        }
     }
 
     fn write(&self, at: u64, data: Vec<u8>) -> Later<()> {
@@ -389,8 +293,7 @@ impl Source for Local {
 }
 
 /// An open vault on this computer that is changed here. A change is there at
-/// once for who looks at it in this page, and comes in the file with save: that
-/// costs as much for one change as for a thousand.
+/// once for who looks at it in this page, and is saved after that.
 pub struct Kept {
     pub disk: Rc<Disk>,
     file: Local,
@@ -406,7 +309,7 @@ impl Kept {
         Rc::new(Kept { disk, file, open: Mutex::default(), one: Mutex::default() })
     }
 
-    /// Whether something is changed that is not in the file yet.
+    /// Whether something is changed that is not saved yet.
     pub fn working(&self) -> bool {
         self.file.0.waits()
     }
@@ -415,28 +318,44 @@ impl Kept {
         self.file.0.size
     }
 
-    /// Whether it is the same file.
-    pub async fn is(&self, other: &Local) -> bool {
-        self.file.0.handle.same(&other.0.handle).await.is_ok_and(|r| r.is_truthy())
+    /// Whether saving costs as much as what changed, and not as much as the
+    /// vault is large.
+    pub fn parts(&self) -> bool {
+        self.file.parts()
     }
 
-    /// Asks again whether this page may write in the file, right after a click.
+    pub async fn is(&self, other: &Local) -> bool {
+        self.file.is(other).await
+    }
+
+    /// Asks again whether this page may write in it, right after a click.
     pub async fn may_write(&self) -> bool {
         self.file.may_write().await
     }
 
     /// Changes something: all of it, or nothing. Also while it is being saved.
     pub async fn change(&self, what: impl Future<Output = Result<()>>) -> Result<()> {
-        let mut open = self.open.lock().await;
-        let go = async {
-            if !*open {
-                self.file.0.look_again().await?;
-                self.disk.begin().await?;
-            }
-            what.await
+        let r = {
+            let mut open = self.open.lock().await;
+            let go = async {
+                if !*open {
+                    self.file.0.look_again().await?;
+                    self.disk.begin().await?;
+                }
+                what.await
+            };
+            let r = go.await;
+            *open |= self.keep(r.is_ok());
+            r
         };
-        let r = go.await;
-        *open |= self.keep(r.is_ok());
+        // Many files would otherwise all have to fit in what the browser keeps.
+        // When this fails all of it still waits, and who saves it later says why.
+        if r.is_ok() && self.parts() && self.file.0.over.borrow().bytes() > MUCH {
+            match self.save(&|_| {}).await {
+                Err(e) if e.is::<Changed>() => return Err(e),
+                _ => {}
+            }
+        }
         r
     }
 
@@ -451,8 +370,8 @@ impl Kept {
         good
     }
 
-    /// Puts all that was changed in the file. When that fails it is all still
-    /// here, except when another program changed the file.
+    /// Saves all that was changed. When that fails it is all still here, except
+    /// when another program changed the vault.
     pub async fn save(&self, told: &dyn Fn(Step)) -> Result<()> {
         let _one = self.one.lock().await;
         let r = self.try_save(told).await;
@@ -462,17 +381,23 @@ impl Kept {
         r
     }
 
-    async fn try_save(&self, told: &dyn Fn(Step)) -> Result<()> {
-        let f = &self.file.0;
-        let mut open = self.open.lock().await;
+    /// Ends what was changed until now, so that it is whole.
+    async fn end(&self, open: &mut bool) -> Result<()> {
         if *open {
             // First, as the old one can no longer be read.
-            f.unchanged().await?;
+            self.file.0.unchanged().await?;
             let r = self.disk.end().await;
             self.keep(r.is_ok());
             r?;
             *open = false;
         }
+        Ok(())
+    }
+
+    async fn try_save(&self, told: &dyn Fn(Step)) -> Result<()> {
+        let f = &self.file.0;
+        let mut open = self.open.lock().await;
+        self.end(&mut open).await?;
         if f.over.borrow().0.is_empty() {
             return Ok(());
         }
@@ -487,7 +412,7 @@ impl Kept {
         r
     }
 
-    /// Throws away what is not in the file.
+    /// Throws away what is not saved.
     pub async fn forget(&self) {
         let mut open = self.open.lock().await;
         self.file.0.over.take();
@@ -495,63 +420,125 @@ impl Kept {
         let _ = self.file.0.look_again().await;
         self.disk.undone();
     }
+
+    /// Has somebody choose where the vault comes when it is in parts. None when
+    /// they did not.
+    pub async fn choose_place() -> Result<Option<Handle>> {
+        pieces::choose(None, true).await
+    }
+
+    /// Copies the vault to one in parts in a folder of its own in this one, with
+    /// all that is not saved yet, and goes on with that. The file stays as it
+    /// was. Nothing else can be changed meanwhile.
+    pub async fn to_parts(&self, place: Handle, stop: &dyn Fn() -> bool, told: &dyn Fn(f64)) -> Result<()> {
+        let _one = self.one.lock().await;
+        let mut open = self.open.lock().await;
+        self.end(&mut open).await?;
+        let (f, name) = (&self.file.0, self.file.name());
+        let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
+        let new = Pieces::create(place, stem, f.size).await?;
+        let copy = async {
+            new.take(&self.file, stop, told).await?;
+            f.unchanged().await
+        };
+        if let Err(e) = copy.await {
+            new.remove().await;
+            return Err(e);
+        }
+        f.home.replace(Home::Parts(Rc::new(new)));
+        f.over.take();
+        f.another();
+        Ok(())
+    }
 }
 
-/// A new file that becomes a vault.
-pub struct Fresh {
-    handle: Handle,
-    out: Writer,
-    size: u64,
+/// Where somebody wants a new vault.
+pub enum Spot {
+    File(Handle),
+    Folder(Handle),
 }
 
-impl Fresh {
+/// A new vault, as long as it is being made.
+pub enum Fresh {
+    One { handle: Handle, out: Writer, size: u64 },
+    Parts(Local),
+}
+
+impl Spot {
     /// Has somebody choose where it comes. None when they did not.
-    pub async fn choose(name: &str) -> Result<Option<Handle>> {
-        match save_picker(&object(&[("suggestedName", name.into()), ("id", "vault".into())])).await {
-            Ok(h) => Ok(Some(h.unchecked_into())),
+    pub async fn choose(name: &str, parts: bool) -> Result<Option<Spot>> {
+        if parts {
+            return Ok(pieces::choose(None, true).await?.map(Spot::Folder));
+        }
+        match save_picker(&object(&[("suggestedName", format!("{name}.hc32").into()), ("id", "vault".into())])).await {
+            Ok(h) => Ok(Some(Spot::File(h.unchecked_into()))),
             Err(e) if is(&e, "AbortError") => Ok(None),
             Err(e) => bail!("the file could not be made: {}", said(&e)),
         }
     }
 
-    pub async fn name(handle: &Handle) -> Result<String> {
-        Ok(handle.now().await?.name())
+    /// The name of its file without what it ends with. Somebody can choose
+    /// another one than name for a file.
+    pub async fn stem(&self, name: &str) -> Result<String> {
+        let Spot::File(h) = self else { return Ok(name.into()) };
+        let file = h.now().await?.name();
+        Ok(file.rsplit_once('.').map_or(file.clone(), |(s, _)| s.into()))
     }
+}
 
-    pub async fn new(handle: Handle, size: u64) -> Result<Fresh> {
-        let how = object(&[("keepExistingData", false.into()), ("mode", "exclusive".into())]);
-        let out: Writer = handle.writable(&how).await.map_err(|e| no_room(&e))?.unchecked_into();
+impl Fresh {
+    pub async fn new(spot: Spot, stem: &str, size: u64) -> Result<Fresh> {
+        let handle = match spot {
+            Spot::Folder(f) => return Ok(Fresh::Parts(Local::in_parts(Pieces::create(f, stem, size).await?))),
+            Spot::File(h) => h,
+        };
+        let out = handle.write_new(false).await?;
         if let Err(e) = out.truncate(size as f64).await {
             let _ = out.abort().await;
             handle.drop_empty().await;
             return Err(no_room(&e));
         }
-        Ok(Fresh { handle, out, size })
+        Ok(Fresh::One { handle, out, size })
     }
 
-    pub async fn write(&self, at: u64, b: &[u8]) -> Result<()> {
-        self.out.put(at, b).await
+    pub async fn write(&self, at: u64, b: Vec<u8>) -> Result<()> {
+        match self {
+            Fresh::One { out, .. } => out.put(at, &b).await,
+            Fresh::Parts(l) => {
+                l.0.write(at, b).await?;
+                if l.0.fresh.borrow().bytes() > MUCH / 2 { l.0.store_fresh().await } else { Ok(()) }
+            }
+        }
     }
 
     pub async fn finish(self) -> Result<Local> {
-        self.out.close().await.map_err(|e| no_room(&e))?;
-        let l = Local::of(self.handle).await?;
-        if l.0.size != self.size {
-            bail!("the browser did not store all of it");
+        match self {
+            Fresh::One { handle, out, size } => {
+                out.close().await.map_err(|e| no_room(&e))?;
+                let l = Local::of(handle).await?;
+                if l.0.size != size {
+                    bail!("the browser did not store all of it");
+                }
+                Ok(l)
+            }
+            Fresh::Parts(l) => {
+                if let Err(e) = l.0.store_fresh().await {
+                    l.remove().await;
+                    return Err(e);
+                }
+                Ok(l)
+            }
         }
-        Ok(l)
     }
 
     /// Nothing is left of it.
     pub async fn stop(self) {
-        let _ = self.out.abort().await;
-        self.handle.drop_empty().await;
-    }
-}
-
-impl Local {
-    /// Deletes the file.
-    pub async fn remove(&self) {
-        let _ = self.0.handle.remove().await;
+        match self {
+            Fresh::One { handle, out, .. } => {
+                let _ = out.abort().await;
+                handle.drop_empty().await;
+            }
+            Fresh::Parts(l) => l.remove().await,
+        }
     }
 }

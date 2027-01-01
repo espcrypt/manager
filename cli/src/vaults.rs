@@ -94,6 +94,7 @@ pub fn request(name: &str, f: &Flags) -> Result<vault::CreateRequest> {
         filesystem: f.val("filesystem").into(),
         pim: f.number("pim", 0)?,
         full_format: f.has("full"),
+        parts: f.has("parts"),
         keyfile_size: keyfile_length(f)?,
         ..Default::default()
     })
@@ -147,11 +148,11 @@ fn new(ctx: &Ctx, f: &Flags, bs: &Boards) -> Result<()> {
 }
 
 pub fn command(a: &[String], bs: &Boards) -> Result<()> {
-    let (cmd, rest) = sub(a, "new rename remove delete password show rekey expand");
-    let f = parse_flags(rest, "size path encryption hash filesystem pim keyfile", "password full force")?;
+    let (cmd, rest) = sub(a, "new rename remove delete password show rekey expand split join");
+    let f = parse_flags(rest, "size path encryption hash filesystem pim keyfile", "password full force parts")?;
     let ctx = Ctx::new();
     match cmd {
-        "" => bail!("usage: espcrypt vault new|show|rename|remove|delete|password|rekey|expand <vault>"),
+        "" => bail!("usage: espcrypt vault new|show|rename|remove|delete|password|rekey|expand|split|join <vault>"),
         "new" => return new(&ctx, &f, bs),
         _ => {}
     }
@@ -191,6 +192,16 @@ pub fn command(a: &[String], bs: &Boards) -> Result<()> {
             sure_of(&new, v.pim, &v.hash)?;
             m.change_password(&ctx, &v.id, &old, &new)?;
             out!("Password changed");
+        }
+        "split" | "join" => {
+            let cut = cmd == "split";
+            let open = vault::still_mounted(&v);
+            let m = if open { manager(&unlock_for(&v, bs)?) } else { m };
+            let pw = if open { password_of(&v, &format!("Password of {}: ", v.name))? } else { Zeroizing::default() };
+            let done = m.change_parts(&ctx, &v.id, &pw, cut);
+            end_report();
+            done?;
+            out!("{} is {} now: {}", v.name, if cut { "in parts" } else { "one file" }, m.find(&v.id)?.path);
         }
         "expand" => {
             if !f.has("size") {

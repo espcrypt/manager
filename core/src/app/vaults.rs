@@ -189,6 +189,13 @@ impl App {
         in_use(self.vaults.expand(&self.ctx, id, password, size_mb))
     }
 
+    /// Cuts a vault in parts, or makes it one file again. An open vault is
+    /// closed meanwhile, and opened again afterwards.
+    pub fn change_vault_parts(&self, id: &str, password: &str, cut: bool) -> Result<()> {
+        let _busy = self.busy(screen::VAULT, id, &self.vault_name(id), "open");
+        in_use(self.vaults.change_parts(&self.ctx, id, password, cut))
+    }
+
     pub fn move_vault_to_server(&self, id: &str, server: &str, keep_old: bool) -> Result<()> {
         let r = self.drives_on(server)?.move_to_server(&self.ctx, id, server, keep_old);
         self.changed_on(server);

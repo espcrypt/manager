@@ -297,11 +297,12 @@ impl Manager {
             let on_device = objs.as_ref().is_some_and(|l| l.iter().any(|o| if near { o.fid == v.keyfile_fid } else { maybe_keyfile(o) && named_for(o, &v) }));
             let matches = near || on_device;
             let own = self.own_board(&v);
-            let meta = fs::metadata(&v.path).ok();
+            let file = parts::look(&v.path);
             let mount_point = open.iter().find(|o| same_path(&o.path, &v.path)).map(mount_point).unwrap_or_default();
             View {
-                exists: meta.is_some() || is_live(&v.path) || vault_on_card(&v.path).is_some(),
-                size: meta.map_or(0, |m| m.len() as i64),
+                exists: file.is_some() || is_live(&v.path) || vault_on_card(&v.path).is_some(),
+                size: file.map_or(0, |f| f.0 as i64),
+                parts: file.is_some_and(|f| f.1),
                 mounted: !mount_point.is_empty(),
                 mount_point,
                 keyfile_on_device: matches && on_device,
@@ -341,10 +342,14 @@ impl Manager {
         if ext(&r.path).is_empty() {
             r.path += EXT;
         }
-        let path = PathBuf::from(&r.path);
         let card = vault_on_card(&r.path).is_some();
-        if path.exists() {
-            bail!("{} already exists; choose another name", base(&r.path));
+        r.parts &= !card && !r.passing;
+        if r.parts {
+            r.path = parts::place(&r.path);
+        }
+        let path = PathBuf::from(&r.path);
+        if path.exists() || r.parts && path.parent().is_some_and(|d| fs::read_dir(d).is_ok_and(|mut d| d.next().is_some())) {
+            bail!("{} already exists; choose another name", base(if r.parts { stem(&r.path) } else { &r.path }));
         }
         let dir = path.parent().unwrap_or(Path::new("."));
         if !card {
@@ -379,7 +384,7 @@ impl Manager {
                 hash: r.hash.clone(),
                 filesystem: r.filesystem.clone(),
                 // Windows would fill the file with zeros instead.
-                fill: !card && r.full_format || !card && cfg!(windows) && !(r.passing && can_sparse(dir)),
+                fill: !card && r.full_format || !card && !r.parts && cfg!(windows) && !(r.passing && can_sparse(dir)),
             };
             let mut told = Instant::now();
             let tell = |done| {
@@ -388,7 +393,13 @@ impl Manager {
                     self.hooks.step((done >> 20) as i64, r.size_mb, &what);
                 }
             };
-            let made = if card { self.card_servers()?.make_on_card(ctx, &r.path, &o, tell) } else { veracrypt::create(ctx, &o, tell) };
+            let made = if card {
+                self.card_servers()?.make_on_card(ctx, &r.path, &o, tell)
+            } else if r.parts {
+                parts::create(ctx, &o, tell)
+            } else {
+                veracrypt::create(ctx, &o, tell)
+            };
             made.inspect_err(|e| log!(self, "error", "[Vault] Create failed: {}", text(e)))
         };
         if let Err(e) = made() {
@@ -468,10 +479,7 @@ impl Manager {
         if !Path::new(&v.path).exists() {
             bail!("vault file not found: {}", v.path);
         }
-        v = self.settle(&v, password, || {
-            let f = fs::File::open(&v.path)?;
-            Ok((f.metadata()?.len(), Box::new(f)))
-        })?;
+        v = self.settle(&v, password, || parts::peek(&v.path))?;
         if v.next_keyfile_id != 0 && v.server.is_empty() {
             // Finish a new keyfile that was cut off. When this does not work,
             // the vault may still open below.
@@ -533,7 +541,7 @@ impl Manager {
         if vault_on_card(path).is_some() {
             return self.card_servers()?.delete_on_card(&Ctx::new().within(Duration::from_secs(60)), path);
         }
-        match fs::remove_file(path) {
+        match parts::remove(Path::new(path)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
@@ -633,6 +641,7 @@ impl Manager {
             self.hooks.notice(&title, text);
         }
         log!(self, "info", "[Vault] {:?} unlocked at {}", v.name, r.target);
+        let file = parts::look(&v.path);
         Ok(View {
             exists: true,
             mounted: true,
@@ -642,7 +651,8 @@ impl Manager {
             key_ready: true,
             own: true,
             board: chip_label(&v.device_serial),
-            size: fs::metadata(&v.path).map_or(0, |m| m.len() as i64),
+            size: file.map_or(0, |f| f.0 as i64),
+            parts: file.is_some_and(|f| f.1),
             other_board: false,
             vault: v,
         })
@@ -725,6 +735,7 @@ impl Manager {
             bail!("lock {} first", v.name);
         }
         not_on_card(&v)?;
+        one_file(&v.path)?;
         if fs::symlink_metadata(path).is_ok() {
             bail!("{} already exists", base(path));
         }
@@ -899,6 +910,14 @@ fn on_card_of(v: &Vault, serial: &str) -> bool {
 pub fn not_on_card(v: &Vault) -> Result<()> {
     if vault_on_card(&v.path).is_some() {
         bail!("this does not work for a vault on an SD card; make a new vault and copy the files");
+    }
+    Ok(())
+}
+
+/// What needs all of a vault in one file.
+pub fn one_file(path: &str) -> Result<()> {
+    if parts::is_parts(path) {
+        bail!("this does not work for a vault in parts; make it one file first");
     }
     Ok(())
 }

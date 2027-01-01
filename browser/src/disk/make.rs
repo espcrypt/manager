@@ -132,6 +132,6 @@ impl Plan {
 
 impl Paper for super::local::Fresh {
     async fn put(&self, at: u64, b: Vec<u8>) -> Result<()> {
-        self.write(at, &b).await
+        self.write(at, b).await
     }
 }

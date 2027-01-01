@@ -622,6 +622,7 @@ impl Drives {
 
     fn put(&self, ctx: &Ctx, v: &Vault, server: &str) -> Result<String> {
         vault::not_on_card(v)?;
+        vault::one_file(&v.path)?;
         let c = ContainerConfig { name: v.name.clone(), meta: serde_json::to_value(v.portable())?, ..Default::default() };
         let text = format!("Copying {} to the server…", v.name);
         self.servers.add_container(ctx, server, &v.path, c, &|done, total| self.servers.hooks.progress(&text, done, total))

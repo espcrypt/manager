@@ -58,6 +58,14 @@ impl Manager {
     }
 
     fn renew_file(&self, ctx: &Ctx, v: &Vault, path: &Path, s: &Secret) -> Result<()> {
+        if parts::is_parts(&v.path) {
+            let old = parts::Parts::open(&v.path, false)?;
+            let size = old.size();
+            self.progress(&format!("Checking {}…", v.name));
+            let fresh = Fresh::new(&old, size, s, &v.hash, &v.encryption)?;
+            old.become_of(|to| fresh.copy(ctx, &old, to, s, self.tell_renew(&v.name, size)))?;
+            return old.close();
+        }
         // Nothing else has this name, so one that is there was cut off.
         let mut next = path.as_os_str().to_owned();
         next.push(".espcrypt-new");
@@ -74,14 +82,7 @@ impl Manager {
         let work = || -> Result<()> {
             let to = OpenOptions::new().read(true).write(true).create_new(true).open(next)?;
             room(&to, size, !leaves_out(&about))?;
-            let mut told = Instant::now();
-            fresh.copy(ctx, &*old, &to, s, |check, done| {
-                if told.elapsed() > Duration::from_millis(300) {
-                    told = Instant::now();
-                    let text = if check { format!("Checking the new {}…", v.name) } else { format!("Giving {} a new key…", v.name) };
-                    self.hooks.step((done >> 10) as i64, (size >> 10) as i64, &text);
-                }
-            })?;
+            fresh.copy(ctx, &*old, &to, s, self.tell_renew(&v.name, size))?;
             #[cfg(unix)]
             fs::set_permissions(next, about.permissions())?;
             Ok(to.sync_all()?)
@@ -89,6 +90,24 @@ impl Manager {
         let made = work();
         drop(old);
         made.and_then(|()| Ok(fs::rename(next, path)?)).inspect_err(|_| drop(fs::remove_file(next)))
+    }
+}
+
+impl Manager {
+    fn tell_renew(&self, name: &str, size: u64) -> impl FnMut(bool, u64) {
+        self.tell(size, format!("Giving {name} a new key…"), format!("Checking the new {name}…"))
+    }
+
+    /// Says now and then how far work on all of a vault is, and what it does:
+    /// writing it, or checking that.
+    pub(super) fn tell(&self, size: u64, writing: String, checking: String) -> impl FnMut(bool, u64) {
+        let mut told = Instant::now();
+        move |check, done| {
+            if told.elapsed() > Duration::from_millis(300) {
+                told = Instant::now();
+                self.hooks.step((done >> 10) as i64, (size >> 10) as i64, if check { &checking } else { &writing });
+            }
+        }
     }
 }
 

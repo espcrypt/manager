@@ -927,7 +927,10 @@ fn local_menu(m: &mut Menu, cx: &Cx, v: &Vault) {
         if m.item(icon::DISK, t!("Expand vault")) {
             d.open(sheets::Expand::new(v));
         }
-        if cx.unlocked && m.item(icon::UPLOAD, t!("Put on a server")) {
+        if m.item(icon::DISK, if v.parts { t!("Make it one file…") } else { t!("Cut in parts…") }) {
+            d.open(sheets::Cut::new(v));
+        }
+        if cx.unlocked && !v.parts && m.item(icon::UPLOAD, t!("Put on a server")) {
             vaults::put_on_server(d, v);
         }
     }

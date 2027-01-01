@@ -44,6 +44,7 @@ pub struct NewVault {
     filesystem: String,
     pim: String,
     full: bool,
+    parts: bool,
     servers: Res<Vec<Server>>,
     cards: Res<Vec<CardView>>,
     free: Res<Option<i64>>,
@@ -69,6 +70,7 @@ impl NewVault {
             filesystem: "exFAT".into(),
             pim: String::new(),
             full: false,
+            parts: false,
             servers: Res::default(),
             cards: Res::default(),
             free: Res::default(),
@@ -110,6 +112,7 @@ impl NewVault {
             filesystem: self.filesystem.clone(),
             pim: self.pim.parse().unwrap_or(0),
             full_format: self.full && !self.on_card(),
+            parts: self.parts && self.server.is_empty(),
             keyfile_size: self.keyfile,
             ..Default::default()
         };
@@ -245,6 +248,10 @@ impl Pane for NewVault {
             }
             if !self.on_card() {
                 check(ui, &mut self.full, t!("Full format (slower)"));
+            }
+            if self.server.is_empty() {
+                check(ui, &mut self.parts, t!("In parts, in a folder of its own"));
+                hint(t!("For a large vault that you also change on espcrypt.org: there only the parts that changed are written. VeraCrypt opens it after you make it one file here.")).show(ui);
             }
         }
     }
@@ -549,6 +556,100 @@ impl Pane for Safer {
     fn closed(&mut self, d: &Desk) {
         if self.busy.on() {
             d.toast(&t!("Still making {0} safe. You get a message when it is done.", self.name));
+        }
+    }
+}
+
+// ---- in parts
+
+/// Cuts a vault in parts, or makes it one file again.
+pub struct Cut {
+    v: View,
+    password: String,
+    busy: Flag,
+}
+
+impl Cut {
+    pub fn new(v: &View) -> Cut {
+        Cut { v: v.clone(), password: String::new(), busy: Flag::default() }
+    }
+
+    /// Only to open it again afterwards.
+    fn asks(&self) -> bool {
+        self.v.mounted && self.v.has_password
+    }
+
+    fn good(&self) -> bool {
+        !self.asks() || !self.password.is_empty()
+    }
+
+    fn save(&self, d: &Desk) {
+        if !self.good() {
+            return;
+        }
+        let (id, name, password, cut) = (self.v.id.clone(), self.v.name.clone(), Zeroizing::new(self.password.clone()), !self.v.parts);
+        self.busy.flow(d, move |d, sheet| {
+            let _busy = d.busy(&id);
+            if d.open_and("CutVault", t!("Unlock your espvault to continue."), |a| a.change_vault_parts(&id, &password, cut)).is_some() {
+                d.toast(&if cut { t!("{0} is in parts now", name) } else { t!("{0} is one file now", name) });
+                d.close(sheet);
+            }
+            d.changed();
+        });
+    }
+}
+
+impl Pane for Cut {
+    fn title(&self) -> String {
+        if self.v.parts { t!("Make {0} one file", self.v.name) } else { t!("Cut {0} in parts", self.v.name) }
+    }
+
+    fn body(&mut self, ui: &mut Ui, _: &Desk) {
+        roomy(ui);
+        if self.busy.on() {
+            ui.disable();
+        }
+        words(if self.v.parts {
+            t!("The parts become one .hc32 file again, which VeraCrypt opens too. Your files, keyfile and password stay the same.")
+        } else {
+            t!("The vault becomes a folder with a small .hc32 file and its parts. A browser then only writes the parts that changed, so saving a large vault on espcrypt.org no longer takes long. The encryption, your files, keyfile and password stay the same.")
+        })
+        .show(ui);
+        if !self.v.parts {
+            hint(t!("Keep the folder together, and always open the .hc32 file in it. Versions of espcrypt before 0.0.181 and VeraCrypt do not open it; you can make it one file again at any time.")).show(ui);
+        }
+        if self.asks() {
+            vault_password(ui, &mut self.password);
+        }
+        hint(t!("All {0} of it is written again next to the old one and checked, and only then it replaces the old one. A large vault takes a while.", bytes(self.v.size))).show(ui);
+        if self.v.mounted {
+            hint(t!("The vault is open. It locks while this runs and opens again afterwards, so save and close the files in it first.")).show(ui);
+        }
+    }
+
+    fn foot(&mut self, f: &mut Foot, d: &Desk) {
+        let busy = self.busy.on();
+        if f.show(button(if busy { t!("Run in background") } else { t!("Cancel") })) {
+            self.closed(d);
+            d.close_sheet();
+        }
+        let name = match (busy, self.v.parts) {
+            (true, _) => t!("Writing the vault again…"),
+            (false, true) => t!("Make one file"),
+            (false, false) => t!("Cut in parts"),
+        };
+        if f.main(name, self.good(), busy) {
+            self.save(d);
+        }
+    }
+
+    fn enter(&mut self, d: &Desk) {
+        self.save(d);
+    }
+
+    fn closed(&mut self, d: &Desk) {
+        if self.busy.on() {
+            d.toast(&t!("Still writing {0}. You get a message when it is done.", self.v.name));
         }
     }
 }

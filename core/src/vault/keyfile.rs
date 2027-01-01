@@ -38,7 +38,13 @@ pub(super) fn read_back(d: &Store, id: i64, want: &[u8]) -> Result<()> {
 impl Manager {
     pub(super) fn home_of(&self, v: &Vault) -> Result<Home<'_>> {
         not_on_card(v)?;
-        let f = OpenOptions::new().read(true).write(true).open(&v.path)?;
+        let (size, disk): (u64, Arc<dyn Disk>) = if parts::is_parts(&v.path) {
+            let p = parts::Parts::open(&v.path, false)?;
+            (p.size(), Arc::new(p))
+        } else {
+            let f = OpenOptions::new().read(true).write(true).open(&v.path)?;
+            (f.metadata()?.len(), Arc::new(f))
+        };
         let id = v.id.clone();
         let save = move |n: &Vault| {
             self.update(&id, |x| {
@@ -47,7 +53,7 @@ impl Manager {
                 (x.next_keyfile_id, x.next_keyfile_fid) = (n.next_keyfile_id, n.next_keyfile_fid.clone());
             })
         };
-        Ok(Home { size: f.metadata()?.len(), disk: Arc::new(f), save: Box::new(save) })
+        Ok(Home { size, disk, save: Box::new(save) })
     }
 
     /// Changes the password of a locked vault.

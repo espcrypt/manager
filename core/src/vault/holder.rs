@@ -5,6 +5,7 @@
 //! Vaults on a server have a keeper for this (see server::keeper), which opens
 //! them in the same way.
 
+use super::parts::Kept;
 use crate::apart;
 use crate::drive::{Ask, Drive, Held};
 use crate::linuxsys::{NeedsPassword, needs_password};
@@ -175,17 +176,10 @@ pub fn run_holder() -> i32 {
         ctx.cancel();
     });
     let open = || {
-        let f = Arc::new(take(&path, key.read_only)?);
-        let size = f.metadata()?.len();
-        let disk = disk_of(f.clone());
-        let (held, ready) = key.open(&asked, disk, size, &path, Arc::new(move |text| say(&News::Log { text })))?;
+        let file = Kept::open(&path, key.read_only)?;
+        let (held, ready) = key.open(&asked, file.disk.clone(), file.size, &path, Arc::new(move |text| say(&News::Log { text })))?;
         // Then the file is free for who hears that the vault is closed.
-        held.at_close(move || {
-            if !f.metadata().is_ok_and(|m| m.permissions().readonly()) {
-                let _ = f.sync_all();
-            }
-            Ok(())
-        });
+        held.at_close(move || file.done());
         Ok((held, ready))
     };
     let (held, ready) = match open() {

@@ -5,10 +5,14 @@ mod change;
 mod exfat;
 mod ext;
 mod fat;
+mod handle;
 pub mod local;
 mod look;
 pub mod make;
 mod ntfs;
+mod one;
+mod over;
+mod pieces;
 mod volume;
 
 pub use change::Clock;

@@ -9,12 +9,15 @@ mod keyfile;
 #[cfg(windows)]
 mod many;
 mod manager;
+mod parts;
+mod split;
 
 pub use drive::{free_drive_letters, free_space};
 pub use expand::copy_tree;
 pub use holder::{HOLDER, Key, Ready, Why, run_holder};
 pub use keyfile::{Home, KEYFILE_SIZES};
-pub use manager::{Manager, not_on_card, still_mounted};
+pub use manager::{Manager, not_on_card, one_file, still_mounted};
+pub use parts::is_parts;
 
 use crate::board::{DataObject, Device};
 use crate::proc::Ctx;
@@ -145,6 +148,8 @@ pub struct View {
     /// An espvault is connected, but not the one of this vault.
     pub other_board: bool,
     pub size: i64,
+    /// It is a folder with pieces, and not one file.
+    pub parts: bool,
 }
 
 impl std::ops::Deref for View {
@@ -166,6 +171,8 @@ pub struct CreateRequest {
     pub filesystem: String,
     pub pim: i64,
     pub full_format: bool,
+    /// In pieces, in a folder of its own (see shared::veracrypt::parts).
+    pub parts: bool,
     /// The id of a vault whose keyfile this one uses too.
     pub keyfile_of: String,
     /// One of KEYFILE_SIZES; 0 for the usual one.

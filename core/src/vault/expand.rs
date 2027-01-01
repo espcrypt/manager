@@ -66,6 +66,7 @@ impl Manager {
         let start = format!("{} (larger copy)", &path[..path.len() - ext(&path).len()]);
         let name = |n: usize| if n == 1 { format!("{start}{}", ext(&path)) } else { format!("{start} {n}{}", ext(&path)) };
         let larger = (1..).map(name).find(|p| fs::symlink_metadata(p).is_err()).expect("a free name");
+        let larger = if v.parts { parts::place(&larger) } else { larger };
         let copied = self.copy_to(ctx, v, &old, CreateRequest {
             name: format!("{} (larger copy)", v.name),
             path: larger.clone(),
@@ -76,12 +77,13 @@ impl Manager {
             hash: hash.into(),
             filesystem: kind,
             keyfile_of: v.id.clone(),
+            parts: v.parts,
             ..Default::default()
         });
         let next = copied.and_then(|next| {
             self.lock_own(ctx, &next.id)?;
             self.lock_own(ctx, &v.id)?;
-            fs::rename(&larger, &*path)?;
+            if v.parts { parts::replace(&path, &larger)? } else { fs::rename(&larger, &*path)? }
             Ok(next)
         });
         let next = match next {
@@ -93,7 +95,7 @@ impl Manager {
                     }
                     let _ = self.forget(&c.id);
                 }
-                let _ = fs::remove_file(&larger);
+                let _ = parts::remove(Path::new(&larger));
                 return Err(e);
             }
         };

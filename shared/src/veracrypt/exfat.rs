@@ -49,36 +49,10 @@ impl Plan {
     }
 }
 
-/// Which capital belongs to which letter, short: a row of letters that are
-/// their own capital is 0xFFFF and how many.
-fn capitals() -> Vec<u8> {
-    let up = |c: u16| {
-        let mut all = char::from_u32(c.into())?.to_uppercase();
-        let one = u16::try_from(u32::from(all.next()?)).ok()?;
-        // A letter outside ASCII never becomes one inside.
-        (all.next().is_none() && (c < 128 || one >= 128)).then_some(one)
-    };
-    let (mut out, mut same) = (Vec::new(), 0u16);
-    let mut put = |x: u16| out.extend(x.to_le_bytes());
-    for c in 0..=u16::MAX {
-        match up(c).filter(|u| *u != c) {
-            None if same < u16::MAX => same += 1,
-            other => {
-                if same > 0 {
-                    put(u16::MAX);
-                    put(same);
-                }
-                same = u16::from(other.is_none());
-                other.map(&mut put);
-            }
-        }
-    }
-    if same > 0 {
-        put(u16::MAX);
-        put(same);
-    }
-    out
-}
+/// Which capital belongs to which letter: the table that the description of
+/// exFAT gives. Another one may be used as well, but macOS 15 then does not open
+/// a vault with clusters of 4 KB.
+const CAPITALS: &[u8] = include_bytes!("capitals.bin");
 
 fn sum(b: impl Iterator<Item = u8>) -> u32 {
     b.fold(0, |s, b| s.rotate_right(1).wrapping_add(b.into()))
@@ -111,7 +85,7 @@ fn boot(p: &Plan, root: u32) -> Vec<u8> {
 /// name is shown with the drive; only the start of it fits.
 pub fn format(disk: &dyn Disk, size: u64, name: &str) -> Result<()> {
     let p = Plan::new(size)?;
-    let letters = capitals();
+    let letters = CAPITALS;
     // In the order in which they lie on the disk.
     let bitmap = (p.count as usize).div_ceil(8);
     let need = |bytes: usize| bytes.div_ceil(p.cluster()) as u32;
@@ -144,7 +118,7 @@ pub fn format(disk: &dyn Disk, size: u64, name: &str) -> Result<()> {
     let mut bits = vec![0xFF; used as usize / 8];
     bits.push((1 << (used % 8)) - 1);
     disk.write_at(&whole(bits), p.at(FIRST))?;
-    disk.write_at(&whole(letters.clone()), p.at(table))?;
+    disk.write_at(&whole(letters.to_vec()), p.at(table))?;
 
     let mut entries = [[0u8; 32]; 3];
     let mut entry = |i: usize, kind: u8, cluster: u32, len: usize| {
